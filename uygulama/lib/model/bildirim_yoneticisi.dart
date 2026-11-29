@@ -21,6 +21,7 @@ class BildirimYoneticisi {
     c.addListener(_servisiGuncelle);
     c.kurulum.addListener(_servisiGuncelle);
     SesliKonusma.herhangiAcik.addListener(_servisiGuncelle);
+    onayDegisti.addListener(_servisiGuncelle);
     _abone = c.olaylar.listen(_olay);
     Bildirim.dinle(
       acildi: _oturumuAc,
@@ -35,6 +36,7 @@ class BildirimYoneticisi {
   late final AppLifecycleListener _yasam;
   StreamSubscription? _abone;
   bool _onde = true;
+  bool _arkada = false;
   String _sonServis = '';
   final _gosterilen = <int>{};
 
@@ -61,6 +63,18 @@ class BildirimYoneticisi {
 
   void _yasamDegisti(AppLifecycleState s) {
     _onde = s == AppLifecycleState.resumed;
+    // Bildirim perdesini indirmek de "inactive" yapar; yalnız gerçekten
+    // arka plana geçince (hidden/paused) bir kez.
+    final arkada =
+        s == AppLifecycleState.hidden || s == AppLifecycleState.paused;
+    if (arkada && !_arkada) {
+      // Uygulamadan çıkıldı: sen içerdeyken gelmiş, hâlâ bekleyen onaylar da
+      // bildirime düşsün (yoksa yalnız bundan sonra gelenler görünürdü).
+      for (final o in _onaylar.keys.toList()) {
+        _onayGoster(o);
+      }
+    }
+    _arkada = arkada || (_arkada && !_onde);
     if (_onde) {
       // Kullanıcı uygulamaya döndü: bekleyen olay bildirimleri artık gereksiz.
       for (final k in _gosterilen) {
@@ -98,6 +112,13 @@ class BildirimYoneticisi {
       metin = calisanlar.isNotEmpty
           ? '${ajanAdi(calisanlar.first['ajan'] as String? ?? '')} çalışıyor'
           : 'Ekran kilitliyken de dinliyor';
+    } else if (_onaylar.isNotEmpty) {
+      // Ajan onay bekliyor: "çalışıyor" demek yanıltır, iş durmuş bekliyor.
+      final n = _onaylar.values.fold(0, (t, l) => t + l.length);
+      oturum = _onaylar.keys.first;
+      ilerleme = false;
+      baslik = n == 1 ? 'Onay bekliyor' : '$n onay bekliyor';
+      metin = _onaylar.keys.map(_baslik).join(' · ');
     } else if (calisanlar.isNotEmpty) {
       final ilk = calisanlar.first;
       oturum = ilk['id'] as String?;

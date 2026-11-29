@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../arayuz/tam_ekran.dart';
+import '../arayuz/mesaj_kutusu.dart' show bicim;
 import '../arayuz/ortak.dart';
 import '../arayuz/ssh_hatasi.dart';
 import '../arayuz/yanki/yanki_paneli.dart';
@@ -281,6 +282,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                           ),
                   ),
                   _IstemlerBolumu(calisma: c),
+                  if (c.yetenek('proje_izni')) _ProjeIzinleriBolumu(calisma: c),
                   _Bolum(
                     simge: Icons.schedule_outlined,
                     baslik: 'Zamanlanmış işler',
@@ -1641,6 +1643,153 @@ class _IstemlerBolumuState extends State<_IstemlerBolumu> {
               child: const Text('Varsayılanlara dön'),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Proje başına izinler: her projenin hatırlanan izin kipi ve "Bu projede
+/// hep" ile sormadan izin verilen araçlar. Buradan silinir.
+class _ProjeIzinleriBolumu extends StatefulWidget {
+  const _ProjeIzinleriBolumu({required this.calisma});
+  final Calisma calisma;
+
+  @override
+  State<_ProjeIzinleriBolumu> createState() => _ProjeIzinleriBolumuState();
+}
+
+class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
+  List<Map<String, dynamic>>? _projeler;
+  String? _hata;
+
+  @override
+  void initState() {
+    super.initState();
+    _yukle();
+  }
+
+  Future<void> _yukle() async {
+    try {
+      final r = await widget.calisma.istemci.iste('proje_izinleri', {});
+      if (!mounted) return;
+      setState(() {
+        _projeler = [
+          for (final p in (r['projeler'] as List? ?? const []))
+            (p as Map).cast<String, dynamic>(),
+        ];
+        _hata = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _hata = '$e');
+    }
+  }
+
+  Future<void> _sil(Map<String, dynamic> alanlar) async {
+    try {
+      await widget.calisma.istemci.iste('proje_izni_sil', alanlar);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Silinemedi: $e')));
+      }
+    }
+    await _yukle();
+  }
+
+  static String _ad(String anahtar) {
+    final parca = anahtar.split('/').where((p) => p.isNotEmpty).toList();
+    return parca.isEmpty ? anahtar : parca.last;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final r = t.colorScheme;
+    final projeler = _projeler;
+    return _Bolum(
+      simge: Icons.verified_user_outlined,
+      baslik: 'Proje izinleri',
+      aciklama:
+          'Bir oturumda seçtiğin izin kipi o projenin yeni oturumlarında da '
+          'kullanılır. Onaylarda "Bu projede hep" dediğin araçlar o projede '
+          'bir daha sorulmaz.',
+      sag: IconButton(
+        tooltip: 'Yenile',
+        onPressed: _yukle,
+        icon: const Icon(Icons.refresh, size: 20),
+      ),
+      child: _hata != null
+          ? Text(_hata!, style: TextStyle(color: r.error))
+          : projeler == null
+          ? const Center(child: CircularProgressIndicator())
+          : projeler.isEmpty
+          ? Text(
+              'Henüz kayıtlı proje izni yok.',
+              style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [for (final p in projeler) _proje(t, p)],
+            ),
+    );
+  }
+
+  Widget _proje(ThemeData t, Map<String, dynamic> p) {
+    final r = t.colorScheme;
+    final anahtar = p['anahtar'] as String;
+    final mod = p['mod'] as String?;
+    final hep = (p['hep'] as Map? ?? const {}).cast<String, dynamic>();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Tooltip(
+                  message: anahtar,
+                  child: Text(
+                    _ad(anahtar),
+                    overflow: TextOverflow.ellipsis,
+                    style: t.textTheme.titleSmall,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Bu projenin izinlerini unut',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _sil({'anahtar': anahtar}),
+                icon: const Icon(Icons.delete_outline, size: 20),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              if (mod != null)
+                InputChip(
+                  avatar: Icon(bicim(mod).$4, size: 16),
+                  label: Text('Kip: ${bicim(mod).$2}'),
+                  onDeleted: () => _sil({'anahtar': anahtar, 'mod_sil': true}),
+                ),
+              for (final e in hep.entries)
+                for (final ad in (e.value as List? ?? const []))
+                  InputChip(
+                    avatar: const Icon(Icons.done_all, size: 16),
+                    label: Text('${ajanAdi(e.key)}: $ad'),
+                    onDeleted: () =>
+                        _sil({'anahtar': anahtar, 'ajan': e.key, 'ad': ad}),
+                  ),
+            ],
+          ),
+          if (mod == null && hep.isEmpty)
+            Text(
+              'Kayıt yok',
+              style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
+            ),
         ],
       ),
     );

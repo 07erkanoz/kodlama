@@ -52,10 +52,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.14.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.15.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -1075,6 +1075,15 @@ async def anahtara_guven(s: dict, parmak: str) -> dict:
 UZAK_PATH = 'export PATH="$HOME/.local/bin:$HOME/bin:$PATH"; '
 
 
+def proje_anahtari(sunucu: str | None, uzak_klasor: str | None, cwd: str | Path | None) -> str | None:
+    """Proje izinlerinin anahtarı: bu cihazda klasörün tam yolu, uzakta "sunucu:klasör"."""
+    if sunucu:
+        return f"{sunucu}:{(uzak_klasor or '~').strip() or '~'}"
+    if cwd is None:
+        return None
+    return str(guvenli_yol(cwd))
+
+
 def uzak_bash(ic: str) -> str:
     """Uzak makinede giriş kabuğuyla (PATH yüklensin) çalışacak komut satırı."""
     return shlex.join(["bash", "-lc", UZAK_PATH + ic])
@@ -1506,6 +1515,33 @@ class Oturum:
         if self.onaylar.pop(rid, None) is not None:
             self.yay({"ev": "onay_kapandi", "rid": rid})
 
+    # --- proje başına izinler (EV/proje_izinleri.json)
+
+    def proje_anahtari(self) -> str | None:
+        """İzinlerin bağlı olduğu proje: bu cihazda klasör yolu, uzakta sunucu:klasör.
+        Asistan bir projeye bağlı değildir."""
+        if self.asistan:
+            return None
+        return proje_anahtari(self.sunucu, self.uzak_klasor, self.cwd)
+
+    def izinli(self, ad: str | None) -> bool:
+        """Bu araç/tür bu oturumda ya da bu projede "hep izinli" mi?"""
+        if not ad:
+            return False
+        if ad in self.hep_izin:
+            return True
+        hep = (self.k.proje_izni(self.proje_anahtari()).get("hep") or {}).get(self.ajan) or []
+        return ad in hep
+
+    def projede_hep(self, ad: str | None):
+        """"Bu projede hep": bu oturumda da, projenin sonraki oturumlarında da sorma."""
+        if not ad:
+            return
+        self.hep_izin.add(ad)
+        anahtar = self.proje_anahtari()
+        if anahtar:
+            self.k.proje_izni_guncelle(anahtar, ekle=(self.ajan, ad))
+
     # alt sınıflar
     async def gonder(self, metin: str, ekler: list[str]): ...
     async def durdur(self): ...
@@ -1563,6 +1599,9 @@ class ClaudeOturum(Oturum):
         istek = self.onaylar.get(rid)
         if not istek:
             return
+        if karar == "proje":
+            self.projede_hep(istek["arac"])
+            karar = "hep"
         if karar in ("izin", "hep"):
             if karar == "hep":
                 self.hep_izin.add(istek["arac"])
@@ -1637,7 +1676,7 @@ class ClaudeOturum(Oturum):
                 return
             rid, arac, girdi = ev.get("request_id"), istek.get("tool_name", "?"), istek.get("input") or {}
             self.onaylar[rid] = {"arac": arac, "_girdi": girdi}
-            if arac in self.hep_izin:
+            if self.izinli(arac):
                 await self.onayla(rid, "izin")
                 return
             self.yay({"ev": "onay", "rid": rid, "arac": arac, "ozet": arac_ozeti(arac, girdi, self.cwd),
@@ -2252,7 +2291,7 @@ class CodexOturum(Oturum):
     def _hep_mi(self, anahtar: str) -> bool:
         """Kullanıcı bu türü "Bu oturumda hep" ile açtıysa sormadan onayla."""
         istek = self.onaylar.get(anahtar) or {}
-        if not istek.get("_hep") or istek["_hep"] not in self.hep_izin:
+        if not self.izinli(istek.get("_hep")):
             return False
         asyncio.create_task(self.onayla(anahtar, "hep"))
         return True
@@ -2264,6 +2303,9 @@ class CodexOturum(Oturum):
         istek = self.onaylar.get(rid)
         if not istek:
             return
+        if karar == "proje":
+            self.projede_hep(istek.get("_hep"))
+            karar = "hep"
         if karar == "hep" and istek.get("_hep"):
             self.hep_izin.add(istek["_hep"])
         if istek.get("_tur") == "izinler":
@@ -3321,6 +3363,46 @@ class Kopru:
         except (OSError, ValueError):
             return {}
 
+    # --- proje başına izinler: {anahtar: {"mod": ..., "hep": {ajan: [araç/tür, ...]}}}
+
+    def proje_izinleri(self) -> dict[str, dict]:
+        try:
+            d = json.loads((EV / "proje_izinleri.json").read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def proje_izni(self, anahtar: str | None) -> dict:
+        return (self.proje_izinleri().get(anahtar) or {}) if anahtar else {}
+
+    def proje_izni_guncelle(self, anahtar: str, mod: str | None = None,
+                            ekle: tuple[str, str] | None = None, sil: tuple[str, str] | None = None,
+                            hepsini_sil: bool = False):
+        d = self.proje_izinleri()
+        p = d.get(anahtar) or {}
+        if mod:
+            p["mod"] = mod
+        elif mod == "":  # kayıtlı kipi unut
+            p.pop("mod", None)
+        if ekle:
+            liste = p.setdefault("hep", {}).setdefault(ekle[0], [])
+            if ekle[1] not in liste:
+                liste.append(ekle[1])
+        if sil:
+            liste = (p.get("hep") or {}).get(sil[0]) or []
+            if sil[1] in liste:
+                liste.remove(sil[1])
+        p["hep"] = {a: l for a, l in (p.get("hep") or {}).items() if l}
+        if hepsini_sil or (not p.get("mod") and not p["hep"]):
+            d.pop(anahtar, None)
+        else:
+            p["guncelleme"] = simdi()
+            d[anahtar] = p
+        EV.mkdir(parents=True, exist_ok=True)
+        gecici = EV / "proje_izinleri.json.yeni"
+        gecici.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        gecici.replace(EV / "proje_izinleri.json")
+
     def sunuculari_yaz(self, sunucular: dict[str, dict]):
         temiz = [{k: v for k, v in x.items() if not k.startswith("_")} for x in sunucular.values()]
         (EV / "sunucular.json").write_text(json.dumps(temiz, ensure_ascii=False, indent=1))
@@ -3433,8 +3515,14 @@ class Kopru:
                 baslik = m.get("baslik")
             if m.get("yanki") and ajan != "codex":
                 raise ValueError("Yankı modu Codex ile çalışır")
+            # İzin kipi: istenen; istenmediyse projenin kayıtlı kipi. "hatirla" ile
+            # seçilen kip projenin kipi olur (başlangıç ekranı).
+            anahtar = proje_anahtari(sunucu, uzak, cwd)
+            mod = m.get("mod") or self.proje_izni(anahtar).get("mod") or "otomatik"
+            if m.get("hatirla") and m.get("mod") and anahtar:
+                self.proje_izni_guncelle(anahtar, mod=mod)
             o = SURUCULER[ajan](self, {"id": uuid.uuid4().hex[:12], "ajan": ajan, "cwd": str(cwd),
-                                        "mod": m.get("mod", "otomatik"), "model": m.get("model") or None,
+                                        "mod": mod, "model": m.get("model") or None,
                                         "effort": m.get("effort") or None, "yanki": bool(m.get("yanki")),
                                         "claude_model": m.get("claude_model") or None,
                                         "claude_effort": m.get("claude_effort") or None,
@@ -3546,10 +3634,33 @@ class Kopru:
         if op == "onay":
             await self._oturum(m).onayla(m.get("rid"), m.get("karar", "red"))
             return {}
+        if op == "proje_izinleri":
+            return {"projeler": [{"anahtar": a, **p} for a, p in
+                                 sorted(self.proje_izinleri().items(), key=lambda x: -(x[1].get("guncelleme") or 0))]}
+        if op == "proje_izni":
+            try:
+                anahtar = proje_anahtari(m.get("sunucu"), m.get("uzak_klasor"), m.get("cwd") or KOK)
+            except (ValueError, OSError):
+                return {"anahtar": None}
+            return {"anahtar": anahtar, **self.proje_izni(anahtar)}
+        if op == "proje_izni_sil":
+            anahtar = m.get("anahtar") or ""
+            if anahtar not in self.proje_izinleri():
+                raise ValueError("proje izni bulunamadı")
+            if m.get("ad"):
+                self.proje_izni_guncelle(anahtar, sil=(m.get("ajan") or "", m["ad"]))
+            elif m.get("mod_sil"):
+                self.proje_izni_guncelle(anahtar, mod="")
+            else:
+                self.proje_izni_guncelle(anahtar, hepsini_sil=True)
+            return {}
         if op in ("mod", "ayar"):
             o = self._oturum(m)
             if "mod" in m:
                 o.mod = m["mod"] or "otomatik"
+                # Oturumda seçilen kip projenin kipi olarak da hatırlanır.
+                if (anahtar := o.proje_anahtari()) and not isinstance(o, ClaudeYardimci):
+                    self.proje_izni_guncelle(anahtar, mod=o.mod)
             if "model" in m:
                 o.model = m["model"] or None
             if "effort" in m:

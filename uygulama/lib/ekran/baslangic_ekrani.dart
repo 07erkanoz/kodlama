@@ -69,6 +69,34 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
 
   Calisma get c => widget.calisma;
 
+  /// İzin kipi en son hangi proje için yüklendi ("sunucu:klasör" ya da yol).
+  String? _kipProjesi;
+
+  /// Seçili projenin kayıtlı izin kipini yükler (proje değişince bir kez).
+  void _projeKipiniYukle() {
+    if (!c.yetenek('proje_izni')) return;
+    final sunucu = _seciliSunucu;
+    final proje = _seciliProje;
+    final anahtar = sunucu != null
+        ? '${sunucu['ad']}:${_uzakKlasorFor(sunucu)}'
+        : proje;
+    if (anahtar == null || anahtar == _kipProjesi) return;
+    _kipProjesi = anahtar;
+    c.istemci
+        .iste('proje_izni', {
+          if (sunucu != null) 'sunucu': sunucu['ad'],
+          if (sunucu != null) 'uzak_klasor': _uzakKlasorFor(sunucu),
+          if (sunucu == null) 'cwd': proje,
+        })
+        .then((r) {
+          final mod = r['mod'] as String?;
+          if (mod != null && mounted && _kipProjesi == anahtar) {
+            setState(() => _mod = mod);
+          }
+        })
+        .catchError((_) {});
+  }
+
   List<String> get _kuruluAjanlar => [
     for (final a in c.ajanlar)
       if (a['kurulu'] == true) a['ad'] as String,
@@ -102,6 +130,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
         cwd: proje ?? '',
         metin: metin,
         mod: _mod,
+        hatirla: true,
         model: yanki ? YankiSecimi.varsayilan(a).ajanModel : _model,
         effort: yanki ? YankiSecimi.varsayilan(a).ajanEffort : _effort,
         yanki: yanki,
@@ -241,6 +270,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
         final ajan = _seciliAjan;
         final projeAdi = proje?.split('/').last ?? 'Proje seç';
         final sunucu = _seciliSunucu;
+        if (bagli) _projeKipiniYukle();
         return LayoutBuilder(
           builder: (context, kisit) {
             final dar = kisit.maxWidth < 600;

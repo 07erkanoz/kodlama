@@ -38,7 +38,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.14.0';
+  static const gerekenKopruSurumu = '0.15.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -260,8 +260,11 @@ class Calisma extends ChangeNotifier {
     String? model,
     String? effort,
     bool yanki = false,
+    bool hatirla = false,
   }) async {
     final r = await istemci.iste('oturum_ac', {
+      // Seçilen izin kipi projenin kipi olarak hatırlansın.
+      if (hatirla && yetenek('proje_izni')) 'hatirla': true,
       'model': ?model,
       'effort': ?effort,
       if (yanki) 'yanki': true,
@@ -520,9 +523,11 @@ class Calisma extends ChangeNotifier {
     String? model,
     String? effort,
     bool yanki = false,
+    bool hatirla = false,
     List<({String ad, String yol, int boyut})> yerelEkler = const [],
   }) async {
     await yeniOturum(
+      hatirla: hatirla,
       model: model,
       effort: effort,
       yanki: yanki,

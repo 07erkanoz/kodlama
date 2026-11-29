@@ -38,7 +38,7 @@ Plan bunların üstüne kurulur, sıfırdan yazılmaz:
 | 2 | Worktree'li paralel görevler | "Görev" kavramını getiriyor; 3. aşama bunun üstüne kuruluyor. | B |
 | 3 | Arka plan iş kuyruğu, bildirim, kota uyarısı | Görevleri sıraya koyar; telefon kapalıyken sürmesi için sunucu köprüsü gerekiyor. | B |
 | 4 | Uzaktan derleme ve önizleme | Bağımsız. SSH altyapısı hazır; 0'dan sonra herhangi bir anda yapılabilir. | O |
-| 5 | Ajan katmanı: ACP istemcisi, Claude Agent SDK, model yönlendirme ve maliyet | Sürücü yapısının modüler olması (0) gerekiyor. Görev başına maliyet de 2–3'ten yararlanıyor. | B |
+| 5 | Ajan katmanı: ACP istemcisi, Claude kontrol protokolü (SDK yerine), model yönlendirme ve maliyet | Sürücü yapısının modüler olması (0) gerekiyor. Görev başına maliyet de 2–3'ten yararlanıyor. | B |
 
 Boy: K küçük (birkaç gün), O orta (yaklaşık bir hafta), B büyük (birkaç hafta).
 
@@ -175,7 +175,7 @@ kopru/atolye/
 - **Git olmayan klasörler:** "Git başlatılsın mı?" diye sorulur. Hayır denirse, turda değişen dosyaların (`tara()` ile bulunur) kopyası `EV/tur/` altında saklanır. Bu daha sınırlı bir yedektir.
 - **Uzak oturumlar:** aynı komutlar `uzak_komut` üzerinden sunucuda çalışır.
 - **Saklama süresi:** oturum başına son 50 tur ya da 14 gün. Eskiler budanır ve `git gc` çalıştırılır.
-- **Sohbet tarafı (isteğe bağlı, ikinci adım):** Claude'da konuşmanın da o noktaya dönmesi, oturum çatallama (`--fork-session` / SDK) ile yapılır. İlk sürümde yalnız dosyalar geri alınır.
+- **Sohbet tarafı (isteğe bağlı, ikinci adım):** Claude'da konuşmanın da o noktaya dönmesi, oturum çatallama (`--fork-session`) ile yapılır. İlk sürümde yalnız dosyalar geri alınır.
 
 **Arayüz:**
 - Sohbette her turun altında "Bu turun değişiklikleri (N dosya)" ve "Bu turdan önceye dön" düğmeleri.
@@ -303,21 +303,31 @@ Durumlar: bekliyor → çalışıyor → onay bekliyor → bitti / hata → birl
 - Onay istekleri telefona düşüyor.
 - Yeni bir ACP ajanı yalnız ayar satırıyla eklenebiliyor.
 
-### 5.2 Claude için Claude Agent SDK
+### 5.2 Claude sürücüsünü kontrol protokolüyle güçlendirmek (SDK yerine)
 
-**Hedef:** Claude sürücüsü, CLI çıktısını ayrıştırmak yerine SDK'nın tipli arayüzünü kullansın.
+**Karar (2026-11-29):** Claude Agent SDK kullanılmayacak. Araştırmanın sonucu:
+- Python paketi (`claude-agent-sdk` 0.2.189) yalnız glibc/macOS/Windows için wheel yayımlıyor. İçine gömülü Claude Code ikilisi glibc istiyor, Android'de çalışmıyor.
+- Termux'ta kaynaktan kurmak `pydantic-core` için Rust derlemesi gerektiriyor; sonucunda yine çalışan bir `claude` ikilisi gerekiyor.
+- Claude Code 2.1.113'ten beri npm'de yalnız yerel ikili olarak geliyor ve Android'i desteklemiyor ([anthropics/claude-code#50270](https://github.com/anthropics/claude-code/issues/50270)).
+- SDK, köprünün zaten konuştuğu stream-json kontrol protokolünün üstünde ince bir katman. Yeni bir yetenek getirmiyor; aynı istekleri köprü doğrudan gönderebilir.
 
-**Yapılacaklar:**
-- `ClaudeOturum` için SDK tabanlı yeni bir sürücü (`ClaudeSDKClient`):
-  - `can_use_tool` geri çağrısı onay olayına bağlanır. "Bu klasörde okumaya hep izin ver" gibi kalıcı kurallar köprüde uygulanır.
-  - Kancalar (hooks) 1. aşamadaki tur başı ve tur sonu anlık görüntüsü için kullanılır; köprüdeki elle yazılmış tetikleme kalkar.
-  - Oturum sürdürme ve çatallama; 1. aşamadaki konuşma geri dönüşü bununla yapılır.
-- **Geçiş:** CLI sürücüsü bir süre ayarla seçilebilir yedek olarak kalır. Sahte ajan testleri (0.3) iki sürücüye de uygulanır.
-- **Not:** SDK da altta Claude Code'u çalıştırır, yani CLI kurulumu yine gerekir. Kazanç, sürecin programdan denetlenmesi ve çıktı biçimi değişikliklerine karşı dayanıklılık.
-- **Termux denetimi:** Python paketinin Termux'ta kurulup çalıştığı doğrulanmalı. Kurulmazsa telefonda CLI sürücüsü kalır, SDK sunucu köprüsünde kullanılır.
+**Yapılacaklar** (`ClaudeOturum`'a, SDK'sız):
+- **`initialize` isteği:** kancalar (hooks) bununla kaydedilir. 1. aşamadaki tur başı ve tur sonu anlık görüntüsü kancalarla tetiklenir.
+- **Çalışırken değiştirme:** `set_permission_mode` ve `set_model`. Kip ya da model değişince süreç yeniden başlatılmaz, böylece tur yarıda kesilmez.
+- **`rewind_files`:** 1. aşamanın geri dönüşü için Claude'un kendi dosya geri alma yeteneği (git'siz klasörlerde yedek yol).
+- **Ek istekler:** `mcp_status`, `get_context_usage` (bağlam doluluğu göstergesi), `mcp_reconnect`.
+- **Bilinmeyen istekler:** desteklenmeyen kontrol isteğine bugünkü gibi hata dönülür, ama bu durum günlüğe yazılır. CLI'ın protokolü değişince fark edilir.
+- **Telefondaki Claude Code:** kurulum ekranı iki yolu açıklar:
+  - JS sürümü `@anthropic-ai/claude-code@2.1.112`'ye sabitlemek (eski; kendini güncellemesi kapatılmalı);
+  - topluluk yamalı yolu ([claude-code-termux](https://github.com/gtbuchanan/claude-code-termux)).
+
+  Köprü hangi sürümün kurulu olduğunu gösterir.
+- **Sunucularda SDK isteğe bağlı kalır:** ileride süreç içi MCP araçları gerekirse yalnız glibc sunucu köprüsünde değerlendirilir.
 
 **Bitti sayılır:**
-- Claude oturumları SDK sürücüsüyle bütün mevcut özellikleri koruyor: onay, sesle onay, MCP, uzak oturum, kullanım.
+- Kip ve model değişikliği oturumu yeniden başlatmadan uygulanıyor.
+- Kancalar tur başı ve tur sonunda çalışıyor.
+- Bağlam doluluğu sohbette görünüyor.
 
 ### 5.3 Model yönlendirme ve maliyet takibi
 

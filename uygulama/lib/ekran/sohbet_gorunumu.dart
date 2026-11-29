@@ -159,6 +159,9 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
 
   Sohbet get s => widget.sohbet;
 
+  /// Onaylarda "Bu projede hep" seçeneği (Asistan bir projeye bağlı değil).
+  bool get _projeIzniVar => widget.calisma.yetenek('proje_izni') && !s.asistan;
+
   @override
   void initState() {
     super.initState();
@@ -371,6 +374,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
             onaylar: bekleyen,
             ajan: s.ajan,
             karar: s.onayla,
+            projede: _projeIzniVar,
           );
         },
       ),
@@ -583,6 +587,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                     onaylar: bekleyen,
                     ajan: s.ajan,
                     karar: s.onayla,
+                    projede: _projeIzniVar,
                   ),
                 ),
               ),
@@ -760,6 +765,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       oge: oge,
       ajan: oge.kaynak ?? s.ajan,
       karar: (k) => s.onayla(oge, k),
+      projede: _projeIzniVar,
     ),
     _DosyaBlok(:final dosyalar) => _Dosyalar(dosyalar: dosyalar, ac: _dosyaAc),
     _BittiBlok(:final oge, :final yanit) => _BittiSatiri(
@@ -1591,11 +1597,13 @@ class _OnayKarti extends StatelessWidget {
     required this.oge,
     required this.ajan,
     required this.karar,
+    this.projede = false,
   });
 
   final OnayOge oge;
   final String ajan;
   final void Function(String) karar;
+  final bool projede;
 
   String get _baslik {
     final yol = oge.ozet.split('/').last;
@@ -1618,6 +1626,11 @@ class _OnayKarti extends StatelessWidget {
       final (simge, metin, renk) = switch (oge.karar) {
         'red' => (Icons.block, 'Reddedildi', r.error),
         'hep' => (Icons.done_all, 'Bu oturumda hep izinli', r.onSurfaceVariant),
+        'proje' => (
+          Icons.verified_outlined,
+          'Bu projede hep izinli',
+          r.onSurfaceVariant,
+        ),
         _ => (Icons.check, 'İzin verildi', r.onSurfaceVariant),
       };
       return Padding(
@@ -1720,6 +1733,11 @@ class _OnayKarti extends StatelessWidget {
                 onPressed: () => karar('hep'),
                 child: const Text('Bu oturumda hep'),
               ),
+              if (projede)
+                OutlinedButton(
+                  onPressed: () => karar('proje'),
+                  child: const Text('Bu projede hep'),
+                ),
               FilledButton.icon(
                 onPressed: () {
                   HapticFeedback.lightImpact();
@@ -1745,9 +1763,13 @@ class BekleyenOnaylar extends StatelessWidget {
     required this.onaylar,
     required this.ajan,
     required this.karar,
+    this.projede = false,
   });
 
   final List<OnayOge> onaylar;
+
+  /// "Bu projede hep" düğmesi gösterilsin mi (köprü destekliyor, proje oturumu).
+  final bool projede;
 
   /// Oturumun ajanı; öğe başka bir ajandan geliyorsa (Yankı'da Claude) o.
   final String ajan;
@@ -1781,6 +1803,7 @@ class BekleyenOnaylar extends StatelessWidget {
               oge: ilk,
               ajan: ilk.kaynak ?? ajan,
               karar: (k) => karar(ilk, k),
+              projede: projede,
             ),
           ],
         ),
