@@ -110,6 +110,9 @@ class _YankiEkraniState extends State<YankiEkrani> {
   SesliKonusma get ses => widget.ses;
   String get gorunum => widget.gorunum;
 
+  /// Kendiliğinden kapanma bir kez istendi.
+  bool _cikiyor = false;
+
   @override
   void initState() {
     super.initState();
@@ -133,10 +136,16 @@ class _YankiEkraniState extends State<YankiEkrani> {
         child: ListenableBuilder(
           listenable: Listenable.merge([ses, ?widget.ekDinle]),
           builder: (context, _) {
-            if (!ses.acik && ses.hata == null) {
-              // Konuşma bitti: tam ekran kendiliğinden kapansın.
+            if (!ses.acik && ses.hata == null && !_cikiyor) {
+              // Konuşma bitti: tam ekran kendiliğinden kapansın. Yalnız bir
+              // kez: bitir() birden çok bildirim yayar; her biri geri gitseydi
+              // tam ekranın altındaki sohbet de kapanırdı.
+              _cikiyor = true;
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (context.mounted) Navigator.of(context).maybePop();
+                if (!mounted) return;
+                if (ModalRoute.of(context)?.isCurrent ?? false) {
+                  Navigator.of(context).maybePop();
+                }
               });
             }
             final son = ses.satirlar.length > 3

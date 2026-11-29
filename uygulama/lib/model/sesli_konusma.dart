@@ -308,7 +308,15 @@ class SesliKonusma extends ChangeNotifier {
         satirlar.add(SesSatiri(false, '(${e['metin'] ?? ''})'));
         notifyListeners();
       case 'kapandi':
-        if (_pc != null && _yanit?.isCompleted != false) unawaited(bitir());
+        // Biz kapatmadık (Codex ya da köprü kapattı): nedeni ekranda kalsın,
+        // konuşma sessizce kaybolmasın.
+        if (_pc != null && _yanit?.isCompleted != false) {
+          final neden = (e['neden'] as String? ?? '').trim();
+          hata ??=
+              'Sesli konuşma karşı taraftan kapandı'
+              '${neden.isEmpty ? '' : ' ($neden)'}.';
+          unawaited(bitir());
+        }
       case 'parca':
         _sonEtkinlik = DateTime.now();
         final metin = e['metin'] as String? ?? '';
@@ -357,6 +365,10 @@ class SesliKonusma extends ChangeNotifier {
 }
 
 /// "Kapat", "yeter", "görüşürüz" gibi kısa bir söz konuşmayı bitirir.
+///
+/// Sözün tamamı kapatma kelimeleri ve dolgu kelimelerinden oluşmalı: "iş
+/// bitti mi", "sunucu durdu mu", "dosyayı kapat", "bir dakika dur" gibi
+/// ajana söylenen sözler konuşmayı kapatmaz.
 bool durdurmaSozu(String soz) {
   final kelimeler = soz
       .replaceAll('İ', 'i')
@@ -366,23 +378,21 @@ bool durdurmaSozu(String soz) {
       .split(RegExp(r'\s+'))
       .where((w) => w.isNotEmpty)
       .toList();
-  if (kelimeler.isEmpty || kelimeler.length > 5) return false;
-  const kokler = [
-    'kapa',
-    'sus',
-    'yeter',
-    'dur',
-    'bitir',
-    'bitti',
-    'görüşürüz',
-    'hoşçakal',
-    'hoşça',
-  ];
-  // "durum", "durumu" gibi soru kelimeleri kapatmasın
-  const istisna = {'durum', 'durumu', 'durumda', 'duruyor', 'kapalı', 'kapak'};
-  return kelimeler.any(
-    (k) => !istisna.contains(k) && kokler.any((s) => k.startsWith(s)),
-  );
+  if (kelimeler.isEmpty || kelimeler.length > 6) return false;
+  const kapatma = {
+    'kapat', 'kapa', 'kapatabilirsin', 'kapatalım', 'kapatır', //
+    'sus', 'susabilirsin', 'yeter',
+    'dur', 'bitir', 'bitirelim', 'bitirebilirsin', 'bitirir',
+    'görüşürüz', 'görüşmek', 'hoşçakal', 'hoşça',
+  };
+  const dolgu = {
+    'tamam', 'artık', 'lütfen', 'şimdi', 'hadi', 'haydi', 'peki', 'ok', //
+    'okey', 'evet', 'konuşmayı', 'sohbeti', 'sesi', 'bu', 'kadar', 've',
+    'teşekkürler', 'teşekkür', 'ederim', 'sağol', 'sağ', 'ol', 'kal',
+    'üzere', 'mısın', 'misin',
+  };
+  return kelimeler.any(kapatma.contains) &&
+      kelimeler.every((k) => kapatma.contains(k) || dolgu.contains(k));
 }
 
 /// Codex'in realtime v3 sesleri (Codex'in hata iletisinden; v3 dışındaki eski
