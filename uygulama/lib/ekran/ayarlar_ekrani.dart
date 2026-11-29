@@ -20,8 +20,12 @@ import 'zamanlanmis_isler.dart';
 /// Ayarlar: GitHub hesabı, SSH anahtarı, uzak sunucular, görünüm ve bağlantı.
 /// Giriş işlemleri her aracın kendi akışıyla Termux'ta yapılır.
 class AyarlarEkrani extends StatefulWidget {
-  const AyarlarEkrani({super.key, required this.calisma});
+  const AyarlarEkrani({super.key, required this.calisma, this.kategori});
   final Calisma calisma;
+
+  /// Gösterilecek kategori ([ayarKategorileri]'ndeki kimlik); null ise
+  /// kategorilerin listesi.
+  final String? kategori;
 
   @override
   State<AyarlarEkrani> createState() => _AyarlarEkraniState();
@@ -38,6 +42,88 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   String? _calisan;
 
   Calisma get c => widget.calisma;
+
+  /// Bu sayfa [kategori]'yi gösteriyor mu?
+  bool _k(String kategori) => widget.kategori == kategori;
+
+  void _kategoriAc(String kimlik) => Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => AyarlarEkrani(calisma: c, kategori: kimlik),
+    ),
+  );
+
+  /// Kategorinin altında görünen kısa durum (ne kurulu, ne bekliyor).
+  String _ozet(String kimlik) {
+    final sunucular = ((_ssh?['sunucular'] as List?) ?? const []).length;
+    switch (kimlik) {
+      case 'ajanlar':
+        final kurulu = [
+          for (final a in c.ajanlar)
+            if (a['kurulu'] == true) ajanAdi(a['ad'] as String),
+        ];
+        return kurulu.isEmpty ? 'Ajan kurulu değil' : kurulu.join(', ');
+      case 'baglanti':
+        final gh = _gh?['giris'] == true
+            ? 'GitHub bağlı'
+            : 'GitHub bağlı değil';
+        return '$gh · $sunucular sunucu';
+      case 'termux':
+        final l = ((_araclar?['araclar'] as List?) ?? const []).cast<Map>();
+        if (l.isEmpty) return 'Paketler, depolama, Ubuntu';
+        final n = l.where((a) => a['surum'] != null).length;
+        return '$n / ${l.length} araç kurulu';
+      case 'uygulama':
+        if (c.kopruEski) return 'Köprü güncel değil';
+        if (yeniSurum.value != null) return 'Yeni sürüm var';
+        return 'Köprü ${c.kopruSurumu ?? '?'}';
+    }
+    return ayarKategorileri.firstWhere((k) => k.kimlik == kimlik).aciklama;
+  }
+
+  Widget _kategoriListesi(ThemeData t) {
+    final r = t.colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Ayarlar')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Card(
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    for (final (i, k) in ayarKategorileri.indexed) ...[
+                      if (i > 0) const Divider(height: 1, indent: 64),
+                      ListTile(
+                        leading: Icon(k.simge, color: r.primary),
+                        title: Text(k.ad),
+                        subtitle: Text(
+                          _ozet(k.kimlik),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color:
+                                (k.kimlik == 'uygulama' &&
+                                    (c.kopruEski || yeniSurum.value != null))
+                                ? r.primary
+                                : null,
+                          ),
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _kategoriAc(k.kimlik),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -142,8 +228,12 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final ssh = _ssh;
     final anahtar = ssh?['anahtar'] as String?;
     final sunucular = ((ssh?['sunucular'] as List?) ?? const []).cast<Map>();
+    final kategori = ayarKategorileri
+        .where((k) => k.kimlik == widget.kategori)
+        .firstOrNull;
+    if (kategori == null) return _kategoriListesi(t);
     return Scaffold(
-      appBar: AppBar(title: const Text('Ayarlar')),
+      appBar: AppBar(title: Text(kategori.ad)),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
         children: [
@@ -153,198 +243,209 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _ajanlarBolumu(t),
-                  _sesBolumu(t),
-                  if (Bildirim.destekleniyor) _ArkaPlanBolumu(calisma: c),
-                  _termuxBolumu(t),
-                  _Bolum(
-                    simge: Icons.hub_outlined,
-                    baslik: 'GitHub',
-                    aciklama: 'Depoları klonlamak, push etmek ve PR açmak için GitHub CLI (gh).',
-                    child: gh == null
-                        ? _bekle('gh_durum')
-                        : gh['kurulu'] != true
-                        ? _Satir(
-                            metin: 'gh kurulu değil.',
-                            dugme: FilledButton.tonal(
-                              onPressed: () =>
-                                  _terminalde('pkg install -y gh', 'Kurulum'),
-                              child: const Text('Kur'),
-                            ),
-                          )
-                        : gh['giris'] != true
-                        ? _Satir(
-                            metin: 'GitHub hesabına giriş yapılmamış.',
-                            dugme: FilledButton(
-                              onPressed: () async {
-                                await girisPenceresi(context, c, 'gh');
-                                if (mounted) await _yukle();
-                              },
-                              child: const Text('Giriş yap'),
-                            ),
-                          )
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              _Satir(
-                                simge: Icon(
-                                  Icons.check_circle,
-                                  color: const Color(0xFF22C55E),
-                                  size: 18,
-                                ),
-                                metin: '@${gh['kullanici']} olarak bağlı',
+                  if (_k('ajanlar')) _ajanlarBolumu(t),
+                  if (_k('ses')) _sesBolumu(t),
+                  if (_k('gorunum') && Bildirim.destekleniyor)
+                    _ArkaPlanBolumu(calisma: c),
+                  if (_k('termux')) _termuxBolumu(t),
+                  if (_k('baglanti'))
+                    _Bolum(
+                      simge: Icons.hub_outlined,
+                      baslik: 'GitHub',
+                      aciklama: 'Depoları klonlamak, push etmek ve PR açmak için GitHub CLI (gh).',
+                      child: gh == null
+                          ? _bekle('gh_durum')
+                          : gh['kurulu'] != true
+                          ? _Satir(
+                              metin: 'gh kurulu değil.',
+                              dugme: FilledButton.tonal(
+                                onPressed: () =>
+                                    _terminalde('pkg install -y gh', 'Kurulum'),
+                                child: const Text('Kur'),
                               ),
-                              const SizedBox(height: 8),
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: OutlinedButton.icon(
-                                  onPressed: anahtar == null || _calisan != null
-                                      ? null
-                                      : () => _yap('ghAnahtar', () async {
-                                          await c.istemci.iste(
-                                            'gh_anahtar_ekle',
-                                          );
-                                          _bildir(
-                                            'SSH anahtarı GitHub hesabına eklendi.',
-                                          );
-                                        }),
-                                  icon: const Icon(Icons.key, size: 16),
-                                  label: const Text(
-                                    'SSH anahtarını GitHub\'a ekle',
+                            )
+                          : gh['giris'] != true
+                          ? _Satir(
+                              metin: 'GitHub hesabına giriş yapılmamış.',
+                              dugme: FilledButton(
+                                onPressed: () async {
+                                  await girisPenceresi(context, c, 'gh');
+                                  if (mounted) await _yukle();
+                                },
+                                child: const Text('Giriş yap'),
+                              ),
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _Satir(
+                                  simge: Icon(
+                                    Icons.check_circle,
+                                    color: const Color(0xFF22C55E),
+                                    size: 18,
                                   ),
+                                  metin: '@${gh['kullanici']} olarak bağlı',
                                 ),
-                              ),
-                            ],
-                          ),
-                  ),
-                  _Bolum(
-                    simge: Icons.key_outlined,
-                    baslik: 'SSH anahtarı',
-                    aciklama: 'Sunuculara ve GitHub\'a şifresiz bağlanmak için. Gizli anahtar telefondan çıkmaz.',
-                    child: ssh == null
-                        ? _bekle('ssh_durum')
-                        : anahtar == null
-                        ? _Satir(
-                            metin: 'Henüz anahtar yok.',
-                            dugme: FilledButton(
-                              onPressed: _calisan != null
-                                  ? null
-                                  : () => _yap(
-                                      'anahtar',
-                                      () =>
-                                          c.istemci.iste('ssh_anahtar_olustur'),
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: OutlinedButton.icon(
+                                    onPressed:
+                                        anahtar == null || _calisan != null
+                                        ? null
+                                        : () => _yap('ghAnahtar', () async {
+                                            await c.istemci.iste(
+                                              'gh_anahtar_ekle',
+                                            );
+                                            _bildir(
+                                              'SSH anahtarı GitHub hesabına eklendi.',
+                                            );
+                                          }),
+                                    icon: const Icon(Icons.key, size: 16),
+                                    label: const Text(
+                                      'SSH anahtarını GitHub\'a ekle',
                                     ),
-                              child: const Text('Anahtar oluştur'),
-                            ),
-                          )
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              KodKutusu(metin: anahtar, enFazla: 90),
-                              const SizedBox(height: 8),
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: TextButton.icon(
-                                  onPressed: () async {
-                                    await Clipboard.setData(
-                                      ClipboardData(text: anahtar),
-                                    );
-                                    _bildir(
-                                      'Açık anahtar kopyalandı. Sunucunun ~/.ssh/authorized_keys dosyasına ekle.',
-                                    );
-                                  },
-                                  icon: const Icon(Icons.copy, size: 16),
-                                  label: const Text('Açık anahtarı kopyala'),
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
-                  ),
-                  _Bolum(
-                    simge: Icons.dns_outlined,
-                    baslik: 'Sunucular',
-                    aciklama: 'Ajanı SSH ile uzak bir makinede çalıştır. Orada claude ya da codex kurulu ve girişli olmalı.',
-                    sag: TextButton.icon(
-                      onPressed: () => _sunucuDuzenle(),
-                      icon: const Icon(Icons.add, size: 16),
-                      label: const Text('Ekle'),
-                    ),
-                    child: sunucular.isEmpty
-                        ? Text(
-                            'Kayıtlı sunucu yok.',
-                            style: TextStyle(color: r.onSurfaceVariant),
-                          )
-                        : Column(
-                            children: [
-                              for (final s in sunucular)
-                                _sunucuSatiri(t, s.cast<String, dynamic>()),
-                            ],
-                          ),
-                  ),
-                  _IstemlerBolumu(calisma: c),
-                  if (c.yetenek('proje_izni')) _ProjeIzinleriBolumu(calisma: c),
-                  _Bolum(
-                    simge: Icons.schedule_outlined,
-                    baslik: 'Zamanlanmış işler',
-                    aciklama:
-                        'Belirlenen saatte yeni bir oturum açılır ve istem gönderilir. '
-                        'Köprü açık olmalı; telefon uyurken en çok 30 dakika gecikebilir.',
-                    child: ZamanlanmisIsler(calisma: c),
-                  ),
-                  _Bolum(
-                    simge: Icons.palette_outlined,
-                    baslik: 'Görünüm',
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        ListenableBuilder(
-                          listenable: c,
-                          builder: (context, _) =>
-                              SegmentedButton<ThemeModeSecimi>(
-                                segments: const [
-                                  ButtonSegment(
-                                    value: ThemeModeSecimi.acik,
-                                    label: Text('Açık'),
-                                    icon: Icon(Icons.light_mode_outlined),
-                                  ),
-                                  ButtonSegment(
-                                    value: ThemeModeSecimi.sistem,
-                                    label: Text('Sistem'),
-                                    icon: Icon(Icons.brightness_auto_outlined),
-                                  ),
-                                  ButtonSegment(
-                                    value: ThemeModeSecimi.koyu,
-                                    label: Text('Koyu'),
-                                    icon: Icon(Icons.dark_mode_outlined),
-                                  ),
-                                ],
-                                selected: {c.tema},
-                                onSelectionChanged: (s) =>
-                                    c.temaDegistir(s.first),
-                              ),
-                        ),
-                        if (Termux.destekleniyor)
-                          ValueListenableBuilder<bool>(
-                            valueListenable: tamEkran,
-                            builder: (context, acik, _) => SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: const Text('Tam ekran'),
-                              subtitle: const Text(
-                                'Saat, bildirim ve gezinme çubukları gizlenir; '
-                                'kenardan kaydırınca bir an görünür.',
-                              ),
-                              value: acik,
-                              onChanged: (v) {
-                                c.ayarlar.tamEkran = v;
-                                tamEkran.value = v;
-                                sistemCubuklariniUygula();
-                              },
+                              ],
                             ),
-                          ),
-                      ],
                     ),
-                  ),
-                  if (Bildirim.destekleniyor)
+                  if (_k('baglanti'))
+                    _Bolum(
+                      simge: Icons.key_outlined,
+                      baslik: 'SSH anahtarı',
+                      aciklama: 'Sunuculara ve GitHub\'a şifresiz bağlanmak için. Gizli anahtar telefondan çıkmaz.',
+                      child: ssh == null
+                          ? _bekle('ssh_durum')
+                          : anahtar == null
+                          ? _Satir(
+                              metin: 'Henüz anahtar yok.',
+                              dugme: FilledButton(
+                                onPressed: _calisan != null
+                                    ? null
+                                    : () => _yap(
+                                        'anahtar',
+                                        () => c.istemci.iste(
+                                          'ssh_anahtar_olustur',
+                                        ),
+                                      ),
+                                child: const Text('Anahtar oluştur'),
+                              ),
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                KodKutusu(metin: anahtar, enFazla: 90),
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextButton.icon(
+                                    onPressed: () async {
+                                      await Clipboard.setData(
+                                        ClipboardData(text: anahtar),
+                                      );
+                                      _bildir(
+                                        'Açık anahtar kopyalandı. Sunucunun ~/.ssh/authorized_keys dosyasına ekle.',
+                                      );
+                                    },
+                                    icon: const Icon(Icons.copy, size: 16),
+                                    label: const Text('Açık anahtarı kopyala'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                  if (_k('baglanti'))
+                    _Bolum(
+                      simge: Icons.dns_outlined,
+                      baslik: 'Sunucular',
+                      aciklama: 'Ajanı SSH ile uzak bir makinede çalıştır. Orada claude ya da codex kurulu ve girişli olmalı.',
+                      sag: TextButton.icon(
+                        onPressed: () => _sunucuDuzenle(),
+                        icon: const Icon(Icons.add, size: 16),
+                        label: const Text('Ekle'),
+                      ),
+                      child: sunucular.isEmpty
+                          ? Text(
+                              'Kayıtlı sunucu yok.',
+                              style: TextStyle(color: r.onSurfaceVariant),
+                            )
+                          : Column(
+                              children: [
+                                for (final s in sunucular)
+                                  _sunucuSatiri(t, s.cast<String, dynamic>()),
+                              ],
+                            ),
+                    ),
+                  if (_k('otomasyon')) _IstemlerBolumu(calisma: c),
+                  if (_k('ajanlar') && c.yetenek('proje_izni'))
+                    _ProjeIzinleriBolumu(calisma: c),
+                  if (_k('otomasyon'))
+                    _Bolum(
+                      simge: Icons.schedule_outlined,
+                      baslik: 'Zamanlanmış işler',
+                      aciklama:
+                          'Belirlenen saatte yeni bir oturum açılır ve istem gönderilir. '
+                          'Köprü açık olmalı; telefon uyurken en çok 30 dakika gecikebilir.',
+                      child: ZamanlanmisIsler(calisma: c),
+                    ),
+                  if (_k('gorunum'))
+                    _Bolum(
+                      simge: Icons.palette_outlined,
+                      baslik: 'Görünüm',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ListenableBuilder(
+                            listenable: c,
+                            builder: (context, _) =>
+                                SegmentedButton<ThemeModeSecimi>(
+                                  segments: const [
+                                    ButtonSegment(
+                                      value: ThemeModeSecimi.acik,
+                                      label: Text('Açık'),
+                                      icon: Icon(Icons.light_mode_outlined),
+                                    ),
+                                    ButtonSegment(
+                                      value: ThemeModeSecimi.sistem,
+                                      label: Text('Sistem'),
+                                      icon: Icon(
+                                        Icons.brightness_auto_outlined,
+                                      ),
+                                    ),
+                                    ButtonSegment(
+                                      value: ThemeModeSecimi.koyu,
+                                      label: Text('Koyu'),
+                                      icon: Icon(Icons.dark_mode_outlined),
+                                    ),
+                                  ],
+                                  selected: {c.tema},
+                                  onSelectionChanged: (s) =>
+                                      c.temaDegistir(s.first),
+                                ),
+                          ),
+                          if (Termux.destekleniyor)
+                            ValueListenableBuilder<bool>(
+                              valueListenable: tamEkran,
+                              builder: (context, acik, _) => SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('Tam ekran'),
+                                subtitle: const Text(
+                                  'Saat, bildirim ve gezinme çubukları gizlenir; '
+                                  'kenardan kaydırınca bir an görünür.',
+                                ),
+                                value: acik,
+                                onChanged: (v) {
+                                  c.ayarlar.tamEkran = v;
+                                  tamEkran.value = v;
+                                  sistemCubuklariniUygula();
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  if (_k('gorunum') && Bildirim.destekleniyor)
                     _Bolum(
                       simge: Icons.widgets_outlined,
                       baslik: 'Ana ekran widget\'ı',
@@ -364,8 +465,9 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                         ),
                       ),
                     ),
-                  if (Termux.destekleniyor) _GuncellemeBolumu(calisma: c),
-                  _kopruBolumu(t),
+                  if (_k('uygulama') && Termux.destekleniyor)
+                    _GuncellemeBolumu(calisma: c),
+                  if (_k('uygulama')) _kopruBolumu(t),
                 ],
               ),
             ),
@@ -546,8 +648,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       simge: Icons.terminal,
       baslik: 'Termux ve geliştirme araçları',
       aciklama:
-          'Ajanlar eksik araçları kendileri kurar: "Rust kur ve bir proje başlat" demen yeterli. '
-          'İstersen buradan da kurabilirsin.',
+          'Kurulu olmayanlara dokunup işaretle, "Seçilenleri kur" ile topluca kur. '
+          'Yıldızlılar projelerine göre önerilir. Ajanlar eksik araçları kendileri de kurabilir.',
       sag: IconButton(
         tooltip: 'Yenile',
         onPressed: _yukle,
@@ -558,36 +660,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final a in araclar)
-                      Tooltip(
-                        message: a['surum'] as String? ?? 'kurulu değil',
-                        child: Chip(
-                          visualDensity: VisualDensity.compact,
-                          avatar: Icon(
-                            a['surum'] != null
-                                ? Icons.check_circle
-                                : Icons.circle_outlined,
-                            size: 15,
-                            color: a['surum'] != null
-                                ? const Color(0xFF22C55E)
-                                : r.outline,
-                          ),
-                          label: Text(
-                            a['ad'] as String,
-                            style: TextStyle(
-                              color: a['surum'] != null
-                                  ? r.onSurface
-                                  : r.onSurfaceVariant,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+                ..._paketGruplari(t, araclar, termux),
                 const SizedBox(height: 10),
                 Text(
                   'Boş alan: ${gb(d['disk_bos'] as num?)} / ${gb(d['disk_toplam'] as num?)}'
@@ -602,10 +675,28 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
+                      FilledButton.icon(
+                        onPressed: _secilenPaketler.isEmpty
+                            ? null
+                            : () async {
+                                final p = _secilenPaketler.join(' ');
+                                setState(_secilenPaketler.clear);
+                                await _terminalde(
+                                  'pkg install -y $p',
+                                  'Kurulum',
+                                );
+                              },
+                        icon: const Icon(Icons.download_outlined, size: 18),
+                        label: Text(
+                          _secilenPaketler.isEmpty
+                              ? 'Seçilenleri kur'
+                              : 'Seçilenleri kur (${_secilenPaketler.length})',
+                        ),
+                      ),
                       FilledButton.tonalIcon(
                         onPressed: _paketKur,
                         icon: const Icon(Icons.add_box_outlined, size: 18),
-                        label: const Text('Paket kur'),
+                        label: const Text('Adla kur'),
                       ),
                       OutlinedButton.icon(
                         onPressed: () =>
@@ -635,6 +726,106 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 ],
               ],
             ),
+    );
+  }
+
+  /// Kurulmak üzere işaretlenen Termux paketleri.
+  final _secilenPaketler = <String>{};
+
+  /// Araçlar gruplara ayrılır; kurulu olmayanlar işaretlenip topluca kurulur.
+  /// Projelerine göre önerilenler yıldızla gösterilir.
+  List<Widget> _paketGruplari(ThemeData t, List<Map> araclar, bool termux) {
+    final r = t.colorScheme;
+    final gruplar = <String, List<Map>>{};
+    for (final a in araclar) {
+      (gruplar[a['grup'] as String? ?? 'Araçlar'] ??= []).add(a);
+    }
+    final oneriler = [
+      for (final a in araclar)
+        if (a['oneri'] != null && a['paket'] != null) a['paket'] as String,
+    ];
+    return [
+      if (termux && oneriler.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(
+            children: [
+              Icon(Icons.auto_awesome, size: 16, color: r.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${oneriler.length} paket öneriliyor (projelerine ve temel ihtiyaca göre).',
+                  style: t.textTheme.bodySmall,
+                ),
+              ),
+              TextButton(
+                onPressed: () =>
+                    setState(() => _secilenPaketler.addAll(oneriler)),
+                child: const Text('Önerilenleri seç'),
+              ),
+            ],
+          ),
+        ),
+      for (final g in gruplar.entries) ...[
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 6),
+          child: Text(
+            g.key,
+            style: t.textTheme.labelLarge?.copyWith(color: r.primary),
+          ),
+        ),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [for (final a in g.value) _paketCipi(t, a, termux)],
+        ),
+        const SizedBox(height: 8),
+      ],
+    ];
+  }
+
+  Widget _paketCipi(ThemeData t, Map a, bool termux) {
+    final r = t.colorScheme;
+    final kurulu = a['surum'] != null;
+    final paket = a['paket'] as String?;
+    final oneri = a['oneri'] as String?;
+    final aciklama = [
+      a['aciklama'] as String? ?? '',
+      if (kurulu) a['surum'] as String,
+      if (!kurulu && paket != null) 'paket: $paket',
+      if (oneri != null) 'önerilme nedeni: $oneri',
+    ].where((x) => x.isNotEmpty).join('\n');
+    if (kurulu || paket == null || !termux) {
+      return Tooltip(
+        message: aciklama,
+        child: Chip(
+          visualDensity: VisualDensity.compact,
+          avatar: Icon(
+            kurulu ? Icons.check_circle : Icons.circle_outlined,
+            size: 15,
+            color: kurulu ? const Color(0xFF22C55E) : r.outline,
+          ),
+          label: Text(
+            a['ad'] as String,
+            style: TextStyle(color: kurulu ? r.onSurface : r.onSurfaceVariant),
+          ),
+        ),
+      );
+    }
+    return Tooltip(
+      message: aciklama,
+      child: FilterChip(
+        visualDensity: VisualDensity.compact,
+        avatar: oneri != null && !_secilenPaketler.contains(paket)
+            ? Icon(Icons.auto_awesome, size: 15, color: r.primary)
+            : null,
+        label: Text(a['ad'] as String),
+        selected: _secilenPaketler.contains(paket),
+        onSelected: (v) => setState(
+          () =>
+              v ? _secilenPaketler.add(paket) : _secilenPaketler.remove(paket),
+        ),
+      ),
     );
   }
 
@@ -1795,3 +1986,56 @@ class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
     );
   }
 }
+
+/// Ayarlar ana sayfasındaki kategoriler; her biri kendi sayfasında açılır.
+typedef AyarKategorisi = ({
+  String kimlik,
+  String ad,
+  String aciklama,
+  IconData simge,
+});
+
+const List<AyarKategorisi> ayarKategorileri = [
+  (
+    kimlik: 'ajanlar',
+    ad: 'Ajanlar ve izinler',
+    aciklama: 'Kurulum, giriş, proje izinleri',
+    simge: Icons.smart_toy_outlined,
+  ),
+  (
+    kimlik: 'ses',
+    ad: 'Yankı ve sesli konuşma',
+    aciklama: 'Ses, dil, sesle onay',
+    simge: Icons.graphic_eq_rounded,
+  ),
+  (
+    kimlik: 'baglanti',
+    ad: 'GitHub, SSH ve sunucular',
+    aciklama: 'Hesap, anahtar, uzak makineler',
+    simge: Icons.dns_outlined,
+  ),
+  (
+    kimlik: 'termux',
+    ad: 'Termux ve paketler',
+    aciklama: 'Geliştirme araçları, depolama, Ubuntu',
+    simge: Icons.terminal,
+  ),
+  (
+    kimlik: 'otomasyon',
+    ad: 'Hazır istemler ve zamanlanmış işler',
+    aciklama: 'Kısayol istemleri, saatli görevler',
+    simge: Icons.schedule_outlined,
+  ),
+  (
+    kimlik: 'gorunum',
+    ad: 'Görünüm, bildirim ve widget',
+    aciklama: 'Tema, tam ekran, arka planda çalışma, widget',
+    simge: Icons.palette_outlined,
+  ),
+  (
+    kimlik: 'uygulama',
+    ad: 'Güncelleme ve köprü',
+    aciklama: 'Uygulama sürümü, köprü',
+    simge: Icons.system_update_outlined,
+  ),
+];

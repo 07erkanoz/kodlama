@@ -1830,10 +1830,33 @@ class _Dosyalar extends StatelessWidget {
           for (final d in dosyalar)
             ActionChip(
               avatar: Icon(dosyaSimgesi(d.yol), size: 15),
+              tooltip: d.goreli,
               label: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(d.goreli),
+                  // Uzun yollar ekrandan taşmasın: dosya adı hep görünür,
+                  // klasörü sönük ve gerekirse kısaltılmış.
+                  Flexible(
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(text: d.goreli.split('/').last),
+                          if (d.goreli.contains('/'))
+                            TextSpan(
+                              text:
+                                  '  ${d.goreli.substring(0, d.goreli.lastIndexOf('/'))}',
+                              style: TextStyle(
+                                color: r.onSurfaceVariant,
+                                fontSize: 12,
+                              ),
+                            ),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      softWrap: false,
+                    ),
+                  ),
                   const SizedBox(width: 6),
                   Text(
                     switch (d.eylem) {

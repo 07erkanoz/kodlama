@@ -52,7 +52,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.15.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.16.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni"]
@@ -3277,31 +3277,95 @@ class Kopru:
         self._codex_modelleri = (simdi(), out)
         return out
 
+    # Termux geliştirme araçları: (komut, ad, Termux paketi, grup, açıklama[, python modülü]).
+    # Paketi None olanlar pkg ile kurulmaz (ajan kendisi kurar).
     ARACLAR = [
-        ("node", "Node.js"), ("python", "Python"), ("git", "Git"), ("gh", "GitHub CLI"),
-        ("clang", "Clang"), ("cmake", "CMake"), ("rustc", "Rust"), ("go", "Go"),
-        ("java", "Java"), ("kotlinc", "Kotlin"), ("gradle", "Gradle"), ("dart", "Dart"),
-        ("flutter", "Flutter"), ("php", "PHP"), ("ruby", "Ruby"), ("sqlite3", "SQLite"),
-        ("ffmpeg", "FFmpeg"), ("proot-distro", "proot-distro"), ("ssh", "OpenSSH"),
+        ("node", "Node.js", "nodejs-lts", "Diller", "JavaScript/TypeScript, npm"),
+        ("python", "Python", "python", "Diller", "Python 3 ve pip"),
+        ("java", "Java", "openjdk-21", "Diller", "OpenJDK 21"),
+        ("kotlinc", "Kotlin", "kotlin", "Diller", "Kotlin derleyicisi"),
+        ("dart", "Dart", "dart", "Diller", "Dart SDK"),
+        ("flutter", "Flutter", None, "Diller", "Termux paketi yok; ajana kurdur"),
+        ("rustc", "Rust", "rust", "Diller", "rustc ve cargo"),
+        ("go", "Go", "golang", "Diller", "Go derleyicisi"),
+        ("php", "PHP", "php", "Diller", "PHP yorumlayıcısı"),
+        ("ruby", "Ruby", "ruby", "Diller", "Ruby ve gem"),
+        ("clang", "Clang", "clang", "Derleme", "C/C++ derleyicisi"),
+        ("make", "Make", "make", "Derleme", "Makefile ile derleme"),
+        ("cmake", "CMake", "cmake", "Derleme", "C/C++ proje derleme"),
+        ("gradle", "Gradle", "gradle", "Derleme", "Android/Java derleme"),
+        ("git", "Git", "git", "Araçlar", "Sürüm denetimi"),
+        ("gh", "GitHub CLI", "gh", "Araçlar", "Depo, PR, Actions"),
+        ("rg", "ripgrep", "ripgrep", "Araçlar", "Hızlı kod arama; ajanlar çok kullanır"),
+        ("fd", "fd", "fd", "Araçlar", "Hızlı dosya bulma"),
+        ("jq", "jq", "jq", "Araçlar", "JSON işleme"),
+        ("tmux", "tmux", "tmux", "Araçlar", "Uzun süren komutlar için oturum"),
+        ("rsync", "rsync", "rsync", "Araçlar", "Dosya eşitleme, sunucuya kopyalama"),
+        ("zip", "zip", "zip", "Araçlar", "Arşivleme (unzip ile)"),
+        ("tree", "tree", "tree", "Araçlar", "Klasör ağacı"),
+        ("nvim", "Neovim", "neovim", "Araçlar", "Terminal metin düzenleyici"),
+        ("ssh", "OpenSSH", "openssh", "Araçlar", "SSH istemci ve sunucu"),
+        ("magick", "ImageMagick", "imagemagick", "Görsel ve medya",
+         "Resim dönüştürme, boyutlandırma, ikon üretme"),
+        ("python", "Pillow", "python-pillow", "Görsel ve medya", "Python ile resim çizme/işleme", "PIL"),
+        ("dot", "Graphviz", "graphviz", "Görsel ve medya", "Diyagram ve akış şeması çizme"),
+        ("rsvg-convert", "librsvg", "librsvg", "Görsel ve medya", "SVG'yi PNG'ye çevirme"),
+        ("pdftoppm", "Poppler", "poppler", "Görsel ve medya", "PDF'den resim ve metin"),
+        ("ffmpeg", "FFmpeg", "ffmpeg", "Görsel ve medya", "Ses ve video işleme"),
+        ("sqlite3", "SQLite", "sqlite", "Veritabanı", "Dosya tabanlı veritabanı"),
+        ("psql", "PostgreSQL", "postgresql", "Veritabanı", "PostgreSQL sunucu ve istemci"),
+        ("mariadb", "MariaDB", "mariadb", "Veritabanı", "MySQL uyumlu veritabanı"),
+        ("redis-server", "Redis", "redis", "Veritabanı", "Bellek içi anahtar-değer deposu"),
+        ("proot-distro", "proot-distro", "proot-distro", "Sistem", "Ubuntu/Debian gibi dağıtımlar"),
     ]
 
+    # Projede bu dosya varsa şu paketler önerilir.
+    PROJE_ISARETLERI = [
+        ("package.json", ["nodejs-lts"]), ("pubspec.yaml", ["dart"]),
+        ("build.gradle", ["openjdk-21", "gradle"]), ("build.gradle.kts", ["openjdk-21", "gradle", "kotlin"]),
+        ("settings.gradle.kts", ["openjdk-21", "gradle", "kotlin"]), ("Cargo.toml", ["rust"]),
+        ("go.mod", ["golang"]), ("requirements.txt", ["python"]), ("pyproject.toml", ["python"]),
+        ("composer.json", ["php"]), ("Gemfile", ["ruby"]), ("CMakeLists.txt", ["cmake", "clang"]),
+        ("Makefile", ["make"]), ("docker-compose.yml", ["postgresql"]),
+    ]
+    # Her geliştirme kurulumunda işe yarayanlar.
+    TEMEL_PAKETLER = ["git", "gh", "ripgrep", "jq", "openssh"]
+
+    def paket_onerileri(self) -> dict[str, str]:
+        """Paket → neden önerildiği (projelerdeki dosyalara ve temel ihtiyaca göre)."""
+        oneri = {p: "temel araç" for p in self.TEMEL_PAKETLER}
+        for proje in self.projeler()[:40]:
+            yol = Path(proje["yol"])
+            for dosya, paketler in self.PROJE_ISARETLERI:
+                if (yol / dosya).exists() or (dosya.startswith("build.gradle") and any(yol.glob(f"*/{dosya}"))):
+                    for p in paketler:
+                        oneri.setdefault(p, f"{proje['ad']} projesi ({dosya})")
+        return oneri
+
     async def araclar(self) -> dict:
-        """Kurulu geliştirme araçları ve sürümleri; Termux disk durumu."""
-        async def surum(komut):
+        """Kurulu geliştirme araçları ve sürümleri; önerilen paketler; Termux disk durumu."""
+        async def surum(komut, modul=None):
             yol = shutil.which(komut)
             if not yol:
                 return None
+            if modul:  # python paketi: modül yüklenebiliyor mu
+                kod, out, _ = await calistir([yol, "-c", f"import {modul} as m; print(getattr(m, '__version__', 'kurulu'))"],
+                                             sure=15)
+                return f"{modul} {out.strip()}"[:80] if kod == 0 else None
             for bayrak in (["--version"], ["version"], ["-version"]):
                 kod, out, err = await calistir([yol, *bayrak], sure=8)
                 satir = (out or err).strip().splitlines()
                 if kod == 0 and satir:
                     return satir[0][:80]
             return "kurulu"
-        sonuclar = await asyncio.gather(*(surum(k) for k, _ in self.ARACLAR))
+        sonuclar = await asyncio.gather(*(surum(a[0], a[5] if len(a) > 5 else None) for a in self.ARACLAR))
+        oneri = self.paket_onerileri()
         disk = shutil.disk_usage(Path.home())
         return {
             "termux": TERMUX,
-            "araclar": [{"komut": k, "ad": ad, "surum": s} for (k, ad), s in zip(self.ARACLAR, sonuclar)],
+            "araclar": [{"komut": a[0], "ad": a[1], "paket": a[2], "grup": a[3], "aciklama": a[4], "surum": s,
+                         **({"oneri": oneri[a[2]]} if s is None and a[2] in oneri else {})}
+                        for a, s in zip(self.ARACLAR, sonuclar)],
             "depolama": (Path.home() / "storage").exists(),
             "disk_bos": disk.free, "disk_toplam": disk.total,
         }

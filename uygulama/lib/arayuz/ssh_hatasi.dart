@@ -99,7 +99,8 @@ class SshHataKarti extends StatelessWidget {
                 FilledButton.tonalIcon(
                   onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => AyarlarEkrani(calisma: calisma),
+                      builder: (_) =>
+                          AyarlarEkrani(calisma: calisma, kategori: 'baglanti'),
                     ),
                   ),
                   icon: const Icon(Icons.key_outlined, size: 18),
