@@ -2,15 +2,24 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// Android bildirimleri ve ajan çalışırken açık kalan ön plan servisi
-/// (MainActivity.kt, Bildirimler.kt). Android dışında hepsi sessizce "yok" döner.
+/// (MainActivity.kt, Bildirimler.kt); Linux'ta masaüstü bildirimleri ve tepsi.
+/// Başka yerde hepsi sessizce "yok" döner.
 abstract final class Bildirim {
   static const _kanal = MethodChannel('atolye/bildirim');
 
   static bool get destekleniyor =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
+  /// Bildirim kanalı var mı: Android'de ve Linux masaüstünde (Linux'ta
+  /// masaüstü bildirimleri ve tepsi, linux/runner/masaustu.cc). Pil, widget
+  /// gibi Android'e özgü işler Linux'ta "yok" döner.
+  static bool get kanalVar =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.linux);
+
   static Future<T?> _cagir<T>(String yontem, [Object? args]) async {
-    if (!destekleniyor) return null;
+    if (!kanalVar) return null;
     try {
       return await _kanal.invokeMethod<T>(yontem, args);
     } on MissingPluginException {
@@ -106,7 +115,7 @@ abstract final class Bildirim {
     required void Function() ses,
     required void Function(String eylem) eylem,
   }) {
-    if (!destekleniyor) return;
+    if (!kanalVar) return;
     _kanal.setMethodCallHandler((cagri) async {
       final a = cagri.arguments;
       if (cagri.method == 'acildi' && a is String) {

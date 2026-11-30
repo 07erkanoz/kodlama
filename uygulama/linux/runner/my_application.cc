@@ -3,6 +3,7 @@
 #include <flutter_linux/flutter_linux.h>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "masaustu.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -167,6 +168,7 @@ static void my_application_activate(GApplication* application) {
       FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(pencere_kanali, pencere_cagrisi,
                                             window, nullptr);
+  masaustu_kur(window, view);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

@@ -27,7 +27,14 @@ class BildirimYoneticisi {
       acildi: _oturumuAc,
       karar: _karar,
       ses: _ses,
-      eylem: (e) => eylem?.call(e),
+      eylem: (e) {
+        // Linux tepsisindeki "Yeni oturum" (Android'de widget yöneticisi bağlar).
+        if (eylem != null) {
+          eylem!(e);
+        } else if (e == 'yeni') {
+          c.baslangica();
+        }
+      },
     );
     unawaited(_acilistaOturum());
   }

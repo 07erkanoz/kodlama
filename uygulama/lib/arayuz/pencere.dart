@@ -1,5 +1,8 @@
+import 'dart:ui' show AppExitResponse;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
 import 'package:flutter/services.dart';
 
 import '../ekran/ayarlar_ekrani.dart';
@@ -34,6 +37,28 @@ void _dinle() {
       .invokeMethod<bool>('buyuk')
       .then((v) => pencereBuyuk.value = v ?? false, onError: (_) {});
 }
+
+const _tepsi = MethodChannel('atolye/tepsi');
+
+/// Linux: sistem tepsisi simgesini açar/kapatır; açıkken pencereyi kapatmak
+/// onu gizler (uygulama arka planda sürer), tepsiden "Çık" kapatır.
+void tepsiAyarla(bool acik) {
+  if (!ozelPencereCubugu) return;
+  _tepsideKal = acik;
+  // Pencere kapatılınca Flutter uygulamaya sorar: tepside kalma açıksa çıkma,
+  // pencereyi gizle (köprü olayları ve bildirimler sürer).
+  _cikisDinleyici ??= AppLifecycleListener(
+    onExitRequested: () async {
+      if (!_tepsideKal) return AppExitResponse.exit;
+      await _tepsi.invokeMethod<void>('gizle').catchError((_) {});
+      return AppExitResponse.cancel;
+    },
+  );
+  _tepsi.invokeMethod<void>('kur', acik).catchError((_) {});
+}
+
+bool _tepsideKal = false;
+AppLifecycleListener? _cikisDinleyici;
 
 /// GTK'ya koyu tema tercihini bildirir (dosya seçici gibi GTK pencereleri
 /// uygulamanın temasına uysun). Linux dışında bir şey yapmaz.

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../arayuz/tam_ekran.dart';
 import '../arayuz/mesaj_kutusu.dart' show bicim;
 import '../arayuz/ortak.dart';
+import '../arayuz/pencere.dart';
 import '../arayuz/ssh_hatasi.dart';
 import '../arayuz/yanki/yanki_paneli.dart';
 import '../model/calisma.dart';
@@ -425,6 +426,23 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                                       c.temaDegistir(s.first),
                                 ),
                           ),
+                          if (ozelPencereCubugu)
+                            StatefulBuilder(
+                              builder: (context, yenile) => SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('Sistem tepsisinde kal'),
+                                subtitle: const Text(
+                                  'Pencereyi kapatınca Atölye tepside çalışmaya devam eder: ajanlar, '
+                                  'onay ve bitiş bildirimleri sürer. Tepsiden "Çık" ile kapanır.',
+                                ),
+                                value: c.ayarlar.tepsideKal,
+                                onChanged: (v) {
+                                  c.ayarlar.tepsideKal = v;
+                                  tepsiAyarla(v);
+                                  yenile(() {});
+                                },
+                              ),
+                            ),
                           if (Termux.destekleniyor)
                             ValueListenableBuilder<bool>(
                               valueListenable: tamEkran,

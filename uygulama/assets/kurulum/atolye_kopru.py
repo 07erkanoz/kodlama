@@ -52,7 +52,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.17.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.17.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili"]
@@ -4430,7 +4430,19 @@ def kabuk_mcp(cihaz: str, ev: Path = EV):
             yaz({"jsonrpc": "2.0", "id": no, "error": {"code": -32601, "message": "desteklenmiyor"}})
 
 
+def kullanici_path_ekle():
+    """Köprü systemd servisi ya da nohup ile başlayınca giriş kabuğunun PATH'i gelmez: claude, codex ve npm'in
+    kullanıcıya kurduğu araçlar (~/.local/bin, ~/.npm-global/bin…) bulunamaz. Var olanlar PATH'in başına eklenir."""
+    ev = Path.home()
+    yollar = os.environ.get("PATH", "").split(os.pathsep)
+    for d in (ev / ".local/bin", ev / "bin", ev / ".npm-global/bin", ev / ".bun/bin", ev / ".cargo/bin"):
+        if d.is_dir() and str(d) not in yollar:
+            yollar.insert(0, str(d))
+    os.environ["PATH"] = os.pathsep.join(yollar)
+
+
 def main():
+    kullanici_path_ekle()
     if len(sys.argv) in (3, 4) and sys.argv[1] == "--kabuk-mcp":
         kabuk_mcp(sys.argv[2], Path(sys.argv[3]) if len(sys.argv) == 4 else EV)
         return

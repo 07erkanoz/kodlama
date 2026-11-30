@@ -17,6 +17,7 @@ Future<void> main() async {
   MediaKit.ensureInitialized();
   final ayarlar = await Ayarlar.yukle();
   tamEkranBaslat(ayarlar.tamEkran);
+  tepsiAyarla(ayarlar.tepsideKal);
   final calisma = Calisma(ayarlar);
   // Ajan çalışırken kalıcı bildirim, onay/sonuç bildirimleri; uygulama boyunca yaşar.
   final bildirim = BildirimYoneticisi(calisma);

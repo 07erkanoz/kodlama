@@ -56,6 +56,10 @@ class Ayarlar {
   set etkinProfil(String? v) =>
       v == null ? _p.remove('etkinProfil') : _p.setString('etkinProfil', v);
 
+  /// Linux: kapatınca pencere gizlenip sistem tepsisinde kalsın.
+  bool get tepsideKal => _p.getBool('tepsideKal') ?? false;
+  set tepsideKal(bool v) => _p.setBool('tepsideKal', v);
+
   int get port => _p.getInt('port') ?? 8765;
   set port(int v) => _p.setInt('port', v);
 
