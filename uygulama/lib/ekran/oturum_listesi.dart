@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../arayuz/ortak.dart';
+import '../arayuz/pencere.dart';
 import '../model/calisma.dart';
 import '../servis/kopru_istemci.dart';
 import 'ayarlar_ekrani.dart';
@@ -54,50 +55,54 @@ class OturumListesi extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          color: r.primary,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Icon(
-                          Icons.terminal_rounded,
-                          size: 17,
-                          color: r.onPrimary,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Atölye',
-                          style: t.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
+                // Linux masaüstünde logo, arama ve bağlantı pencere çubuğunda.
+                if (ozelPencereCubugu)
+                  const SizedBox(height: 12)
+                else
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: r.primary,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Icon(
+                            Icons.terminal_rounded,
+                            size: 17,
+                            color: r.onPrimary,
                           ),
                         ),
-                      ),
-                      if (c.yetenek('ara'))
-                        IconButton(
-                          tooltip: 'Oturumlarda ara',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () {
-                            secildi?.call();
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => OturumArama(calisma: c),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.search, size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Atölye',
+                            style: t.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
-                      _BaglantiIsareti(durum: c.baglanti),
-                    ],
+                        if (c.yetenek('ara'))
+                          IconButton(
+                            tooltip: 'Oturumlarda ara',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              secildi?.call();
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => OturumArama(calisma: c),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.search, size: 20),
+                          ),
+                        BaglantiIsareti(durum: c.baglanti),
+                      ],
+                    ),
                   ),
-                ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: FilledButton.icon(
@@ -298,8 +303,8 @@ class _Baslik extends StatelessWidget {
   }
 }
 
-class _BaglantiIsareti extends StatelessWidget {
-  const _BaglantiIsareti({required this.durum});
+class BaglantiIsareti extends StatelessWidget {
+  const BaglantiIsareti({required this.durum});
   final BaglantiDurumu durum;
 
   @override

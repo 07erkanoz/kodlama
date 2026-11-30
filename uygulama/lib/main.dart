@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'arayuz/pencere.dart';
 import 'arayuz/tam_ekran.dart';
 import 'arayuz/tema.dart';
 import 'ekran/ana_ekran.dart';
@@ -63,6 +64,17 @@ class _AtolyeUygulamasiState extends State<AtolyeUygulamasi> {
           ThemeModeSecimi.acik => ThemeMode.light,
           ThemeModeSecimi.koyu => ThemeMode.dark,
           ThemeModeSecimi.sistem => ThemeMode.system,
+        },
+        builder: (context, child) {
+          // Linux'ta başlık çubuğunu uygulama çizer; GTK pencereleri de
+          // açık/koyu temayı izler.
+          if (!ozelPencereCubugu) return child!;
+          pencereTemasi(Theme.of(context).brightness == Brightness.dark);
+          return OzelPencere(
+            calisma: widget.calisma,
+            gezgin: widget.gezgin,
+            child: child!,
+          );
         },
         home: _kurulumBitti
             ? AnaEkran(calisma: widget.calisma)
