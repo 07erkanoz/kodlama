@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../arayuz/ortak.dart';
 import '../arayuz/pencere.dart';
+import '../arayuz/profil_secici.dart';
 import '../model/calisma.dart';
 import '../servis/kopru_istemci.dart';
 import 'ayarlar_ekrani.dart';
@@ -78,11 +79,31 @@ class OturumListesi extends StatelessWidget {
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Text(
-                            'Atölye',
-                            style: t.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Atölye',
+                                style: t.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              ProfilSecici(
+                                calisma: c,
+                                yonet: () {
+                                  secildi?.call();
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => AyarlarEkrani(
+                                        calisma: c,
+                                        kategori: 'baglanti',
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
                           ),
                         ),
                         if (c.yetenek('ara'))
@@ -101,6 +122,41 @@ class OturumListesi extends StatelessWidget {
                           ),
                         BaglantiIsareti(durum: c.baglanti),
                       ],
+                    ),
+                  ),
+                if (c.profilHatasi != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                    child: Material(
+                      color: r.errorContainer,
+                      borderRadius: BorderRadius.circular(10),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 4, 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              c.profilHatasi!,
+                              style: t.textTheme.bodySmall?.copyWith(
+                                color: r.onErrorContainer,
+                              ),
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                TextButton(
+                                  onPressed: c.baslat,
+                                  child: const Text('Yeniden dene'),
+                                ),
+                                TextButton(
+                                  onPressed: () => c.profilSec(null),
+                                  child: const Text('Bu cihaza dön'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 Padding(

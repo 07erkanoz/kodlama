@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -31,6 +32,29 @@ class Ayarlar {
   /// Yazma kutusundaki "/" hazır istemleri.
   List<Istem> get istemler => istemleriCoz(_p.getString('istemler'));
   set istemler(List<Istem> v) => _p.setString('istemler', istemleriYaz(v));
+
+  /// Başka makinelerdeki Atölye köprüleri (köprü profilleri): her biri
+  /// {id, ad, sunucu, port, token, makine}. Bağlantı, bu cihazın köprüsünün
+  /// o sunucuya açtığı SSH tüneliyle kurulur.
+  List<Map<String, dynamic>> get kopruProfilleri {
+    try {
+      return [
+        for (final x
+            in jsonDecode(_p.getString('kopruProfilleri') ?? '[]') as List)
+          (x as Map).cast<String, dynamic>(),
+      ];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  set kopruProfilleri(List<Map<String, dynamic>> v) =>
+      _p.setString('kopruProfilleri', jsonEncode(v));
+
+  /// Etkin köprü profilinin kimliği; null: bu cihazın köprüsü.
+  String? get etkinProfil => _p.getString('etkinProfil');
+  set etkinProfil(String? v) =>
+      v == null ? _p.remove('etkinProfil') : _p.setString('etkinProfil', v);
 
   int get port => _p.getInt('port') ?? 8765;
   set port(int v) => _p.setInt('port', v);

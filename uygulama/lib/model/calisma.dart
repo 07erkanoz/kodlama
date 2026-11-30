@@ -39,7 +39,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.16.0';
+  static const gerekenKopruSurumu = '0.17.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -98,37 +98,169 @@ class Calisma extends ChangeNotifier {
 
   /// Bağlantı ayarları değişti (elle bağlanma ekranı): istemciyi yenile.
   Future<void> yenidenKur() async {
-    await istemci.kapat();
-    istemci.durum.removeListener(_durumDegisti);
-    await _olayAbone?.cancel();
-    secili?.dispose();
-    secili = null;
-    istemci = KopruIstemci(port: ayarlar.port, token: ayarlar.token);
-    istemci.durum.addListener(_durumDegisti);
-    _olayAbone = istemci.olaylar.listen(_olay);
+    _istemciKur(ayarlar.port, ayarlar.token);
     await baslat();
   }
 
-  Future<void> baslat() async {
+  /// Etkin istemciyi kapatıp verilen köprüye yeni bir istemci kurar.
+  void _istemciKur(int port, String token) {
+    unawaited(istemci.kapat());
+    istemci.durum.removeListener(_durumDegisti);
+    unawaited(_olayAbone?.cancel());
+    secili?.dispose();
+    secili = null;
+    istemci = KopruIstemci(port: port, token: token);
+    istemci.durum.addListener(_durumDegisti);
+    _olayAbone = istemci.olaylar.listen(_olay);
+  }
+
+  // --- köprü profilleri: başka makinedeki köprüye SSH tüneliyle bağlanmak
+
+  /// Etkin köprü profili; null: bu cihazın köprüsü.
+  Map<String, dynamic>? get profil {
+    final id = ayarlar.etkinProfil;
+    if (id == null) return null;
+    return ayarlar.kopruProfilleri.where((p) => p['id'] == id).firstOrNull;
+  }
+
+  String get profilAdi => profil?['ad'] as String? ?? 'Bu cihaz';
+
+  /// Profile bağlanılamadıysa nedeni (tünel açılamadı gibi).
+  String? profilHatasi;
+
+  /// Bu cihazın köprüsünü başlatır (Termux ya da masaüstü); açıksa bir şey yapmaz.
+  Future<void> _yerelKopruyuBaslat() async {
     if (Termux.destekleniyor && await Termux.komutIzniVar()) {
-      // Köprü kapalıysa Termux'ta arka planda aç; açıksa bir şey yapmaz.
       try {
         await Termux.kopruyuBaslat();
       } catch (_) {}
     } else if (MasaustuKopru.destekleniyor) {
-      // Masaüstü: köprüyü uygulama başlatır, anahtarını kendisi okur.
       try {
         final anahtar = await MasaustuKopru.baslat(port: ayarlar.port);
-        if (anahtar != null && anahtar != ayarlar.token) {
-          ayarlar.token = anahtar;
-          await yenidenKur();
-          return;
-        }
+        if (anahtar != null) ayarlar.token = anahtar;
       } catch (e) {
         hata = '$e';
       }
     }
+  }
+
+  /// Bu cihazın köprüsüyle iş yapar: etkin profil başka bir makinedeyken
+  /// kısa bir bağlantı kurulur (tünel işleri için).
+  Future<T> _yerelde<T>(Future<T> Function(KopruIstemci) islem) async {
+    if (profil == null) return islem(istemci);
+    final y = KopruIstemci(port: ayarlar.port, token: ayarlar.token);
+    try {
+      await y.baglan();
+      if (y.durum.value != BaglantiDurumu.bagli) {
+        throw KopruHatasi('bu cihazın köprüsüne ulaşılamadı');
+      }
+      return await islem(y);
+    } finally {
+      await y.kapat();
+    }
+  }
+
+  Future<void> baslat() async {
+    await _yerelKopruyuBaslat();
+    final p = profil;
+    if (p == null) {
+      if (istemci.port != ayarlar.port || istemci.token != ayarlar.token) {
+        _istemciKur(ayarlar.port, ayarlar.token);
+      }
+      await istemci.baglan();
+      return;
+    }
+    // Başka makinedeki köprü: bu cihazın köprüsü oraya tünel açar, uygulama
+    // tünelin buradaki ucuna o köprünün anahtarıyla bağlanır.
+    try {
+      final r = await _yerelde(
+        (y) => y.iste('tunel_ac', {'sunucu': p['sunucu'], 'port': p['port']}),
+      );
+      final port = (r['port'] as num).toInt();
+      final token = p['token'] as String;
+      if (istemci.port != port || istemci.token != token) {
+        _istemciKur(port, token);
+      }
+      profilHatasi = null;
+    } catch (e) {
+      profilHatasi = '${p['ad']}: $e';
+      notifyListeners();
+      return;
+    }
     await istemci.baglan();
+  }
+
+  void _durumuSifirla() {
+    oturumlar = [];
+    ajanlar = [];
+    projeler = [];
+    sunucular = [];
+    kotalar = {};
+    kopruSurumu = null;
+    kopruYetenekleri = {};
+    _baglanmisti = false;
+    profilHatasi = null;
+  }
+
+  /// Başka bir köprüye geç (null: bu cihaz).
+  Future<void> profilSec(String? id) async {
+    ayarlar.etkinProfil = id;
+    _durumuSifirla();
+    notifyListeners();
+    await yenidenKur();
+  }
+
+  /// [sunucu] kaydındaki makinede köprüyü hazırlar (yoksa kurar ve başlatır),
+  /// tünel anahtarını orada kısıtlı ekler, profili kaydeder ve ona geçer.
+  /// Sunucu kayıtları bu cihazın köprüsünde olduğu için yalnız "Bu cihaz"
+  /// etkinken yapılır.
+  Future<Map<String, dynamic>> profilOlustur(String sunucu) async {
+    if (profil != null) {
+      throw KopruHatasi('Profil yalnız "Bu cihaz" seçiliyken eklenir');
+    }
+    final r = await istemci.iste('uzak_kopru_hazirla', {'sunucu': sunucu});
+    final liste = ayarlar.kopruProfilleri
+      ..removeWhere((x) => x['sunucu'] == sunucu);
+    final p = <String, dynamic>{
+      'id': 'p${DateTime.now().millisecondsSinceEpoch}',
+      'ad': sunucu,
+      'sunucu': sunucu,
+      'port': r['port'] ?? 8765,
+      'token': r['token'],
+      'makine': r['ad'],
+    };
+    ayarlar.kopruProfilleri = [...liste, p];
+    await profilSec(p['id'] as String);
+    return r;
+  }
+
+  /// Profili siler; etkinse bu cihaza dönülür, tüneli kapatılır.
+  Future<void> profilSil(String id) async {
+    final p = ayarlar.kopruProfilleri.where((x) => x['id'] == id).firstOrNull;
+    ayarlar.kopruProfilleri = ayarlar.kopruProfilleri
+      ..removeWhere((x) => x['id'] == id);
+    if (ayarlar.etkinProfil == id) await profilSec(null);
+    if (p != null) {
+      try {
+        await _yerelde((y) => y.iste('tunel_kapat', {'sunucu': p['sunucu']}));
+      } catch (_) {}
+    }
+    notifyListeners();
+  }
+
+  /// Etkin profildeki köprü eskiyse onu bu cihazdaki sürümle değiştirir.
+  Future<void> uzakKopruyuGuncelle() async {
+    final p = profil;
+    if (p == null) return;
+    await _yerelde(
+      (y) => y.iste('uzak_kopru_hazirla', {
+        'sunucu': p['sunucu'],
+        'port': p['port'],
+        'yenile': true,
+      }),
+    );
+    _durumuSifirla();
+    await yenidenKur();
   }
 
   void _durumDegisti() {

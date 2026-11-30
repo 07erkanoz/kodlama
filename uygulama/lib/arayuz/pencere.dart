@@ -9,6 +9,7 @@ import '../ekran/oturum_listesi.dart' show BaglantiIsareti;
 import '../model/calisma.dart';
 import '../model/widget_yoneticisi.dart';
 import 'ortak.dart';
+import 'profil_secici.dart';
 
 /// Linux masaüstünde pencerenin başlık çubuğunu uygulama çizer: GTK'nın
 /// çubuğu kaldırıldı (linux/runner/my_application.cc), yerine temaya uyan
@@ -114,7 +115,7 @@ class PencereCubugu extends StatelessWidget {
                   children: [
                     // Sol: Atölye ve bağlantı (yan panelin genişliğinde).
                     SizedBox(
-                      width: genis ? 280 : null,
+                      width: genis ? 280 : 210,
                       child: _surukle(
                         child: Padding(
                           padding: const EdgeInsets.only(left: 14, right: 8),
@@ -140,8 +141,23 @@ class PencereCubugu extends StatelessWidget {
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              const SizedBox(width: 10),
-                              if (genis) const Spacer(),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: ProfilSecici(
+                                    calisma: c,
+                                    menuBaglami: () => gezgin.currentContext,
+                                    yonet: () => _ac(
+                                      () => AyarlarEkrani(
+                                        calisma: c,
+                                        kategori: 'baglanti',
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
                               BaglantiIsareti(durum: c.baglanti),
                             ],
                           ),

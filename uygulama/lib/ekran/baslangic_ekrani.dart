@@ -690,16 +690,32 @@ class _KopruUyarisi extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              'Termux\'taki köprü eski (${calisma.kopruSurumu}). Model ve düşünme seçimi, '
-              'araç listesi gibi yeni özellikler için güncelle.',
+              calisma.profil != null
+                  ? '${calisma.profilAdi} makinesindeki köprü eski (${calisma.kopruSurumu}). Bu cihazdaki sürümle güncelle.'
+                  : 'Termux\'taki köprü eski (${calisma.kopruSurumu}). Model ve düşünme seçimi, '
+                        'araç listesi gibi yeni özellikler için güncelle.',
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurface),
             ),
           ),
           const SizedBox(width: 8),
           FilledButton(
-            onPressed: calisma.kopruGuncelleniyor || !Termux.destekleniyor
+            onPressed:
+                calisma.kopruGuncelleniyor ||
+                    (!Termux.destekleniyor && calisma.profil == null)
                 ? null
                 : () async {
+                    if (calisma.profil != null) {
+                      try {
+                        await calisma.uzakKopruyuGuncelle();
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Güncellenemedi: $e')),
+                          );
+                        }
+                      }
+                      return;
+                    }
                     final tamam = await calisma.kopruyuGuncelle();
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(

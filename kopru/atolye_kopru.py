@@ -52,10 +52,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.16.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.17.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -1303,6 +1303,220 @@ async def anahtar_gonder(s: dict, parola: str) -> dict:
     if "Permission denied" in hata:
         raise RuntimeError("parola kabul edilmedi (ya da sunucuda parolayla giriş kapalı)")
     raise RuntimeError(kisa(hata, 400) or f"gönderilemedi (çıkış {kod})")
+
+
+# --- başka bir makinedeki Atölye köprüsüne bağlanmak (köprü profili)
+#
+# Uygulama bir sunucu kaydı üzerinden o makinenin köprüsüne bağlanabilir: bu köprü SSH ile köprüyü orada
+# hazırlar (yoksa kurar ve başlatır), oranın anahtarını okur ve bir tünel (ssh -L) açar; uygulama tünelin bu
+# cihazdaki ucuna bağlanır. Tünel yalnız tünel açabilen ayrı bir anahtarla kurulur (KOPRU_ANAHTAR): karşı
+# makinede authorized_keys'e restrict,port-forwarding,permitopen="127.0.0.1:PORT",command="false" ile eklenir;
+# telefon kaybolsa bile o anahtarla orada komut çalıştırılamaz, yalnız köprünün portuna tünel açılabilir.
+
+KOPRU_ANAHTAR = EV / "kopru_anahtari"
+KOPRU_ANAHTAR_ETIKET = "atolye-kopru@"
+
+
+def cihaz_adi() -> str:
+    """Bu cihazın okunur adı: Android'de model (getprop), başka yerde makine adı."""
+    if os.environ.get("ATOLYE_CIHAZ"):
+        return os.environ["ATOLYE_CIHAZ"]
+    if TERMUX and shutil.which("getprop"):
+        try:
+            ad = subprocess.run(["getprop", "ro.product.model"], capture_output=True, text=True,
+                                timeout=5).stdout.strip()
+            if ad:
+                return ad
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return socket.gethostname()
+
+
+async def kopru_anahtari_hazirla() -> str:
+    """Tünel anahtarının açık yarısı; yoksa oluşturulur. Etiketi cihazın adını taşır (karşıda listelenir)."""
+    if not KOPRU_ANAHTAR.exists():
+        EV.mkdir(parents=True, exist_ok=True)
+        etiket = KOPRU_ANAHTAR_ETIKET + re.sub(r"[^\w.-]+", "-", cihaz_adi()).strip("-")
+        kod, out, err = await calistir(["ssh-keygen", "-t", "ed25519", "-N", "", "-C", etiket,
+                                        "-f", str(KOPRU_ANAHTAR)], sure=30)
+        if kod != 0:
+            raise RuntimeError(err.strip() or out.strip() or "tünel anahtarı oluşturulamadı")
+    return KOPRU_ANAHTAR.with_suffix(".pub").read_text().strip()
+
+
+# Karşı makinede çalışır. Köprü betiği stdin'den gelir. Köprü çalışmıyorsa betiği yerine koyar, websockets'li
+# bir Python bulur (yoksa ~/.atolye/venv kurar) ve köprüyü systemd kullanıcı servisi olarak (olmazsa nohup ile)
+# başlatır; tünel anahtarını kısıtlı olarak authorized_keys'e ekler; sonunda anahtarı ve makine adını yazar.
+UZAK_KOPRU_KURULUM = r"""
+set -e
+PORT="$1"; PUB="$2"; EVD="${3:-$HOME/.atolye}"; AK="${4:-$HOME/.ssh/authorized_keys}"; SERVIS="${5:-1}"; YENILE="${6:-0}"
+mkdir -p "$EVD/kopru"
+cat > "$EVD/kopru/atolye_kopru.py.yeni"
+acik() { (ss -tln 2>/dev/null || netstat -tln 2>/dev/null) | grep -q "127.0.0.1:$PORT "; }
+# Güncelleme: çalışan köprü durdurulur, aşağıda yenisiyle başlar (servisse servis yeniden başlatılır).
+if [ "$YENILE" = 1 ] && acik; then
+  if systemctl --user is-active --quiet atolye-kopru.service 2>/dev/null; then
+    mv "$EVD/kopru/atolye_kopru.py.yeni" "$EVD/kopru/atolye_kopru.py"
+    systemctl --user restart atolye-kopru.service
+    i=0; while ! acik && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
+    echo ATOLYE_DURUM=yenilendi
+  else
+    pkill -f "atolye_kopru.py --port $PORT" 2>/dev/null || true
+    i=0; while acik && [ $i -lt 20 ]; do sleep 0.25; i=$((i+1)); done
+  fi
+fi
+if acik; then
+  rm -f "$EVD/kopru/atolye_kopru.py.yeni"
+  [ "$YENILE" = 1 ] || echo ATOLYE_DURUM=calisiyordu
+else
+  mv "$EVD/kopru/atolye_kopru.py.yeni" "$EVD/kopru/atolye_kopru.py"
+  py=python3
+  if ! python3 -c 'import websockets' 2>/dev/null; then
+    if [ -x "$EVD/venv/bin/python" ] && "$EVD/venv/bin/python" -c 'import websockets' 2>/dev/null; then
+      py="$EVD/venv/bin/python"
+    else
+      python3 -m venv "$EVD/venv" >/dev/null && "$EVD/venv/bin/pip" install -q websockets >/dev/null
+      py="$EVD/venv/bin/python"
+    fi
+  fi
+  kok="$HOME/projeler"; [ -d "$HOME/Projeler" ] && kok="$HOME/Projeler"
+  if [ "$SERVIS" = 1 ] && command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
+    mkdir -p "$HOME/.config/systemd/user"
+    printf '%s\n' '[Unit]' 'Description=Atölye köprüsü' '' '[Service]' "Environment=ATOLYE_KOK=$kok"       "ExecStart=$py $EVD/kopru/atolye_kopru.py --port $PORT" 'Restart=on-failure' 'RestartSec=5' ''       '[Install]' 'WantedBy=default.target' > "$HOME/.config/systemd/user/atolye-kopru.service"
+    systemctl --user daemon-reload
+    systemctl --user enable --now atolye-kopru.service >/dev/null 2>&1
+    loginctl enable-linger "$(id -un)" >/dev/null 2>&1 && echo ATOLYE_LINGER=1 || echo ATOLYE_LINGER=0
+    echo ATOLYE_DURUM=servis
+  else
+    ATOLYE_EV="$EVD" ATOLYE_KOK="$kok" nohup "$py" "$EVD/kopru/atolye_kopru.py" --port "$PORT" >>"$EVD/kopru.log" 2>&1 &
+    echo ATOLYE_DURUM=nohup
+  fi
+  i=0; while ! acik && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
+  acik || { echo ATOLYE_HATA=baslamadi; tail -5 "$EVD/kopru.log" 2>/dev/null; exit 3; }
+fi
+umask 077; f="$AK"; mkdir -p "$(dirname "$f")"; touch "$f"
+# restrict tek başına komut çalıştırmayı engellemez: sabit komut (false) her oturumu hemen kapatır, tünel (-N)
+# oturum açmadığı için etkilenmez. Eski biçimde (komutsuz) eklenmiş satır yenisiyle değiştirilir.
+satir="$(printf 'restrict,port-forwarding,permitopen="127.0.0.1:%s",command="false" %s' "$PORT" "$PUB")"
+if ! grep -qxF "$satir" "$f"; then
+  grep -vF "$PUB" "$f" > "$f.yeni" || true
+  if [ -s "$f.yeni" ] && [ -n "$(tail -c1 "$f.yeni")" ]; then echo >> "$f.yeni"; fi
+  printf '%s\n' "$satir" >> "$f.yeni" && cat "$f.yeni" > "$f" && rm -f "$f.yeni"
+fi
+i=0; while [ ! -s "$EVD/token" ] && [ $i -lt 20 ]; do sleep 0.25; i=$((i+1)); done
+echo "ATOLYE_TOKEN=$(cat "$EVD/token")"
+echo "ATOLYE_AD=$(hostname)"
+"""
+
+
+async def uzak_kopru_hazirla(s: dict, port: int = 8765, ev: str = "", ak: str = "", servis: bool = True,
+                             yenile: bool = False) -> dict:
+    """Sunucudaki köprüyü hazırlar (gerekirse kurar ve başlatır), tünel anahtarını kısıtlı ekler;
+    {token, ad, durum, linger} döndürür. ev/ak/servis yalnız denemeler için (varsayılan: ~/.atolye,
+    ~/.ssh/authorized_keys, systemd servisi). yenile: çalışan köprüyü bu cihazdaki sürümle değiştir."""
+    pub = await kopru_anahtari_hazirla()
+    betik = Path(__file__).resolve().read_bytes()
+    args = [*ssh_hedef(s), "--", shlex.join(["sh", "-c", UZAK_KOPRU_KURULUM, "atolye", str(port), pub, ev, ak,
+                                              "1" if servis else "0", "1" if yenile else "0"])]
+    kod, out, err = await calistir(args, sure=240, girdi=betik)
+    alan = dict(re.findall(r"^ATOLYE_(\w+)=(.*)$", out, re.M))
+    if kod != 0 or not alan.get("TOKEN"):
+        if alan.get("HATA") == "baslamadi":
+            raise RuntimeError("köprü orada başlatılamadı: " + kisa(out.split("ATOLYE_HATA=baslamadi", 1)[-1].strip()
+                                                                     or err.strip(), 400))
+        raise await ssh_hatasi(s, err or out, "köprü orada hazırlanamadı")
+    return {"token": alan["TOKEN"].strip(), "ad": alan.get("AD", "").strip() or s.get("ad"),
+            "durum": alan.get("DURUM", ""), "linger": alan.get("LINGER") == "1", "port": port}
+
+
+def bos_port() -> int:
+    with socket.socket() as k:
+        k.bind(("127.0.0.1", 0))
+        return k.getsockname()[1]
+
+
+async def port_acik(port: int) -> bool:
+    try:
+        _, w = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 1)
+        w.close()
+        return True
+    except (OSError, asyncio.TimeoutError):
+        return False
+
+
+class Tunel:
+    """Bir sunucudaki köprüye tünel (ssh -N -L): kapanırsa yeniden açılır, kapat() denene dek."""
+
+    def __init__(self, s: dict, uzak_port: int):
+        self.s = s
+        self.uzak_port = uzak_port
+        self.yerel_port = bos_port()
+        self.surec: asyncio.subprocess.Process | None = None
+        self.son_hata = ""
+        self._gorev: asyncio.Task | None = None
+        self._kapali = False
+
+    def _args(self) -> list[str]:
+        s = self.s
+        return ["ssh", "-N", *_atlama_secenegi(s), "-i", str(KOPRU_ANAHTAR), "-o", "IdentitiesOnly=yes",
+                "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "StrictHostKeyChecking=accept-new",
+                "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
+                "-L", f"127.0.0.1:{self.yerel_port}:127.0.0.1:{self.uzak_port}",
+                "-p", str(s.get("port") or 22), _ssh_adres(s)]
+
+    async def ac(self):
+        """İlk bağlantı: tünel hazır olana dek bekler; olmazsa SSH hatasını fırlatır."""
+        self.surec = await asyncio.create_subprocess_exec(*self._args(), stdin=asyncio.subprocess.DEVNULL,
+                                                          stdout=asyncio.subprocess.DEVNULL,
+                                                          stderr=asyncio.subprocess.PIPE)
+        for _ in range(60):
+            if await port_acik(self.yerel_port):
+                self._gorev = asyncio.create_task(self._izle())
+                return
+            if self.surec.returncode is not None:
+                break
+            await asyncio.sleep(0.25)
+        err = (await self.surec.stderr.read()).decode(errors="replace") if self.surec.stderr else ""
+        if self.surec.returncode is None:
+            self.surec.kill()
+        raise await ssh_hatasi(self.s, err, "tünel açılamadı")
+
+    async def _izle(self):
+        bekle = 2
+        while not self._kapali:
+            if self.surec:
+                err = await self.surec.stderr.read() if self.surec.stderr else b""
+                await self.surec.wait()
+                self.son_hata = kisa(err.decode(errors="replace").strip(), 300)
+            if self._kapali:
+                return
+            await asyncio.sleep(bekle)
+            bekle = min(bekle * 2, 30)
+            try:
+                self.surec = await asyncio.create_subprocess_exec(
+                    *self._args(), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.PIPE)
+                for _ in range(40):
+                    if await port_acik(self.yerel_port):
+                        bekle = 2
+                        break
+                    if self.surec.returncode is not None:
+                        break
+                    await asyncio.sleep(0.25)
+            except OSError as e:
+                self.son_hata = str(e)
+                self.surec = None
+
+    async def kapat(self):
+        self._kapali = True
+        if self._gorev:
+            self._gorev.cancel()
+        if self.surec and self.surec.returncode is None:
+            self.surec.terminate()
+            try:
+                await asyncio.wait_for(self.surec.wait(), 3)
+            except asyncio.TimeoutError:
+                self.surec.kill()
 
 
 # ---------------------------------------------------------------- oturum
@@ -2664,6 +2878,7 @@ class Kopru:
         self._kur: dict | None = None      # çalışan ya da son biten kurulum
         self._giris: dict | None = None    # çalışan ya da son biten giriş akışı
         self.terminaller: dict[str, Terminal] = {}
+        self.tuneller: dict[str, Tunel] = {}  # sunucu adı → başka makinedeki köprüye tünel
         (EV / "kayit").mkdir(parents=True, exist_ok=True)
         KOK.mkdir(parents=True, exist_ok=True)
         self._yukle()
@@ -3697,6 +3912,58 @@ class Kopru:
             return {}
         if op == "onay":
             await self._oturum(m).onayla(m.get("rid"), m.get("karar", "red"))
+            return {}
+        if op == "uzak_kopru_hazirla":
+            s = self.sunucular().get(m.get("sunucu") or "")
+            if not s:
+                raise ValueError("sunucu bulunamadı")
+            return await uzak_kopru_hazirla(s, int(m.get("port") or 8765), m.get("_ev") or "", m.get("_ak") or "",
+                                            m.get("_servis", True) is not False, bool(m.get("yenile")))
+        if op == "tunel_ac":
+            ad = m.get("sunucu") or ""
+            s = self.sunucular().get(ad)
+            if not s:
+                raise ValueError("sunucu bulunamadı")
+            uzak = int(m.get("port") or 8765)
+            t = self.tuneller.get(ad)
+            if t and t.uzak_port == uzak and not t._kapali and await port_acik(t.yerel_port):
+                return {"port": t.yerel_port}
+            if t:
+                await t.kapat()
+            if not KOPRU_ANAHTAR.exists():
+                raise RuntimeError("tünel anahtarı yok: önce bu sunucu için köprü profilini oluştur")
+            t = Tunel(s, uzak)
+            await t.ac()
+            self.tuneller[ad] = t
+            return {"port": t.yerel_port}
+        if op == "tunel_kapat":
+            t = self.tuneller.pop(m.get("sunucu") or "", None)
+            if t:
+                await t.kapat()
+            return {}
+        if op == "kopru_cihazlari":
+            # Bu köprüye tünelle bağlanabilen cihazlar: authorized_keys'teki tünel anahtarları.
+            f = Path.home() / ".ssh" / "authorized_keys"
+            cihazlar = []
+            try:
+                for satir in f.read_text(errors="replace").splitlines():
+                    if KOPRU_ANAHTAR_ETIKET in satir and "permitopen=" in satir:
+                        etiket = satir.rsplit(" ", 1)[-1]
+                        cihazlar.append({"ad": etiket.removeprefix(KOPRU_ANAHTAR_ETIKET),
+                                         "anahtar": satir.split()[-2][-16:]})
+            except OSError:
+                pass
+            return {"cihazlar": cihazlar, "bu_cihaz": cihaz_adi()}
+        if op == "kopru_cihazi_kaldir":
+            f = Path.home() / ".ssh" / "authorized_keys"
+            parca = m.get("anahtar") or ""
+            if len(parca) < 16:
+                raise ValueError("anahtar eksik")
+            satirlar = f.read_text(errors="replace").splitlines()
+            kalan = [x for x in satirlar if not (KOPRU_ANAHTAR_ETIKET in x and parca in x)]
+            if len(kalan) == len(satirlar):
+                raise ValueError("cihaz bulunamadı")
+            f.write_text("\n".join(kalan) + "\n")
             return {}
         if op == "proje_izinleri":
             return {"projeler": [{"anahtar": a, **p} for a, p in
