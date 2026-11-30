@@ -119,3 +119,21 @@ jobs:
         run: |
           gh release upload "apk-${{ github.run_number }}" "$RUNNER_TEMP/atolye-linux-x64.tar.gz"
 
+
+  # LifeOS Mağazası: yeni Linux paketini LifeOS'a bildirir; lifeos-depo'daki "Atölye sürümü" işi lifeos-atolye'yi bu
+  # sürüme getirip hemen yayımlar. LIFEOS_DEPO_TOKEN (lifeos-depo'ya "Contents: write" yetkili ince ayarlı token)
+  # yoksa adım atlanır; o zaman LifeOS en geç 20 dakikada kendisi fark eder.
+  lifeos:
+    needs: linux
+    runs-on: ubuntu-latest
+    steps:
+      - name: LifeOS'a bildir
+        env:
+          GH_TOKEN: ${{ secrets.LIFEOS_DEPO_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "LIFEOS_DEPO_TOKEN yok; LifeOS'un 20 dakikalık denetimi yeni sürümü alacak."
+            exit 0
+          fi
+          gh api repos/07erkanoz/lifeos-depo/dispatches -f event_type=atolye-surum \
+            -F "client_payload[surum]=${{ github.run_number }}"
