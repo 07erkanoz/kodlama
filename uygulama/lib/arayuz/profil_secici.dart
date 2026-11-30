@@ -67,8 +67,8 @@ class ProfilSecici extends StatelessWidget {
           child: ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.tune, size: 18),
-            title: Text('Köprü profilleri…'),
+            leading: Icon(Icons.add_link, size: 18),
+            title: Text('Başka makineye bağlan…'),
           ),
         ),
       ],

@@ -355,8 +355,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                               ],
                             ),
                     ),
-                  if (_k('baglanti') && c.yetenek('kopru_profili'))
-                    _KopruProfilleriBolumu(calisma: c),
+                  if (_k('baglanti')) _KopruProfilleriBolumu(calisma: c),
                   if (_k('baglanti'))
                     _Bolum(
                       simge: Icons.dns_outlined,
@@ -2163,81 +2162,115 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
               'burada görünür. Aşağıdaki sunuculardan birinde "Atölye\'sine bağlan"a dokun; '
               'köprü orada yoksa kurulur. Bağlantı SSH tüneliyle kurulur; bu cihazın oraya '
               'eklenen anahtarı yalnız köprüye tünel açabilir, komut çalıştıramaz.',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              RadioGroup<String>(
-                groupValue: etkin ?? '__yerel',
-                onChanged: (v) =>
-                    c.profilSec(v == null || v == '__yerel' ? null : v),
-                child: Column(
+          child: !c.yetenek('kopru_profili')
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Radio<String>(value: '__yerel'),
-                      title: const Text('Bu cihaz'),
-                      subtitle: Text(_buCihaz ?? 'Bu cihazın köprüsü'),
-                      onTap: () => c.profilSec(null),
+                    Text(
+                      'Bu özellik köprünün ${Calisma.gerekenKopruSurumu} sürümünü istiyor; '
+                      'bağlı köprü ${c.kopruSurumu ?? 'eski'}. Köprüyü güncelleyince '
+                      'profiller ve sunucuların yanındaki "Atölye\'sine bağlan" düğmesi görünür.',
+                      style: t.textTheme.bodySmall?.copyWith(color: r.error),
                     ),
-                    for (final p in profiller)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Radio<String>(value: p['id'] as String),
-                        title: Text(p['ad'] as String),
-                        subtitle: Text(
-                          [
-                            if (p['makine'] != null) p['makine'],
-                            'sunucu: ${p['sunucu']}',
-                            'port ${p['port']}',
-                          ].join('  ·  '),
-                        ),
-                        onTap: () => c.profilSec(p['id'] as String),
-                        trailing: IconButton(
-                          tooltip: 'Profili sil',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () => c.profilSil(p['id'] as String),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: FilledButton.icon(
+                        onPressed: c.kopruGuncelleniyor || !Termux.destekleniyor
+                            ? null
+                            : () async {
+                                final tamam = await c.kopruyuGuncelle();
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      tamam ? 'Köprü güncellendi.' : 'Köprü güncellenemedi; Güncelleme ve köprü › "Araçları yeniden kur"u dene.',
+                                    ),
+                                  ),
+                                );
+                                await _cihazlariYukle();
+                              },
+                        icon: const Icon(Icons.system_update, size: 18),
+                        label: const Text('Köprüyü güncelle'),
+                      ),
+                    ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    RadioGroup<String>(
+                      groupValue: etkin ?? '__yerel',
+                      onChanged: (v) =>
+                          c.profilSec(v == null || v == '__yerel' ? null : v),
+                      child: Column(
+                        children: [
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Radio<String>(value: '__yerel'),
+                            title: const Text('Bu cihaz'),
+                            subtitle: Text(_buCihaz ?? 'Bu cihazın köprüsü'),
+                            onTap: () => c.profilSec(null),
+                          ),
+                          for (final p in profiller)
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Radio<String>(value: p['id'] as String),
+                              title: Text(p['ad'] as String),
+                              subtitle: Text(
+                                [
+                                  if (p['makine'] != null) p['makine'],
+                                  'sunucu: ${p['sunucu']}',
+                                  'port ${p['port']}',
+                                ].join('  ·  '),
+                              ),
+                              onTap: () => c.profilSec(p['id'] as String),
+                              trailing: IconButton(
+                                tooltip: 'Profili sil',
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: () => c.profilSil(p['id'] as String),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (profiller.isEmpty)
+                      Text(
+                        'Henüz profil yok.',
+                        style: t.textTheme.bodySmall?.copyWith(
+                          color: r.onSurfaceVariant,
                         ),
                       ),
+                    const Divider(height: 24),
+                    Text(
+                      'Bu köprüye bağlanabilen cihazlar',
+                      style: t.textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 4),
+                    if (_cihazlar == null)
+                      const LinearProgressIndicator()
+                    else if (_cihazlar!.isEmpty)
+                      Text(
+                        'Başka cihaz eklenmemiş.',
+                        style: t.textTheme.bodySmall?.copyWith(
+                          color: r.onSurfaceVariant,
+                        ),
+                      )
+                    else
+                      for (final x in _cihazlar!)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.devices_other_outlined),
+                          title: Text(x['ad'] as String? ?? '?'),
+                          subtitle: Text('anahtar …${x['anahtar']}'),
+                          trailing: IconButton(
+                            tooltip: 'Kaldır',
+                            icon: const Icon(Icons.link_off),
+                            onPressed: () => _cihaziKaldir(x),
+                          ),
+                        ),
                   ],
                 ),
-              ),
-              if (profiller.isEmpty)
-                Text(
-                  'Henüz profil yok.',
-                  style: t.textTheme.bodySmall?.copyWith(
-                    color: r.onSurfaceVariant,
-                  ),
-                ),
-              const Divider(height: 24),
-              Text(
-                'Bu köprüye bağlanabilen cihazlar',
-                style: t.textTheme.titleSmall,
-              ),
-              const SizedBox(height: 4),
-              if (_cihazlar == null)
-                const LinearProgressIndicator()
-              else if (_cihazlar!.isEmpty)
-                Text(
-                  'Başka cihaz eklenmemiş.',
-                  style: t.textTheme.bodySmall?.copyWith(
-                    color: r.onSurfaceVariant,
-                  ),
-                )
-              else
-                for (final x in _cihazlar!)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.devices_other_outlined),
-                    title: Text(x['ad'] as String? ?? '?'),
-                    subtitle: Text('anahtar …${x['anahtar']}'),
-                    trailing: IconButton(
-                      tooltip: 'Kaldır',
-                      icon: const Icon(Icons.link_off),
-                      onPressed: () => _cihaziKaldir(x),
-                    ),
-                  ),
-            ],
-          ),
         );
       },
     );
