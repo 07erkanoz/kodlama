@@ -9,6 +9,7 @@ import '../servis/bildirim.dart';
 import '../servis/kopru_istemci.dart';
 import '../servis/termux.dart';
 import '../servis/termux_indir.dart';
+import '../servis/masaustu_kopru.dart';
 import '../servis/yerel_token.dart';
 import 'giris_penceresi.dart';
 import 'kurulum_paneli.dart';
@@ -767,6 +768,31 @@ class _ElleBaglanState extends State<_ElleBaglan> {
   String? _hata;
   bool _bekliyor = false;
 
+  @override
+  void initState() {
+    super.initState();
+    // Masaüstünde köprüyü uygulama başlatır ve anahtarı kendisi okur.
+    if (MasaustuKopru.destekleniyor) _otomatik();
+  }
+
+  Future<void> _otomatik() async {
+    setState(() => _bekliyor = true);
+    try {
+      final anahtar = await MasaustuKopru.baslat(
+        port: int.tryParse(_port.text) ?? 8765,
+      );
+      if (anahtar != null) _token.text = anahtar;
+      await _baglan();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _bekliyor = false;
+          _hata = '$e';
+        });
+      }
+    }
+  }
+
   Future<void> _baglan() async {
     final c = widget.calisma;
     setState(() {
@@ -799,12 +825,18 @@ class _ElleBaglanState extends State<_ElleBaglan> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
-          'Bu cihazda Termux yok. Köprüyü kendin başlat:\n'
-          '  python3 kopru/atolye_kopru.py\n'
-          'Anahtarı görmek için:\n'
-          '  python3 kopru/atolye_kopru.py --token-goster',
-          style: TextStyle(fontFamily: 'monospace', fontSize: 12),
+        Text(
+          MasaustuKopru.destekleniyor
+              ? 'Köprü bu bilgisayarda kendiliğinden başlatılır ve anahtarı '
+                    'okunur. Olmazsa elle başlatabilirsin:\n'
+                    '  python3 kopru/atolye_kopru.py\n'
+                    'Anahtarı görmek için:\n'
+                    '  python3 kopru/atolye_kopru.py --token-goster'
+              : 'Bu cihazda Termux yok. Köprüyü kendin başlat:\n'
+                    '  python3 kopru/atolye_kopru.py\n'
+                    'Anahtarı görmek için:\n'
+                    '  python3 kopru/atolye_kopru.py --token-goster',
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
         ),
         const SizedBox(height: 16),
         TextField(

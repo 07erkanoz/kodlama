@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show rootBundle;
 
 import '../servis/ayarlar.dart';
 import '../servis/kopru_istemci.dart';
+import '../servis/masaustu_kopru.dart';
 import 'yanki_secimi.dart';
 import '../servis/kurulum_sunucusu.dart';
 import '../servis/paylasim.dart';
@@ -114,6 +115,18 @@ class Calisma extends ChangeNotifier {
       try {
         await Termux.kopruyuBaslat();
       } catch (_) {}
+    } else if (MasaustuKopru.destekleniyor) {
+      // Masaüstü: köprüyü uygulama başlatır, anahtarını kendisi okur.
+      try {
+        final anahtar = await MasaustuKopru.baslat(port: ayarlar.port);
+        if (anahtar != null && anahtar != ayarlar.token) {
+          ayarlar.token = anahtar;
+          await yenidenKur();
+          return;
+        }
+      } catch (e) {
+        hata = '$e';
+      }
     }
     await istemci.baglan();
   }
