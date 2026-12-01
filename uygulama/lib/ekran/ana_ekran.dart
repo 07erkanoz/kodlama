@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../arayuz/kamera.dart';
 import '../arayuz/ortak.dart';
 import '../arayuz/yerlesim.dart';
 import '../model/calisma.dart';
+import '../model/sohbet.dart';
 import '../servis/guncelleme.dart';
 import '../servis/termux.dart';
 import 'canli_onizleme.dart';
@@ -124,12 +126,18 @@ class _AnaEkranState extends State<AnaEkran> {
                 return switch (ekranSinifi(kisit.maxWidth)) {
                   EkranSinifi.dar => _Dar(calisma: calisma),
                   EkranSinifi.orta => _Orta(calisma: calisma),
-                  EkranSinifi.genis => _Genis(calisma: calisma),
+                  // Üç sütun (oturumlar, sohbet, dosyalar) ancak çok geniş
+                  // ekranda sığar; açık katlanır telefonun iç ekranında
+                  // (~850-1000 dp) sohbet sıkışmasın: dosyalar çekmecede.
+                  EkranSinifi.genis =>
+                    kisit.maxWidth >= 1100
+                        ? _Genis(calisma: calisma)
+                        : _Orta(calisma: calisma),
                 };
               },
             ),
           );
-          if (!serit) return duzen;
+          if (!serit) return TamEkranUstu(child: duzen);
           return Column(
             children: [
               _GuncellemeSeridi(
@@ -163,6 +171,34 @@ PreferredSizeWidget _ustCubuk(
   final s = c.secili;
   final t = Theme.of(context);
   final r = t.colorScheme;
+  // Tam ekranda ön kamera deliğiyle çakışan düğmeler yana kaçar.
+  return PreferredSize(
+    preferredSize: const Size.fromHeight(56),
+    child: KameradanKac(
+      child: _ustCubukIci(
+        context,
+        c,
+        s,
+        t,
+        r,
+        menu: menu,
+        kenar: kenar,
+        dosyalar: dosyalar,
+      ),
+    ),
+  );
+}
+
+AppBar _ustCubukIci(
+  BuildContext context,
+  Calisma c,
+  Sohbet? s,
+  ThemeData t,
+  ColorScheme r, {
+  required bool menu,
+  required bool kenar,
+  required _DosyaDugmesi dosyalar,
+}) {
   return AppBar(
     automaticallyImplyLeading: false,
     toolbarHeight: 56,
@@ -186,43 +222,45 @@ PreferredSizeWidget _ustCubuk(
             ),
           )
         : null,
-    title: s == null
-        ? Text(
-            'Yeni oturum',
-            style: t.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          )
-        : Row(
-            children: [
-              AjanRozeti(ajan: s.ajan, boyut: 26, calisiyor: s.calisiyor),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      s.baslik,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    Text(
-                      '${ajanAdi(s.ajan)} · ${s.cwd.split('/').last}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.textTheme.bodySmall?.copyWith(
-                        color: r.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
+    title: KameradanKacanBaslik(
+      child: s == null
+          ? Text(
+              'Yeni oturum',
+              style: t.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w600,
               ),
-            ],
-          ),
+            )
+          : Row(
+              children: [
+                AjanRozeti(ajan: s.ajan, boyut: 26, calisiyor: s.calisiyor),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        s.baslik,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        '${ajanAdi(s.ajan)} · ${s.cwd.split('/').last}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.textTheme.bodySmall?.copyWith(
+                          color: r.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+    ),
     actions: [
       if (s != null && dosyalar == _DosyaDugmesi.cekmece)
         Builder(

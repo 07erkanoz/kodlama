@@ -212,8 +212,16 @@ class OturumListesi extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
                   child: Row(
                     children: [
-                      _TemaDugmesi(calisma: c),
-                      const Spacer(),
+                      // Dar yan panelde (katlanır telefonun iç ekranı) taşmasın: gerekirse küçülür.
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: _TemaDugmesi(calisma: c),
+                          ),
+                        ),
+                      ),
                       IconButton(
                         tooltip: 'Ayarlar · GitHub · SSH',
                         onPressed: () {

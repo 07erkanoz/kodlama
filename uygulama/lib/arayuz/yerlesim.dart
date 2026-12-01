@@ -1,4 +1,4 @@
-import 'dart:ui' show DisplayFeatureType;
+import 'dart:ui' show DisplayFeatureState, DisplayFeatureType;
 
 import 'package:flutter/material.dart';
 
@@ -14,19 +14,24 @@ EkranSinifi ekranSinifi(double genislik) => genislik < 600
     ? EkranSinifi.orta
     : EkranSinifi.genis;
 
-/// Katlanır telefonun menteşesi ya da katlama çizgisi: dikey bir ayraçsa
-/// konumunu döndürür (yatay ayraçları — masaüstü duruşu — yok sayarız).
+/// Katlanır telefonun ekranı gerçekten ikiye ayıran dikey menteşesi:
+/// ekranı kaplayan bir menteşe (iki ayrı ekranlı cihaz) ya da kitap gibi
+/// yarı açık tutulan katlama çizgisi. Düz açık katlanır telefonun (Galaxy Z
+/// Fold gibi) katlama çizgisi görünmez bir çizgidir, ekranı bölmez: o zaman
+/// null döner ve uygulama ekranı tek parça (paneller kapanabilir) kullanır.
+/// Yatay ayraçlar (masaüstü duruşu) yok sayılır.
 Rect? dikeyMentese(BuildContext context) {
   final mq = MediaQuery.of(context);
   for (final f in mq.displayFeatures) {
     final dikey = f.bounds.height >= mq.size.height * .9;
-    if (dikey &&
-        (f.type == DisplayFeatureType.hinge ||
-            f.type == DisplayFeatureType.fold) &&
-        f.bounds.left > 0 &&
-        f.bounds.right < mq.size.width) {
-      return f.bounds;
-    }
+    final ortada = f.bounds.left > 0 && f.bounds.right < mq.size.width;
+    if (!dikey || !ortada) continue;
+    final kaplayan = f.type == DisplayFeatureType.hinge && f.bounds.width > 0;
+    final yariAcik =
+        (f.type == DisplayFeatureType.fold ||
+            f.type == DisplayFeatureType.hinge) &&
+        f.state == DisplayFeatureState.postureHalfOpened;
+    if (kaplayan || yariAcik) return f.bounds;
   }
   return null;
 }
@@ -58,7 +63,7 @@ class IkiPanel extends StatelessWidget {
       thickness: 1,
       color: Theme.of(context).colorScheme.outlineVariant,
     );
-    if (mentese != null) {
+    if (mentese != null && solAcik) {
       return Row(
         children: [
           SizedBox(width: mentese.left, child: sol),
