@@ -52,7 +52,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.17.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.17.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili"]
@@ -4166,7 +4166,7 @@ class Kopru:
                     if x.get("uzerinden") == eski_ad:
                         x["uzerinden"] = ad
             uzerinden = (m.get("uzerinden") or "").strip() or None
-            if uzerinden == eski_ad:
+            if uzerinden and uzerinden == eski_ad:  # kendi eski adı: yeniden adlandırılırken
                 uzerinden = ad
             if uzerinden:
                 if uzerinden == ad or uzerinden not in hepsi:
