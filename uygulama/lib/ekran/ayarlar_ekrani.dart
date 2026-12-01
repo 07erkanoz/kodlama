@@ -47,11 +47,15 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   /// Bu sayfa [kategori]'yi gösteriyor mu?
   bool _k(String kategori) => widget.kategori == kategori;
 
-  void _kategoriAc(String kimlik) => Navigator.of(context).push(
-    MaterialPageRoute(
-      builder: (_) => AyarlarEkrani(calisma: c, kategori: kimlik),
-    ),
-  );
+  /// Kategori sayfasını açar; dönünce özetler tazelenir (orada ne değiştiyse).
+  Future<void> _kategoriAc(String kimlik) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AyarlarEkrani(calisma: c, kategori: kimlik),
+      ),
+    );
+    if (mounted) await _yukle();
+  }
 
   /// Kategorinin altında görünen kısa durum (ne kurulu, ne bekliyor).
   String _ozet(String kimlik) {
@@ -126,10 +130,15 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     );
   }
 
+  /// Termux'tan ya da tarayıcıdan (paket kurulumu, GitHub girişi) dönünce
+  /// sayfa kendiliğinden tazelenir.
+  late final _yasam = AppLifecycleListener(onResume: _yukle);
+
   @override
   void initState() {
     super.initState();
     c.addListener(_ciz);
+    _yasam;
     _yukle();
   }
 
@@ -140,6 +149,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   @override
   void dispose() {
     c.removeListener(_ciz);
+    _yasam.dispose();
     super.dispose();
   }
 
@@ -160,20 +170,25 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       }
     }
 
-    final sonuc = await Future.wait([
-      al('gh_durum'),
-      al('ssh_durum'),
-      al('araclar'),
-    ]);
-    if (mounted) {
-      setState(() {
-        _gh = sonuc[0] ?? _gh;
-        _ssh = sonuc[1] ?? _ssh;
-        _araclar = sonuc[2] ?? _araclar;
-      });
+    // Yalnız bu sayfanın gösterdiği bilgi yüklenir ve her biri geldiği an
+    // ekrana yansır: araç listesi (her aracın sürümü sorulur, telefonda
+    // uzun sürer) sunucu ya da GitHub bilgisini bekletmez.
+    final k = widget.kategori;
+    Future<void> yukle(
+      String op,
+      void Function(Map<String, dynamic>) yaz,
+    ) async {
+      final r = await al(op);
+      if (r != null && mounted) setState(() => yaz(r));
+      if (r == null && mounted) setState(() {});
     }
-    await c.yenile();
-    if (mounted) setState(() {});
+
+    await Future.wait([
+      if (k == null || k == 'baglanti') yukle('gh_durum', (r) => _gh = r),
+      if (k == null || k == 'baglanti') yukle('ssh_durum', (r) => _ssh = r),
+      if (k == null || k == 'termux') yukle('araclar', (r) => _araclar = r),
+      c.yenile(),
+    ]);
   }
 
   /// Yüklenirken ilerleme, yüklenemediyse nedeni.
