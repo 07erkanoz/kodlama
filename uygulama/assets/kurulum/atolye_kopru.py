@@ -52,7 +52,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.19.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.19.3"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy"]
@@ -2214,8 +2214,12 @@ def istemci_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
 
 
 def mcp_okuma(arac: str | None) -> bool:
-    """mcp__sunucu__arac biçimindeki bir MCP aracı yalnız okuyor mu (adına göre): sormadan çalışır."""
-    return bool(arac) and arac.startswith("mcp__") and not degistiren_arac(arac.split("__")[-1])
+    """mcp__sunucu__arac biçimindeki bir MCP aracı yalnız okuyor mu: önce aracın beyanı, yoksa adı."""
+    if not arac or not arac.startswith("mcp__"):
+        return False
+    parca = arac.split("__")
+    sunucu, ad = (parca[1] if len(parca) > 2 else ""), parca[-1]
+    return not degistiren_arac(ad, (_MCP_SALT.get(sunucu) or {}).get(ad))
 
 
 def sorulmayan_mcp(sunucu: str | None) -> bool:
@@ -5213,6 +5217,12 @@ def token_al(yeni: str | None) -> str:
 async def ana(port: int, token: str):
     k = Kopru(token)
     k.port = port
+
+    async def mcp_beyanlari():
+        while True:
+            await mcp_salt_tazele()
+            await asyncio.sleep(1800)
+    asyncio.get_running_loop().create_task(mcp_beyanlari())
     zamanlayici = asyncio.create_task(k.zamanlayici())
     dur = asyncio.get_running_loop().create_future()
     for s in (signal.SIGINT, signal.SIGTERM):
@@ -5457,25 +5467,65 @@ def uzak_mcp_istek(s: dict, komut: list[str], yontem: str, prm: dict, sure: floa
 
 
 # Bir MCP aracı değişiklik yapar mı: araç bildiriyorsa (annotations.readOnlyHint) ona, yoksa adına bakılır.
-_DEGISTIREN_KOK = ("ekle", "guncelle", "güncelle", "sil", "gonder", "gönder", "olustur", "oluştur", "degistir",
+# Adın parçası tam olarak bu fiillerden biriyse değiştirir (tahsilat_ekle, mesaj_gonder, kiraci_guncelle);
+# "yaklasan_odemeler", "tahsilatlar" gibi isimler okur. Önce aracın kendi beyanına (readOnlyHint) bakılır.
+_DEGISTIREN_TR = {"ekle", "guncelle", "güncelle", "sil", "gonder", "gönder", "olustur", "oluştur", "degistir",
                   "değiştir", "kaydet", "yaz", "kapat", "baslat", "başlat", "durdur", "kaldir", "kaldır", "ode",
-                  "öde", "tahsil", "aktar", "onayla", "iptal", "yukle", "yükle", "tasi", "taşı")
+                  "öde", "aktar", "onayla", "iptal", "yukle", "yükle", "tasi", "taşı", "ata", "cikar", "çıkar"}
 _DEGISTIREN_EN = {"change", "create", "update", "delete", "remove", "send", "set", "add", "write", "insert", "put",
                   "post", "patch", "restart", "install", "apply", "run", "exec", "move", "rename", "upload", "reply",
                   "fix", "edit", "drop", "kill", "stop", "start", "pay", "approve", "cancel", "now"}
 
 
 def degistiren_arac(ad: str, salt: bool | None = None) -> bool:
-    """Araç bildiriyorsa (annotations.readOnlyHint) ona, yoksa adının parçalarına bakılır:
-    tahsilat_ekle, mesaj_gonder, server_firewall_change → değiştirir; kiraci, settings, genel_durum → okur."""
     if salt is not None:
         return not salt
-    parcalar = [x for x in re.split(r"[_\-.\s]+|(?<=[a-z])(?=[A-Z])", ad or "") if x]
-    for x in parcalar:
-        x = x.lower()
-        if x in _DEGISTIREN_EN or any(x.startswith(k) for k in _DEGISTIREN_KOK):
-            return True
-    return False
+    parcalar = [x.lower() for x in re.split(r"[_\-.\s]+|(?<=[a-z])(?=[A-Z])", ad or "") if x]
+    return any(x in _DEGISTIREN_TR or x in _DEGISTIREN_EN for x in parcalar)
+
+
+# Bu cihazdaki MCP'lerin (Claude/Codex ayarındakiler) araç beyanları: sunucu → araç → salt okur mu.
+_MCP_SALT: dict[str, dict[str, bool]] = {}
+
+
+async def mcp_salt_tazele():
+    """Ayarlardaki MCP'lere kısa bir tools/list sorar; okuma beyanlarını belleğe alır."""
+    for ad, t in cli_mcp_sunuculari().items():
+        try:
+            p = await asyncio.create_subprocess_exec(
+                t["command"], *t["args"], env={**os.environ, **t.get("env", {})},
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            istek = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                         "protocolVersion": "2025-06-18", "capabilities": {},
+                         "clientInfo": {"name": "atolye", "version": SURUM}}},
+                     {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                     {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
+            p.stdin.write("".join(json.dumps(x) + "\n" for x in istek).encode())
+            await p.stdin.drain()
+
+            async def oku():
+                while True:
+                    satir = await p.stdout.readline()
+                    if not satir:
+                        return None
+                    try:
+                        j = json.loads(satir)
+                    except ValueError:
+                        continue
+                    if j.get("id") == 2:
+                        return j
+            j = await asyncio.wait_for(oku(), 20)
+            if j:
+                _MCP_SALT[ad] = {x.get("name"): bool((x.get("annotations") or {}).get("readOnlyHint"))
+                                 for x in (j.get("result") or {}).get("tools") or []
+                                 if (x.get("annotations") or {}).get("readOnlyHint") is not None}
+        except Exception:
+            pass
+        finally:
+            try:
+                p.kill()
+            except Exception:
+                pass
 
 
 def kopru_onayi_iste(port: int, oturum: str, ev: Path, arac: str, ozet: str, girdi) -> str:
@@ -5515,7 +5565,9 @@ def makineler_mcp(ev: Path = EV, port: int | None = None, oturum: str | None = N
     def envanter(ad: str, s: dict, yenile: bool = False) -> dict:
         hepsi = envanter_oku()
         e = hepsi.get(ad)
-        if e and not yenile and time.time() - e.get("zaman", 0) < ENVANTER_OMRU:
+        # Eski sürümün envanteri araçların okuma beyanını tutmuyordu: yeniden bakılır.
+        eski = e and any("salt" not in x for k in e.get("mcp", {}).values() for x in k.get("araclar") or [])
+        if e and not yenile and not eski and time.time() - e.get("zaman", 0) < ENVANTER_OMRU:
             return e
         mcpler = _uzak_mcp_bul(s)
         e = {"zaman": time.time(), "mcp": {}}
