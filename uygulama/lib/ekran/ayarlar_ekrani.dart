@@ -11,6 +11,7 @@ import '../model/calisma.dart';
 import '../model/istemler.dart';
 import '../servis/bildirim.dart';
 import '../servis/guncelleme.dart';
+import '../servis/masaustu_kopru.dart';
 import '../servis/termux.dart';
 import 'giris_penceresi.dart';
 import 'kurulum_paneli.dart';
@@ -2328,7 +2329,11 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
               'burada görünür. Aşağıdaki sunuculardan birinde "Atölye\'sine bağlan"a dokun; '
               'köprü orada yoksa kurulur. Bağlantı SSH tüneliyle kurulur; bu cihazın oraya '
               'eklenen anahtarı yalnız köprüye tünel açabilir, komut çalıştıramaz.',
-          child: !c.yetenek('kopru_profili')
+          // Profiller bu cihazın köprüsünün işi: başka makinenin profiline geçilmişken ya da
+          // profil değişirken (köprü sürümü henüz okunmadı) "eski" denmez.
+          child: c.profil == null &&
+                  c.kopruSurumu != null &&
+                  !c.yetenek('kopru_profili')
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -2342,7 +2347,9 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                     Align(
                       alignment: Alignment.centerLeft,
                       child: FilledButton.icon(
-                        onPressed: c.kopruGuncelleniyor || !Termux.destekleniyor
+                        onPressed: c.kopruGuncelleniyor ||
+                                (!Termux.destekleniyor &&
+                                    !MasaustuKopru.destekleniyor)
                             ? null
                             : () async {
                                 final tamam = await c.kopruyuGuncelle();
