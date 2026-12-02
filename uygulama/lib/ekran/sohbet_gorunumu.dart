@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../arayuz/ajan_ayarlari.dart';
+import '../arayuz/inceleme_kartlari.dart';
 import '../arayuz/markdown.dart';
 import '../arayuz/mesaj_kutusu.dart';
 import '../arayuz/ortak.dart';
@@ -70,6 +71,21 @@ class _BittiBlok extends _Blok {
   final String yanit;
 }
 
+class _IncelemeBlok extends _Blok {
+  _IncelemeBlok(this.oge);
+  final IncelemeOge oge;
+}
+
+class _IncelemeSonucBlok extends _Blok {
+  _IncelemeSonucBlok(this.oge);
+  final IncelemeSonucOge oge;
+}
+
+class _IncelemeIletildiBlok extends _Blok {
+  _IncelemeIletildiBlok(this.oge);
+  final KullaniciOge oge;
+}
+
 class _UyariBlok extends _Blok {
   _UyariBlok(this.metin, {this.bilgi = false, this.ssh});
   final String metin;
@@ -91,15 +107,27 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
     if (o is! KullaniciOge &&
         o is! DosyaOge &&
         o is! BittiOge &&
+        o is! IncelemeOge &&
+        o is! IncelemeSonucOge &&
         (ilk || o.kaynak != kaynak)) {
       out.add(_AjanBasligi(o.kaynak));
       kaynak = o.kaynak;
       ilk = false;
     }
     switch (o) {
+      case KullaniciOge(inceleme: _?):
+        out.add(_IncelemeIletildiBlok(o));
+        turMetni.clear();
+        // Ajan başlığı düzeltme turunda yeniden görünsün.
+        ilk = true;
       case KullaniciOge():
         out.add(_KullaniciBlok(o));
         turMetni.clear();
+      case IncelemeOge():
+        out.add(_IncelemeBlok(o));
+        ilk = true;
+      case IncelemeSonucOge():
+        out.add(_IncelemeSonucBlok(o));
       case MetinOge():
         out.add(_MetinBlok(o));
         if (o.metin.trim().isNotEmpty) turMetni.add(o.metin.trim());
@@ -159,6 +187,13 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
 
   Sohbet get s => widget.sohbet;
 
+  /// Çapraz inceleme (köprü 0.20+): yerel proje oturumlarında.
+  bool get _incelemeVar =>
+      widget.calisma.yetenek('inceleme') &&
+      !s.yanki &&
+      !s.asistan &&
+      s.sunucu == null;
+
   /// Onaylarda "Bu projede hep" seçeneği (Asistan bir projeye bağlı değil).
   bool get _projeIzniVar => widget.calisma.yetenek('proje_izni') && !s.asistan;
 
@@ -201,6 +236,10 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
   Future<void> _incelet(String yanit) async {
     final m = ScaffoldMessenger.of(context);
     try {
+      if (_incelemeVar) {
+        await s.incelet();
+        return;
+      }
       await widget.calisma.inceletme(s, yanit);
     } catch (e) {
       m.showSnackBar(SnackBar(content: Text('İnceleme başlatılamadı: $e')));
@@ -651,7 +690,28 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                           ? 'Araya yaz — çalışan işe eklenir'
                           : 'Devam et…',
                       // Yankı'da modeller Yankı panelindedir; çipleri kutunun üstünde.
-                      cipler: [if (!s.yanki) araclar.model],
+                      cipler: [
+                        if (!s.yanki) araclar.model,
+                        if (_incelemeVar)
+                          incelemeCipi(
+                            calisma: widget.calisma,
+                            dinle: s,
+                            etkin: !s.calisiyor,
+                            yazan: s.ajan,
+                            ayar: () => s.inceleme,
+                            degistir: (v) async {
+                              try {
+                                await s.incelemeAyarla(v);
+                              } catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('İnceleme ayarlanamadı: $e')),
+                                  );
+                                }
+                              }
+                            },
+                          ),
+                      ],
                       sagda: [
                         if (_sesVar)
                           ListenableBuilder(
@@ -786,9 +846,15 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
               identical(oge, s.ogeler.whereType<BittiOge>().lastOrNull)
           ? () => _incelet(yanit)
           : null,
-      inceletEtiketi: s.ajan == 'claude'
-          ? "Codex'e incelet"
-          : "Claude'a incelet",
+      inceletEtiketi: _incelemeVar
+          ? '${ajanaYonelme((s.inceleme?['ajan'] as String?) ?? (s.ajan == 'claude' ? 'codex' : 'claude'))} incelet'
+          : (s.ajan == 'claude' ? "Codex'e incelet" : "Claude'a incelet"),
+    ),
+    _IncelemeBlok(:final oge) => IncelemeKarti(oge: oge, onLink: _dosyaAc),
+    _IncelemeSonucBlok(:final oge) => IncelemeSonucSatiri(oge: oge),
+    _IncelemeIletildiBlok(:final oge) => IncelemeIletildiSatiri(
+      oge: oge,
+      yazan: s.ajan,
     ),
     _UyariBlok(:final metin, :final ssh?) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),

@@ -14,9 +14,54 @@ sealed class Oge {
 }
 
 class KullaniciOge extends Oge {
-  KullaniciOge(this.metin, this.ekler);
+  KullaniciOge(this.metin, this.ekler, {this.inceleme});
   final String metin;
   final List<String> ekler;
+
+  /// Kullanıcının değil, çapraz incelemenin yazana gönderdiği bulgular
+  /// ({ajan, model, sayi}); sohbette kısa bir satır olarak görünür.
+  final Map<String, dynamic>? inceleme;
+}
+
+/// Çapraz inceleme: başka bir ajan bu turun farkını inceliyor ya da inceledi.
+class IncelemeOge extends Oge {
+  IncelemeOge({
+    required this.ajan,
+    this.model,
+    this.sayi,
+    this.ust,
+    this.elle = false,
+  });
+  final String ajan;
+  final String? model;
+  final int? sayi;
+  final int? ust;
+  final bool elle;
+
+  /// 'basladi' (inceliyor), 'rapor' ya da 'hata'.
+  String durum = 'basladi';
+  String? karar; // 'onay' | 'duzelt'
+  List<({String onem, String metin})> bulgular = const [];
+  String metin = '';
+  String? hata;
+}
+
+/// İnceleme döngüsünün sonucu: "2 incelemede onaylandı · 1 not".
+class IncelemeSonucOge extends Oge {
+  IncelemeSonucOge({
+    required this.karar,
+    required this.acik,
+    required this.notlar,
+    this.ajan,
+    this.sayi,
+  });
+
+  /// 'onay', 'duzelt' (sınırda açık kaldı), 'sinir', 'itiraz', 'durdu', 'kapandi'.
+  final String karar;
+  final int acik;
+  final int notlar;
+  final String? ajan;
+  final int? sayi;
 }
 
 class MetinOge extends Oge {
@@ -263,8 +308,11 @@ class Sohbet extends ChangeNotifier {
           KullaniciOge(
             e['metin'] as String? ?? '',
             ((e['ekler'] as List?) ?? const []).cast<String>(),
+            inceleme: (e['inceleme'] as Map?)?.cast<String, dynamic>(),
           ),
         );
+      case 'inceleme':
+        _incelemeIsle(e);
       case 'parca':
         _dusunmeyiBitir();
         final anahtar = e['anahtar'] as String? ?? '';
@@ -396,6 +444,90 @@ class Sohbet extends ChangeNotifier {
         return;
     }
   }
+
+  void _incelemeIsle(Map<String, dynamic> e) {
+    final durum = e['durum'] as String?;
+    if (durum == 'basladi') {
+      ogeler.add(
+        IncelemeOge(
+          ajan: e['ajan'] as String? ?? 'claude',
+          model: e['model'] as String?,
+          sayi: (e['sayi'] as num?)?.toInt(),
+          ust: (e['ust'] as num?)?.toInt(),
+          elle: e['elle'] == true,
+        ),
+      );
+      return;
+    }
+    if (durum == 'bitti') {
+      // Tek incelemede onay: sonuç satırı gereksiz, kartın kendisi söyler.
+      final son = ogeler.lastOrNull;
+      if (e['karar'] == 'rapor') return; // yalnız rapor: kart yeter
+      if (e['karar'] == 'onay' &&
+          son is IncelemeOge &&
+          son.karar == 'onay' &&
+          (e['sayi'] as num?)?.toInt() == 1) {
+        return;
+      }
+      ogeler.add(
+        IncelemeSonucOge(
+          karar: e['karar'] as String? ?? 'onay',
+          acik: (e['acik'] as num?)?.toInt() ?? 0,
+          notlar: (e['notlar'] as num?)?.toInt() ?? 0,
+          ajan: e['ajan'] as String?,
+          sayi: (e['sayi'] as num?)?.toInt(),
+        ),
+      );
+      return;
+    }
+    // rapor ya da hata: açık (sürmekte olan) inceleme kartını güncelle.
+    var kart = ogeler.reversed
+        .whereType<IncelemeOge>()
+        .where((o) => o.durum == 'basladi')
+        .firstOrNull;
+    if (kart == null) {
+      kart = IncelemeOge(
+        ajan: e['ajan'] as String? ?? 'claude',
+        model: e['model'] as String?,
+        sayi: (e['sayi'] as num?)?.toInt(),
+        ust: (e['ust'] as num?)?.toInt(),
+      );
+      ogeler.add(kart);
+    }
+    kart.durum = durum == 'hata' ? 'hata' : 'rapor';
+    kart.hata = e['hata'] as String?;
+    kart.karar = e['karar'] as String?;
+    kart.metin = e['metin'] as String? ?? '';
+    kart.bulgular = [
+      for (final b in (e['bulgular'] as List?) ?? const [])
+        if (b is Map)
+          (
+            onem: b['onem'] as String? ?? 'not',
+            metin: b['metin'] as String? ?? '',
+          ),
+    ];
+  }
+
+  /// Bu sohbetin çapraz inceleme ayarı ({ajan, model, effort, bicim, tur});
+  /// kapalıysa null.
+  Map<String, dynamic>? get inceleme =>
+      (_ozet['inceleme'] as Map?)?.cast<String, dynamic>();
+
+  /// İnceleme sürüyor mu (yazan ajan boştayken de "inceliyor" gösterilir).
+  bool get inceleniyor =>
+      ogeler.reversed.whereType<IncelemeOge>().firstOrNull?.durum == 'basladi';
+
+  Future<void> incelemeAyarla(Map<String, dynamic>? ayar) async {
+    final r = await istemci.iste('inceleme_ayarla', {
+      'oturum': id,
+      'inceleme': ayar,
+    });
+    _ozet = (r['oturum'] as Map).cast<String, dynamic>();
+    notifyListeners();
+  }
+
+  /// Son turun (yoksa commit edilmemiş farkın) tek seferlik incelemesi.
+  Future<void> incelet() => istemci.iste('incelet', {'oturum': id});
 
   void _dusunmeyiBitir() {
     for (final d in _dusunceler.values) {

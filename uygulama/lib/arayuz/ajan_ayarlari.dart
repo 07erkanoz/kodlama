@@ -326,3 +326,183 @@ String? uygunEffort(Calisma c, String ajan, String? model, String? effort) {
   final destek = (m?['effortlar'] as List?)?.cast<String>();
   return destek == null || destek.contains(effort) ? effort : null;
 }
+
+/// Çapraz inceleme seçimi: yazma kutusunun araç satırında, model çipinin
+/// yanında. Kapalıyken yalnız simge; açıkken inceleyen ajan, model ve
+/// düşünme gücü. Dokununca inceleme paneli açılır.
+Widget incelemeCipi({
+  required Calisma calisma,
+  required Map<String, dynamic>? Function() ayar,
+  required String yazan,
+  required Future<void> Function(Map<String, dynamic>? yeni) degistir,
+  Listenable? dinle,
+  bool etkin = true,
+}) => Builder(
+  builder: (context) {
+    final r = Theme.of(context).colorScheme;
+    final a = ayar();
+    void ac() => incelemePaneliAc(
+      context,
+      calisma: calisma,
+      ayar: ayar,
+      yazan: yazan,
+      degistir: degistir,
+      dinle: dinle,
+    );
+    if (a == null) {
+      return AracDugmesi(
+        ipucu: 'Çapraz inceleme: kapalı',
+        onTap: etkin ? ac : null,
+        renk: r.onSurfaceVariant,
+        cocuklar: const [Icon(Icons.rate_review_outlined)],
+      );
+    }
+    final ajan = a['ajan'] as String;
+    final b = _ajanBilgisi(calisma, ajan, a['model'] as String?);
+    final modelAdi = b.secili != null ? '${b.secili!['ad']}' : 'Varsayılan';
+    final effort =
+        a['effort'] as String? ?? b.secili?['varsayilan_effort'] as String?;
+    final sira = effort == null ? 0 : b.effortlar.indexOf(effort) + 1;
+    final dar = MediaQuery.sizeOf(context).width < 420;
+    return AracDugmesi(
+      ipucu:
+          '${ajanKisaAdi(ajan)} inceliyor: $modelAdi'
+          '${a['bicim'] == 'rapor' ? ' · yalnız rapor' : ' · otomatik düzelt'}',
+      onTap: etkin ? ac : null,
+      renk: r.primary,
+      cocuklar: [
+        const Icon(Icons.rate_review_outlined),
+        const SizedBox(width: 6),
+        AjanRozeti(ajan: ajan, boyut: 16),
+        if (!dar) ...[
+          const SizedBox(width: 6),
+          Flexible(child: Text(modelAdi)),
+        ],
+        const SizedBox(width: 6),
+        EforCubugu(seviye: seviyeCubugu(sira, b.effortlar.length + 1)),
+      ],
+    );
+  },
+);
+
+/// Yeni açılan incelemenin varsayılanı: öbür ajan, diff okumak için bir alt
+/// sınıf model (Claude'da Sonnet), orta düşünme, otomatik düzelt, 3 tur.
+Map<String, dynamic> varsayilanInceleme(String yazan, [String? ajan]) {
+  final kim = ajan ?? (yazan == 'claude' ? 'codex' : 'claude');
+  return {
+    'ajan': kim,
+    'model': kim == 'claude' ? 'sonnet' : null,
+    'effort': 'medium',
+    'bicim': 'oto',
+    'tur': 3,
+  };
+}
+
+Future<void> incelemePaneliAc(
+  BuildContext context, {
+  required Calisma calisma,
+  required Map<String, dynamic>? Function() ayar,
+  required String yazan,
+  required Future<void> Function(Map<String, dynamic>? yeni) degistir,
+  Listenable? dinle,
+}) {
+  bool kurulu(String ajan) =>
+      calisma.ajanlar.isEmpty ||
+      calisma.ajanlar.any((x) => x['ad'] == ajan && x['kurulu'] != false);
+  void yaz(Map<String, dynamic>? yeni) => degistir(yeni);
+  return ayarPaneliAc(
+    context,
+    baslik: 'Çapraz inceleme',
+    altBaslik: 'Dosya değişen her turu başka bir ajan inceler',
+    onde: const Icon(Icons.rate_review_outlined, size: 28),
+    dinle: Listenable.merge([calisma, ?dinle]),
+    bolumler: () {
+      final a = ayar();
+      final ajan = a?['ajan'] as String?;
+      return [
+        AyarBolumu(
+          baslik: 'İnceleyen',
+          secili: ajan ?? '',
+          secenekler: [
+            ('', 'Kapalı', 'Turlar incelenmez.', true),
+            for (final x in const ['claude', 'codex', 'agy'])
+              (
+                x,
+                ajanKisaAdi(x),
+                x == yazan
+                    ? 'Aynı ajan ama ayrı, temiz bir oturum.'
+                    : (kurulu(x) ? null : 'Kurulu değil'),
+                kurulu(x),
+              ),
+          ],
+          secildi: (v) {
+            if (v.isEmpty) return yaz(null);
+            if (v == ajan) return;
+            yaz({
+              ...varsayilanInceleme(yazan, v),
+              if (a != null) 'bicim': a['bicim'],
+              if (a != null) 'tur': a['tur'],
+            });
+          },
+        ),
+        if (a != null && ajan != null) ...[
+          for (final bolum in ajanAyarBolumleri(
+            calisma: calisma,
+            ajan: ajan,
+            model: a['model'] as String?,
+            effort: a['effort'] as String?,
+            mod: 'otomatik',
+            modelSec: (v) => yaz({
+              ...a,
+              'model': v,
+              'effort': uygunEffort(
+                calisma,
+                ajan,
+                v,
+                a['effort'] as String?,
+              ),
+            }),
+            effortSec: (v) => yaz({...a, 'effort': v}),
+            modSec: (_) {},
+          ))
+            if (bolum.baslik != 'Onay biçimi') bolum,
+          AyarBolumu(
+            baslik: 'Biçim',
+            secili: a['bicim'] as String? ?? 'oto',
+            simgeler: const {
+              'oto': Icons.autorenew_rounded,
+              'rapor': Icons.description_outlined,
+            },
+            secenekler: const [
+              (
+                'oto',
+                'Otomatik düzelt',
+                'Önemli bulgular yazana gider, düzeltilir, yeniden incelenir.',
+                true,
+              ),
+              (
+                'rapor',
+                'Yalnız rapor',
+                'Bulgular sohbette kart olarak kalır; ne yapılacağına sen karar verirsin.',
+                true,
+              ),
+            ],
+            secildi: (v) => yaz({...a, 'bicim': v}),
+          ),
+          AyarBolumu(
+            baslik: 'En fazla inceleme',
+            bicim: AyarBicimi.seviye,
+            secili: '${a['tur'] ?? 3}',
+            secenekler: const [
+              ('1', '1', 'Tek inceleme; düzeltme yeniden incelenmez.', true),
+              ('2', '2', null, true),
+              ('3', '3', 'Çoğu iş için yeterli.', true),
+              ('5', '5', 'Uzun işler; kota daha çok harcanır.', true),
+            ],
+            secildi: (v) => yaz({...a, 'tur': int.parse(v)}),
+          ),
+        ],
+      ];
+    },
+  );
+}
