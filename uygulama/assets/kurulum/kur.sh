@@ -213,6 +213,22 @@ SH
   claude --version
 }
 
+# Antigravity: Google'ın resmi kurulum betiği Termux'u tanır ve Android (Bionic) derlemesini
+# ~/.local/bin/agy'ye kurar; köprü PATH'e ~/.local/bin'i ekler, yine de $PREFIX/bin'e bağ konur.
+agy_kur() {
+  "${APT[@]}" install curl || return 1
+  if [ -x "$HOME/.local/bin/agy" ]; then
+    echo "Antigravity kurulu; güncelleniyor…"
+    "$HOME/.local/bin/agy" update || true
+  else
+    curl -fsSL https://antigravity.google/cli/install.sh | bash || return 1
+  fi
+  [ -x "$HOME/.local/bin/agy" ] || { uyar "agy kurulamadı: $HOME/.local/bin/agy yok"; return 1; }
+  ln -sf "$HOME/.local/bin/agy" "$PREFIX/bin/agy"
+  hash -r
+  agy --version
+}
+
 codex_kur() {
   # Eski npm kurulumu aynı komut yolunu kullanır.
   if [ -L "$PREFIX/bin/codex" ]; then
@@ -292,6 +308,15 @@ faz_paketler() {
         else
           uyar "Codex kurulamadı; yukarıdaki hataya bak. Komutu yeniden çalıştırmak güvenlidir."
           BASARISIZ+=("codex")
+        fi
+        ;;
+      agy)
+        adim "Antigravity kuruluyor (resmi kurulum, Android derlemesi)"
+        if agy_kur; then
+          tamam "Antigravity kuruldu"
+        else
+          uyar "Antigravity kurulamadı; yukarıdaki hataya bak. Komutu yeniden çalıştırmak güvenlidir."
+          BASARISIZ+=("agy")
         fi
         ;;
       *) uyar "bilinmeyen ajan: $ajan" ;;

@@ -52,7 +52,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.19.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.19.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy"]
@@ -364,6 +364,8 @@ CIHAZ_KODU_SATIRDA = re.compile(r"one-time code:?\s*([A-Z0-9]{4,6}-[A-Z0-9]{4,6}
 GIRIS_KOMUT = {
     "claude": ["claude", "auth", "login"],
     "codex": ["codex", "login", "--device-auth"],
+    # Antigravity: SSH oturumu sanınca tarayıcı açmaz; adresi yazdırır, verilen kodu ister (giris_baslat).
+    "agy": ["agy", "-p", "Merhaba, yalnız 'hazır' yaz."],
     # etkileşimsiz kipte adres ve kodu yazdırıp bekler; Enter istemez
     "gh": ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web",
            "--skip-ssh-key"],
@@ -3888,6 +3890,8 @@ class Kopru:
             raise RuntimeError(f"{ajan} kurulu değil; önce kur.")
         # Tarayıcıyı CLI değil uygulama açar (adres olay olarak gelir).
         env = {**os.environ, "BROWSER": "true", "NO_COLOR": "1"}
+        if ajan == "agy":  # uzaktan giriş akışı: adres + yapıştırılan kod (tarayıcı bu cihazda açılmaz)
+            env.update({"SSH_CONNECTION": "127.0.0.1 1 127.0.0.1 22", "SSH_CLIENT": "127.0.0.1 1 22"})
         surec = await asyncio.create_subprocess_exec(
             yol, *komut[1:], stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT, env=env, start_new_session=True)
@@ -3919,7 +3923,9 @@ class Kopru:
                 if durum["kod"] is None and (m := CIHAZ_KODU.match(satir) or CIHAZ_KODU_SATIRDA.search(satir)):
                     durum["kod"] = m.group(1)
                     self.yayinla({"ev": "giris", "tur": "kod", "ajan": ajan, "kod": durum["kod"]})
-                if not durum["kod_iste"] and "paste code" in satir.lower():
+                kucuk = satir.lower()
+                if not durum["kod_iste"] and ("paste code" in kucuk or (ajan == "agy" and durum["url"] and (
+                        "code" in kucuk or "kod" in kucuk))):
                     durum["kod_iste"] = True
                     self.yayinla({"ev": "giris", "tur": "kod_iste", "ajan": ajan})
         kod = await surec.wait()

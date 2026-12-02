@@ -161,6 +161,7 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
           Text(switch (widget.ajan) {
             'codex' => '1. Tarayıcıda ChatGPT hesabınla giriş yap.',
             'gh' => '1. Tarayıcıda GitHub hesabınla giriş yap.',
+            'agy' => '1. Tarayıcıda Google hesabınla giriş yap; verilen kodu kopyala.',
             _ => '1. Tarayıcıda Claude hesabınla giriş yap ve izin ver.',
           }, style: t.textTheme.bodyMedium),
           const SizedBox(height: 10),
@@ -212,7 +213,7 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             ),
           ],
-          if (widget.ajan == 'claude') ...[
+          if (widget.ajan == 'claude' || widget.ajan == 'agy') ...[
             const SizedBox(height: 18),
             Text(
               '2. Sayfa bir kod gösterirse buraya yapıştır:',
