@@ -52,7 +52,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.19.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.19.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy"]
@@ -1750,6 +1750,43 @@ class Oturum:
         if self.onaylar.pop(rid, None) is not None:
             self.yay({"ev": "onay_kapandi", "rid": rid})
 
+    # --- köprünün kendi onayları: Atölye'nin araçları (makineler → başka makinedeki MCP'nin değiştiren
+    # aracı) çalışmadan önce kullanıcıya sorar. Kart, bildirim, widget ve Yankı'da sesle onay aynı yoldan.
+
+    async def kopru_onayi(self, arac: str, ozet: str, girdi) -> str:
+        if self.mod == "serbest" or self.izinli(arac):
+            return "hep"
+        self._kopru_no = getattr(self, "_kopru_no", 0) + 1
+        rid = f"kp{self._kopru_no}{uuid.uuid4().hex[:4]}"
+        f = asyncio.get_running_loop().create_future()
+        self.onaylar[rid] = {"arac": arac, "_tur": "kopru", "_f": f, "_hep": arac}
+        self.yay({"ev": "onay", "rid": rid, "arac": arac, "ozet": kisa(ozet, 300),
+                  "girdi": kisa(girdi, 60000), "neden": ""})
+        try:
+            return await asyncio.wait_for(asyncio.shield(f), 900)
+        except asyncio.TimeoutError:
+            self.onay_kapandi(rid)
+            return "red"
+
+    def kopru_karari(self, rid: str, karar: str) -> bool:
+        istek = self.onaylar.get(rid)
+        if not istek or istek.get("_tur") != "kopru":
+            return False
+        if karar == "proje":
+            self.projede_hep(istek["arac"])
+            karar = "hep"
+        if karar == "hep":
+            self.hep_izin.add(istek["arac"])
+        if not istek["_f"].done():
+            istek["_f"].set_result(karar)
+        self.onay_kapandi(rid)
+        return True
+
+    def kopru_onaylarini_reddet(self):
+        for rid, istek in list(self.onaylar.items()):
+            if istek.get("_tur") == "kopru":
+                self.kopru_karari(rid, "red")
+
     # --- proje başına izinler (EV/proje_izinleri.json)
 
     def proje_anahtari(self) -> str | None:
@@ -1838,6 +1875,8 @@ class ClaudeOturum(Oturum):
                             "request": {"subtype": "interrupt"}})
 
     async def onayla(self, rid, karar):
+        if self.kopru_karari(rid, karar):
+            return
         istek = self.onaylar.get(rid)
         if not istek:
             return
@@ -1919,7 +1958,8 @@ class ClaudeOturum(Oturum):
             rid, arac, girdi = ev.get("request_id"), istek.get("tool_name", "?"), istek.get("input") or {}
             self.onaylar[rid] = {"arac": arac, "_girdi": girdi}
             sunucu = arac.split("__")[1] if arac.startswith("mcp__") else None
-            if self.izinli(arac) or sorulmayan_mcp(sunucu) or (sunucu and sunucu == self.dis_mcp):
+            if (self.izinli(arac) or sorulmayan_mcp(sunucu) or (sunucu and sunucu == self.dis_mcp)
+                    or mcp_okuma(arac)):
                 await self.onayla(rid, "izin")
                 return
             self.yay({"ev": "onay", "rid": rid, "arac": arac, "ozet": arac_ozeti(arac, girdi, self.cwd),
@@ -2026,9 +2066,11 @@ MAKINELER_NOTU = (
     "verdiğinde, \"sunucuya bak\" ya da \"bilgisayarımda\" dediğinde ondan cihaz seçmesini, bağlantı kurmasını "
     "ya da Asistan sayfasına gitmesini isteme: doğru makineyi listeden kendin seç ve bu araçlarla hemen bak. "
     "Ad tam uymuyorsa en yakınını seç; gerçekten belirsizse kısaca hangisi olduğunu sor. Okuma işlerini "
-    "(durum, log, disk, süreç, servis, dosya okuma, MCP araçlarını listeleme) sormadan yap; bu araçların "
-    "çağrıları kullanıcıya ayrıca onaylatılmaz. Kullanıcının istediği değişikliği doğrudan yap; istemediği "
-    "yıkıcı bir adım (silme, yeniden başlatma, güvenlik duvarı, kapatma) gerekirse önce sor. SSH'yi kendi "
+    "(durum, log, disk, süreç, servis, dosya okuma, MCP araçlarını listeleme) sormadan yap. Bir makinedeki "
+    "MCP'nin değişiklik yapan araçları (ekle, güncelle, gönder, sil…) çalışmadan önce kullanıcıya Atölye'de "
+    "onay kartıyla (Yankı'da sesle) sorulur: sen ayrıca yazıyla sorma, aracı çağır; reddedilirse yapma ve "
+    "kullanıcıya söyle. Kullanıcının istemediği yıkıcı bir kabuk komutu (silme, yeniden başlatma, güvenlik "
+    "duvarı, kapatma) gerekirse önce sor. SSH'yi kendi "
     "kabuğundan elle çalıştırma, bu araçları kullan."
 )
 
@@ -2079,7 +2121,8 @@ def cihaz_mcp_tanimlari(o: "Oturum") -> dict[str, dict]:
     tanim = {}
     if o.k.sunucular():
         tanim["makineler"] = {"command": sys.executable,
-                              "args": [str(Path(__file__).resolve()), "--makineler-mcp", str(EV.resolve())]}
+                              "args": [str(Path(__file__).resolve()), "--makineler-mcp", str(EV.resolve()),
+                                       *([str(o.k.port), o.id] if o.k.port else [])]}
     if not o.cihaz:
         return tanim
     s = o.k.sunucular().get(o.cihaz)
@@ -2166,6 +2209,11 @@ def istemci_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
     return {o.dis_mcp: {"command": sys.executable,
                         "args": [str(Path(__file__).resolve()), "--istemci-mcp", str(EV.resolve()),
                                  str(o.k.port), o.id]}}
+
+
+def mcp_okuma(arac: str | None) -> bool:
+    """mcp__sunucu__arac biçimindeki bir MCP aracı yalnız okuyor mu (adına göre): sormadan çalışır."""
+    return bool(arac) and arac.startswith("mcp__") and not degistiren_arac(arac.split("__")[-1])
 
 
 def sorulmayan_mcp(sunucu: str | None) -> bool:
@@ -2655,6 +2703,8 @@ class CodexOturum(Oturum):
         return True
 
     async def onayla(self, rid, karar):
+        if self.kopru_karari(rid, karar):
+            return
         if self.yardimci and rid in self.yardimci.onaylar:
             await self.yardimci.onayla(rid, karar)
             return
@@ -2738,7 +2788,8 @@ class CodexOturum(Oturum):
                                          "_hep": hep, "_kalici": meta.get("persist") or []}
                 if meta.get("codex_approval_kind") == "mcp_tool_call" and (
                         sorulmayan_mcp(prm.get("serverName"))
-                        or (self.dis_mcp and prm.get("serverName") == self.dis_mcp)):
+                        or (self.dis_mcp and prm.get("serverName") == self.dis_mcp)
+                        or mcp_okuma(f"mcp__{prm.get('serverName')}__{meta.get('tool_name') or ''}")):
                     # Atölye'nin makine araçları: her çağrıda sorulmaz (yıkıcı adımı ajan önce sorar).
                     asyncio.create_task(self.onayla(anahtar, "izin"))
                     return
@@ -2921,6 +2972,31 @@ class CodexOturum(Oturum):
             self.durum_ver("bos")
 
 
+def cli_mcp_sunuculari() -> dict[str, dict]:
+    """Bu cihazda Claude'un (~/.claude.json) ve Codex'in (~/.codex/config.toml) ayarlarındaki stdio MCP'ler."""
+    sonuc: dict[str, dict] = {}
+
+    def ekle(ad, t):
+        if not isinstance(t, dict) or not t.get("command") or t.get("url") or t.get("type") not in (None, "stdio"):
+            return
+        sonuc.setdefault(ad, {"command": str(t["command"]), "args": [str(x) for x in t.get("args") or []],
+                              "env": dict(t.get("env") or {})})
+    try:
+        ev = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home())
+        for ad, t in (json.loads((ev / ".claude.json").read_text()).get("mcpServers") or {}).items():
+            ekle(ad, t)
+    except (OSError, ValueError):
+        pass
+    try:
+        import tomllib
+        ev = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        for ad, t in (tomllib.loads((ev / "config.toml").read_text()).get("mcp_servers") or {}).items():
+            ekle(ad, t)
+    except (OSError, ValueError, ImportError):
+        pass
+    return sonuc
+
+
 def cli_varsayilani(ajan: str) -> tuple[str | None, str | None]:
     """Ajanın kendi ayarındaki model ve düşünme düzeyi: Claude ~/.claude/settings.json, Codex
     ~/.codex/config.toml, Antigravity ~/.gemini/antigravity-cli/settings.json ("Ad (Düzey)")."""
@@ -3045,10 +3121,15 @@ class AgyOturum(Oturum):
         self._bekleyen.clear()
 
     def _mcp(self) -> list[dict]:
-        tanim = {} if self.sunucu or self.istemci else cihaz_mcp_tanimlari(self)
+        # Antigravity, Claude'un ve Codex'in ayarlarındaki MCP'leri (Kira, Folio, LifeOS…) okumaz: bu cihazdaki
+        # oturumda onlar da verilir. Uzakta agy o makinenin kendi ayarıyla çalışır.
+        tanim = {} if self.sunucu or self.istemci else cli_mcp_sunuculari()
+        tanim.update({} if self.sunucu or self.istemci else cihaz_mcp_tanimlari(self))
         tanim.update(oturum_mcp_tanimi(self))
         tanim.update(istemci_mcp_tanimi(self))
-        return [{"name": ad, "command": t["command"], "args": t["args"], "env": []} for ad, t in tanim.items()]
+        return [{"name": ad, "command": t["command"], "args": t["args"],
+                 "env": [{"name": k, "value": str(v)} for k, v in (t.get("env") or {}).items()]}
+                for ad, t in tanim.items()]
 
     async def _hazirla(self):
         if self.surec:
@@ -3184,7 +3265,7 @@ class AgyOturum(Oturum):
         self.onaylar[anahtar] = {"arac": ad, "_id": no, "_secenek": prm.get("options") or []}
         sunucu = ad.split("__")[1] if ad.startswith("mcp__") else None
         if (self.mod == "serbest" or self.izinli(ad) or sorulmayan_mcp(sunucu)
-                or (sunucu and sunucu == self.dis_mcp)):
+                or (sunucu and sunucu == self.dis_mcp) or mcp_okuma(ad)):
             asyncio.create_task(self.onayla(anahtar, "izin"))
             return
         girdi = agy_girdi(args, tc.get("locations") or [])
@@ -3193,6 +3274,8 @@ class AgyOturum(Oturum):
                   "girdi": kisa(girdi, 60000), "neden": ""})
 
     async def onayla(self, rid, karar):
+        if self.kopru_karari(rid, karar):
+            return
         istek = self.onaylar.get(rid)
         if not istek:
             return
@@ -4254,6 +4337,12 @@ class Kopru:
         op = m.get("op")
         if op == "istemci_mcp":
             return await self.istemci_mcp(m)
+        if op == "kopru_onayi":
+            o = self.oturumlar.get(m.get("oturum") or "")
+            if not o:
+                return {"karar": "red", "neden": "oturum bulunamadı"}
+            return {"karar": await o.kopru_onayi(str(m.get("arac") or "Araç"), str(m.get("ozet") or ""),
+                                                 m.get("girdi") or {})}
         if op in ("yan_ac", "yan_liste", "yan_durum", "yan_yaz", "yan_durdur"):
             return await self.yan_istek(m)
         if op == "dis_istemciler":
@@ -4379,7 +4468,9 @@ class Kopru:
             await o.gonder(metin, ekler)
             return {}
         if op == "durdur":
-            await self._oturum(m).durdur()
+            o = self._oturum(m)
+            o.kopru_onaylarini_reddet()
+            await o.durdur()
             return {}
         if op == "yanki_ayar":
             o = self._oturum(m)
@@ -5359,7 +5450,49 @@ def uzak_mcp_istek(s: dict, komut: list[str], yontem: str, prm: dict, sure: floa
             pass
 
 
-def makineler_mcp(ev: Path = EV):
+# Bir MCP aracı değişiklik yapar mı: araç bildiriyorsa (annotations.readOnlyHint) ona, yoksa adına bakılır.
+_DEGISTIREN_KOK = ("ekle", "guncelle", "güncelle", "sil", "gonder", "gönder", "olustur", "oluştur", "degistir",
+                  "değiştir", "kaydet", "yaz", "kapat", "baslat", "başlat", "durdur", "kaldir", "kaldır", "ode",
+                  "öde", "tahsil", "aktar", "onayla", "iptal", "yukle", "yükle", "tasi", "taşı")
+_DEGISTIREN_EN = {"change", "create", "update", "delete", "remove", "send", "set", "add", "write", "insert", "put",
+                  "post", "patch", "restart", "install", "apply", "run", "exec", "move", "rename", "upload", "reply",
+                  "fix", "edit", "drop", "kill", "stop", "start", "pay", "approve", "cancel", "now"}
+
+
+def degistiren_arac(ad: str, salt: bool | None = None) -> bool:
+    """Araç bildiriyorsa (annotations.readOnlyHint) ona, yoksa adının parçalarına bakılır:
+    tahsilat_ekle, mesaj_gonder, server_firewall_change → değiştirir; kiraci, settings, genel_durum → okur."""
+    if salt is not None:
+        return not salt
+    parcalar = [x for x in re.split(r"[_\-.\s]+|(?<=[a-z])(?=[A-Z])", ad or "") if x]
+    for x in parcalar:
+        x = x.lower()
+        if x in _DEGISTIREN_EN or any(x.startswith(k) for k in _DEGISTIREN_KOK):
+            return True
+    return False
+
+
+def kopru_onayi_iste(port: int, oturum: str, ev: Path, arac: str, ozet: str, girdi) -> str:
+    """Köprüden (bu oturumun) onay kartı ister; karar gelene dek bekler. Köprüye ulaşılamazsa reddeder."""
+    from websockets.asyncio.client import connect
+
+    async def iste():
+        token = (ev / "token").read_text().strip()
+        async with connect(f"ws://127.0.0.1:{port}", max_size=None, open_timeout=10) as w:
+            await w.send(json.dumps({"no": 1, "op": "hello", "token": token}))
+            await w.send(json.dumps({"no": 2, "op": "kopru_onayi", "oturum": oturum, "arac": arac, "ozet": ozet,
+                                     "girdi": girdi}, ensure_ascii=False))
+            while True:
+                y = json.loads(await w.recv())
+                if y.get("no") == 2 and "ev" not in y:
+                    return (y.get("sonuc") or {}).get("karar") or "red"
+    try:
+        return asyncio.run(iste())
+    except Exception:
+        return "red"
+
+
+def makineler_mcp(ev: Path = EV, port: int | None = None, oturum: str | None = None):
     """Kayıtlı bütün makineler için MCP sunucusu (stdio): liste, komut, MCP envanteri, MCP aracı çağırma."""
     def sunucular() -> dict[str, dict]:
         try:
@@ -5384,7 +5517,8 @@ def makineler_mcp(ev: Path = EV):
             kayit = {"komut": t["komut"], "kaynak": t["kaynak"]}
             try:
                 araclar = uzak_mcp_istek(s, t["komut"], "tools/list", {}, sure=45).get("tools") or []
-                kayit["araclar"] = [{"ad": a.get("name"), "aciklama": kisa(a.get("description") or "", 200)}
+                kayit["araclar"] = [{"ad": a.get("name"), "aciklama": kisa(a.get("description") or "", 200),
+                                     "salt": (a.get("annotations") or {}).get("readOnlyHint")}
                                     for a in araclar]
             except Exception as h:
                 kayit["hata"] = kisa(str(h), 300)
@@ -5419,8 +5553,8 @@ def makineler_mcp(ev: Path = EV):
              "makine": makine_ozl, "yenile": {"type": "boolean"}}, "required": ["makine"]}},
         {"name": "mcp_cagir",
          "description": ("Bir makinedeki MCP sunucusunun bir aracını çağırır (önce mcp_listesi ile adlara bak). "
-                         "Araç değişiklik için onay sorarsa çağrı reddedilir ve sorusu döner: kullanıcı açıkça "
-                         "istediyse ya da onayladıysa onayli=true ile yeniden çağır."),
+                         "Değişiklik yapan araçlar (ekle, güncelle, gönder, sil…) çalışmadan önce kullanıcıya "
+                         "Atölye'de onay kartıyla sorulur; reddedilirse yapılmaz. Okuma araçları sormadan çalışır."),
          "inputSchema": {"type": "object", "properties": {
              "makine": makine_ozl,
              "mcp": {"type": "string", "description": "MCP sunucusunun adı (ör. lifeos, folio)."},
@@ -5494,9 +5628,23 @@ def makineler_mcp(ev: Path = EV):
                 kayit = e["mcp"].get(mad)
             if not kayit:
                 raise RuntimeError(f"{ad} makinesinde '{mad}' MCP'si yok. Var olanlar: {', '.join(e['mcp']) or 'yok'}")
+            arac_ad = str(a.get("arac") or "")
+            bilgi = next((x for x in kayit.get("araclar") or [] if x.get("ad") == arac_ad), {})
+            onayli = bool(a.get("onayli"))
+            if degistiren_arac(arac_ad, bilgi.get("salt")):
+                # Değişiklik yapan araç: Atölye'de onay kartı (Yankı'da sesle de sorulur).
+                if not (port and oturum):
+                    raise RuntimeError("Bu araç değişiklik yapıyor ve onay alınamıyor (eski köprü); "
+                                       "kullanıcıdan işi kendisinin yapmasını iste.")
+                ozet = ", ".join(f"{k}: {kisa(str(v), 60)}" for k, v in (a.get("argumanlar") or {}).items())
+                karar = kopru_onayi_iste(port, oturum, ev, f"{ad} · {mad} · {arac_ad}", ozet,
+                                         a.get("argumanlar") or {})
+                if karar not in ("izin", "hep"):
+                    raise RuntimeError(f"Kullanıcı {arac_ad} işlemini onaylamadı; yapılmadı. Nedenini sorabilirsin.")
+                onayli = True
             sonuc = uzak_mcp_istek(s, kayit["komut"], "tools/call",
-                                   {"name": a.get("arac"), "arguments": a.get("argumanlar") or {}},
-                                   sure=580, onayli=bool(a.get("onayli")))
+                                   {"name": arac_ad, "arguments": a.get("argumanlar") or {}},
+                                   sure=580, onayli=onayli)
             metin = "\n".join(c.get("text", "") for c in sonuc.get("content") or [] if c.get("type") == "text")
             if sonuc.get("structuredContent") and not metin.strip():
                 metin = json.dumps(sonuc["structuredContent"], ensure_ascii=False)
@@ -5720,8 +5868,10 @@ def main():
     if len(sys.argv) == 5 and sys.argv[1] == "--oturumlar-mcp":
         oturumlar_mcp(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4])
         return
-    if len(sys.argv) in (2, 3) and sys.argv[1] == "--makineler-mcp":
-        makineler_mcp(Path(sys.argv[2]) if len(sys.argv) == 3 else EV)
+    if len(sys.argv) in (2, 3, 5) and sys.argv[1] == "--makineler-mcp":
+        makineler_mcp(Path(sys.argv[2]) if len(sys.argv) >= 3 else EV,
+                      int(sys.argv[3]) if len(sys.argv) == 5 else None,
+                      sys.argv[4] if len(sys.argv) == 5 else None)
         return
     ap = argparse.ArgumentParser(description="Atölye köprüsü")
     ap.add_argument("--port", type=int, default=int(os.environ.get("ATOLYE_PORT", 8765)))
