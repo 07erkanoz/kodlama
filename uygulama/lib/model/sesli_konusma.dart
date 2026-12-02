@@ -104,6 +104,14 @@ class SesliKonusma extends ChangeNotifier {
         },
         'video': false,
       });
+      // WebRTC sesi telefon görüşmesi gibi ahizeye (kulaklık hoparlörü)
+      // yönlendirir; Yankı telefon elde ya da masada konuşulduğu için ana
+      // hoparlörden çalsın — kulaklık/Bluetooth takılıysa o tercih edilir.
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          await Helper.setSpeakerphoneOnButPreferBluetooth();
+        } catch (_) {}
+      }
       for (var deneme = 1; ; deneme++) {
         final pc = _pc = await createPeerConnection({
           'sdpSemantics': 'unified-plan',
