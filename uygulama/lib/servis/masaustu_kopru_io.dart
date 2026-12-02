@@ -27,6 +27,14 @@ class MasaustuKopru {
     return _anahtar();
   }
 
+  /// Köprüyü uygulamayla gelen sürümle yeniden başlatır.
+  static Future<String?> yenidenBaslat({required int port}) async {
+    if (!destekleniyor) return null;
+    await _suren;
+    await (_suren = _baslat(port, yenile: true).whenComplete(() => _suren = null));
+    return _anahtar();
+  }
+
   static String? _anahtar() {
     try {
       final f = File('$_ev/token');
@@ -81,13 +89,55 @@ class MasaustuKopru {
     return venv;
   }
 
-  static Future<void> _baslat(int port) async {
-    if (await _acik(port)) return;
+  /// Çalışan köprünün sürümü (/saglik: "atolye 0.18.0"); okunamazsa null.
+  static Future<String?> _calisanSurum(int port) async {
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    try {
+      final istek = await c.get('127.0.0.1', port, '/saglik');
+      final yanit = await istek.close().timeout(const Duration(seconds: 3));
+      final govde = await yanit
+          .transform(const SystemEncoding().decoder)
+          .join()
+          .timeout(const Duration(seconds: 3));
+      final m = RegExp(r'atolye\s+(\S+)').firstMatch(govde);
+      return m?.group(1);
+    } catch (_) {
+      return null;
+    } finally {
+      c.close(force: true);
+    }
+  }
+
+  /// Eski köprüyü kapatır: uygulama güncellendiyse ya da kullanıcı "Güncelle" dediyse.
+  /// Oturumlar köprünün kaydında durur, yeni köprü kaldığı yerden sürdürür.
+  static Future<void> _durdur(int port) async {
+    try {
+      await Process.run('pkill', ['-f', 'atolye_kopru.py --port $port']);
+    } catch (_) {}
+    for (var i = 0; i < 40 && await _acik(port); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+  }
+
+  static Future<void> _baslat(int port, {bool yenile = false}) async {
+    final kaynak = await rootBundle.loadString('assets/kurulum/atolye_kopru.py');
+    if (await _acik(port)) {
+      // Uygulama güncellenmiş ama önceki sürümün köprüsü hâlâ çalışıyor olabilir:
+      // sürümü farklıysa kapatılır, uygulamayla gelen sürüm başlatılır.
+      final paketteki =
+          RegExp(r'^SURUM = "([^"]+)"', multiLine: true).firstMatch(kaynak)?.group(1);
+      final calisan = await _calisanSurum(port);
+      if (!yenile && (calisan == null || calisan == paketteki)) return;
+      await _durdur(port);
+      if (await _acik(port)) {
+        throw StateError(
+          'Eski köprü ($calisan) kapatılamadı; portu kullanan süreci kapatıp yeniden dene.',
+        );
+      }
+    }
     final betik = File('$_ev/kopru/atolye_kopru.py');
     await betik.parent.create(recursive: true);
-    await betik.writeAsString(
-      await rootBundle.loadString('assets/kurulum/atolye_kopru.py'),
-    );
+    await betik.writeAsString(kaynak);
     final python = await _python();
     final env = <String, String>{};
     final home = Platform.environment['HOME'];

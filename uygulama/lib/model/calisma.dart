@@ -366,10 +366,37 @@ class Calisma extends ChangeNotifier {
           .map((m) => m.cast<String, dynamic>())
           .toList();
       hata = null;
+      _eskiyseGuncelle();
     } catch (e) {
       hata = e.toString();
     }
     notifyListeners();
+  }
+
+  /// Uygulama güncellendi ama köprü eski kaldıysa (Termux, masaüstü ya da profildeki
+  /// makine) kullanıcıyı beklemeden günceller. Çalışan bir iş varsa onu kesmemek için
+  /// bekler (sonraki tazelemede yeniden bakılır); aynı sürüm için bir kez dener, olmazsa
+  /// başlangıçtaki "Güncelle" kartı kalır.
+  final Set<String> _otomatikGuncellenen = {};
+  void _eskiyseGuncelle() {
+    if (!kopruEski || kopruGuncelleniyor) return;
+    if (oturumlar.any((o) => o['durum'] == 'calisiyor')) return;
+    // Termux'ta yalnız köprünün kendini güncelleyebildiği durumda (terminal açtırmadan).
+    if (profil == null &&
+        !MasaustuKopru.destekleniyor &&
+        !yetenek('kopru_guncelle')) {
+      return;
+    }
+    if (!_otomatikGuncellenen.add('${profil?['id'] ?? 'yerel'}:$kopruSurumu')) return;
+    unawaited(() async {
+      try {
+        if (profil != null) {
+          await uzakKopruyuGuncelle();
+        } else {
+          await kopruyuGuncelle();
+        }
+      } catch (_) {}
+    }());
   }
 
   /// Kimliği bilinen oturumu aç (bildirime dokununca); listede yoksa önce tazele.
@@ -531,7 +558,11 @@ class Calisma extends ChangeNotifier {
     kopruGuncelleniyor = true;
     notifyListeners();
     try {
-      if (yetenek('kopru_guncelle')) {
+      if (profil == null && MasaustuKopru.destekleniyor) {
+        // Masaüstü: köprü uygulamanın içinden gelir; eskisi kapatılıp bu sürüm başlatılır.
+        final anahtar = await MasaustuKopru.yenidenBaslat(port: ayarlar.port);
+        if (anahtar != null) ayarlar.token = anahtar;
+      } else if (yetenek('kopru_guncelle')) {
         final kopru = await rootBundle.loadString(
           'assets/kurulum/atolye_kopru.py',
         );

@@ -7,6 +7,7 @@ import '../arayuz/ortak.dart';
 import '../arayuz/yanki/yanki_paneli.dart';
 import '../model/calisma.dart';
 import '../servis/kopru_istemci.dart';
+import '../servis/masaustu_kopru.dart';
 import '../servis/termux.dart';
 import 'klonla_penceresi.dart';
 import 'kurulum_paneli.dart';
@@ -692,6 +693,9 @@ class _KopruUyarisi extends StatelessWidget {
             child: Text(
               calisma.profil != null
                   ? '${calisma.profilAdi} makinesindeki köprü eski (${calisma.kopruSurumu}). Bu cihazdaki sürümle güncelle.'
+                  : MasaustuKopru.destekleniyor
+                  ? 'Bu bilgisayardaki köprü eski (${calisma.kopruSurumu}); uygulama güncellendi ama eski köprü '
+                        'hâlâ çalışıyor. Güncelle deyince yeni sürümle yeniden başlar, oturumlar kaldığı yerden sürer.'
                   : 'Termux\'taki köprü eski (${calisma.kopruSurumu}). Model ve düşünme seçimi, '
                         'araç listesi gibi yeni özellikler için güncelle.',
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurface),
@@ -701,7 +705,9 @@ class _KopruUyarisi extends StatelessWidget {
           FilledButton(
             onPressed:
                 calisma.kopruGuncelleniyor ||
-                    (!Termux.destekleniyor && calisma.profil == null)
+                    (!Termux.destekleniyor &&
+                        !MasaustuKopru.destekleniyor &&
+                        calisma.profil == null)
                 ? null
                 : () async {
                     if (calisma.profil != null) {
