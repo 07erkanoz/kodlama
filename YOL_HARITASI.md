@@ -4,7 +4,7 @@ Hedef: Atölye, ajan CLI'larını telefondan sürmekle kalmasın; ajanların yap
 geri alınabilir, paralel, arka planda süren ve izlenebilir hale getirsin.
 
 Güvenlik işleri (Tailscale, köprüde TLS, cihaz başına token) bu planın dışında,
-sonraya bırakıldı.
+sonraya bırakıldı. Uzak bağlantının şifreli hub'ı 6. aşamada.
 
 ## Şu an elimizde olanlar
 
@@ -39,6 +39,8 @@ Plan bunların üstüne kurulur, sıfırdan yazılmaz:
 | 3 | Arka plan iş kuyruğu, bildirim, kota uyarısı | Görevleri sıraya koyar; telefon kapalıyken sürmesi için sunucu köprüsü gerekiyor. | B |
 | 4 | Uzaktan derleme ve önizleme | Bağımsız. SSH altyapısı hazır; 0'dan sonra herhangi bir anda yapılabilir. | O |
 | 5 | Ajan katmanı: ACP istemcisi, Claude kontrol protokolü (SDK yerine), model yönlendirme ve maliyet | Sürücü yapısının modüler olması (0) gerekiyor. Görev başına maliyet de 2–3'ten yararlanıyor. | B |
+| 6 | Uzak bağlantı için LifeOS hub (QR ile eşleşme, uçtan uca şifreli aktarım) | Profiller (SSH tüneli) çalışıyor; hub, SSH'ye ulaşılamayan ağlar için ikinci yol. 0'ın protokol şemasından yararlanır. | B |
+| 7 | Bağlı uygulamaların araçları: Folio'nun MCP'si köprü üzerinden | Bağlı uygulama altyapısı (köprü 0.18.0) hazır; ajanın Folio'nun ajandasına, dosyalarına erişmesi için gerekiyor. | O |
 
 Boy: K küçük (birkaç gün), O orta (yaklaşık bir hafta), B büyük (birkaç hafta).
 
@@ -345,6 +347,81 @@ Durumlar: bekliyor → çalışıyor → onay bekliyor → bitti / hata → birl
 **Bitti sayılır:**
 - Bir haftalık kullanım hangi görev ve modelin ne kadar harcadığını gösteriyor.
 - Kota dolunca kuyruk yedek ajanla sürüyor.
+
+---
+
+## Aşama 6: Uzak bağlantı için LifeOS hub
+
+**Sorun:** Köprü profilleri başka makinedeki Atölye'ye SSH tüneliyle bağlanıyor. Bu, iki cihaz
+birbirine SSH ile ulaşabildiğinde iyi çalışıyor. Telefon mobil veride, bilgisayar evde modem
+arkasındayken ise port açmak ya da VPN kurmak gerekiyor. Eşleşme de SSH anahtarı ve sunucu
+kaydı istiyor.
+
+**Çözüm:** İki taraf da dışarıdaki tek bir aracıya (hub) giden bağlantı kurar; hub iki ucu
+birbirine bağlar. Hub trafiği görmez: içerik iki cihaz arasında uçtan uca şifrelenir.
+
+**Kapsam dışı:** Sunuculardaki işler (uzak oturum, `makineler` aracı, uzak köprü kurulumu)
+SSH ile kalır. Hub yalnız "bir cihazdaki Atölye'den başka bir cihazın köprüsüne bağlanmak"
+içindir. SSH tüneli seçeneği de olduğu gibi kalır.
+
+**Yapılacaklar:**
+- **Hub sunucusu (LifeOS sunucusunda):**
+  - WebSocket aktarıcı: her cihaz kendi kimliğiyle bağlanır, eşleşmiş iki cihazın çerçevelerini
+    birbirine iletir. İçeriği açmaz, saklamaz.
+  - Kimlik: cihaz başına anahtar çifti; hub yalnız açık anahtarları ve eşleşmeleri bilir.
+  - Sınırlar: cihaz başına bağlantı ve bant genişliği sınırı, boşta kalan bağlantıyı kapatma.
+  - Folio'nun canlı paylaşım aracısının (`canli.lifeos.com.tr`) altyapısı incelenir; ortak
+    kullanılabiliyorsa aynı servis genişletilir.
+- **Eşleşme:**
+  - Köprünün olduğu cihaz (bilgisayar) bir QR kodu gösterir: hub adresi, cihaz kimliği,
+    tek kullanımlık eşleşme kodu ve açık anahtar.
+  - Telefon tarar, kendi açık anahtarını gönderir. İki taraf kısa bir doğrulama kodu gösterir
+    (aynı mı?), kullanıcı onaylar.
+  - Eşleşme köprü profillerine "hub" türünde bir profil olarak eklenir. Ayarlar › Köprü
+    profilleri'nden kaldırılabilir; kaldırınca hub'daki eşleşme de silinir.
+- **Uçtan uca şifreleme:** Eşleşmede iki cihaz arasında ortak anahtar çıkarılır (X25519),
+  çerçeveler ChaCha20-Poly1305 ile şifrelenir, sıra numarasıyla tekrar oynatma engellenir.
+  Hub ele geçse bile ne içeriği okuyabilir ne de komut sokabilir.
+- **Köprü tarafı:** Köprü hub'a giden bağlantıyı açık tutar (koparsa yeniden bağlanır).
+  Hub'dan gelen, şifresi çözülmüş çerçeveyi yerel bir WebSocket istemcisi gibi işler. Var olan
+  protokol ve olay akışı (kaçan olaylar dahil) aynen kullanılır.
+- **Uygulama tarafı:** `KopruIstemci`'nin altına bir aktarım katmanı: doğrudan WebSocket ya da
+  hub. Profil türüne göre seçilir; geri kalan uygulama farkı bilmez.
+- **Bağlantı sırası:** Aynı ağda ya da SSH tüneli kurulabiliyorsa doğrudan bağlanılır; olmazsa
+  hub'a düşülür. Pencere çubuğunda hangi yolun kullanıldığı görünür.
+- **Dosyalar:** `/dosya` ve `/s/` (resim, PDF, HTML önizleme) de hub üzerinden, aynı
+  şifreleme ile taşınır; büyük dosyalar parçalanır.
+
+**Bitti sayılır:**
+- Telefon mobil verideyken, bilgisayar evde port açılmamışken QR ile eşleşip bilgisayardaki
+  oturumlara bağlanılıyor; onaylar ve bildirimler geliyor.
+- Hub'ın kaydında yalnız cihaz kimlikleri ve şifreli çerçevelerin boyutu var.
+- Eşleşme kaldırılınca o cihaz hub üzerinden bir daha bağlanamıyor.
+
+---
+
+## Aşama 7: Bağlı uygulamaların araçları (Folio'nun MCP'si)
+
+**Durum:** Köprü 0.18.0'dan beri Folio, Atölye'nin izin ekranından aldığı ayrı anahtarla
+köprüye bağlanıp Claude ve Codex'e soru sorabiliyor. Ama ajanın Folio'nun araçları (ajanda,
+duruşmalar, dosyalar, mevzuat) yok: "bu hafta duruşmalarım neler?" sorusuna cevap veremiyor.
+Masaüstünde Folio bunu kendi MCP sunucusunu CLI'a vererek yapıyor; telefonda Termux'taki CLI,
+Folio'yu süreç olarak başlatamaz.
+
+**Yapılacaklar:**
+- **Folio:** Telefonda yalnız 127.0.0.1'de dinleyen, anahtarlı bir MCP sunucusu (akışlı HTTP)
+  açar; masaüstündeki `FolioMcp` araçlarını sunar. Değiştiren araçlar yine Folio'da kullanıcıya
+  sorulur.
+- **Köprü:** Bağlı uygulamanın `oturum_ac` isteği bir MCP tanımı taşıyabilir
+  (`mcp: {ad, url, anahtar}`). Yalnız `http://127.0.0.1:PORT/...` adresleri kabul edilir.
+  Claude'a `--mcp-config` (http türü, başlıkta anahtar), Codex'e `mcp_servers.<ad>.url` ile
+  verilir; bu sunucunun araç çağrıları ayrıca onaylatılmaz.
+- **Ajana not:** Oturumun yönergesine "Folio'nun araçları var, önce onlarla bak" eklenir.
+
+**Bitti sayılır:**
+- Folio'da Claude (Atölye) seçiliyken "bu hafta duruşmalarım neler?" sorusu Folio'nun
+  ajandasından cevaplanıyor.
+- MCP adresi 127.0.0.1 dışını gösteren bir istek köprüde reddediliyor.
 
 ---
 
