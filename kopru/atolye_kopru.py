@@ -52,10 +52,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.18.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.18.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -2110,6 +2110,50 @@ def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
     return {"oturumlar": {"command": sys.executable,
                           "args": [str(Path(__file__).resolve()), "--oturumlar-mcp", str(EV.resolve()),
                                    str(o.k.port), o.id]}}
+
+
+# Çalışma alanının "kod şehri": projenin metin dosyaları ve satır sayıları (en büyük 180 dosya).
+HARITA_ATLA = {".git", "build", "node_modules", ".dart_tool", "venv", ".venv", "__pycache__", ".atolye", ".gradle",
+               "Pods", ".idea", ".vscode", "dist", ".next", "target", ".cache", "ephemeral", ".pub-cache"}
+HARITA_UZANTI = {".dart", ".py", ".kt", ".java", ".swift", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".c", ".cc",
+                 ".cpp", ".h", ".hpp", ".cs", ".rb", ".php", ".sh", ".md", ".yaml", ".yml", ".json", ".toml", ".html",
+                 ".css", ".scss", ".sql", ".gradle", ".kts", ".xml", ".vue", ".svelte", ".lua", ".txt", ".cmake"}
+
+
+def proje_haritasi(kok: Path, sinir: int = 180) -> dict:
+    dosyalar = []
+    for dizin, altlar, adlar in os.walk(kok):
+        altlar[:] = [a for a in altlar if a not in HARITA_ATLA and not a.startswith(".")]
+        for ad in adlar:
+            p = Path(dizin) / ad
+            if p.suffix.lower() not in HARITA_UZANTI:
+                continue
+            try:
+                if p.stat().st_size > 2_000_000:
+                    continue
+                satir = p.read_bytes().count(b"\n") + 1
+            except OSError:
+                continue
+            dosyalar.append([str(p.relative_to(kok)), satir])
+        if len(dosyalar) > 6000:
+            break
+    toplam = len(dosyalar)
+    dosyalar.sort(key=lambda d: -d[1])
+    return {"kok": str(kok), "dosyalar": dosyalar[:sinir], "toplam": toplam}
+
+
+async def uzak_proje_haritasi(s: dict, klasor: str, sinir: int = 180) -> dict:
+    atla = " ".join(f"-name {shlex.quote(a)} -prune -o" for a in sorted(HARITA_ATLA))
+    uz = " -o ".join(f"-name '*{u}'" for u in sorted(HARITA_UZANTI))
+    betik = (f"cd {_uzak_hedef(klasor)} && find . {atla} -type f \\( {uz} \\) -size -2M -print 2>/dev/null "
+             f"| head -3000 | tr '\\n' '\\0' | xargs -0 wc -l 2>/dev/null | sort -rn | head -{sinir + 1}")
+    kod, out, err = await calistir(ssh_hedef(s) + ["--", uzak_bash(betik)], sure=40)
+    dosyalar = []
+    for satir in out.splitlines():
+        parca = satir.strip().split(None, 1)
+        if len(parca) == 2 and parca[0].isdigit() and parca[1] != "total":
+            dosyalar.append([parca[1].removeprefix("./"), int(parca[0])])
+    return {"kok": klasor, "dosyalar": dosyalar[:sinir], "toplam": len(dosyalar)}
 
 
 def istemci_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
@@ -4171,6 +4215,14 @@ class Kopru:
             return {"modeller": await self.modeller(m.get("ajan", "claude")), "effort_adlari": EFFORT_ADLARI}
         if op == "listele":
             return self.listele(m.get("yol") or KOK)
+        if op == "proje_haritasi":
+            o = self.oturumlar.get(m.get("oturum") or "")
+            if o and o.sunucu:
+                s = self.sunucular().get(o.sunucu)
+                if not s:
+                    raise ValueError("sunucu bulunamadı")
+                return await uzak_proje_haritasi(s, o.uzak_klasor or "~")
+            return await asyncio.to_thread(proje_haritasi, guvenli_yol(m.get("cwd") or (o.cwd if o else KOK)))
         if op == "oku":
             return self.oku(m["yol"])
         if op == "yaz":

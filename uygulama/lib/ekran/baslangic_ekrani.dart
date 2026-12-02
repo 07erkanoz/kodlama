@@ -267,6 +267,14 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
       listenable: c,
       builder: (context, _) {
         final bagli = c.baglanti == BaglantiDurumu.bagli;
+        // Kenar çubuğundaki bir grubun "Bu projede yeni oturum"u: o proje seçili gelir.
+        final istenen = c.istenenProje;
+        if (istenen != null) {
+          c.istenenProje = null;
+          _sunucu = istenen.sunucu;
+          _uzakKlasor = istenen.uzakKlasor;
+          if (istenen.cwd != null) _proje = istenen.cwd;
+        }
         final proje = _seciliProje;
         final ajan = _seciliAjan;
         final projeAdi = proje?.split('/').last ?? 'Proje seç';
@@ -323,6 +331,41 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                       _yerVeAjan(
                         dar: dar,
                         yer: [
+                          // Birden çok köprü: hangi makinenin Atölye'sinde.
+                          if (c.makineListesi.length > 1) ...[
+                            Flexible(
+                              child: SecimCipi<String>(
+                                simge: Icon(
+                                  c.etkinMakine == 'yerel'
+                                      ? Icons.smartphone_outlined
+                                      : Icons.hub_outlined,
+                                ),
+                                etiket: c.makineAdi(c.etkinMakine),
+                                ipucu: 'Hangi makinede',
+                                secili: c.etkinMakine,
+                                secenekler: [
+                                  for (final (id, ad) in c.makineListesi)
+                                    (
+                                      id,
+                                      ad,
+                                      id == 'yerel'
+                                          ? 'Bu cihazın köprüsü'
+                                          : 'Atölye köprüsü (SSH tüneli)',
+                                      true,
+                                    ),
+                                ],
+                                secildi: (v) {
+                                  setState(() {
+                                    _sunucu = null;
+                                    _uzakKlasor = null;
+                                    _proje = null;
+                                  });
+                                  c.profilSec(v == 'yerel' ? null : v);
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
                           if (c.sunucular.isNotEmpty) ...[
                             Flexible(
                               child: SecimCipi<String>(
@@ -332,12 +375,21 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                       : Icons.dns_outlined,
                                 ),
                                 etiket: sunucu == null
-                                    ? 'Bu cihaz'
+                                    ? (c.makineListesi.length > 1
+                                          ? 'Köprünün makinesi'
+                                          : 'Bu cihaz')
                                     : sunucu['ad'] as String,
                                 ipucu: 'Nerede çalışsın',
                                 secili: _sunucu ?? '',
                                 secenekler: [
-                                  ('', 'Bu cihaz', 'Termux içinde', true),
+                                  (
+                                    '',
+                                    c.makineListesi.length > 1
+                                        ? 'Köprünün makinesi'
+                                        : 'Bu cihaz',
+                                    'Termux içinde',
+                                    true,
+                                  ),
                                   for (final s in c.sunucular)
                                     (
                                       s['ad'] as String,

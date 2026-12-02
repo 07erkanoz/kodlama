@@ -57,6 +57,28 @@ class Ayarlar {
       v == null ? _p.remove('etkinProfil') : _p.setString('etkinProfil', v);
 
   /// Linux: kapatınca pencere gizlenip sistem tepsisinde kalsın.
+  /// Kenar çubuğundaki sohbetler: projeye göre gruplu (varsayılan) ya da tarihe göre.
+  bool get projeyeGoreGrupla => _p.getBool('projeyeGoreGrupla') ?? true;
+  set projeyeGoreGrupla(bool v) => _p.setBool('projeyeGoreGrupla', v);
+
+  /// Kenar çubuğunda açılmış proje grupları (proje anahtarları); gruplar kapalı gelir.
+  Set<String> get acikGruplar =>
+      (_p.getStringList('acikGruplar') ?? const []).toSet();
+  set acikGruplar(Set<String> v) => _p.setStringList('acikGruplar', v.toList());
+
+  /// Proje gruplarına kullanıcının verdiği adlar: proje anahtarı → ad.
+  Map<String, String> get grupAdlari {
+    try {
+      return (jsonDecode(_p.getString('grupAdlari') ?? '{}') as Map)
+          .cast<String, String>();
+    } catch (_) {
+      return {};
+    }
+  }
+
+  set grupAdlari(Map<String, String> v) =>
+      _p.setString('grupAdlari', jsonEncode(v));
+
   bool get tepsideKal => _p.getBool('tepsideKal') ?? false;
   set tepsideKal(bool v) => _p.setBool('tepsideKal', v);
 

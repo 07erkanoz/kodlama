@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../arayuz/kota_dugmesi.dart';
+import '../arayuz/arka_onaylar.dart';
 import '../arayuz/kamera.dart';
 import '../arayuz/ortak.dart';
+import '../arayuz/pencere.dart' show ozelPencereCubugu;
 import '../arayuz/yerlesim.dart';
 import '../model/calisma.dart';
 import '../model/sohbet.dart';
 import '../servis/guncelleme.dart';
 import '../servis/termux.dart';
+import 'calisma_alani.dart';
 import 'canli_onizleme.dart';
 import 'baslangic_ekrani.dart';
 import 'dosya_paneli.dart';
@@ -262,6 +266,17 @@ AppBar _ustCubukIci(
             ),
     ),
     actions: [
+      if (!ozelPencereCubugu && c.kotalar.isNotEmpty) KotaDugmesi(calisma: c),
+      if (s != null)
+        IconButton(
+          tooltip: 'Çalışma alanı',
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => CalismaAlani(calisma: c, sohbet: s),
+            ),
+          ),
+          icon: const Icon(Icons.view_in_ar_rounded),
+        ),
       if (s != null && dosyalar == _DosyaDugmesi.cekmece)
         Builder(
           builder: (context) => IconButton(
@@ -341,12 +356,21 @@ enum _DosyaDugmesi { yok, cekmece, panel }
 
 Widget _govde(Calisma c, {void Function(String)? dosyaAc}) {
   final s = c.secili;
-  if (s == null) return BaslangicEkrani(calisma: c);
-  return SohbetGorunumu(
-    key: ValueKey(s.id),
-    calisma: c,
-    sohbet: s,
-    dosyaAc: dosyaAc,
+  final icerik = s == null
+      ? BaslangicEkrani(calisma: c)
+      : SohbetGorunumu(
+          key: ValueKey(s.id),
+          calisma: c,
+          sohbet: s,
+          dosyaAc: dosyaAc,
+        );
+  // Başka makinelerden gelen onaylar üstte (yalnız birden çok makine varken).
+  if (c.makineListesi.length < 2) return icerik;
+  return Column(
+    children: [
+      ArkaOnaylar(calisma: c),
+      Expanded(child: icerik),
+    ],
   );
 }
 
@@ -427,12 +451,14 @@ class _Orta extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = calisma;
     return Scaffold(
-      endDrawer: _dosyaCekmecesi(context, c, 380),
       body: IkiPanel(
         solGenislik: 268,
         solAcik: c.kenarCubugu,
         sol: OturumListesi(calisma: c),
         sag: Scaffold(
+          // Dosya düğmesi en yakın Scaffold'un çekmecesini açar: çekmece burada
+          // olmalı (dıştaki Scaffold'da olunca düğme hiçbir şey yapmıyordu).
+          endDrawer: _dosyaCekmecesi(context, c, 380),
           appBar: _ustCubuk(
             context,
             c,

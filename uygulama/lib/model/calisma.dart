@@ -13,6 +13,7 @@ import '../servis/paylasim.dart';
 import '../servis/termux.dart';
 import '../servis/yerel_dosya.dart';
 import 'kurulum.dart';
+import 'makine.dart';
 import 'sesli_konusma.dart';
 import 'sohbet.dart';
 import 'terminal_oturumu.dart';
@@ -39,7 +40,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.18.1';
+  static const gerekenKopruSurumu = '0.18.2';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -168,8 +169,11 @@ class Calisma extends ChangeNotifier {
         _istemciKur(ayarlar.port, ayarlar.token);
       }
       await istemci.baglan();
+      // Öteki makinelere tünel bu cihazın köprüsünden açılır: bağlandıktan sonra.
+      unawaited(makineleriKur());
       return;
     }
+    unawaited(makineleriKur());
     // Başka makinedeki köprü: bu cihazın köprüsü oraya tünel açar, uygulama
     // tünelin buradaki ucuna o köprünün anahtarıyla bağlanır.
     try {
@@ -245,6 +249,7 @@ class Calisma extends ChangeNotifier {
         await _yerelde((y) => y.iste('tunel_kapat', {'sunucu': p['sunucu']}));
       } catch (_) {}
     }
+    await makineleriKur();
     notifyListeners();
   }
 
@@ -403,6 +408,11 @@ class Calisma extends ChangeNotifier {
   Future<void> oturumuAc(String id) async {
     var ozet = oturumlar.where((o) => o['id'] == id).firstOrNull;
     if (ozet == null) {
+      // Başka bir makinedeki sohbet (arka plandan gelen bildirim): o makineye geç.
+      for (final m in arkaMakineler.values) {
+        final o = m.oturumlar.where((x) => x['id'] == id).firstOrNull;
+        if (o != null) return makinedeAc(m.id, o);
+      }
       await yenile();
       ozet = oturumlar.where((o) => o['id'] == id).firstOrNull;
     }
@@ -680,8 +690,15 @@ class Calisma extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Başlangıç ekranında seçilmesi istenen proje (kenar çubuğundaki grubun
+  /// "Bu projede yeni oturum"u): yerel yol ya da sunucu ve uzak klasör.
+  ({String? cwd, String? sunucu, String? uzakKlasor})? istenenProje;
+
   /// Seçili oturumdan çık: başlangıç ekranına dön.
-  void baslangica() {
+  void baslangica({String? cwd, String? sunucu, String? uzakKlasor}) {
+    if (cwd != null || sunucu != null) {
+      istenenProje = (cwd: cwd, sunucu: sunucu, uzakKlasor: uzakKlasor);
+    }
     secili?.dispose();
     secili = null;
     onizlenen = null;
@@ -840,6 +857,110 @@ class Calisma extends ChangeNotifier {
     _olayAbone?.cancel();
     secili?.dispose();
     istemci.kapat();
+    for (final m in arkaMakineler.values) {
+      m.dispose();
+    }
     super.dispose();
+  }
+
+  // --- birden çok köprü: etkin makine Calisma'nın kendi bağlantısı; ötekilere
+  // arka planda bağlı kalınır (sohbet listesi, onaylar, bildirimler).
+
+  /// Etkin makine: 'yerel' (bu cihaz) ya da profil kimliği.
+  String get etkinMakine => profil?['id'] as String? ?? 'yerel';
+
+  /// Bütün makineler: bu cihaz ve köprü profilleri, (kimlik, ad).
+  List<(String, String)> get makineListesi => [
+    ('yerel', 'Bu cihaz'),
+    for (final p in ayarlar.kopruProfilleri)
+      (p['id'] as String, p['ad'] as String? ?? p['sunucu'] as String? ?? '?'),
+  ];
+
+  String makineAdi(String id) =>
+      makineListesi.where((m) => m.$1 == id).firstOrNull?.$2 ?? id;
+
+  /// Etkin olmayan makinelerin arka plan bağlantıları.
+  final arkaMakineler = <String, Makine>{};
+  final _arkaAbone = <String, StreamSubscription>{};
+
+  /// Arka plandaki makinelerin olayları ('makine' alanıyla): bildirimler dinler.
+  final _arkaAkisi = StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get arkaOlaylar => _arkaAkisi.stream;
+
+  /// Etkin olmayan her makineye bağlanır; artık olmayanları ya da etkin olanı kapatır.
+  Future<void> makineleriKur() async {
+    final istenen = {
+      for (final m in makineListesi)
+        if (m.$1 != etkinMakine) m.$1: m.$2,
+    };
+    for (final id in arkaMakineler.keys.toList()) {
+      if (!istenen.containsKey(id)) {
+        await _arkaAbone.remove(id)?.cancel();
+        arkaMakineler.remove(id)?.dispose();
+      }
+    }
+    for (final e in istenen.entries) {
+      if (arkaMakineler.containsKey(e.key)) continue;
+      final p = ayarlar.kopruProfilleri
+          .where((x) => x['id'] == e.key)
+          .firstOrNull;
+      final m = Makine(
+        id: e.key,
+        ad: e.value,
+        tunel: p == null
+            ? () async => (port: ayarlar.port, token: ayarlar.token)
+            : () async {
+                final r = await _yerelde(
+                  (y) => y.iste('tunel_ac', {
+                    'sunucu': p['sunucu'],
+                    'port': p['port'],
+                  }),
+                );
+                return (
+                  port: (r['port'] as num).toInt(),
+                  token: p['token'] as String,
+                );
+              },
+      );
+      arkaMakineler[e.key] = m;
+      m.addListener(notifyListeners);
+      _arkaAbone[e.key] = m.olaylar.listen(
+        (ev) => _arkaAkisi.add({...ev, 'makine': m.id}),
+      );
+      unawaited(m.baslat());
+    }
+    notifyListeners();
+  }
+
+  /// Bir sohbetin hangi makinede olduğu (etkin makine ya da arka plandaki biri).
+  String? oturumunMakinesi(String oturum) {
+    if (oturumlar.any((o) => o['id'] == oturum)) return etkinMakine;
+    for (final m in arkaMakineler.values) {
+      if (m.oturumlar.any((o) => o['id'] == oturum) ||
+          m.onaylar.containsKey(oturum)) {
+        return m.id;
+      }
+    }
+    return null;
+  }
+
+  /// Onay kararını sohbetin bulunduğu makinenin köprüsüne iletir.
+  Future<void> onayVer(String oturum, String rid, String karar) async {
+    final mid = oturumunMakinesi(oturum);
+    final hedef = mid == null || mid == etkinMakine
+        ? istemci
+        : arkaMakineler[mid]?.istemci ?? istemci;
+    await hedef.iste('onay', {'oturum': oturum, 'rid': rid, 'karar': karar});
+  }
+
+  /// Başka bir makinedeki sohbeti açar: o makine etkin olur.
+  Future<void> makinedeAc(String makine, Map<String, dynamic> ozet) async {
+    if (makine != etkinMakine) {
+      await profilSec(makine == 'yerel' ? null : makine);
+      for (var i = 0; i < 40 && baglanti != BaglantiDurumu.bagli; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+    }
+    await sec(ozet);
   }
 }

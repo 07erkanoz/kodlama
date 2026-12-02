@@ -23,6 +23,7 @@ class BildirimYoneticisi {
     SesliKonusma.herhangiAcik.addListener(_servisiGuncelle);
     onayDegisti.addListener(_servisiGuncelle);
     _abone = c.olaylar.listen(_olay);
+    _arkaAbone = c.arkaOlaylar.listen(_arkaOlay);
     Bildirim.dinle(
       acildi: _oturumuAc,
       karar: _karar,
@@ -42,6 +43,7 @@ class BildirimYoneticisi {
   final Calisma c;
   late final AppLifecycleListener _yasam;
   StreamSubscription? _abone;
+  StreamSubscription? _arkaAbone;
   bool _onde = true;
   bool _arkada = false;
   String _sonServis = '';
@@ -66,6 +68,7 @@ class BildirimYoneticisi {
     c.kurulum.removeListener(_servisiGuncelle);
     SesliKonusma.herhangiAcik.removeListener(_servisiGuncelle);
     _abone?.cancel();
+    _arkaAbone?.cancel();
   }
 
   void _yasamDegisti(AppLifecycleState s) {
@@ -79,6 +82,11 @@ class BildirimYoneticisi {
       // bildirime düşsün (yoksa yalnız bundan sonra gelenler görünürdü).
       for (final o in _onaylar.keys.toList()) {
         _onayGoster(o);
+      }
+      for (final m in c.arkaMakineler.values) {
+        for (final o in m.onaylar.keys.toList()) {
+          _arkaOnayGoster(m.id, o);
+        }
       }
     }
     _arkada = arkada || (_arkada && !_onde);
@@ -263,14 +271,52 @@ class BildirimYoneticisi {
     );
   }
 
-  /// Bildirimdeki düğme: kararı köprüye ilet; sıradakini göster.
+  // --- arka plandaki makineler (Ofis PC, sunucu): onaylar ve bitenler de bildirilir
+
+  void _arkaOlay(Map<String, dynamic> e) {
+    final mid = e['makine'] as String?;
+    final oturum = e['oturum'] as String?;
+    if (mid == null || oturum == null) return;
+    switch (e['ev']) {
+      case 'onay':
+        if (!_onde) _arkaOnayGoster(mid, oturum);
+      case 'onay_kapandi':
+        _arkaOnayGoster(mid, oturum);
+      case 'bitti' when !_onde:
+        final m = c.arkaMakineler[mid];
+        final hata = e['hata'] as String?;
+        _goster(
+          oturum,
+          '${hata == null ? 'Tamamlandı' : 'Durdu'} · ${c.makineAdi(mid)} · '
+          '${m?.baslik(oturum) ?? 'Oturum'}',
+          hata ?? 'Ajan işini bitirdi. Sonucu görmek için dokun.',
+        );
+    }
+  }
+
+  void _arkaOnayGoster(String mid, String oturum) {
+    final m = c.arkaMakineler[mid];
+    final liste = m?.onaylar[oturum];
+    final e = liste?.firstOrNull;
+    if (m == null || e == null) {
+      Bildirim.iptal(_kimlik(oturum));
+      return;
+    }
+    if (_onde) return; // uygulama öndeyken üstteki onay kartı gösterir
+    final kalan = liste!.length > 1 ? ' (+${liste.length - 1})' : '';
+    _goster(
+      oturum,
+      'Onay bekliyor$kalan · ${c.makineAdi(mid)} · ${m.baslik(oturum)}',
+      '${e['arac'] ?? ''}: ${e['ozet'] ?? ''}'.trim(),
+      onemli: true,
+      rid: e['rid'] as String?,
+    );
+  }
+
+  /// Bildirimdeki düğme: kararı sohbetin bulunduğu makinenin köprüsüne ilet.
   Future<void> _karar(String oturum, String rid, String karar) async {
     try {
-      await c.istemci.iste('onay', {
-        'oturum': oturum,
-        'rid': rid,
-        'karar': karar,
-      });
+      await c.onayVer(oturum, rid, karar);
     } catch (_) {
       _goster(
         oturum,
