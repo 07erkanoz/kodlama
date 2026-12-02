@@ -871,7 +871,7 @@ class _AjanSecici extends StatelessWidget {
                             AjanRozeti(ajan: ad, boyut: 20),
                             const SizedBox(width: 6),
                             Text(
-                              ad == 'claude' ? 'Claude' : 'Codex',
+                              ajanKisaAdi(ad),
                               style: t.textTheme.labelLarge?.copyWith(
                                 fontSize: 13,
                                 color: on ? r.onSurface : r.onSurfaceVariant,

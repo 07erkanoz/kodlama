@@ -11,7 +11,20 @@ const monospace = TextStyle(
   fontFamilyFallback: ['JetBrains Mono', 'DejaVu Sans Mono', 'Roboto Mono'],
 );
 
-String ajanAdi(String ajan) => ajan == 'claude' ? 'Claude Code' : 'Codex';
+String ajanAdi(String ajan) => switch (ajan) {
+  'claude' => 'Claude Code',
+  'codex' => 'Codex',
+  'agy' => 'Antigravity',
+  _ => ajan,
+};
+
+/// Kısa ad (seçim çipleri, widget): Claude, Codex, Antigravity.
+String ajanKisaAdi(String ajan) => switch (ajan) {
+  'claude' => 'Claude',
+  'codex' => 'Codex',
+  'agy' => 'Antigravity',
+  _ => ajan,
+};
 
 /// Giriş penceresinde hesabın adı: ajanlar ve GitHub.
 String girisAdi(String ad) => switch (ad) {
@@ -74,7 +87,7 @@ class AjanRozeti extends StatelessWidget {
             height: boyut,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: ajan == 'claude'
+              color: ajan != 'codex'
                   ? renk.withValues(alpha: .14)
                   : r.onSurface.withValues(alpha: .08),
               borderRadius: BorderRadius.circular(boyut * .3),
@@ -83,7 +96,7 @@ class AjanRozeti extends StatelessWidget {
             child: AjanIsareti(
               ajan: ajan,
               boyut: boyut * .6,
-              renk: ajan == 'claude' ? renk : r.onSurface,
+              renk: ajan != 'codex' ? renk : r.onSurface,
             ),
           ),
           if (calisiyor)

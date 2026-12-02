@@ -52,6 +52,7 @@ class WidgetYoneticisi {
   static String _kisaAd(String ajan) => switch (ajan) {
     'claude' => 'Claude',
     'codex' => 'Codex',
+    'agy' => 'Antigravity',
     _ => ajan.isEmpty ? 'Ajan' : '${ajan[0].toUpperCase()}${ajan.substring(1)}',
   };
 

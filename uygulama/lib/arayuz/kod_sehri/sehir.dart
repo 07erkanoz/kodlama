@@ -86,11 +86,15 @@ class Sehir {
     const aralik = 1.9;
     // Raf yerleşimi: mahalleler (büyükten küçüğe) kare bir alana satır satır
     // dizilir, alan ortalanır; şehir sıkı ve yuvarlağa yakın olur.
-    final boyutlar = [
-      for (final g in sirali) math.sqrt(g.value.length).ceil(),
-    ];
-    final alan = boyutlar.fold<double>(0, (t, n) => t + math.pow(n * aralik + 1.2, 2));
-    final genislik = math.max(math.sqrt(alan) * 1.08, (boyutlar.firstOrNull ?? 1) * aralik + 1.2);
+    final boyutlar = [for (final g in sirali) math.sqrt(g.value.length).ceil()];
+    final alan = boyutlar.fold<double>(
+      0,
+      (t, n) => t + math.pow(n * aralik + 1.2, 2),
+    );
+    final genislik = math.max(
+      math.sqrt(alan) * 1.08,
+      (boyutlar.firstOrNull ?? 1) * aralik + 1.2,
+    );
     final konum = <(double, double)>[];
     var x = 0.0, z = 0.0, satirBoy = 0.0;
     for (final n in boyutlar) {
@@ -183,10 +187,11 @@ class Robot {
 
 class SehirOyunu {
   SehirOyunu({required this.sehir, required this.cwd, required this.ajan})
-    : robot = Robot(
-        ajan == 'codex' ? const Color(0xFFDCEFFF) : const Color(0xFFFF8A5C),
-        const V3(0, 9, 6),
-      );
+    : robot = Robot(switch (ajan) {
+        'codex' => const Color(0xFFDCEFFF),
+        'agy' => const Color(0xFF7AA7FF),
+        _ => const Color(0xFFFF8A5C),
+      }, const V3(0, 9, 6));
 
   final Sehir sehir;
   final String cwd;
@@ -429,7 +434,11 @@ class SehirOyunu {
     final e = simdiki;
     if (e == null) {
       final ust = sehir.binalar.fold<double>(4, (m, b) => math.max(m, b.h));
-      return V3(math.sin(zaman * .01) * 2, ust + 2.5 + math.sin(zaman * .03) * .4, 2);
+      return V3(
+        math.sin(zaman * .01) * 2,
+        ust + 2.5 + math.sin(zaman * .03) * .4,
+        2,
+      );
     }
     final b = bina(e.yol);
     if (b != null) return V3(b.x, b.h + 1.9, b.z + .2);

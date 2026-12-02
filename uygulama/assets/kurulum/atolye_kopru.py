@@ -52,10 +52,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.18.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.19.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -101,6 +101,9 @@ def giris_var(ajan: str) -> bool:
     if ajan == "codex":
         ev = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
         return (ev / "auth.json").is_file() or bool(os.environ.get("OPENAI_API_KEY"))
+    if ajan == "agy":  # Antigravity: Google girişi anahtarlıkta; işareti bu dosya
+        return ((Path.home() / ".config" / "antigravity" / "credential-user-scope").is_file()
+                or bool(os.environ.get("GEMINI_API_KEY")))
     ev = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     return ((ev / ".credentials.json").is_file() or bool(os.environ.get("ANTHROPIC_API_KEY"))
             or bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")))
@@ -2918,7 +2921,319 @@ class CodexOturum(Oturum):
             self.durum_ver("bos")
 
 
-SURUCULER = {"claude": ClaudeOturum, "codex": CodexOturum}
+def cli_varsayilani(ajan: str) -> tuple[str | None, str | None]:
+    """Ajanın kendi ayarındaki model ve düşünme düzeyi: Claude ~/.claude/settings.json, Codex
+    ~/.codex/config.toml, Antigravity ~/.gemini/antigravity-cli/settings.json ("Ad (Düzey)")."""
+    try:
+        if ajan == "claude":
+            ev = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+            d = json.loads((ev / "settings.json").read_text())
+            return d.get("model") or os.environ.get("ANTHROPIC_MODEL"), d.get("effortLevel")
+        if ajan == "codex":
+            import tomllib
+            ev = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+            d = tomllib.loads((ev / "config.toml").read_text())
+            return d.get("model"), d.get("model_reasoning_effort")
+        if ajan == "agy":
+            d = json.loads((Path.home() / ".gemini" / "antigravity-cli" / "settings.json").read_text())
+            ad = str(d.get("model") or "")
+            m = re.match(r"^(.*?)\s*\((\w+)\)$", ad)
+            return (m.group(1), m.group(2).lower()) if m else (ad or None, None)
+    except (OSError, ValueError, ImportError):
+        pass
+    return None, None
+
+
+_AGY_MODELLER: tuple[float, list] | None = None
+
+
+async def agy_modelleri() -> list[dict]:
+    """`agy models`: "gemini-4-neon-high<TAB>Gemini 4 Neon (High)" satırları; düşünme düzeyi adın sonunda.
+    Model başına bir satır, düzeyleri effort olarak."""
+    global _AGY_MODELLER
+    if _AGY_MODELLER and simdi() - _AGY_MODELLER[0] < 600:
+        return _AGY_MODELLER[1]
+    yol = shutil.which("agy")
+    if not yol:
+        return []
+    kod, out, _ = await calistir([yol, "models"], sure=40)
+    modeller: dict[str, dict] = {}
+    for satir in out.splitlines():
+        if "\t" not in satir:
+            continue
+        kimlik, ad = satir.split("\t", 1)
+        m = re.match(r"^(.*)-(low|medium|high|xhigh|max)$", kimlik.strip())
+        taban, duzey = (m.group(1), m.group(2)) if m else (kimlik.strip(), None)
+        x = modeller.setdefault(taban, {"id": taban, "ad": re.sub(r"\s*\(.*\)$", "", ad.strip()),
+                                         "aciklama": "Antigravity", "effortlar": [], "varsayilan_effort": None})
+        if duzey and duzey not in x["effortlar"]:
+            x["effortlar"].append(duzey)
+    for x in modeller.values():
+        x["varsayilan_effort"] = "high" if "high" in x["effortlar"] else (x["effortlar"] or [None])[0]
+    _AGY_MODELLER = (simdi(), list(modeller.values()))
+    return _AGY_MODELLER[1]
+
+
+# --- Antigravity (agy): Agent Client Protocol (ACP) üzerinden. `agy acp` stdio'da JSON-RPC konuşur:
+# session/new|load, session/prompt (tur sonunda döner), session/update bildirimleri (metin, düşünce, araç
+# çağrıları), session/request_permission istekleri (Allow / Deny), session/cancel.
+
+AGY_MOD = {"sor": "default", "duzenle": "accept-edits", "otomatik": "auto", "plan": "plan", "serbest": "auto"}
+# agy'nin araç adları → Atölye'nin bildiği adlar (sohbet, kod şehri ve izinler aynı adı kullanır)
+AGY_ARAC = {
+    "write_file": "Write", "write_to_file": "Write", "create_file": "Write",
+    "edit_file": "Edit", "replace_file_content": "Edit", "multi_replace_file_content": "Edit",
+    "read_file": "Read", "view_file": "Read", "view_file_outline": "Read",
+    "list_dir": "LS", "list_directory": "LS", "grep_search": "Grep", "find_by_name": "Glob", "codebase_search": "Grep",
+    "run_command": "Bash", "send_command_input": "Bash",
+    "search_web": "WebSearch", "read_url_content": "WebFetch", "browser": "WebFetch",
+}
+
+
+def agy_girdi(args: dict, konumlar: list) -> dict:
+    """agy'nin araç argümanlarını Atölye'nin anahtarlarına çevirir (file_path, command, content…)."""
+    a = args or {}
+    yol = (a.get("Path") or a.get("TargetFile") or a.get("AbsolutePath") or a.get("FilePath")
+           or a.get("SearchPath") or a.get("DirectoryPath")
+           or ((konumlar or [{}])[0].get("path") if konumlar else None))
+    g = {}
+    if yol:
+        g["file_path"] = yol
+    for kaynak, hedef in (("CommandLine", "command"), ("Content", "content"), ("CodeContent", "content"),
+                          ("Query", "query"), ("Pattern", "pattern"), ("Url", "url")):
+        if a.get(kaynak):
+            g[hedef] = a[kaynak]
+    if "ReplacementChunks" in a:
+        chunks = a.get("ReplacementChunks") or []
+        g["old_string"] = "\n".join(str(c.get("TargetContent", "")) for c in chunks if isinstance(c, dict))
+        g["new_string"] = "\n".join(str(c.get("ReplacementContent", "")) for c in chunks if isinstance(c, dict))
+    elif a.get("TargetContent") is not None:
+        g["old_string"], g["new_string"] = a.get("TargetContent"), a.get("ReplacementContent", "")
+    return g or dict(a)
+
+
+class AgyOturum(Oturum):
+    def __init__(self, k, veri):
+        super().__init__(k, veri)
+        self._rid = 0
+        self._bekleyen: dict[int, asyncio.Future] = {}
+        self._yukleniyor = False
+        self._metin_anahtar: str | None = None
+        self._metin = ""
+        self._dusunce_anahtar: str | None = None
+        self._dusunce = ""
+        self._gorulen: set[str] = set()
+        self._tur_gorevi: asyncio.Task | None = None
+
+    async def _rpc(self, yontem, params=None, bildirim=False):
+        m = {"jsonrpc": "2.0", "method": yontem, "params": params or {}}
+        if bildirim:
+            await self.yaz(m)
+            return None
+        self._rid += 1
+        m["id"] = self._rid
+        f = asyncio.get_running_loop().create_future()
+        self._bekleyen[self._rid] = f
+        await self.yaz(m)
+        return await f
+
+    async def _oku(self):
+        await super()._oku()
+        for f in self._bekleyen.values():  # süreç kapandı: bekleyen istekler boşa beklemesin
+            if not f.done():
+                f.set_exception(RuntimeError("agy kapandı"))
+        self._bekleyen.clear()
+
+    def _mcp(self) -> list[dict]:
+        tanim = {} if self.sunucu or self.istemci else cihaz_mcp_tanimlari(self)
+        tanim.update(oturum_mcp_tanimi(self))
+        tanim.update(istemci_mcp_tanimi(self))
+        return [{"name": ad, "command": t["command"], "args": t["args"], "env": []} for ad, t in tanim.items()]
+
+    async def _hazirla(self):
+        if self.surec:
+            return
+        cwd = str(self.cwd)
+        if self.sunucu:  # ACP mutlak yol ister: uzaktaki klasörün tam yolu
+            s = self.k.sunucular().get(self.sunucu)
+            if not s:
+                raise ValueError(f"sunucu bulunamadı: {self.sunucu}")
+            kod, out, err = await calistir(uzak_komut(s, self.uzak_klasor or "~", ["pwd"]), sure=25)
+            if kod != 0:
+                raise RuntimeError(kisa(err.strip(), 300) or "uzak klasör bulunamadı")
+            cwd = out.strip().splitlines()[-1]
+        await self._baslat([self.komut("agy"), "acp"])
+        await self._rpc("initialize", {"protocolVersion": 1, "clientInfo": {"name": "atolye", "version": SURUM},
+                                       "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False},
+                                                              "terminal": False}})
+        prm = {"cwd": cwd, "mcpServers": self._mcp()}
+        if self.sid:
+            self._yukleniyor = True  # eski konuşma yeniden oynatılır: sohbette zaten var
+            try:
+                await self._rpc("session/load", dict(prm, sessionId=self.sid))
+            except RuntimeError as e:
+                self.yay({"ev": "uyari", "metin": f"oturum sürdürülemedi, yeni başlıyor: {e}"})
+                self.sid = None
+            finally:
+                self._yukleniyor = False
+        if not self.sid:
+            r = await self._rpc("session/new", prm)
+            self.sid = r.get("sessionId")
+            self.k.oturumlari_kaydet()
+        try:
+            await self._rpc("session/set_mode", {"sessionId": self.sid, "modeId": AGY_MOD.get(self.mod, "default")})
+        except RuntimeError:
+            pass
+        if self.model:
+            model = f"{self.model}-{self.effort}" if self.effort and not self.model.endswith(f"-{self.effort}") else self.model
+            try:
+                await self._rpc("session/set_model", {"sessionId": self.sid, "modelId": model})
+            except RuntimeError as e:
+                self.yay({"ev": "uyari", "metin": f"model seçilemedi ({model}): {e}"})
+
+    async def gonder(self, metin, ekler):
+        if self.durum == "calisiyor":
+            raise RuntimeError("çalışan bir iş var; bitmesini bekle ya da durdur")
+        if ekler:
+            metin += "\n\nEkler (okuyabilirsin):\n" + "\n".join(f"- {e}" for e in ekler)
+        self.tur_basi()
+        self.durum_ver("calisiyor")
+        self._tur_gorevi = asyncio.create_task(self._tur(metin))
+
+    async def _tur(self, metin):
+        hata, kullanim, bas = None, {}, simdi()
+        try:
+            await self._hazirla()
+            r = await self._rpc("session/prompt", {"sessionId": self.sid, "prompt": [{"type": "text", "text": metin}]})
+            kullanim = r.get("usage") or {}
+            if r.get("stopReason") not in (None, "end_turn", "cancelled"):
+                hata = f"durdu: {r.get('stopReason')}"
+        except Exception as e:
+            hata = str(e) or type(e).__name__
+        self._metni_kapat()
+        for rid in list(self.onaylar):
+            self.onay_kapandi(rid)
+        self.tur_sonu()
+        jeton = kullanim.get("totalTokens") or (kullanim.get("inputTokens", 0) + kullanim.get("outputTokens", 0))
+        self.yay({"ev": "bitti", "hata": hata, "jeton": jeton or None, "sure": round(simdi() - bas, 1)})
+        self.durum_ver("bos")
+
+    async def durdur(self):
+        if self.surec and self.sid:
+            for rid, istek in list(self.onaylar.items()):
+                await self.yaz({"jsonrpc": "2.0", "id": istek["_id"], "result": {"outcome": {"outcome": "cancelled"}}})
+                self.onay_kapandi(rid)
+            await self._rpc("session/cancel", {"sessionId": self.sid}, bildirim=True)
+
+    def _metni_kapat(self):
+        if self._dusunce:
+            self.yay({"ev": "dusunce", "anahtar": self._dusunce_anahtar, "metin": self._dusunce})
+        if self._metin:
+            self.yay({"ev": "metin", "anahtar": self._metin_anahtar, "metin": self._metin})
+        self._metin = self._dusunce = ""
+        self._metin_anahtar = self._dusunce_anahtar = None
+
+    def _guncelleme(self, u: dict):
+        t = u.get("sessionUpdate")
+        if t == "agent_message_chunk":
+            parca = (u.get("content") or {}).get("text") or ""
+            if self._dusunce:
+                self.yay({"ev": "dusunce", "anahtar": self._dusunce_anahtar, "metin": self._dusunce})
+                self._dusunce, self._dusunce_anahtar = "", None
+            if self._metin_anahtar is None:
+                self._metin_anahtar = uuid.uuid4().hex[:10]
+            self._metin += parca
+            self.yay({"ev": "parca", "anahtar": self._metin_anahtar, "metin": parca}, kaydet=False)
+        elif t == "agent_thought_chunk":
+            parca = (u.get("content") or {}).get("text") or ""
+            if self._dusunce_anahtar is None:
+                self._dusunce_anahtar = uuid.uuid4().hex[:10]
+            self._dusunce += parca
+            self.yay({"ev": "dusunce_parca", "anahtar": self._dusunce_anahtar, "metin": parca}, kaydet=False)
+        elif t in ("tool_call", "tool_call_update"):
+            aid = u.get("toolCallId") or ""
+            ad = AGY_ARAC.get(u.get("name") or "", u.get("name") or u.get("title") or "Araç")
+            girdi = agy_girdi(u.get("args") or u.get("rawInput") or {}, u.get("locations") or [])
+            if aid not in self._gorulen:
+                self._gorulen.add(aid)
+                self._metni_kapat()
+                if ad == "call_mcp_tool":
+                    a = u.get("args") or {}
+                    ad = f"mcp__{a.get('ServerName', '?')}__{a.get('ToolName', '?')}"
+                self.yay({"ev": "arac", "aid": aid, "ad": ad,
+                          "ozet": arac_ozeti(ad, girdi, self.cwd) or kisa(u.get("title") or "", 200),
+                          "girdi": kisa(girdi, 60000)})
+            durum = u.get("status")
+            if durum in ("completed", "failed"):
+                cikti = u.get("rawOutput")
+                if isinstance(cikti, dict):
+                    cikti = cikti.get("output") or cikti.get("error") or json.dumps(cikti, ensure_ascii=False)
+                self.yay({"ev": "arac_sonuc", "aid": aid, "hata": durum == "failed", "cikti": kisa(cikti or "")})
+                if durum == "completed" and (u.get("kind") == "edit" or ad in ("Write", "Edit")):
+                    self.dosya(girdi.get("file_path"))
+        elif t == "session_info_update" and u.get("title") and self.baslik == self.cwd.name:
+            self.k.baslik_ver(self, u["title"])
+
+    def _izin(self, no, prm: dict):
+        tc = prm.get("toolCall") or {}
+        args = tc.get("args") or tc.get("rawInput") or {}
+        ad = AGY_ARAC.get(tc.get("name") or "", tc.get("name") or tc.get("title") or "Araç")
+        if ad == "call_mcp_tool":
+            ad = f"mcp__{args.get('ServerName', '?')}__{args.get('ToolName', '?')}"
+        anahtar = f"agy{no}"
+        self.onaylar[anahtar] = {"arac": ad, "_id": no, "_secenek": prm.get("options") or []}
+        sunucu = ad.split("__")[1] if ad.startswith("mcp__") else None
+        if (self.mod == "serbest" or self.izinli(ad) or sorulmayan_mcp(sunucu)
+                or (sunucu and sunucu == self.dis_mcp)):
+            asyncio.create_task(self.onayla(anahtar, "izin"))
+            return
+        girdi = agy_girdi(args, tc.get("locations") or [])
+        self.yay({"ev": "onay", "rid": anahtar, "arac": ad,
+                  "ozet": arac_ozeti(ad, girdi, self.cwd) or kisa(tc.get("title") or "", 300),
+                  "girdi": kisa(girdi, 60000), "neden": ""})
+
+    async def onayla(self, rid, karar):
+        istek = self.onaylar.get(rid)
+        if not istek:
+            return
+        if karar == "proje":
+            self.projede_hep(istek["arac"])
+            karar = "hep"
+        if karar == "hep":
+            self.hep_izin.add(istek["arac"])
+        turler = {"izin": ["allow_once", "allow_always"], "hep": ["allow_always", "allow_once"]}.get(
+            karar, ["reject_once", "reject_always"])
+        secim = next((o for t in turler for o in istek["_secenek"] if o.get("kind") == t), None)
+        sonuc = ({"outcome": {"outcome": "selected", "optionId": secim["optionId"]}} if secim
+                 else {"outcome": {"outcome": "cancelled"}})
+        await self.yaz({"jsonrpc": "2.0", "id": istek["_id"], "result": sonuc})
+        self.onay_kapandi(rid)
+
+    async def isle(self, j):
+        if "id" in j and "method" not in j:
+            f = self._bekleyen.pop(j["id"], None)
+            if f and not f.done():
+                if j.get("error"):
+                    f.set_exception(RuntimeError(j["error"].get("message") or str(j["error"])))
+                else:
+                    f.set_result(j.get("result") or {})
+            return
+        yontem, prm = j.get("method"), j.get("params") or {}
+        if yontem == "session/update":
+            if not self._yukleniyor:
+                self._guncelleme(prm.get("update") or {})
+        elif yontem == "session/request_permission" and "id" in j:
+            self._izin(j["id"], prm)
+        elif "id" in j:
+            await self.yaz({"jsonrpc": "2.0", "id": j["id"], "error": {"code": -32601, "message": "desteklenmiyor"}})
+
+    async def kapat(self):
+        if self._tur_gorevi and not self._tur_gorevi.done():
+            self._tur_gorevi.cancel()
+        await super().kapat()
+
+
+SURUCULER = {"claude": ClaudeOturum, "codex": CodexOturum, "agy": AgyOturum}
 
 SES_DILLERI = {
     "tr": "Yalnızca Türkçe konuş; kullanıcı başka dilde konuşsa da Türkçe cevap ver.",
@@ -3607,9 +3922,33 @@ class Kopru:
         asyncio.get_running_loop().call_later(0.6, lambda: os.execv(sys.executable, [sys.executable, *sys.argv]))
 
     async def modeller(self, ajan: str) -> list[dict]:
+        """Seçilebilecek modeller; ajanın kendi ayarındaki varsayılan model işaretli (uygulama "Varsayılan
+        model" yerine onun adını gösterir)."""
+        liste = [dict(m) for m in await self._modeller(ajan)]
+        model, effort = cli_varsayilani(ajan)
+        if not model:
+            return liste
+        anahtar = model.lower()
+
+        def uyar(m):
+            i, ad = str(m.get("id", "")).lower(), str(m.get("ad", "")).lower()
+            return anahtar in (i, ad) or anahtar.startswith(i + "-") or anahtar.startswith(ad + " (") or (
+                len(i) > 2 and i in anahtar)
+
+        secili = next((m for m in liste if uyar(m)), None)
+        if secili:
+            for m in liste:
+                m["varsayilan"] = m is secili
+            if effort and effort in (secili.get("effortlar") or []):
+                secili["varsayilan_effort"] = effort
+        return liste
+
+    async def _modeller(self, ajan: str) -> list[dict]:
         """Seçilebilecek modeller ve her birinin effort düzeyleri."""
         if ajan == "claude":
             return [dict(m, effortlar=CLAUDE_EFFORTLARI, varsayilan_effort=None) for m in CLAUDE_MODELLERI]
+        if ajan == "agy":
+            return await agy_modelleri()
         if ajan != "codex":
             return []
         if self._codex_modelleri and simdi() - self._codex_modelleri[0] < 600:
@@ -3755,7 +4094,7 @@ class Kopru:
 
     async def ajanlar(self):
         out = []
-        for ad in ("claude", "codex"):
+        for ad in ("claude", "codex", "agy"):
             yol = shutil.which(ad)
             surum = None
             if yol:

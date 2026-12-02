@@ -222,6 +222,9 @@ abstract final class Tema {
   }
 
   /// Ajanların küçük kimlik renkleri (yalnız rozet harfinde).
-  static Color ajanRengi(String ajan) =>
-      ajan == 'claude' ? const Color(0xFFD97757) : const Color(0xFF10A37F);
+  static Color ajanRengi(String ajan) => switch (ajan) {
+    'claude' => const Color(0xFFD97757),
+    'agy' => const Color(0xFF5B8DEF),
+    _ => const Color(0xFF10A37F),
+  };
 }

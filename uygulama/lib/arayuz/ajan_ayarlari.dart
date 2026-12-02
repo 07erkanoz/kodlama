@@ -69,7 +69,9 @@ Widget modelCipi({
     final modelAdi = model == null
         ? (b.secili != null ? '${b.secili!['ad']}' : 'Varsayılan')
         : '${b.secili?['ad'] ?? model}';
-    final sira = effort == null ? 0 : b.effortlar.indexOf(effort) + 1;
+    // Seçilmemişse ajanın kendi ayarındaki düzey (köprü bildirir).
+    final etkinEffort = effort ?? b.secili?['varsayilan_effort'] as String?;
+    final sira = etkinEffort == null ? 0 : b.effortlar.indexOf(etkinEffort) + 1;
     void ac() {
       var m = model, e = effort;
       ayarPaneliAc(
@@ -140,7 +142,8 @@ Widget modelCipi({
   final modelAdi = a.model == null
       ? (b.secili != null ? '${b.secili!['ad']}' : 'Varsayılan model')
       : '${b.secili?['ad'] ?? a.model}';
-  final sira = a.effort == null ? 0 : b.effortlar.indexOf(a.effort!) + 1;
+  final etkinEffort = a.effort ?? b.secili?['varsayilan_effort'] as String?;
+  final sira = etkinEffort == null ? 0 : b.effortlar.indexOf(etkinEffort) + 1;
   final bc = bicim(a.mod);
 
   void ac(BuildContext context) => ayarPaneliAc(
@@ -241,9 +244,11 @@ List<AyarBolumu> ajanAyarBolumleri({
         (
           '',
           'Varsayılan',
-          ajan == 'claude'
-              ? 'Claude ayarlarındaki model'
-              : 'Codex ayarlarındaki model',
+          switch (ajan) {
+            'claude' => 'Claude ayarlarındaki model',
+            'agy' => 'Antigravity ayarlarındaki model',
+            _ => 'Codex ayarlarındaki model',
+          },
           true,
         ),
         for (final m in b.modeller)
