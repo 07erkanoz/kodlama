@@ -3173,7 +3173,8 @@ class Kopru:
         while self._tampon_boy > self.TAMPON_SINIRI and len(self.tampon) > 1:
             self._tampon_boy -= len(self.tampon.popleft()[1])
         for ws in list(self.istemciler):
-            if ws not in self.dis:
+            # Başka uygulamalara yalnız kota olayı gider (gizli bilgi yok): kendi sayaçlarını gösterirler.
+            if ws not in self.dis or ev == "kota":
                 asyncio.create_task(self._gonder(ws, veri))
 
     async def _gonder(self, ws, veri):
@@ -4406,9 +4407,10 @@ class Kopru:
     async def dis_baglanti(self, ws, ilk: dict, paket: str):
         self.dis[ws] = paket
         self.istemciler.add(ws)
+        self.kotalari_tazele()
         try:
             await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {
-                "surum": SURUM, "istemci": paket, "ajanlar": await self.ajanlar(),
+                "surum": SURUM, "istemci": paket, "ajanlar": await self.ajanlar(), "kotalar": self.kotalar,
                 "onaylar": [v for k, v in self.acik_onaylar.items()
                             if getattr(self.oturumlar.get(k[0]), "istemci", None) == paket]}}, ensure_ascii=False))
             async for ham in ws:
@@ -4431,7 +4433,8 @@ class Kopru:
             raise PermissionError("Atölye'deki izin kaldırılmış")
         op = m.get("op")
         if op == "durum":
-            return {"surum": SURUM, "ajanlar": await self.ajanlar(), "istemci": paket}
+            self.kotalari_tazele()
+            return {"surum": SURUM, "ajanlar": await self.ajanlar(), "istemci": paket, "kotalar": self.kotalar}
         if op == "oturumlar":
             return {"oturumlar": sorted((o.ozet() for o in self.oturumlar.values() if o.istemci == paket),
                                         key=lambda x: -x["guncelleme"])}
