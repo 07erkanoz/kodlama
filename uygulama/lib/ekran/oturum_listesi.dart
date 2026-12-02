@@ -291,6 +291,16 @@ class OturumListesi extends StatelessWidget {
                           color: r.onSurface,
                         ),
                       ),
+                      // Bir ajanın açtığı yan oturum: hangi oturumdan açıldığı.
+                      if (o['ana_oturum'] != null)
+                        Text(
+                          '↳ ${o['ana_baslik'] as String? ?? 'kapanmış bir oturum'} oturumundan',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.textTheme.bodySmall?.copyWith(
+                            color: r.primary,
+                          ),
+                        ),
                       const SizedBox(height: 1),
                       Text(
                         '${(o['cwd'] as String? ?? '').split('/').last} · ${goreliZaman(o['guncelleme'] as num?)}',
