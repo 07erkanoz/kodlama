@@ -80,6 +80,8 @@ flutter:
   assets:
     - assets/kurulum/
     - assets/ikon/ikon.png
+  shaders:
+    - shaders/yanki_kure.frag
 
   # To add assets to your application, add an assets section, like this:
   # assets:

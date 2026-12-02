@@ -361,9 +361,17 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
 
   /// Sesli konuşmanın tam ekranı; bekleyen onaylar orada da verilir.
   void _yankiEkraniAc() => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      fullscreenDialog: true,
-      builder: (_) => YankiEkrani(
+    // Figür küçük önizlemeden büyüyerek açılır (Hero); arka plan yumuşakça
+    // kararır.
+    PageRouteBuilder<void>(
+      opaque: false,
+      transitionDuration: const Duration(milliseconds: 520),
+      reverseTransitionDuration: const Duration(milliseconds: 380),
+      transitionsBuilder: (_, anim, _, child) => FadeTransition(
+        opacity: CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
+        child: child,
+      ),
+      pageBuilder: (_, _, _) => YankiEkrani(
         ses: s.ses,
         gorunum: widget.calisma.ayarlar.sesGorunumu,
         ekDinle: s,
@@ -2085,8 +2093,27 @@ class _SesPaneli extends StatelessWidget {
                   borderRadius: BorderRadius.circular(14),
                   child: Container(
                     color: yankiZemini,
-                    height: 92,
-                    child: YankiFiguru(ses: ses, gorunum: gorunum),
+                    height: gorunum == 'kure' ? 120 : 92,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: Hero(
+                            tag: 'yanki-figur',
+                            child: YankiFiguru(
+                              ses: ses,
+                              gorunum: gorunum,
+                              olcek: .34,
+                            ),
+                          ),
+                        ),
+                        // Tam ekrana geçiş: figürün üstünde, gözden kaçmaz.
+                        Positioned(
+                          top: 8,
+                          right: 8,
+                          child: _TamEkranDugmesi(onPressed: tamEkran),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -2112,13 +2139,6 @@ class _SesPaneli extends StatelessWidget {
                   style: t.labelLarge?.copyWith(color: renk),
                 ),
               ),
-              if (ses.acik && gorunum != 'sade')
-                IconButton(
-                  tooltip: 'Tam ekran',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.open_in_full_rounded, size: 18),
-                  onPressed: tamEkran,
-                ),
               if (ses.acik)
                 IconButton(
                   tooltip: ses.sessiz ? 'Mikrofonu aç' : 'Sessize al',
@@ -2177,4 +2197,40 @@ class _SesPaneli extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Yankı figürünün üstündeki "Tam ekran" düğmesi: koyu zeminde açık, yazılı.
+class _TamEkranDugmesi extends StatelessWidget {
+  const _TamEkranDugmesi({required this.onPressed});
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: Colors.white.withValues(alpha: .14),
+    shape: StadiumBorder(
+      side: BorderSide(color: Colors.white.withValues(alpha: .28)),
+    ),
+    child: InkWell(
+      customBorder: const StadiumBorder(),
+      onTap: onPressed,
+      child: const Padding(
+        padding: EdgeInsets.fromLTRB(10, 6, 12, 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.fullscreen_rounded, size: 18, color: Colors.white),
+            SizedBox(width: 6),
+            Text(
+              'Tam ekran',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

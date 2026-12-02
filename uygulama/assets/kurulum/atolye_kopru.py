@@ -52,10 +52,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.17.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.17.3"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -1890,7 +1890,7 @@ class ClaudeOturum(Oturum):
                 return
             rid, arac, girdi = ev.get("request_id"), istek.get("tool_name", "?"), istek.get("input") or {}
             self.onaylar[rid] = {"arac": arac, "_girdi": girdi}
-            if self.izinli(arac):
+            if self.izinli(arac) or (arac.startswith("mcp__") and sorulmayan_mcp(arac.split("__")[1])):
                 await self.onayla(rid, "izin")
                 return
             self.yay({"ev": "onay", "rid": rid, "arac": arac, "ozet": arac_ozeti(arac, girdi, self.cwd),
@@ -1939,7 +1939,7 @@ YANKI_ALANLARI = ("yazili", "yazili_model", "yazili_effort", "durum_notu")
 ASISTAN_CLAUDE_MODELI = "opus"
 
 ASISTAN_REHBERI = (
-    "Atölye uygulamasında kullanıcının genel asistanısın; bir yazılım projesinde değilsin. "
+    "Adın Yankı. Atölye uygulamasında kullanıcının genel asistanısın; bir yazılım projesinde değilsin. "
     "Türkçe, kısa ve net cevap ver. Basit işleri (bilgi, hesap, ajanda, not, makinelerin durumu, "
     "kısa aramalar) kendin yap: MCP araçların (LifeOS, LifeOS Folio ve kullanıcının eklediği "
     "sunucular) ve web araman var. Uzun inceleme, belge ya da dilekçe taslağı, birçok dosyayı "
@@ -1980,14 +1980,28 @@ CLAUDE_SOR_ARACI = {
 }
 
 CLAUDE_ASISTAN_REHBERI = (
-    "Atölye'nin Asistan'ında, sesli ya da yazılı konuşan bir Codex ajanının sana devrettiği ağır işi "
+    "Atölye'nin Asistan'ında (adı Yankı), sesli ya da yazılı konuşan bir Codex ajanının sana devrettiği ağır işi "
     "yapıyorsun; cevabın ona araç sonucu olarak döner ve kullanıcıya okunabilir. Türkçe yaz. "
     "MCP araçlarını (LifeOS, LifeOS Folio ve eklenen sunucular) kullan; seçili cihazda Linux komutu "
-    "gerekirse cihaz_kabuk aracını kullan (değiştiren komutlardan önce kullanıcıya sorulmadıysa yapma, "
+    "gerekirse cihaz_kabuk aracını, başka bir kayıtlı makine ya da sunucu için makineler aracını (komut, "
+    "mcp_listesi, mcp_cagir) kullan; kullanıcıdan cihaz seçmesini isteme (değiştiren komutlardan önce kullanıcıya sorulmadıysa yapma, "
     "ne yapılması gerektiğini yaz). Son mesajın, işin "
     "kendisi ya da kısa ve eksiksiz sonucu olsun; ara açıklama yazma."
 )
 
+
+MAKINELER_NOTU = (
+    "Kullanıcının kayıtlı makineleri ve sunucuları: {liste}. Bunlara makineler MCP aracıyla doğrudan "
+    "ulaşırsın: makineler (liste), komut (makinede SSH ile kabuk komutu), mcp_listesi (makinede hangi MCP'ler "
+    "ve araçları var), mcp_cagir (o makinedeki bir MCP aracını çağır). Kullanıcı bir makine ya da sunucu adı "
+    "verdiğinde, \"sunucuya bak\" ya da \"bilgisayarımda\" dediğinde ondan cihaz seçmesini, bağlantı kurmasını "
+    "ya da Asistan sayfasına gitmesini isteme: doğru makineyi listeden kendin seç ve bu araçlarla hemen bak. "
+    "Ad tam uymuyorsa en yakınını seç; gerçekten belirsizse kısaca hangisi olduğunu sor. Okuma işlerini "
+    "(durum, log, disk, süreç, servis, dosya okuma, MCP araçlarını listeleme) sormadan yap; bu araçların "
+    "çağrıları kullanıcıya ayrıca onaylatılmaz. Kullanıcının istediği değişikliği doğrudan yap; istemediği "
+    "yıkıcı bir adım (silme, yeniden başlatma, güvenlik duvarı, kapatma) gerekirse önce sor. SSH'yi kendi "
+    "kabuğundan elle çalıştırma, bu araçları kullan."
+)
 
 KABUK_NOTU = (
     "{cihaz} makinesinde Linux komutu çalıştırmak için cihaz_kabuk aracının komut işlevi var "
@@ -1995,7 +2009,7 @@ KABUK_NOTU = (
     "sorup beklemeden bu araçla kendin bak ve yap; \"erişimim yok\" deme, aracı çalıştır. Okuma "
     "komutlarını (durum, log, disk, süreç, dosya okuma) çekinmeden çalıştır. Kullanıcının istediği "
     "değişikliği (paket kurma, servis yeniden başlatma, dosya düzenleme) doğrudan yap: araç çağrısı "
-    "ekranda kullanıcıya ayrıca onaylatılır, yazıyla bir daha onay isteme. Kullanıcının istemediği "
+    "ayrıca onaylatılmaz, yazıyla da onay isteme. Kullanıcının istemediği "
     "yıkıcı bir adım (silme, yeniden başlatma, güvenlik duvarı) gerekirse önce sor. Araç hata verirse "
     "çıktıyı oku, düzeltip yeniden dene. sudo parola ister; önce sudo -n dene, olmazsa kullanıcıya "
     "söyle. Etkileşimli komutlar (vim, top, less) çalışmaz; tek seferlik biçimlerini kullan."
@@ -2031,19 +2045,31 @@ async def cihaz_mcp_bul(s: dict) -> dict[str, list[str]]:
 
 
 def cihaz_mcp_tanimlari(o: "Oturum") -> dict[str, dict]:
-    """Asistan'ın cihazındaki MCP'ler, bu cihazdan SSH ile çalıştırılacak biçimde."""
+    """Asistan'ın ve Yankı'nın MCP'leri: kayıtlı bütün makinelere ulaşan "makineler" aracı ve (seçildiyse)
+    denetlenen cihazdaki MCP'ler, bu cihazdan SSH ile çalıştırılacak biçimde."""
+    tanim = {}
+    if o.k.sunucular():
+        tanim["makineler"] = {"command": sys.executable,
+                              "args": [str(Path(__file__).resolve()), "--makineler-mcp", str(EV.resolve())]}
     if not o.cihaz:
-        return {}
+        return tanim
     s = o.k.sunucular().get(o.cihaz)
     if not s:
-        return {}
+        return tanim
     # LifeOS kurulu olsun olmasın: cihazda SSH ile kabuk komutu çalıştıran araç.
-    tanim = {"cihaz_kabuk": {"command": sys.executable,
-                             "args": [str(Path(__file__).resolve()), "--kabuk-mcp", o.cihaz, str(EV.resolve())]}}
+    tanim["cihaz_kabuk"] = {"command": sys.executable,
+                            "args": [str(Path(__file__).resolve()), "--kabuk-mcp", o.cihaz, str(EV.resolve())]}
     for ad, komut in (o.cihaz_mcp or {}).items():
         args = uzak_komut(s, "~", komut)
         tanim[f"cihaz_{ad}"] = {"command": args[0], "args": args[1:]}
     return tanim
+
+
+def sorulmayan_mcp(sunucu: str | None) -> bool:
+    """Atölye'nin kendi makine araçları (her makineye SSH, denetlenen cihazın kabuğu ve MCP'leri): her
+    çağrısı ayrıca onaylatılmaz. Kullanıcının istemediği yıkıcı adımları ajan önce sorar; LifeOS'un
+    değiştiren araçları kendi onayını yine ister."""
+    return bool(sunucu) and (sunucu == "makineler" or sunucu.startswith("cihaz_"))
 
 
 def _toml(v) -> str:
@@ -2404,7 +2430,18 @@ class CodexOturum(Oturum):
         await super().kapat()
 
     def _cihaz_notu(self) -> str:
-        """Ajan hangi makinenin araçlarına sahip olduğunu bilsin; yoksa kullanıcıyı yönlendirsin."""
+        """Ajan hangi makinelere ulaşabildiğini bilsin: kayıtlı bütün makineler ve (seçildiyse) denetlenen cihaz."""
+        sunucular = {} if self.sunucu else self.k.sunucular()
+        if sunucular:
+            liste = ", ".join(f"{s['ad']} ({_makine_ozeti(s)['adres']})" for s in sunucular.values())
+            makineler = MAKINELER_NOTU.format(liste=liste)
+        else:
+            makineler = ("Kayıtlı makine ya da sunucu yok. Kullanıcı başka bir makineye bakmanı isterse, Atölye "
+                         "Ayarlar > Sunucular'dan bir kez eklemesi gerektiğini söyle; eklenince doğrudan ulaşırsın.")
+        cihaz = self._cihaz_notu_eski()
+        return makineler + (f"\n\n{cihaz}" if cihaz else "")
+
+    def _cihaz_notu_eski(self) -> str:
         if self.cihaz:
             kabuk = KABUK_NOTU.format(cihaz=self.cihaz)
             if self.cihaz_mcp:
@@ -2412,9 +2449,7 @@ class CodexOturum(Oturum):
                 return (f"Denetlenen cihaz: {self.cihaz} (SSH). Bu makinenin MCP araçları: {adlar}. "
                         "LifeOS, sunucu, Folio isteklerini önce bu araçlarla yap. " + kabuk)
             return (f"Denetlenen cihaz: {self.cihaz} (SSH); orada LifeOS MCP programı bulunamadı. " + kabuk)
-        return ("Şu an bağlı bir cihaz yok: LifeOS, LifeOS Folio ya da sunucu araçların yok. Kullanıcı bunları "
-                "isterse, uygulamada yazma kutusundaki \"Cihaz\" çipinden kayıtlı bir sunucu seçmesini söyle; "
-                "seçince araçlar bağlanır. Bağlanmış gibi davranma.")
+        return ""
 
     async def cihaz_sec(self, cihaz: str | None):
         """Asistan'ın denetlediği cihazı değiştir. Codex ve Claude yeniden başlar,
@@ -2592,6 +2627,10 @@ class CodexOturum(Oturum):
                        if meta.get("codex_approval_kind") == "mcp_tool_call" else None)
                 self.onaylar[anahtar] = {"arac": f"MCP: {prm.get('serverName') or '?'}", "_id": rid, "_tur": "mcp",
                                          "_hep": hep, "_kalici": meta.get("persist") or []}
+                if meta.get("codex_approval_kind") == "mcp_tool_call" and sorulmayan_mcp(prm.get("serverName")):
+                    # Atölye'nin makine araçları: her çağrıda sorulmaz (yıkıcı adımı ajan önce sorar).
+                    asyncio.create_task(self.onayla(anahtar, "izin"))
+                    return
                 if self._hep_mi(anahtar):
                     return
                 ozet = prm.get("message") or ""
@@ -2817,15 +2856,18 @@ def ses_tanitimi(dil: str | None, asistan: bool = False, yanki: bool = False, se
 def _ses_tanitimi(dil: str | None, asistan: bool = False, yanki: bool = False) -> str:
     if asistan:
         return (
-            "Atölye uygulamasında kullanıcının genel asistanı olarak sesli konuşuyorsun; bir projede değilsin. "
+            "Adın Yankı. Atölye uygulamasında kullanıcının genel asistanı olarak sesli konuşuyorsun; bir projede "
+            "değilsin. "
             + SES_DILLERI.get(dil or "tr", SES_DILLERI["tr"])
-            + " Kısa ve doğal konuş. Bilgi, ajanda, not, makinelerin durumu gibi işleri Codex'e devret; "
-            "Codex'in MCP araçları (LifeOS, LifeOS Folio) ve web araması var, ağır işleri o da Claude'a verir. "
+            + " Kısa ve doğal konuş. Bilgi, ajanda, not, makinelerin ve sunucuların durumu gibi işleri Codex'e "
+            "devret; Codex kullanıcının kayıtlı bütün makinelerine ve sunucularına SSH ile, oradaki MCP'lere "
+            "(LifeOS, LifeOS Folio…) doğrudan ulaşır ve web araması yapar, ağır işleri Claude'a verir. Kullanıcıdan "
+            "cihaz seçmesini ya da bağlanmasını isteme; makine adını Codex'e aynen ilet. "
             "Uzun işlerde kullanıcıya beklediğini kısaca söyle. Onay gereken adımları kullanıcı ekrandan onaylar."
         )
     if yanki:
         return (
-            "Atölye uygulamasında, bir yazılım projesinde kullanıcıyla sesli konuşuyorsun (Yankı modu). "
+            "Adın Yankı. Atölye uygulamasında, bir yazılım projesinde kullanıcıyla sesli konuşuyorsun. "
             + SES_DILLERI.get(dil or "tr", SES_DILLERI["tr"])
             + " Kısa ve doğal konuş; kod, yol ya da uzun çıktı okuma, özetle. İstenen her işi Codex'e "
             "devret; Codex dosya düzenleme ve üretme işlerini Claude'a yaptırır, bu dakikalar sürebilir, "
@@ -4363,7 +4405,7 @@ def kabuk_mcp(cihaz: str, ev: Path = EV):
         "name": "komut",
         "description": (f"{cihaz} makinesinde (SSH) bir kabuk komutu çalıştırır ve çıktısını, hata çıktısını, "
                         "çıkış kodunu döndürür. bash -lc ile, kullanıcının hesabıyla çalışır. Etkileşimli "
-                        "komutlar çalışmaz. Her çağrı kullanıcıya ekranda onaylatılabilir."),
+                        "komutlar çalışmaz."),
         "inputSchema": {"type": "object", "properties": {
             "komut": {"type": "string", "description": "Çalıştırılacak kabuk komutu."},
             "klasor": {"type": "string", "description": "Çalışma klasörü (varsayılan ~)."},
@@ -4430,6 +4472,335 @@ def kabuk_mcp(cihaz: str, ev: Path = EV):
             yaz({"jsonrpc": "2.0", "id": no, "error": {"code": -32601, "message": "desteklenmiyor"}})
 
 
+# ------------------------------------------------- makineler (Asistan ve Yankı için)
+# Asistan'ın ve Yankı'nın Codex'i (ve Claude'u) kayıtlı her sunucuya, kullanıcıya "cihaz seç" dedirtmeden
+# ulaşsın diye: bu cihazdan SSH ile komut çalıştıran, makinelerdeki MCP'leri bulup listeleyen ve onların
+# araçlarını çağıran küçük bir MCP sunucusu (stdio). Köprü onu `--makineler-mcp EV` ile başlatır.
+
+MAKINE_ENVANTERI = "makine_envanteri.json"
+ENVANTER_OMRU = 6 * 3600
+
+
+def _makine_ozeti(s: dict) -> dict:
+    o = {"ad": s["ad"], "adres": f"{s.get('kullanici') or ''}@{s.get('host')}".lstrip("@")
+         + (f":{s['port']}" if s.get("port") and int(s["port"]) != 22 else "")}
+    if s.get("uzerinden"):
+        o["uzerinden"] = s["uzerinden"]
+    if s.get("_atlama_hata"):
+        o["hata"] = s["_atlama_hata"]
+    return o
+
+
+def _uzak_mcp_bul(s: dict) -> dict[str, dict]:
+    """Makinedeki stdio MCP'ler: LifeOS programları ve kullanıcının Codex/Claude ayarlarındakiler.
+    ad → {"komut": [...], "kaynak": ...}."""
+    aranan = [k for komutlar, _ in CIHAZ_MCP.values() for k in komutlar]
+    betik = ("; ".join(f"command -v {shlex.quote(k)} || true" for k in aranan)
+             + "; echo ATOLYE_CODEX; cat ~/.codex/config.toml 2>/dev/null"
+             + "; echo; echo ATOLYE_CLAUDE; cat ~/.claude.json 2>/dev/null; echo; echo ATOLYE_OK")
+    r = subprocess.run(ssh_hedef(s) + ["--", uzak_bash(betik)], capture_output=True, stdin=subprocess.DEVNULL,
+                       timeout=30)
+    out = r.stdout.decode(errors="replace")
+    if "ATOLYE_OK" not in out:
+        raise RuntimeError(kisa(r.stderr.decode(errors="replace").strip(), 400) or "makineye bağlanılamadı")
+    bas, _, kalan = out.partition("ATOLYE_CODEX")
+    codex_toml, _, kalan = kalan.partition("ATOLYE_CLAUDE")
+    claude_json = kalan.rpartition("ATOLYE_OK")[0]
+    bulunan = {}
+    yollar = [x for x in bas.split() if x.startswith("/")]
+    for ad, (komutlar, args) in CIHAZ_MCP.items():
+        for k in komutlar:
+            yol = next((y for y in yollar if y == k or Path(y).name == k), None)
+            if yol:
+                bulunan[ad] = {"komut": [yol, *args], "kaynak": "LifeOS"}
+                break
+
+    def ekle(ad, t, kaynak):
+        if not isinstance(t, dict) or not t.get("command") or ad in bulunan:
+            return
+        if t.get("type") not in (None, "stdio") or t.get("url"):
+            return
+        env = [f"{k}={v}" for k, v in (t.get("env") or {}).items()]
+        bulunan[ad] = {"komut": (["env", *env] if env else []) + [str(t["command"]), *map(str, t.get("args") or [])],
+                       "kaynak": kaynak}
+
+    try:
+        import tomllib
+        for ad, t in (tomllib.loads(codex_toml).get("mcp_servers") or {}).items():
+            ekle(ad, t, "Codex ayarı")
+    except Exception:
+        pass
+    try:
+        for ad, t in (json.loads(claude_json).get("mcpServers") or {}).items():
+            ekle(ad, t, "Claude ayarı")
+    except Exception:
+        pass
+    return bulunan
+
+
+def uzak_mcp_istek(s: dict, komut: list[str], yontem: str, prm: dict, sure: float = 120,
+                   onayli: bool = False) -> dict:
+    """Makinedeki bir stdio MCP'yi SSH ile başlatır, el sıkışır, tek bir istek gönderir, sonucu döndürür.
+    MCP'nin kendi onay sorusu (elicitation) [onayli] ise kabul edilir, değilse reddedilir."""
+    import select
+    p = subprocess.Popen(uzak_komut(s, "~", komut), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE)
+    son = time.monotonic() + sure
+    tampon = b""
+    sorulan = []
+
+    def gonder(o):
+        p.stdin.write((json.dumps(o, ensure_ascii=False) + "\n").encode())
+        p.stdin.flush()
+
+    def bekle(no):
+        nonlocal tampon
+        while True:
+            while b"\n" in tampon:
+                satir, tampon = tampon.split(b"\n", 1)
+                try:
+                    m = json.loads(satir)
+                except ValueError:
+                    continue
+                if m.get("id") == no and "method" not in m:
+                    if m.get("error"):
+                        raise RuntimeError(m["error"].get("message") or str(m["error"]))
+                    return m.get("result") or {}
+                if "method" in m and m.get("id") is not None:  # MCP'den bize istek
+                    if m["method"] == "elicitation/create":
+                        ep = m.get("params") or {}
+                        sorulan.append(ep.get("message") or "")
+                        if onayli:
+                            icerik = {}
+                            for ad, ozl in ((ep.get("requestedSchema") or {}).get("properties") or {}).items():
+                                if ozl.get("type") == "boolean":
+                                    icerik[ad] = True
+                                elif "default" in ozl:
+                                    icerik[ad] = ozl["default"]
+                                elif ozl.get("enum"):
+                                    icerik[ad] = ozl["enum"][0]
+                            gonder({"jsonrpc": "2.0", "id": m["id"], "result": {"action": "accept", "content": icerik}})
+                        else:
+                            gonder({"jsonrpc": "2.0", "id": m["id"], "result": {"action": "decline"}})
+                    elif m["method"] == "ping":
+                        gonder({"jsonrpc": "2.0", "id": m["id"], "result": {}})
+                    elif m["method"] == "roots/list":
+                        gonder({"jsonrpc": "2.0", "id": m["id"], "result": {"roots": []}})
+                    else:
+                        gonder({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "desteklenmiyor"}})
+            kalan = son - time.monotonic()
+            if kalan <= 0:
+                raise RuntimeError(f"zaman aşımı ({int(sure)} sn)")
+            hazir, _, _ = select.select([p.stdout], [], [], kalan)
+            if not hazir:
+                continue
+            parca = os.read(p.stdout.fileno(), 65536)
+            if not parca:
+                hata = p.stderr.read().decode(errors="replace").strip() if p.poll() is not None else ""
+                raise RuntimeError("MCP kapandı" + (f": {kisa(hata, 600)}" if hata else ""))
+            tampon += parca
+
+    try:
+        gonder({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {"elicitation": {}},
+            "clientInfo": {"name": "atolye-makineler", "version": SURUM}}})
+        bekle(1)
+        gonder({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        gonder({"jsonrpc": "2.0", "id": 2, "method": yontem, "params": prm})
+        sonuc = bekle(2)
+        if sorulan:
+            sonuc["_sorulan"] = sorulan
+        return sonuc
+    finally:
+        try:
+            p.kill()
+        except OSError:
+            pass
+
+
+def makineler_mcp(ev: Path = EV):
+    """Kayıtlı bütün makineler için MCP sunucusu (stdio): liste, komut, MCP envanteri, MCP aracı çağırma."""
+    def sunucular() -> dict[str, dict]:
+        try:
+            return sunuculari_coz(json.loads((ev / "sunucular.json").read_text()))
+        except (OSError, ValueError):
+            return {}
+
+    def envanter_oku() -> dict:
+        try:
+            return json.loads((ev / MAKINE_ENVANTERI).read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def envanter(ad: str, s: dict, yenile: bool = False) -> dict:
+        hepsi = envanter_oku()
+        e = hepsi.get(ad)
+        if e and not yenile and time.time() - e.get("zaman", 0) < ENVANTER_OMRU:
+            return e
+        mcpler = _uzak_mcp_bul(s)
+        e = {"zaman": time.time(), "mcp": {}}
+        for mad, t in mcpler.items():
+            kayit = {"komut": t["komut"], "kaynak": t["kaynak"]}
+            try:
+                araclar = uzak_mcp_istek(s, t["komut"], "tools/list", {}, sure=45).get("tools") or []
+                kayit["araclar"] = [{"ad": a.get("name"), "aciklama": kisa(a.get("description") or "", 200)}
+                                    for a in araclar]
+            except Exception as h:
+                kayit["hata"] = kisa(str(h), 300)
+            e["mcp"][mad] = kayit
+        hepsi[ad] = e
+        try:
+            (ev / MAKINE_ENVANTERI).write_text(json.dumps(hepsi, ensure_ascii=False))
+        except OSError:
+            pass
+        return e
+
+    makine_ozl = {"type": "string", "description": "Makinenin kayıtlı adı (makineler aracının listesinden)."}
+    araclar = [
+        {"name": "makineler",
+         "description": ("Kullanıcının Atölye'de kayıtlı bütün makineleri ve sunucuları: adı, adresi, hangi "
+                         "makinenin üzerinden bağlanıldığı ve daha önce bakıldıysa üzerindeki MCP'ler."),
+         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "komut",
+         "description": ("Bir makinede SSH ile (bash -lc, kullanıcının hesabıyla) kabuk komutu çalıştırır; "
+                         "çıktıyı, hata çıktısını ve çıkış kodunu döndürür. Etkileşimli komutlar çalışmaz."),
+         "inputSchema": {"type": "object", "properties": {
+             "makine": makine_ozl,
+             "komut": {"type": "string", "description": "Çalıştırılacak kabuk komutu."},
+             "klasor": {"type": "string", "description": "Çalışma klasörü (varsayılan ~)."},
+             "sure": {"type": "integer", "description": "Zaman aşımı, saniye (varsayılan 120, en çok 580)."}},
+             "required": ["makine", "komut"]}},
+        {"name": "mcp_listesi",
+         "description": ("Bir makinede hangi MCP sunucularının (LifeOS, LifeOS Folio, kullanıcının Codex/Claude "
+                         "ayarlarındakiler) kurulu olduğunu ve her birinin araçlarını listeler. Sonuç birkaç saat "
+                         "saklanır; yenile=true yeniden bakar."),
+         "inputSchema": {"type": "object", "properties": {
+             "makine": makine_ozl, "yenile": {"type": "boolean"}}, "required": ["makine"]}},
+        {"name": "mcp_cagir",
+         "description": ("Bir makinedeki MCP sunucusunun bir aracını çağırır (önce mcp_listesi ile adlara bak). "
+                         "Araç değişiklik için onay sorarsa çağrı reddedilir ve sorusu döner: kullanıcı açıkça "
+                         "istediyse ya da onayladıysa onayli=true ile yeniden çağır."),
+         "inputSchema": {"type": "object", "properties": {
+             "makine": makine_ozl,
+             "mcp": {"type": "string", "description": "MCP sunucusunun adı (ör. lifeos, folio)."},
+             "arac": {"type": "string", "description": "Aracın adı."},
+             "argumanlar": {"type": "object", "description": "Aracın argümanları."},
+             "onayli": {"type": "boolean", "description": "Kullanıcı bu değişikliği istedi ya da onayladı."}},
+             "required": ["makine", "mcp", "arac"]}},
+    ]
+
+    def makine(a: dict) -> tuple[str, dict]:
+        ad = str(a.get("makine") or "").strip()
+        hepsi = sunucular()
+        s = hepsi.get(ad) or next((v for k, v in hepsi.items() if k.lower() == ad.lower()), None)
+        if not s:
+            adlar = ", ".join(hepsi) or "yok"
+            raise RuntimeError(f"'{ad}' adında kayıtlı makine yok. Kayıtlı makineler: {adlar}. Yeni makineyi "
+                               "kullanıcı Atölye Ayarlar > Sunucular'dan ekler.")
+        return s["ad"], s
+
+    def calis(ad_: str, a: dict) -> str:
+        if ad_ == "makineler":
+            env = envanter_oku()
+            liste = []
+            for s in sunucular().values():
+                o = _makine_ozeti(s)
+                if s["ad"] in env:
+                    o["mcp"] = {m: [x["ad"] for x in (k.get("araclar") or [])] or k.get("hata")
+                                for m, k in env[s["ad"]].get("mcp", {}).items()}
+                liste.append(o)
+            if not liste:
+                return "Kayıtlı makine yok. Kullanıcı Atölye Ayarlar > Sunucular'dan ekleyebilir."
+            return json.dumps(liste, ensure_ascii=False, indent=1)
+        if ad_ == "komut":
+            ad, s = makine(a)
+            komut = str(a.get("komut") or "").strip()
+            if not komut:
+                raise RuntimeError("komut boş")
+            sure = max(5, min(int(a.get("sure") or 120), 580))
+            ic = f"cd {_uzak_hedef(str(a.get('klasor') or '~'))} && {komut}"
+            try:
+                r = subprocess.run(ssh_hedef(s) + ["--", uzak_bash(ic)], capture_output=True,
+                                   stdin=subprocess.DEVNULL, timeout=sure)
+            except subprocess.TimeoutExpired:
+                raise RuntimeError(f"zaman aşımı ({sure} sn); komut uzakta sürüyor olabilir.")
+            out, err = r.stdout.decode(errors="replace"), r.stderr.decode(errors="replace")
+            parca = [f"{ad} · çıkış kodu: {r.returncode}"]
+            if out.strip():
+                parca.append("--- çıktı ---\n" + kisa(out.rstrip(), 30000))
+            if err.strip():
+                parca.append("--- hata çıktısı ---\n" + kisa(err.rstrip(), 8000))
+            if r.returncode == 255 and "Permission denied" in err:
+                parca.append("SSH anahtarı reddedildi: Atölye Ayarlar > Sunucular > Anahtarı gönder.")
+            metin = "\n".join(parca)
+            if r.returncode == 255:
+                raise RuntimeError(metin)
+            return metin
+        if ad_ == "mcp_listesi":
+            ad, s = makine(a)
+            e = envanter(ad, s, bool(a.get("yenile")))
+            if not e["mcp"]:
+                return f"{ad} makinesinde MCP sunucusu bulunamadı (LifeOS, Folio ya da Codex/Claude ayarında)."
+            return json.dumps({m: {k: v for k, v in kayit.items() if k != "komut"} for m, kayit in e["mcp"].items()},
+                              ensure_ascii=False, indent=1)
+        if ad_ == "mcp_cagir":
+            ad, s = makine(a)
+            mad = str(a.get("mcp") or "")
+            e = envanter(ad, s)
+            kayit = e["mcp"].get(mad)
+            if not kayit:
+                e = envanter(ad, s, True)
+                kayit = e["mcp"].get(mad)
+            if not kayit:
+                raise RuntimeError(f"{ad} makinesinde '{mad}' MCP'si yok. Var olanlar: {', '.join(e['mcp']) or 'yok'}")
+            sonuc = uzak_mcp_istek(s, kayit["komut"], "tools/call",
+                                   {"name": a.get("arac"), "arguments": a.get("argumanlar") or {}},
+                                   sure=580, onayli=bool(a.get("onayli")))
+            metin = "\n".join(c.get("text", "") for c in sonuc.get("content") or [] if c.get("type") == "text")
+            if sonuc.get("structuredContent") and not metin.strip():
+                metin = json.dumps(sonuc["structuredContent"], ensure_ascii=False)
+            if sonuc.get("_sorulan") and not a.get("onayli"):
+                metin += ("\n\n[Bu araç onay istedi ve reddedildi: " + " | ".join(sonuc["_sorulan"])
+                          + "] Kullanıcı bu değişikliği açıkça istediyse onayli=true ile yeniden çağır, "
+                          "istemediyse önce ona sor.")
+            if sonuc.get("isError"):
+                raise RuntimeError(metin or "araç hata verdi")
+            return metin or "(boş sonuç)"
+        raise RuntimeError("bilinmeyen araç")
+
+    def yaz(o):
+        sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+    for satir in sys.stdin:
+        try:
+            m = json.loads(satir)
+        except ValueError:
+            continue
+        no, yontem = m.get("id"), m.get("method")
+        if no is None:
+            continue
+        if yontem == "initialize":
+            yaz({"jsonrpc": "2.0", "id": no, "result": {
+                "protocolVersion": (m.get("params") or {}).get("protocolVersion") or "2025-06-18",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "atolye-makineler", "version": SURUM}}})
+        elif yontem == "tools/list":
+            yaz({"jsonrpc": "2.0", "id": no, "result": {"tools": araclar}})
+        elif yontem == "tools/call":
+            prm = m.get("params") or {}
+            try:
+                metin, hata = calis(prm.get("name") or "", prm.get("arguments") or {}), False
+            except Exception as h:
+                metin, hata = str(h) or type(h).__name__, True
+            yaz({"jsonrpc": "2.0", "id": no, "result": {
+                "content": [{"type": "text", "text": metin}], "isError": hata}})
+        elif yontem == "ping":
+            yaz({"jsonrpc": "2.0", "id": no, "result": {}})
+        else:
+            yaz({"jsonrpc": "2.0", "id": no, "error": {"code": -32601, "message": "desteklenmiyor"}})
+
+
 def kullanici_path_ekle():
     """Köprü systemd servisi ya da nohup ile başlayınca giriş kabuğunun PATH'i gelmez: claude, codex ve npm'in
     kullanıcıya kurduğu araçlar (~/.local/bin, ~/.npm-global/bin…) bulunamaz. Var olanlar PATH'in başına eklenir."""
@@ -4445,6 +4816,9 @@ def main():
     kullanici_path_ekle()
     if len(sys.argv) in (3, 4) and sys.argv[1] == "--kabuk-mcp":
         kabuk_mcp(sys.argv[2], Path(sys.argv[3]) if len(sys.argv) == 4 else EV)
+        return
+    if len(sys.argv) in (2, 3) and sys.argv[1] == "--makineler-mcp":
+        makineler_mcp(Path(sys.argv[2]) if len(sys.argv) == 3 else EV)
         return
     ap = argparse.ArgumentParser(description="Atölye köprüsü")
     ap.add_argument("--port", type=int, default=int(os.environ.get("ATOLYE_PORT", 8765)))

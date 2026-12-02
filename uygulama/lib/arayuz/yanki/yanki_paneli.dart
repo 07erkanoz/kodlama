@@ -389,7 +389,7 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
             for (final (d, ad, aciklama) in sesGorunumleri)
               DropdownMenuItem(value: d, child: Text('$ad · $aciklama')),
           ],
-          onChanged: (v) => setState(() => a.sesGorunumu = v ?? 'yanki'),
+          onChanged: (v) => setState(() => a.sesGorunumu = v ?? 'kure'),
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,

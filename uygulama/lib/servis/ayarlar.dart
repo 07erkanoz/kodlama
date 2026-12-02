@@ -86,7 +86,7 @@ class Ayarlar {
 
   /// Sesli konuşmanın görünümü: 'sade' ya da Yankı'nın figürleri
   /// ('yanki', 'ag', 'dalga').
-  String get sesGorunumu => _p.getString('sesGorunumu') ?? 'yanki';
+  String get sesGorunumu => _p.getString('sesGorunumu') ?? 'kure';
   set sesGorunumu(String v) => _p.setString('sesGorunumu', v);
 
   /// Yankı modu son seçimleri: yeni Yankı ve Asistan oturumları bunlarla

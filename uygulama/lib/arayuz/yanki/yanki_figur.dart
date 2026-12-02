@@ -8,10 +8,12 @@ import '../../model/sesli_konusma.dart';
 import '../tema.dart';
 import 'figurler.dart';
 import 'hareket.dart';
+import 'kure.dart';
 
 /// Sesli konuşmanın görünüm seçenekleri: sade ya da LifeOS Yankı'nın
 /// figürlerinden biri.
 const sesGorunumleri = [
+  ('kure', 'Işık', 'Akan renkli ışık küresi'),
   ('sade', 'Sade', 'Yalnız durum ve yazı'),
   ('yanki', 'Yankı', 'Dalga, enerji küresi ve ağ'),
   ('ag', 'Ağ', 'Geodezik küre'),
@@ -31,13 +33,25 @@ AjanMood _ruh(SesDurumu d) => switch (d) {
 /// Yankı'nın figürü: sesin gerçek yüksekliğiyle ve konuşmanın durumuyla
 /// oynar. [gorunum] 'yanki', 'ag' ya da 'dalga'.
 class YankiFiguru extends StatefulWidget {
-  const YankiFiguru({super.key, required this.ses, required this.gorunum});
+  const YankiFiguru({
+    super.key,
+    required this.ses,
+    required this.gorunum,
+    this.olcek = .34,
+  });
 
   final SesliKonusma ses;
   final String gorunum;
 
+  /// Işık küresinin yarıçapı, kısa kenarın oranı.
+  final double olcek;
+
   /// Figürün eninin yüksekliğine oranı.
-  static double oran(String gorunum) => gorunum == 'yanki' ? 2.6 : 2.4;
+  static double oran(String gorunum) => switch (gorunum) {
+    'kure' => 1,
+    'yanki' => 2.6,
+    _ => 2.4,
+  };
 
   @override
   State<YankiFiguru> createState() => _YankiFiguruState();
@@ -55,6 +69,7 @@ class _YankiFiguruState extends State<YankiFiguru>
     super.initState();
     // Kare kare çizim: zamanlayıcı hemen başlar (geç başlatılırsa figür donar).
     _ticker = createTicker(_tik)..start();
+    KurePainter.yukle();
   }
 
   void _tik(Duration gecen) {
@@ -78,6 +93,7 @@ class _YankiFiguruState extends State<YankiFiguru>
       painter: switch (widget.gorunum) {
         'ag' => LatticePainter(_saat, _hareket),
         'dalga' => AperturePainter(_saat, _hareket),
+        'kure' => KurePainter(_saat, _hareket, olcek: widget.olcek),
         _ => EchoPainter(_saat, _hareket),
       },
       child: const SizedBox.expand(),
@@ -173,7 +189,10 @@ class _YankiEkraniState extends State<YankiEkrani> {
                   child: Center(
                     child: AspectRatio(
                       aspectRatio: YankiFiguru.oran(gorunum),
-                      child: YankiFiguru(ses: ses, gorunum: gorunum),
+                      child: Hero(
+                        tag: 'yanki-figur',
+                        child: YankiFiguru(ses: ses, gorunum: gorunum),
+                      ),
                     ),
                   ),
                 ),
