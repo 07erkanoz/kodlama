@@ -67,6 +67,18 @@
                 <data android:mimeType="*/*"/>
             </intent-filter>
         </activity>
+        <!-- Başka uygulamalar (ör. Folio) köprüye bağlanmak için izin ister:
+             startActivityForResult ile açılır, kullanıcı onaylarsa ayrı bir anahtar döner. -->
+        <activity
+            android:name=".KopruIzni"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="tr.com.lifeos.atolye.KOPRU_BAGLAN"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+        </activity>
         <service
             android:name=".AtolyeServisi"
             android:exported="false"

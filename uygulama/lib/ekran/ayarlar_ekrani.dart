@@ -397,6 +397,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                   if (_k('otomasyon')) _IstemlerBolumu(calisma: c),
                   if (_k('ajanlar') && c.yetenek('proje_izni'))
                     _ProjeIzinleriBolumu(calisma: c),
+                  if (_k('ajanlar') && c.yetenek('dis_istemci'))
+                    _BagliUygulamalarBolumu(calisma: c),
                   if (_k('otomasyon'))
                     _Bolum(
                       simge: Icons.schedule_outlined,
@@ -1909,6 +1911,137 @@ class _IstemlerBolumuState extends State<_IstemlerBolumu> {
 
 /// Proje başına izinler: her projenin hatırlanan izin kipi ve "Bu projede
 /// hep" ile sormadan izin verilen araçlar. Buradan silinir.
+/// Atölye'nin köprüsüne izinle bağlanan başka uygulamalar (ör. Folio): her
+/// birinin ayrı anahtarı vardır, yalnız kendi sohbetlerini görür. İzin buradan
+/// kaldırılır; uygulamanın sohbetleri de silinir.
+class _BagliUygulamalarBolumu extends StatefulWidget {
+  const _BagliUygulamalarBolumu({required this.calisma});
+  final Calisma calisma;
+
+  @override
+  State<_BagliUygulamalarBolumu> createState() =>
+      _BagliUygulamalarBolumuState();
+}
+
+class _BagliUygulamalarBolumuState extends State<_BagliUygulamalarBolumu> {
+  List<Map<String, dynamic>>? _liste;
+  String? _hata;
+
+  @override
+  void initState() {
+    super.initState();
+    _yukle();
+  }
+
+  Future<void> _yukle() async {
+    try {
+      final r = await widget.calisma.istemci.iste('dis_istemciler', {});
+      if (!mounted) return;
+      setState(() {
+        _liste = [
+          for (final x in (r['istemciler'] as List? ?? const []))
+            (x as Map).cast<String, dynamic>(),
+        ];
+        _hata = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _hata = '$e');
+    }
+  }
+
+  Future<void> _kaldir(Map<String, dynamic> x) async {
+    final ad = x['etiket'] as String? ?? x['paket'] as String;
+    final evet = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('$ad bağlantısı kaldırılsın mı?'),
+        content: Text(
+          '$ad köprüye bir daha bağlanamaz, açık sohbetleri silinir. '
+          'Yeniden bağlanmak isterse izin yine sorulur.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Kaldır'),
+          ),
+        ],
+      ),
+    );
+    if (evet != true) return;
+    try {
+      await widget.calisma.istemci.iste('dis_istemci_kaldir', {
+        'paket': x['paket'],
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Kaldırılamadı: $e')));
+      }
+    }
+    await _yukle();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final r = t.colorScheme;
+    final liste = _liste;
+    return _Bolum(
+      simge: Icons.apps_outlined,
+      baslik: 'Bağlı uygulamalar',
+      aciklama:
+          'İzin verdiğin uygulamalar (ör. Folio) telefondaki Claude Code ve '
+          'Codex\'e Atölye üzerinden soru sorar. Yalnız kendi sohbetlerini '
+          'görürler; projelerin ve sunucuların onlara kapalıdır.',
+      sag: IconButton(
+        tooltip: 'Yenile',
+        onPressed: _yukle,
+        icon: const Icon(Icons.refresh, size: 20),
+      ),
+      child: _hata != null
+          ? Text(_hata!, style: TextStyle(color: r.error))
+          : liste == null
+          ? const Center(child: CircularProgressIndicator())
+          : liste.isEmpty
+          ? Text(
+              'Bağlı uygulama yok. Bir uygulama bağlanmak istediğinde Atölye '
+              'izin sorar.',
+              style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
+            )
+          : Column(
+              children: [
+                for (final x in liste)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      Icons.circle,
+                      size: 10,
+                      color: x['bagli'] == true ? Colors.green : r.outline,
+                    ),
+                    title: Text(x['etiket'] as String? ?? x['paket'] as String),
+                    subtitle: Text(
+                      '${x['paket']} · '
+                      '${x['bagli'] == true ? 'bağlı' : 'bağlı değil'}'
+                      '${(x['oturum'] as int? ?? 0) > 0 ? ' · ${x['oturum']} sohbet' : ''}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: IconButton(
+                      tooltip: 'Bağlantıyı kaldır',
+                      icon: const Icon(Icons.link_off_rounded),
+                      onPressed: () => _kaldir(x),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+}
+
 class _ProjeIzinleriBolumu extends StatefulWidget {
   const _ProjeIzinleriBolumu({required this.calisma});
   final Calisma calisma;

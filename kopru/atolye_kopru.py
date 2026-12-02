@@ -52,10 +52,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.17.3"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.18.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -1553,6 +1553,9 @@ class Oturum:
         self.claude_sid: str | None = veri.get("claude_sid")  # Asistan'ın "Claude'a sor" sohbeti
         self.cihaz: str | None = veri.get("cihaz")  # Asistan'ın denetlediği kayıtlı sunucu
         self.cihaz_mcp: dict[str, list[str]] = veri.get("cihaz_mcp") or {}  # ad → o cihazdaki komut
+        # Başka bir uygulamanın (ör. Folio) açtığı oturum: o uygulamanın paket adı. Atölye'de görünmez,
+        # olayları yalnız o uygulamaya gider.
+        self.istemci: str | None = veri.get("istemci")
         self.olusturma: float = veri.get("olusturma", simdi())
         self.guncelleme: float = veri.get("guncelleme", self.olusturma)
         # Ajanın son yanıtının başı: oturum listesinde "ne yapıldı" özeti olarak görünür.
@@ -1576,6 +1579,7 @@ class Oturum:
             "yazili": self.yazili, "yazili_model": self.yazili_model, "yazili_effort": self.yazili_effort,
             "durum_notu": self.durum_notu,
             "cihaz": self.cihaz, "cihaz_mcp": self.cihaz_mcp, "son_metin": self.son_metin,
+            "istemci": self.istemci,
         }
 
     def ozet(self) -> dict:
@@ -2901,6 +2905,8 @@ class Kopru:
     def __init__(self, token: str):
         self.token = token
         self.istemciler: set = set()
+        # Atölye'nin izniyle bağlanan başka uygulamaların bağlantıları: ws → paket adı.
+        self.dis: dict = {}
         # Olay sırası: her yayına artan bir numara verilir, son olaylar tamponda
         # durur. Bağlantısı kopan uygulama "son gördüğüm şu" der, arası yeniden
         # gönderilir. Kimlik köprü her açıldığında değişir (sıra baştan başlar).
@@ -3144,6 +3150,14 @@ class Kopru:
 
     def yayinla(self, olay: dict):
         ev, oid = olay.get("ev"), olay.get("oturum")
+        sahip = getattr(self.oturumlar.get(oid), "istemci", None) if oid else None
+        if sahip:
+            # Başka bir uygulamanın oturumu: olay yalnız ona gider; Atölye'nin sırasına ve tamponuna girmez.
+            veri = json.dumps(olay, ensure_ascii=False)
+            for ws, ad in list(self.dis.items()):
+                if ad == sahip:
+                    asyncio.create_task(self._gonder(ws, veri))
+            return
         if ev == "onay" and olay.get("rid"):
             self.acik_onaylar[(oid, olay["rid"])] = olay
         elif ev == "onay_kapandi":
@@ -3159,7 +3173,8 @@ class Kopru:
         while self._tampon_boy > self.TAMPON_SINIRI and len(self.tampon) > 1:
             self._tampon_boy -= len(self.tampon.popleft()[1])
         for ws in list(self.istemciler):
-            asyncio.create_task(self._gonder(ws, veri))
+            if ws not in self.dis:
+                asyncio.create_task(self._gonder(ws, veri))
 
     async def _gonder(self, ws, veri):
         kilit = self._kilitler.get(ws)
@@ -3784,7 +3799,17 @@ class Kopru:
         return {"yol": str(p), "boyut": st.st_size, "mtime": st.st_mtime}
 
     async def istek(self, ws, m: dict):
+        if ws in self.dis:
+            return await self.dis_istek(self.dis[ws], m)
         op = m.get("op")
+        if op == "dis_istemciler":
+            return {"istemciler": [{k: v for k, v in x.items() if k != "token"} | {
+                "bagli": any(a == x["paket"] for a in self.dis.values()),
+                "oturum": sum(1 for o in self.oturumlar.values() if o.istemci == x["paket"])}
+                for x in self.dis_istemci_listesi().values()]}
+        if op == "dis_istemci_kaldir":
+            await self.dis_istemci_kaldir(str(m.get("paket") or ""))
+            return {}
         if op == "durum":
             self.kotalari_tazele()
             return {"surum": SURUM, "kok": str(KOK.resolve()), "ajanlar": await self.ajanlar(),
@@ -3800,7 +3825,8 @@ class Kopru:
             p.mkdir(parents=True, exist_ok=True)
             return {"yol": str(p)}
         if op == "oturumlar":
-            return {"oturumlar": sorted((o.ozet() for o in self.oturumlar.values()), key=lambda x: -x["guncelleme"])}
+            return {"oturumlar": sorted((o.ozet() for o in self.oturumlar.values() if not o.istemci),
+                                        key=lambda x: -x["guncelleme"])}
         if op == "oturum_ac":
             ajan = m.get("ajan")
             if ajan not in SURUCULER:
@@ -4284,6 +4310,12 @@ class Kopru:
             ilk = json.loads(await asyncio.wait_for(ws.recv(), 10))
         except (asyncio.TimeoutError, ValueError, ConnectionClosed):
             return
+        dis = None
+        if ilk.get("op") == "hello" and not secrets.compare_digest(str(ilk.get("token", "")), self.token):
+            dis = self.dis_istemci_bul(str(ilk.get("token", "")))
+            if dis:
+                await self.dis_baglanti(ws, ilk, dis)
+                return
         if ilk.get("op") != "hello" or not secrets.compare_digest(str(ilk.get("token", "")), self.token):
             await ws.send(json.dumps({"no": ilk.get("no"), "hata": "yetkisiz"}))
             await ws.close(4401, "yetkisiz")
@@ -4297,7 +4329,9 @@ class Kopru:
             try:
                 await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {
                     "surum": SURUM, "kimlik": self.kimlik, "sira": self.sira,
-                    "devam": kacan is not None, "onaylar": list(self.acik_onaylar.values()),
+                    "devam": kacan is not None,
+                    "onaylar": [v for k, v in self.acik_onaylar.items()
+                                if not getattr(self.oturumlar.get(k[0]), "istemci", None)],
                 }}, ensure_ascii=False))
                 for v in kacan or []:
                     await ws.send(v)
@@ -4317,6 +4351,109 @@ class Kopru:
         finally:
             self.istemciler.discard(ws)
             self._kilitler.pop(ws, None)
+
+    # --- başka uygulamalar (ör. Folio): Atölye'nin Android izin ekranından ayrı bir anahtar alırlar; yalnız
+    # kendi oturumlarını açıp kullanabilirler, klasörleri ~/projeler/.atolye/istemci/<paket>.
+
+    def dis_istemci_listesi(self) -> dict[str, dict]:
+        try:
+            return {x["paket"]: x for x in json.loads((EV / "istemciler.json").read_text()) if x.get("paket")}
+        except (OSError, ValueError, TypeError, KeyError):
+            return {}
+
+    def _dis_yaz(self, hepsi: dict[str, dict]):
+        f = EV / "istemciler.json"
+        f.write_text(json.dumps(list(hepsi.values()), ensure_ascii=False, indent=1))
+        os.chmod(f, 0o600)
+
+    def dis_istemci_ekle(self, paket: str, etiket: str) -> dict:
+        if not re.fullmatch(r"[A-Za-z][\w.]{2,200}", paket or ""):
+            raise ValueError("geçersiz paket adı")
+        hepsi = self.dis_istemci_listesi()
+        x = hepsi.get(paket) or {"paket": paket, "token": secrets.token_urlsafe(24), "olusturma": simdi()}
+        x["etiket"] = (etiket or paket)[:80]
+        x["izin"] = simdi()
+        hepsi[paket] = x
+        self._dis_yaz(hepsi)
+        return x
+
+    def dis_istemci_bul(self, token: str) -> str | None:
+        for x in self.dis_istemci_listesi().values():
+            if token and secrets.compare_digest(token, str(x.get("token", ""))):
+                return x["paket"]
+        return None
+
+    async def dis_istemci_kaldir(self, paket: str):
+        hepsi = self.dis_istemci_listesi()
+        hepsi.pop(paket, None)
+        self._dis_yaz(hepsi)
+        for ws, ad in list(self.dis.items()):
+            if ad == paket:
+                try:
+                    await ws.close(4401, "izin kaldırıldı")
+                except Exception:
+                    pass
+        for o in [o for o in self.oturumlar.values() if o.istemci == paket]:
+            self.oturumlar.pop(o.id, None)
+            await o.kapat()
+        self.oturumlari_kaydet()
+
+    def dis_klasor(self, paket: str) -> Path:
+        p = KOK / ".atolye" / "istemci" / re.sub(r"[^\w.\-]", "_", paket)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    async def dis_baglanti(self, ws, ilk: dict, paket: str):
+        self.dis[ws] = paket
+        self.istemciler.add(ws)
+        try:
+            await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {
+                "surum": SURUM, "istemci": paket, "ajanlar": await self.ajanlar(),
+                "onaylar": [v for k, v in self.acik_onaylar.items()
+                            if getattr(self.oturumlar.get(k[0]), "istemci", None) == paket]}}, ensure_ascii=False))
+            async for ham in ws:
+                try:
+                    m = json.loads(ham)
+                except ValueError:
+                    continue
+                asyncio.create_task(self._yanitla(ws, m))
+        except ConnectionClosed:
+            pass
+        finally:
+            self.istemciler.discard(ws)
+            self.dis.pop(ws, None)
+
+    DIS_ISLEMLER = {"gonder", "durdur", "onay", "gecmis", "oturum_sil"}
+
+    async def dis_istek(self, paket: str, m: dict):
+        """Başka bir uygulamanın isteği: yalnız kendi oturumlarıyla, sınırlı işlemler."""
+        if paket not in self.dis_istemci_listesi():
+            raise PermissionError("Atölye'deki izin kaldırılmış")
+        op = m.get("op")
+        if op == "durum":
+            return {"surum": SURUM, "ajanlar": await self.ajanlar(), "istemci": paket}
+        if op == "oturumlar":
+            return {"oturumlar": sorted((o.ozet() for o in self.oturumlar.values() if o.istemci == paket),
+                                        key=lambda x: -x["guncelleme"])}
+        if op == "oturum_ac":
+            ajan = m.get("ajan")
+            if ajan not in ("claude", "codex"):
+                raise ValueError("ajan claude ya da codex olmalı")
+            mod = m.get("mod") if m.get("mod") in ("sor", "otomatik", "duzenle", "plan") else "sor"
+            o = SURUCULER[ajan](self, {"id": uuid.uuid4().hex[:12], "ajan": ajan, "cwd": str(self.dis_klasor(paket)),
+                                        "mod": mod, "model": m.get("model") or None, "effort": m.get("effort") or None,
+                                        "baslik": kisa(str(m.get("baslik") or "Folio"), 60), "istemci": paket})
+            self.oturumlar[o.id] = o
+            self.oturumlari_kaydet()
+            return {"oturum": o.ozet()}
+        if op in self.DIS_ISLEMLER:
+            o = self.oturumlar.get(m.get("oturum"))
+            if not o or o.istemci != paket:
+                raise ValueError("oturum bulunamadı")
+            if op == "gonder":
+                m = {**m, "ekler": []}  # dosya yolu verilmez: belge metni mesajın içinde gelir
+            return await self.istek(None, m)
+        raise PermissionError(f"bu uygulamaya kapalı işlem: {op}")
 
     async def _yanitla(self, ws, m):
         try:
@@ -4341,6 +4478,17 @@ class Kopru:
         if u.path == "/saglik":
             basliklar["Content-Type"] = "text/plain"
             return Response(200, "OK", basliklar, b"atolye " + SURUM.encode())
+        if u.path == "/istemci":
+            # Atölye'nin Android izin ekranı: kullanıcı onaylayınca uygulamaya ayrı bir anahtar üretir.
+            if not secrets.compare_digest(istek.headers.get("X-Atolye-Token", ""), self.token):
+                return Response(403, "Forbidden", basliklar, b"yetkisiz")
+            try:
+                x = self.dis_istemci_ekle(q.get("paket", [""])[0], q.get("etiket", [""])[0])
+            except ValueError as e:
+                return Response(400, "Bad Request", basliklar, str(e).encode())
+            basliklar["Content-Type"] = "application/json"
+            return Response(200, "OK", basliklar, json.dumps(
+                {"token": x["token"], "paket": x["paket"], "surum": SURUM}).encode())
         # /s/<token>/<mutlak yol>: HTML sayfaları göreli css/js/resimleriyle açılsın
         if u.path.startswith("/s/"):
             _, _, t, *parca = u.path.split("/", 3)
