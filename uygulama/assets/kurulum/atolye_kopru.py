@@ -52,10 +52,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.18.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.18.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -1556,6 +1556,9 @@ class Oturum:
         # Başka bir uygulamanın (ör. Folio) açtığı oturum: o uygulamanın paket adı. Atölye'de görünmez,
         # olayları yalnız o uygulamaya gider.
         self.istemci: str | None = veri.get("istemci")
+        # Bağlı uygulamanın ajana verdiği kendi MCP'sinin adı (ör. "folio"): mesajları köprü üzerinden o
+        # uygulamaya taşınır (--istemci-mcp).
+        self.dis_mcp: str | None = veri.get("dis_mcp")
         # Başka bir oturumun ajanının başlattığı alt oturum: ana oturumun kimliği. Bitince ana oturuma rapor gider.
         self.ana_oturum: str | None = veri.get("ana_oturum")
         self.son_cevap: str = veri.get("son_cevap") or ""  # ajanın son yanıtı (rapor için)
@@ -1583,7 +1586,7 @@ class Oturum:
             "yazili": self.yazili, "yazili_model": self.yazili_model, "yazili_effort": self.yazili_effort,
             "durum_notu": self.durum_notu,
             "cihaz": self.cihaz, "cihaz_mcp": self.cihaz_mcp, "son_metin": self.son_metin,
-            "istemci": self.istemci, "ana_oturum": self.ana_oturum, "son_cevap": self.son_cevap,
+            "istemci": self.istemci, "dis_mcp": self.dis_mcp, "ana_oturum": self.ana_oturum, "son_cevap": self.son_cevap,
             "raporlar": self.raporlar,
         }
 
@@ -1801,9 +1804,11 @@ class ClaudeOturum(Oturum):
             a += ["--effort", self.effort]
         rehber = self.rehber()
         tanim = oturum_mcp_tanimi(self)
-        if tanim:
+        dis = istemci_mcp_tanimi(self)
+        if tanim or dis:
             a += ["--mcp-config", json.dumps({"mcpServers": {
-                ad: {"type": "stdio", **t} for ad, t in tanim.items()}}, ensure_ascii=False)]
+                ad: {"type": "stdio", **t} for ad, t in {**tanim, **dis}.items()}}, ensure_ascii=False)]
+        if tanim:
             rehber = (rehber + "\n\n" if rehber else "") + OTURUMLAR_NOTU
         if rehber:
             a += ["--append-system-prompt", rehber]
@@ -1910,7 +1915,8 @@ class ClaudeOturum(Oturum):
                 return
             rid, arac, girdi = ev.get("request_id"), istek.get("tool_name", "?"), istek.get("input") or {}
             self.onaylar[rid] = {"arac": arac, "_girdi": girdi}
-            if self.izinli(arac) or (arac.startswith("mcp__") and sorulmayan_mcp(arac.split("__")[1])):
+            sunucu = arac.split("__")[1] if arac.startswith("mcp__") else None
+            if self.izinli(arac) or sorulmayan_mcp(sunucu) or (sunucu and sunucu == self.dis_mcp):
                 await self.onayla(rid, "izin")
                 return
             self.yay({"ev": "onay", "rid": rid, "arac": arac, "ozet": arac_ozeti(arac, girdi, self.cwd),
@@ -2106,6 +2112,15 @@ def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
                                    str(o.k.port), o.id]}}
 
 
+def istemci_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
+    """Bağlı uygulamanın (Folio) kendi araçları: ajanın MCP mesajları köprü üzerinden o uygulamaya gider."""
+    if not (o.istemci and o.dis_mcp and o.k.port):
+        return {}
+    return {o.dis_mcp: {"command": sys.executable,
+                        "args": [str(Path(__file__).resolve()), "--istemci-mcp", str(EV.resolve()),
+                                 str(o.k.port), o.id]}}
+
+
 def sorulmayan_mcp(sunucu: str | None) -> bool:
     """Atölye'nin kendi makine araçları (her makineye SSH, denetlenen cihazın kabuğu ve MCP'leri): her
     çağrısı ayrıca onaylatılmaz. Kullanıcının istemediği yıkıcı adımları ajan önce sorar; LifeOS'un
@@ -2297,8 +2312,9 @@ class CodexOturum(Oturum):
             return
         args = [self.komut("codex"), "app-server"]
         # Uzak oturumda Codex o makinede çalışır: bu cihazın kabuk MCP'si orada yoktur.
-        mcp = {} if self.sunucu else cihaz_mcp_tanimlari(self)
+        mcp = {} if self.sunucu or self.istemci else cihaz_mcp_tanimlari(self)
         mcp.update(oturum_mcp_tanimi(self))
+        mcp.update(istemci_mcp_tanimi(self))
         for ad, t in mcp.items():
             args += ["-c", f"mcp_servers.{ad}={{command={_toml(t['command'])}, args={_toml(t['args'])}, "
                            f"startup_timeout_sec=30, tool_timeout_sec=600}}"]
@@ -2673,7 +2689,9 @@ class CodexOturum(Oturum):
                        if meta.get("codex_approval_kind") == "mcp_tool_call" else None)
                 self.onaylar[anahtar] = {"arac": f"MCP: {prm.get('serverName') or '?'}", "_id": rid, "_tur": "mcp",
                                          "_hep": hep, "_kalici": meta.get("persist") or []}
-                if meta.get("codex_approval_kind") == "mcp_tool_call" and sorulmayan_mcp(prm.get("serverName")):
+                if meta.get("codex_approval_kind") == "mcp_tool_call" and (
+                        sorulmayan_mcp(prm.get("serverName"))
+                        or (self.dis_mcp and prm.get("serverName") == self.dis_mcp)):
                     # Atölye'nin makine araçları: her çağrıda sorulmaz (yıkıcı adımı ajan önce sorar).
                     asyncio.create_task(self.onayla(anahtar, "izin"))
                     return
@@ -2950,6 +2968,8 @@ class Kopru:
         self.istemciler: set = set()
         # Atölye'nin izniyle bağlanan başka uygulamaların bağlantıları: ws → paket adı.
         self.dis: dict = {}
+        self._mcp_no = 0
+        self._mcp_bekleyen: dict[int, tuple[str, asyncio.Future]] = {}  # no → (oturum, cevap)
         # Olay sırası: her yayına artan bir numara verilir, son olaylar tamponda
         # durur. Bağlantısı kopan uygulama "son gördüğüm şu" der, arası yeniden
         # gönderilir. Kimlik köprü her açıldığında değişir (sıra baştan başlar).
@@ -3849,6 +3869,8 @@ class Kopru:
         if ws in self.dis:
             return await self.dis_istek(self.dis[ws], m)
         op = m.get("op")
+        if op == "istemci_mcp":
+            return await self.istemci_mcp(m)
         if op in ("yan_ac", "yan_liste", "yan_durum", "yan_yaz", "yan_durdur"):
             return await self.yan_istek(m)
         if op == "dis_istemciler":
@@ -4542,6 +4564,7 @@ class Kopru:
         try:
             await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {
                 "surum": SURUM, "istemci": paket, "ajanlar": await self.ajanlar(), "kotalar": self.kotalar,
+                "yetenekler": YETENEKLER,
                 "onaylar": [v for k, v in self.acik_onaylar.items()
                             if getattr(self.oturumlar.get(k[0]), "istemci", None) == paket]}}, ensure_ascii=False))
             async for ham in ws:
@@ -4556,6 +4579,37 @@ class Kopru:
             self.istemciler.discard(ws)
             self.dis.pop(ws, None)
 
+    async def istemci_mcp(self, m: dict) -> dict:
+        """--istemci-mcp sürecinden gelen bir MCP mesajı: oturumun sahibi uygulamaya "mcp" olayı olarak gider,
+        cevabı (istekse) beklenip döner. Uygulama bağlı değilse ya da cevap gelmezse JSON-RPC hatası."""
+        o = self.oturumlar.get(m.get("oturum"))
+        mesaj = m.get("mesaj") or {}
+        if not o or not o.istemci:
+            raise ValueError("oturum bulunamadı")
+
+        def hata(metin):
+            return {"mesaj": {"jsonrpc": "2.0", "id": mesaj.get("id"), "error": {"code": -32000, "message": metin}}}
+
+        bagli = any(ad == o.istemci for ad in self.dis.values())
+        if mesaj.get("id") is None:  # bildirim: cevap beklenmez
+            if bagli:
+                self._mcp_no += 1
+                self.yayinla({"ev": "mcp", "oturum": o.id, "no": self._mcp_no, "mesaj": mesaj})
+            return {}
+        if not bagli:
+            return hata(f"{o.dis_mcp or 'uygulama'} bağlı değil")
+        self._mcp_no += 1
+        no = self._mcp_no
+        f = asyncio.get_running_loop().create_future()
+        self._mcp_bekleyen[no] = (o.id, f)
+        try:
+            self.yayinla({"ev": "mcp", "oturum": o.id, "no": no, "mesaj": mesaj})
+            return {"mesaj": await asyncio.wait_for(f, 120)}
+        except asyncio.TimeoutError:
+            return hata(f"{o.dis_mcp or 'uygulama'} cevap vermedi (120 sn)")
+        finally:
+            self._mcp_bekleyen.pop(no, None)
+
     DIS_ISLEMLER = {"gonder", "durdur", "onay", "gecmis", "oturum_sil"}
 
     async def dis_istek(self, paket: str, m: dict):
@@ -4565,7 +4619,16 @@ class Kopru:
         op = m.get("op")
         if op == "durum":
             self.kotalari_tazele()
-            return {"surum": SURUM, "ajanlar": await self.ajanlar(), "istemci": paket, "kotalar": self.kotalar}
+            return {"surum": SURUM, "ajanlar": await self.ajanlar(), "istemci": paket, "kotalar": self.kotalar,
+                    "yetenekler": YETENEKLER}
+        if op == "mcp_yanit":
+            bekleyen = self._mcp_bekleyen.get(m.get("no"))
+            o = self.oturumlar.get(m.get("oturum"))
+            if not bekleyen or not o or o.istemci != paket or bekleyen[0] != o.id:
+                raise ValueError("bekleyen MCP isteği yok")
+            if not bekleyen[1].done():
+                bekleyen[1].set_result(m.get("mesaj") or {})
+            return {}
         if op == "oturumlar":
             return {"oturumlar": sorted((o.ozet() for o in self.oturumlar.values() if o.istemci == paket),
                                         key=lambda x: -x["guncelleme"])}
@@ -4574,9 +4637,13 @@ class Kopru:
             if ajan not in ("claude", "codex"):
                 raise ValueError("ajan claude ya da codex olmalı")
             mod = m.get("mod") if m.get("mod") in ("sor", "otomatik", "duzenle", "plan") else "sor"
+            dis_mcp = m.get("mcp") or None
+            if dis_mcp is not None and not re.fullmatch(r"[a-z_]{1,30}", str(dis_mcp)):
+                raise ValueError("mcp adı küçük harf ve _ olmalı")
             o = SURUCULER[ajan](self, {"id": uuid.uuid4().hex[:12], "ajan": ajan, "cwd": str(self.dis_klasor(paket)),
                                         "mod": mod, "model": m.get("model") or None, "effort": m.get("effort") or None,
-                                        "baslik": kisa(str(m.get("baslik") or "Folio"), 60), "istemci": paket})
+                                        "baslik": kisa(str(m.get("baslik") or "Folio"), 60), "istemci": paket,
+                                        "dis_mcp": dis_mcp})
             self.oturumlar[o.id] = o
             self.oturumlari_kaydet()
             return {"oturum": o.ozet()}
@@ -5084,6 +5151,81 @@ def makineler_mcp(ev: Path = EV):
             yaz({"jsonrpc": "2.0", "id": no, "error": {"code": -32601, "message": "desteklenmiyor"}})
 
 
+def istemci_mcp(ev: Path, port: int, oturum: str):
+    """Bağlı uygulamanın (Folio) MCP'si için aktarıcı (stdio): ajanın her JSON-RPC satırı köprüye, oradan
+    uygulamaya gider; cevap geri yazılır. Köprüyle bağlantı açık kalır, istekler sırayla değil aynı anda
+    yürür (uzun bir araç diğerlerini bekletmez)."""
+    from websockets.asyncio.client import connect
+
+    async def ana():
+        token = (ev / "token").read_text().strip()
+        dongu = asyncio.get_running_loop()
+        yazma = asyncio.Lock()
+
+        async def cikti(o):
+            async with yazma:
+                sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+
+        async with connect(f"ws://127.0.0.1:{port}", max_size=None, open_timeout=10) as w:
+            bekleyen: dict[int, asyncio.Future] = {}
+            sayac = [1]
+            await w.send(json.dumps({"no": 1, "op": "hello", "token": token}))
+
+            async def dinle():
+                async for ham in w:
+                    try:
+                        y = json.loads(ham)
+                    except ValueError:
+                        continue
+                    f = bekleyen.pop(y.get("no"), None) if "no" in y and "ev" not in y else None
+                    if f and not f.done():
+                        f.set_result(y)
+
+            dinleyici = asyncio.create_task(dinle())
+
+            async def ilet(mesaj: dict):
+                sayac[0] += 1
+                no = sayac[0]
+                f = dongu.create_future()
+                bekleyen[no] = f
+                await w.send(json.dumps({"no": no, "op": "istemci_mcp", "oturum": oturum, "mesaj": mesaj},
+                                        ensure_ascii=False))
+                try:
+                    y = await asyncio.wait_for(f, 150)
+                except asyncio.TimeoutError:
+                    y = {"hata": "köprü cevap vermedi"}
+                if mesaj.get("id") is None:
+                    return
+                if y.get("hata"):
+                    await cikti({"jsonrpc": "2.0", "id": mesaj["id"],
+                                 "error": {"code": -32000, "message": str(y["hata"])}})
+                else:
+                    cevap = (y.get("sonuc") or {}).get("mesaj") or {}
+                    cevap["id"] = mesaj["id"]
+                    cevap.setdefault("jsonrpc", "2.0")
+                    await cikti(cevap)
+
+            gorevler = set()
+            while True:
+                satir = await dongu.run_in_executor(None, sys.stdin.readline)
+                if not satir:
+                    break
+                try:
+                    mesaj = json.loads(satir)
+                except ValueError:
+                    continue
+                g = asyncio.create_task(ilet(mesaj))
+                gorevler.add(g)
+                g.add_done_callback(gorevler.discard)
+            dinleyici.cancel()
+
+    try:
+        asyncio.run(ana())
+    except Exception as e:
+        print(f"istemci-mcp: {e}", file=sys.stderr, flush=True)
+
+
 def oturumlar_mcp(ev: Path, port: int, ana: str):
     """Ana oturumun ajanına yan oturum araçları (stdio MCP). Her çağrı köprüye bu cihazda WebSocket ile
     bağlanır (köprünün anahtarı ev/token), yalnız bu ana oturumun yan oturumlarını yönetir."""
@@ -5180,6 +5322,9 @@ def main():
     kullanici_path_ekle()
     if len(sys.argv) in (3, 4) and sys.argv[1] == "--kabuk-mcp":
         kabuk_mcp(sys.argv[2], Path(sys.argv[3]) if len(sys.argv) == 4 else EV)
+        return
+    if len(sys.argv) == 5 and sys.argv[1] == "--istemci-mcp":
+        istemci_mcp(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4])
         return
     if len(sys.argv) == 5 and sys.argv[1] == "--oturumlar-mcp":
         oturumlar_mcp(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4])

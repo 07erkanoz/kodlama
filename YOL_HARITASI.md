@@ -408,15 +408,16 @@ duruşmalar, dosyalar, mevzuat) yok: "bu hafta duruşmalarım neler?" sorusuna c
 Masaüstünde Folio bunu kendi MCP sunucusunu CLI'a vererek yapıyor; telefonda Termux'taki CLI,
 Folio'yu süreç olarak başlatamaz.
 
-**Yapılacaklar:**
-- **Folio:** Telefonda yalnız 127.0.0.1'de dinleyen, anahtarlı bir MCP sunucusu (akışlı HTTP)
-  açar; masaüstündeki `FolioMcp` araçlarını sunar. Değiştiren araçlar yine Folio'da kullanıcıya
-  sorulur.
-- **Köprü:** Bağlı uygulamanın `oturum_ac` isteği bir MCP tanımı taşıyabilir
-  (`mcp: {ad, url, anahtar}`). Yalnız `http://127.0.0.1:PORT/...` adresleri kabul edilir.
-  Claude'a `--mcp-config` (http türü, başlıkta anahtar), Codex'e `mcp_servers.<ad>.url` ile
-  verilir; bu sunucunun araç çağrıları ayrıca onaylatılmaz.
-- **Ajana not:** Oturumun yönergesine "Folio'nun araçları var, önce onlarla bak" eklenir.
+**Yapıldı (köprü 0.18.1):** HTTP sunucusu yerine köprü üzerinden aktarım seçildi; Folio'nun
+araçları telefonda Folio sürecinin içinde kalır.
+- Bağlı uygulama `oturum_ac`'a `mcp: "folio"` verir. Köprü ajana `--istemci-mcp` aktarıcısını
+  MCP sunucusu olarak ekler (Claude'a `--mcp-config`, Codex'e `mcp_servers.folio`).
+- Aktarıcı ajanın her JSON-RPC mesajını köprüye iletir; köprü onu uygulamaya
+  `{"ev":"mcp","oturum","no","mesaj"}` olayı olarak gönderir. Uygulama
+  `{"op":"mcp_yanit","oturum","no","mesaj"}` ile cevaplar. Uygulama bağlı değilse ya da
+  120 saniyede cevap gelmezse ajana JSON-RPC hatası (-32000) döner.
+- Bu sunucunun araç çağrıları köprüde onaylatılmaz; değiştiren araçlar Folio'da kendi onayına düşer.
+- Yetenek adı `dis_mcp`; `hello` ve `durum` yanıtlarında `yetenekler` var.
 
 **Bitti sayılır:**
 - Folio'da Claude (Atölye) seçiliyken "bu hafta duruşmalarım neler?" sorusu Folio'nun
