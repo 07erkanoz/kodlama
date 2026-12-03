@@ -52,7 +52,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.22.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.22.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan"]
@@ -488,17 +488,35 @@ async def depo_farki(kok: str, bas: float | None) -> tuple[str, list[str]]:
     return fark, dosyalar
 
 
-async def tur_farki(o) -> tuple[str, list[str]]:
-    """Son turun farkı: oturum klasörünün ve ajanın bu turda dokunduğu dosyaların bulunduğu bütün git
-    depoları (ajan başka bir klasörde çalışmış olabilir)."""
+def gecmisten_degisiklik(o, son: int = 6000) -> tuple[set[str], float | None]:
+    """Oturumun kayıtlı geçmişinden: ajanın dokunduğu dosyalar ve dosya değiştiren son turun başladığı an.
+    Köprü yeniden başlasa da (bellekteki liste silinir) ya da son tur yalnız commit etse de inceleme bulur."""
+    yollar: set[str] = set()
+    tur_bas, son_degisen = None, None
+    for e in o.k.gecmis(o.id, son):
+        ev = e.get("ev")
+        if ev == "kullanici":
+            tur_bas = e.get("zaman")
+        elif ev == "dosya" and e.get("yol"):
+            yollar.add(str(e["yol"]))
+            son_degisen = tur_bas
+    return yollar, son_degisen
+
+
+async def tur_farki(o, bas: float | None = None, yollar: set[str] | None = None) -> tuple[str, list[str]]:
+    """Son turun farkı: oturum klasörünün ve ajanın dokunduğu dosyaların bulunduğu bütün git depoları (ajan
+    başka bir klasörde çalışmış olabilir); [bas]tan beri yapılan commit'ler dahil."""
+    if bas is None:
+        bas = getattr(o, "_tur_bas", None)
+    kaynak = o.bildirilen if yollar is None else yollar
     kokler: list[str] = []
-    for yol in [o.cwd, *sorted({str(Path(y).parent) for y in o.bildirilen})]:
+    for yol in [o.cwd, *sorted({str(Path(y).parent) for y in kaynak})]:
         k = await depo_koku(yol)
         if k and k not in kokler:
             kokler.append(k)
     parcalar, dosyalar = [], []
     for k in kokler:
-        fark, d = await depo_farki(k, getattr(o, "_tur_bas", None))
+        fark, d = await depo_farki(k, bas)
         if not fark.strip():
             continue
         coklu = len(kokler) > 1 or Path(k) != Path(o.cwd)
@@ -1561,25 +1579,37 @@ UZAK_KOPRU_KURULUM = r"""
 set -e
 PORT="$1"; PUB="$2"; EVD="${3:-$HOME/.atolye}"; AK="${4:-$HOME/.ssh/authorized_keys}"; SERVIS="${5:-1}"; YENILE="${6:-0}"
 mkdir -p "$EVD/kopru"
-cat > "$EVD/kopru/atolye_kopru.py.yeni"
+# Aynı anda iki güncelleme (iki dokunuş, otomatik yeniden deneme) birbirinin dosyasını ezmesin: kilit ve her
+# çalıştırmaya ayrı ara dosya.
+exec 9>"$EVD/kopru/.guncelleme.kilit"
+command -v flock >/dev/null 2>&1 && { flock -w 90 9 || true; }
+YENI="$(mktemp "$EVD/kopru/.atolye_kopru.XXXXXX")"
+trap 'rm -f "$YENI"' EXIT
+cat > "$YENI"
 acik() { (ss -tln 2>/dev/null || netstat -tln 2>/dev/null) | grep -q "127.0.0.1:$PORT "; }
+YENILENDI=0
 # Güncelleme: çalışan köprü durdurulur, aşağıda yenisiyle başlar (servisse servis yeniden başlatılır).
 if [ "$YENILE" = 1 ] && acik; then
   if systemctl --user is-active --quiet atolye-kopru.service 2>/dev/null; then
-    mv "$EVD/kopru/atolye_kopru.py.yeni" "$EVD/kopru/atolye_kopru.py"
+    chmod 644 "$YENI"; mv -f "$YENI" "$EVD/kopru/atolye_kopru.py"
     systemctl --user restart atolye-kopru.service
-    i=0; while ! acik && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
+    i=0; while ! acik && [ $i -lt 120 ]; do sleep 0.25; i=$((i+1)); done
+    if ! acik; then
+      echo ATOLYE_HATA=baslamadi
+      journalctl --user -u atolye-kopru.service -n 5 --no-pager 2>/dev/null || true
+      exit 3
+    fi
+    YENILENDI=1
     echo ATOLYE_DURUM=yenilendi
   else
     pkill -f "atolye_kopru.py --port $PORT" 2>/dev/null || true
-    i=0; while acik && [ $i -lt 20 ]; do sleep 0.25; i=$((i+1)); done
+    i=0; while acik && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
   fi
 fi
-if acik; then
-  rm -f "$EVD/kopru/atolye_kopru.py.yeni"
+if [ "$YENILENDI" = 1 ] || acik; then
   [ "$YENILE" = 1 ] || echo ATOLYE_DURUM=calisiyordu
 else
-  mv "$EVD/kopru/atolye_kopru.py.yeni" "$EVD/kopru/atolye_kopru.py"
+  chmod 644 "$YENI"; mv -f "$YENI" "$EVD/kopru/atolye_kopru.py"
   py=python3
   if ! python3 -c 'import websockets' 2>/dev/null; then
     if [ -x "$EVD/venv/bin/python" ] && "$EVD/venv/bin/python" -c 'import websockets' 2>/dev/null; then
@@ -1598,7 +1628,7 @@ else
     loginctl enable-linger "$(id -un)" >/dev/null 2>&1 && echo ATOLYE_LINGER=1 || echo ATOLYE_LINGER=0
     echo ATOLYE_DURUM=servis
   else
-    ATOLYE_EV="$EVD" ATOLYE_KOK="$kok" nohup "$py" "$EVD/kopru/atolye_kopru.py" --port "$PORT" >>"$EVD/kopru.log" 2>&1 &
+    ATOLYE_EV="$EVD" ATOLYE_KOK="$kok" nohup "$py" "$EVD/kopru/atolye_kopru.py" --port "$PORT" >>"$EVD/kopru.log" 2>&1 9>&- &
     echo ATOLYE_DURUM=nohup
   fi
   i=0; while ! acik && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
@@ -4479,10 +4509,25 @@ class Kopru:
         if "SURUM" not in kopru or "def main" not in kopru:
             raise ValueError("geçersiz köprü dosyası")
         compile(kopru, "atolye_kopru.py", "exec")     # sözdizimi hatası varsa dosyaya dokunma
+        if getattr(self, "_guncelleniyor", False):
+            raise ValueError("Köprü zaten güncelleniyor; birkaç saniye içinde yeniden bağlanır.")
         yol = Path(__file__).resolve()
-        gecici = yol.with_suffix(".yeni")
-        gecici.write_text(kopru, encoding="utf-8")
-        gecici.replace(yol)
+        # Her yazıma ayrı ara dosya: aynı anda gelen iki güncelleme (ya da SSH'li kurulum) yarım dosya bırakmasın.
+        fd, ad = tempfile.mkstemp(dir=yol.parent, prefix=".atolye_kopru.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(kopru)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(ad, 0o644)
+            os.replace(ad, yol)
+        except BaseException:
+            try:
+                os.unlink(ad)
+            except OSError:
+                pass
+            raise
+        self._guncelleniyor = True
         if rehber:
             r = yol.with_name("termux_rehberi.md")
             r.write_text(rehber, encoding="utf-8")
@@ -5488,11 +5533,14 @@ class Kopru:
                 dosyalar = [x for x in isimler.splitlines() if x.strip()] or dosyalar
             elif sonra:
                 fark, dosyalar = "", []
-        if not fark.strip() and o.bildirilen:
-            # ajan oturum klasörünün dışında (başka bir depoda) çalışmış olabilir
-            dis_fark, dis_dosyalar = await tur_farki(o)
-            if dis_fark.strip():
-                fark, dosyalar = dis_fark, dis_dosyalar
+        if not fark.strip():
+            # Ajan oturum klasörünün dışında (başka bir depoda) çalışmış ya da bu turda yalnız commit etmiş
+            # olabilir: bu turun ve geçmişte dokunduğu depolarda bu turdan beri yapılan commit'lere bak.
+            yollar = set(o.bildirilen) | gecmisten_degisiklik(o)[0]
+            if yollar:
+                dis_fark, dis_dosyalar = await tur_farki(o, yollar=yollar)
+                if dis_fark.strip():
+                    fark, dosyalar = dis_fark, dis_dosyalar
         if not fark.strip() and not dosyalar:
             kapat("itiraz")  # yazan ajan bulguya katılmadı ya da değişiklik gerekmedi
             return  # bu turda dosya değişmedi: inceleme yok
@@ -5602,6 +5650,11 @@ class Kopru:
         if not son:
             # Son turun farkı: oturum klasörü ve ajanın dokunduğu öteki depolar; turda yapılan commit'ler dahil.
             fark, dosyalar = await tur_farki(o)
+            if not fark.strip():
+                # son tur bir şey değiştirmediyse (ör. yalnız commit): değişiklik yapılan son turdan bu yana
+                yollar, bas = gecmisten_degisiklik(o)
+                if yollar or bas:
+                    fark, dosyalar = await tur_farki(o, bas=bas, yollar=yollar | set(o.bildirilen))
             if not fark.strip():
                 raise ValueError("incelenecek değişiklik bulunamadı: ne oturum klasöründe ne de ajanın son turda "
                                  "dokunduğu depolarda commit edilmemiş ya da bu turda commit edilmiş fark var")
