@@ -400,7 +400,10 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                     _Bolum(
                       simge: Icons.dns_outlined,
                       baslik: 'Sunucular',
-                      aciklama: 'Ajanı SSH ile uzak bir makinede çalıştır. Orada claude ya da codex kurulu ve girişli olmalı.',
+                      aciklama: c.profil == null
+                          ? 'Ajanı SSH ile uzak bir makinede çalıştır. Kurulu değilse ajan buradan kurulur, girişi buradan yapılır.'
+                          : 'Bunlar ${c.profilAdi} köprüsünün sunucuları (oturumları ${c.profilAdi} çalıştırır). '
+                                'Bu cihaza kayıtlı sunucular için yukarıda "Bu cihaz"ı seç.',
                       sag: TextButton.icon(
                         onPressed: () => _sunucuDuzenle(),
                         icon: const Icon(Icons.add, size: 16),
@@ -539,19 +542,51 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
 
   Widget _ajanlarBolumu(ThemeData t) {
     final r = t.colorScheme;
-    final termux = Termux.destekleniyor;
+    // Kurulum betiği bu cihazın Termux'una özgü: başka makinenin köprüsünde gösterilmez.
+    final termux = Termux.destekleniyor && c.profil == null;
     final ajanlar = c.ajanlar.isNotEmpty
         ? c.ajanlar
         : const [
             {'ad': 'claude', 'kurulu': false},
             {'ad': 'codex', 'kurulu': false},
           ];
+    final uzak = c.profil != null;
     return _Bolum(
       simge: Icons.smart_toy_outlined,
       baslik: 'Ajanlar',
-      aciklama: 'Kurulu olmayan ajanı buradan kurabilir, kurulu olanı güncelleyebilir ya da hesabına giriş yapabilirsin.',
+      aciklama: uzak
+          ? 'Bu ajanlar ${c.profilAdi} makinesinde çalışır; kurulum ve giriş orada yapılır. '
+                'Bu cihazın ajanları için yukarıda "Bu cihaz"ı seç.'
+          : 'Bu cihazdaki ajanlar: kurulu olmayanı buradan kurabilir, kurulu olanı güncelleyebilir ya da hesabına giriş yapabilirsin.',
       child: Column(
         children: [
+          // hangi makine: girişin nerede yapılacağı belli olsun
+          Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: r.secondaryContainer.withValues(alpha: .5),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  uzak ? Icons.dns_outlined : Icons.smartphone_rounded,
+                  size: 16,
+                  color: r.onSecondaryContainer,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    c.kopruEtiketi,
+                    style: t.textTheme.labelLarge?.copyWith(
+                      color: r.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
           for (final a in ajanlar)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
@@ -577,15 +612,24 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                                 : r.error,
                           ),
                         ),
+                        if (a['kurulu'] == true) _girisDurumu(t, a),
                       ],
                     ),
                   ),
                   // Giriş köprünün çalıştığı her yerde anlamlı; kurulum betiği yalnız Termux'a özgü.
                   if (a['kurulu'] == true)
-                    TextButton(
-                      onPressed: () =>
-                          girisPenceresi(context, c, a['ad'] as String),
-                      child: const Text('Giriş yap'),
+                    (a['giris'] != true || a['giris_sorunu'] != null
+                        ? FilledButton.tonal
+                        : TextButton.new)(
+                      onPressed: () async {
+                        await girisPenceresi(context, c, a['ad'] as String);
+                        await c.yenile();
+                      },
+                      child: Text(
+                        a['giris'] == true && a['giris_sorunu'] == null
+                            ? 'Yeniden giriş'
+                            : 'Giriş yap',
+                      ),
                     ),
                   if (termux) ...[
                     const SizedBox(width: 4),
@@ -613,6 +657,54 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  /// Ajanın giriş durumu: hangi hesap, giriş yok ya da geçersiz (bir oturum
+  /// giriş hatasıyla düştü: anahtar iptal edilmiş, süresi dolmuş…).
+  Widget _girisDurumu(ThemeData t, Map a) {
+    final r = t.colorScheme;
+    final ham = a['giris_sorunu'] as String?;
+    final k = ham?.toLowerCase() ?? '';
+    final sorun = ham == null
+        ? null
+        : k.contains('refresh token') || k.contains('revoked')
+        ? 'giriş anahtarı iptal edilmiş; yeniden giriş yap'
+        : k.contains('expired') || k.contains('süresi')
+        ? 'girişin süresi dolmuş; yeniden giriş yap'
+        : k.contains('401') || k.contains('unauthori')
+        ? 'hesap yetkisi reddedildi; yeniden giriş yap'
+        : 'son oturum giriş hatasıyla düştü; yeniden giriş yap';
+    final hesap = a['hesap'] as String?;
+    final (simge, renk, metin) = sorun != null
+        ? (Icons.error_outline_rounded, r.error, 'Giriş geçersiz: $sorun')
+        : a['giris'] == true
+        ? (
+            Icons.check_circle_outline_rounded,
+            const Color(0xFF16A34A),
+            hesap == null ? 'Giriş var' : 'Giriş var · $hesap',
+          )
+        : (Icons.cancel_outlined, r.error, 'Giriş yok');
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(simge, size: 13, color: renk),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              metin,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: t.textTheme.bodySmall?.copyWith(color: renk),
+            ),
+          ),
         ],
       ),
     );
@@ -1185,7 +1277,6 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 icon: const Icon(Icons.more_vert, size: 18),
                 onSelected: (s) => switch (s) {
                   'giris' => _sunucuGiris(ad, ajan),
-                  'aktar' => _girisAktar(ad, ajan),
                   _ => _sunucuyaKur(ad, [ajan]),
                 },
                 itemBuilder: (_) => [
@@ -1195,11 +1286,6 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                       giris ? 'Yeniden giriş yap' : 'Sunucuda giriş yap',
                     ),
                   ),
-                  if (ajan == 'codex')
-                    const PopupMenuItem(
-                      value: 'aktar',
-                      child: Text('Bu cihazdaki girişi aktar'),
-                    ),
                   const PopupMenuItem(value: 'kur', child: Text('Güncelle')),
                 ],
               )
@@ -1304,40 +1390,6 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
 
   Future<void> _sunucuGiris(String ad, String ajan) async {
     await girisPenceresi(context, c, ajan, sunucu: ad);
-    if (mounted) await _sunucuDene(ad);
-  }
-
-  Future<void> _girisAktar(String ad, String ajan) async {
-    final evet = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Codex girişi $ad sunucusuna aktarılsın mı?'),
-        content: const Text(
-          'Bu cihazdaki Codex giriş dosyası sunucuya kopyalanır; sunucuda '
-          'önceki Codex girişi varsa yerini alır. Sunucuya erişebilen herkes '
-          'bu hesabı kullanabilir: yalnız kendi sunucunda yap.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Vazgeç'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Aktar'),
-          ),
-        ],
-      ),
-    );
-    if (evet != true) return;
-    await _yap('aktar:$ad', () async {
-      try {
-        await c.istemci.iste('sunucu_giris_aktar', {'ad': ad, 'ajan': ajan});
-      } catch (e) {
-        _sinanan[ad] = '✗ Giriş aktarılamadı: $e';
-        return;
-      }
-    });
     if (mounted) await _sunucuDene(ad);
   }
 

@@ -40,7 +40,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.22.1';
+  static const gerekenKopruSurumu = '0.23.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -65,6 +65,11 @@ class Calisma extends ChangeNotifier {
   bool get kopruEski {
     final s = kopruSurumu;
     if (s == null) return false;
+    return surumEski(s);
+  }
+
+  /// [s] sürümü bu uygulamanın istediğinden eski mi.
+  static bool surumEski(String s) {
     List<int> p(String v) =>
         v.split('.').map((x) => int.tryParse(x) ?? 0).toList();
     final a = p(s), b = p(gerekenKopruSurumu);
@@ -128,6 +133,17 @@ class Calisma extends ChangeNotifier {
   }
 
   String get profilAdi => profil?['ad'] as String? ?? 'Bu cihaz';
+
+  /// Ayarlarda ve giriş penceresinde: işlemin hangi makinede yapılacağı.
+  /// "ofis köprüsü · erkan-ofis" ya da "Bu cihaz".
+  String get kopruEtiketi {
+    final p = profil;
+    if (p == null) return 'Bu cihaz';
+    final makine = p['makine'] as String?;
+    return makine == null || makine == p['ad']
+        ? '${p['ad']} köprüsü'
+        : '${p['ad']} köprüsü · $makine';
+  }
 
   /// Profile bağlanılamadıysa nedeni (tünel açılamadı gibi).
   String? profilHatasi;
@@ -257,18 +273,68 @@ class Calisma extends ChangeNotifier {
   }
 
   /// Etkin profildeki köprü eskiyse onu bu cihazdaki sürümle değiştirir.
+  /// Aynı anda tek güncelleme: başlangıçtaki otomatik güncelleme ile
+  /// "Güncelle" düğmesi üst üste binmesin (yarım dosya bırakıyordu).
   Future<void> uzakKopruyuGuncelle() async {
     final p = profil;
-    if (p == null) return;
-    await _yerelde(
-      (y) => y.iste('uzak_kopru_hazirla', {
-        'sunucu': p['sunucu'],
-        'port': p['port'],
-        'yenile': true,
-      }),
-    );
+    if (p == null || kopruGuncelleniyor) return;
+    kopruGuncelleniyor = true;
+    notifyListeners();
+    try {
+      // Önce bu cihazın köprüsü: uzak güncellemeyi o yapar, eskiyse eski
+      // betikle yapar.
+      await _yerelKopruyuDenetle();
+      await _yerelde(
+        (y) => y.iste('uzak_kopru_hazirla', {
+          'sunucu': p['sunucu'],
+          'port': p['port'],
+          'yenile': true,
+        }),
+      );
+    } finally {
+      kopruGuncelleniyor = false;
+      notifyListeners();
+    }
     _durumuSifirla();
     await yenidenKur();
+  }
+
+  /// Etkin profil başka bir makinedeyken bu cihazın köprüsü de (Termux) güncel
+  /// tutulur: sunuculara bağlanan, tünel açan odur. Uygulama açıkken bir kez.
+  bool _yerelDenetlendi = false;
+  Future<void>? _yerelDenetim;
+  Future<void> _yerelKopruyuDenetle() {
+    // Sürüyorsa aynı işi bekle: iki güncelleme üst üste binmesin.
+    final suren = _yerelDenetim;
+    if (suren != null) return suren;
+    if (profil == null || _yerelDenetlendi) return Future.value();
+    return _yerelDenetim = _yerelDenetle().whenComplete(
+      () => _yerelDenetim = null,
+    );
+  }
+
+  Future<void> _yerelDenetle() async {
+    _yerelDenetlendi = true;
+    try {
+      await _yerelde((y) async {
+        final d = await y.iste('durum');
+        final surum = d['surum'] as String?;
+        final yet = ((d['yetenekler'] as List?) ?? const []).cast<String>();
+        if (surum == null || !surumEski(surum)) return;
+        if (!yet.contains('kopru_guncelle')) return;
+        final kopru = await rootBundle.loadString(
+          'assets/kurulum/atolye_kopru.py',
+        );
+        final rehber = await rootBundle.loadString(
+          'assets/kurulum/termux_rehberi.md',
+        );
+        await y.iste('kopru_guncelle', {'kopru': kopru, 'rehber': rehber});
+        // köprü kendini yeniden başlatır: uzak işler için hazır olmasını bekle
+        await Future<void>.delayed(const Duration(seconds: 4));
+      });
+    } catch (_) {
+      _yerelDenetlendi = false; // sonra yeniden denensin
+    }
   }
 
   void _durumDegisti() {
@@ -393,6 +459,9 @@ class Calisma extends ChangeNotifier {
   /// başlangıçtaki "Güncelle" kartı kalır.
   final Set<String> _otomatikGuncellenen = {};
   void _eskiyseGuncelle() {
+    if (!kopruEski && profil != null && !kopruGuncelleniyor) {
+      unawaited(_yerelKopruyuDenetle());
+    }
     if (!kopruEski || kopruGuncelleniyor) return;
     if (oturumlar.any((o) => o['durum'] == 'calisiyor')) return;
     // Termux'ta yalnız köprünün kendini güncelleyebildiği durumda (terminal açtırmadan).
@@ -574,6 +643,16 @@ class Calisma extends ChangeNotifier {
   /// yapar; eskiyse Termux'a komut gönderilir (izin yoksa kopyala-yapıştır).
   /// Yeni köprüye bağlanınca true döner.
   Future<bool> kopruyuGuncelle() async {
+    if (profil != null) {
+      // Başka makinedeki köprü tek yoldan güncellenir (SSH ile, kilitli).
+      try {
+        await uzakKopruyuGuncelle();
+        return !kopruEski;
+      } catch (e) {
+        hata = '$e';
+        return false;
+      }
+    }
     if (kopruGuncelleniyor) return false;
     kopruGuncelleniyor = true;
     notifyListeners();
@@ -681,10 +760,7 @@ class Calisma extends ChangeNotifier {
   Future<void> girisBaslat(String ajan, {String? sunucu}) async {
     giris.baslat(ajan);
     try {
-      await istemci.iste('giris_baslat', {
-        'ajan': ajan,
-        'sunucu': ?sunucu,
-      });
+      await istemci.iste('giris_baslat', {'ajan': ajan, 'sunucu': ?sunucu});
     } catch (e) {
       giris.basarisiz('$e');
     }

@@ -282,7 +282,9 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
 
     return AlertDialog(
       title: Text(
-        widget.sunucu == null ? '$ad girişi' : '$ad girişi · ${widget.sunucu}',
+        widget.sunucu == null
+            ? '$ad girişi · ${c.kopruEtiketi}'
+            : '$ad girişi · ${widget.sunucu}',
       ),
       content: SizedBox(
         width: 420,

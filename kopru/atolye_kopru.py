@@ -52,7 +52,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.22.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.23.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan"]
@@ -110,6 +110,32 @@ def giris_var(ajan: str) -> bool:
     ev = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     return ((ev / ".credentials.json").is_file() or bool(os.environ.get("ANTHROPIC_API_KEY"))
             or bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")))
+
+
+def giris_hesabi(ajan: str) -> str | None:
+    """Girişin hangi hesapla yapıldığı (e-posta), yerel kimlik dosyalarından; bilinmiyorsa None."""
+    try:
+        if ajan == "codex":
+            ev = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+            d = json.loads((ev / "auth.json").read_text(encoding="utf-8"))
+            jwt = ((d.get("tokens") or {}).get("id_token") or "").split(".")
+            if len(jwt) >= 2:
+                yuk = json.loads(base64.urlsafe_b64decode(jwt[1] + "=" * (-len(jwt[1]) % 4)))
+                return yuk.get("email") or None
+            return "API anahtarı" if d.get("OPENAI_API_KEY") else None
+        if ajan == "claude":
+            yer = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
+            d = json.loads(yer.read_text(encoding="utf-8"))
+            return ((d.get("oauthAccount") or {}).get("emailAddress")) or None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return None
+
+
+# Oturumu giriş sorunuyla düşüren hatalar (anahtar iptal, süresi dolmuş giriş, 401…).
+GIRIS_HATASI = re.compile(r"refresh token|sign in again|log ?in again|not logged in|please (?:run )?/?login|"
+                          r"unauthori[sz]ed|\b401\b|invalid api key|authentication_error|oauth token|"
+                          r"credentials? (?:expired|invalid)", re.I)
 
 
 def kisa(s, n=CIKTI_SINIRI):
@@ -3712,6 +3738,9 @@ class Kopru:
         self._kur: dict | None = None      # çalışan ya da son biten kurulum
         self._skur: dict[str, dict] = {}   # sunucu adı → çalışan ya da son biten sunucu kurulumu
         self._giris: dict | None = None    # çalışan ya da son biten giriş akışı
+        # Ajan → (hata, zaman): bir oturum giriş hatasıyla düştüyse (anahtar iptal, 401…). Dosya var diye
+        # "giriş var" görünmesin; başarılı bir tur ya da yeniden giriş bunu siler.
+        self.giris_sorunlari: dict[str, tuple[str, float]] = {}
         self.terminaller: dict[str, Terminal] = {}
         self.tuneller: dict[str, Tunel] = {}  # sunucu adı → başka makinedeki köprüye tünel
         (EV / "kayit").mkdir(parents=True, exist_ok=True)
@@ -3967,6 +3996,12 @@ class Kopru:
             o = self.oturumlar.get(oid)
             if o is not None:
                 asyncio.create_task(self.tur_bitti(o, olay))
+                if not o.sunucu:  # uzaktaki ajanın girişi bu makinenin girişi değil
+                    hata = str(olay.get("hata") or "")
+                    if hata and GIRIS_HATASI.search(hata):
+                        self.giris_sorunlari[o.ajan] = (kisa(hata, 300), simdi())
+                    elif not hata:
+                        self.giris_sorunlari.pop(o.ajan, None)
         self.sira += 1
         veri = json.dumps({**olay, "sira": self.sira}, ensure_ascii=False)
         self.tampon.append((self.sira, veri))
@@ -4242,22 +4277,6 @@ class Kopru:
             except (ProcessLookupError, PermissionError):
                 pass
 
-    async def sunucu_giris_aktar(self, ad: str, ajan: str) -> dict:
-        """Bu cihazdaki Codex girişini (auth.json) sunucuya kopyalar. Claude'unki kopyalanmaz: oturum
-        anahtarı yenilendikçe değişir, iki cihaz aynı kopyayı kullanınca biri girişten düşer."""
-        s = self._sunucu(ad)
-        if ajan != "codex":
-            raise ValueError("Yalnız Codex girişi aktarılabilir; diğerleri için sunucuda giriş yap.")
-        dosya = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json"
-        if not dosya.is_file():
-            raise RuntimeError("Bu cihazda Codex giriş dosyası yok. Sunucuda yeni giriş yap.")
-        ic = ('umask 077; d="${CODEX_HOME:-$HOME/.codex}"; mkdir -p "$d" && cat > "$d/auth.json.atolye" '
-              '&& mv -f "$d/auth.json.atolye" "$d/auth.json" && echo ATOLYE_OK')
-        kod, out, err = await calistir(ssh_hedef(s) + ["--", uzak_bash(ic)], sure=30, girdi=dosya.read_bytes())
-        if kod != 0 or "ATOLYE_OK" not in out:
-            raise await ssh_hatasi(s, err, "giriş aktarılamadı")
-        return {"tamam": True}
-
     # --- ajan girişi (tarayıcıda hesap girişi; adres ve kod uygulamaya iletilir)
 
     async def giris_baslat(self, ajan: str, sunucu: str | None = None):
@@ -4274,7 +4293,18 @@ class Kopru:
                 raise ValueError("bu ajanın sunucuda girişi yok")
             if ajan == "agy":
                 return await self._agy_giris(None, s)
-            argv = ssh_hedef(s) + ["--", uzak_bash(f"cd ~ && BROWSER=true NO_COLOR=1 exec {shlex.join(komut)}")]
+            # CLI'ın giriş komutu önce eski girişten çıkış yapar ve bu, anahtarı sunucu tarafında iptal eder;
+            # aynı anahtar başka bir cihazda da kullanılıyorsa orada da giriş düşer. Bu yüzden eski kimlik
+            # dosyası yalnız kenara alınır; yeni giriş olmazsa geri konur.
+            dosya = {"codex": '"${CODEX_HOME:-$HOME/.codex}/auth.json"',
+                     "claude": '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json"'}[ajan]
+            # İptal edilince bağlantı kopar (HUP): o zaman da giriş komutu durdurulur ve eski dosya geri konur.
+            ic = (f'echo ATOLYE_PID=$$; f={dosya}; [ -f "$f" ] && mv -f "$f" "$f.atolye-onceki"; cd ~; '
+                  'geri() { if [ -f "$f" ]; then rm -f "$f.atolye-onceki"; '
+                  'elif [ -f "$f.atolye-onceki" ]; then mv -f "$f.atolye-onceki" "$f"; fi; }; '
+                  'trap \'kill "$p" 2>/dev/null; geri; exit 1\' HUP TERM INT PIPE; '
+                  f"BROWSER=true NO_COLOR=1 {shlex.join(komut)} <&0 & p=$!; wait \"$p\"; k=$?; geri; exit $k")
+            argv = ssh_hedef(s) + ["--", uzak_bash(ic)]
         else:
             yol = shutil.which(komut[0])
             if not yol:
@@ -4302,6 +4332,8 @@ class Kopru:
             self.yayinla({"ev": "giris", "tur": "basladi", "ajan": "agy", "sunucu": s and s["ad"]})
             self._giris = {"ajan": "agy", "url": None, "kod": None, "kod_iste": False, "bitti": True,
                            "basarili": True, "surec": None}
+            if not s:  # bu makinenin girişi
+                self.giris_sorunlari.pop("agy", None)
             self.yayinla({"ev": "giris", "tur": "bitti", "ajan": "agy", "basarili": True, "hata": None})
             return
         import pty
@@ -4393,6 +4425,8 @@ class Kopru:
                 else:
                     hata = ("Süre doldu." if durum.get("zaman_asimi") else
                             "İptal edildi." if durum.get("iptal") else "Giriş tamamlanamadı.")
+            if basarili and not durum.get("sunucu"):
+                self.giris_sorunlari.pop("agy", None)
             self.yayinla({"ev": "giris", "tur": "bitti", "ajan": "agy", "basarili": basarili, "hata": hata})
 
     async def _agy_girisli(self, durum: dict, zorla: bool = False) -> bool:
@@ -4420,6 +4454,9 @@ class Kopru:
             tampon = (tampon + parca.decode(errors="replace"))[-8000:]
             satirlar = [temiz(x).rstrip() for x in tampon.split("\n")]
             for satir in satirlar:
+                if satir.startswith("ATOLYE_PID=") and satir[11:].strip().isdigit():
+                    durum["uzak_pid"] = int(satir[11:].strip())
+                    continue
                 if durum["url"] is None and (m := URL.search(satir)):
                     durum["url"] = m.group(0).rstrip(".,)")
                     self.yayinla({"ev": "giris", "tur": "url", "ajan": ajan, "url": durum["url"]})
@@ -4444,6 +4481,8 @@ class Kopru:
         if not basarili:
             hata = "Süre doldu." if durum.get("zaman_asimi") else \
                 "İptal edildi." if durum.get("iptal") else f"Giriş tamamlanamadı (çıkış {kod})."
+        if basarili and not durum.get("sunucu"):
+            self.giris_sorunlari.pop(ajan, None)
         self.yayinla({"ev": "giris", "tur": "bitti", "ajan": ajan, "basarili": basarili, "hata": hata})
 
     async def giris_kod_gonder(self, kod: str):
@@ -4463,6 +4502,10 @@ class Kopru:
         d = self._giris
         if d and not d["bitti"]:
             d["iptal"] = True
+            # Sunucudaki giriş: SSH kopunca uzak komut haber almaz; PID'iyle durdur (eski kimlik geri konur).
+            if d.get("sunucu") and d.get("uzak_pid"):
+                asyncio.ensure_future(calistir(ssh_hedef(d["sunucu"]) + ["--", f"kill -TERM {int(d['uzak_pid'])}"],
+                                               sure=20))
             try:
                 os.killpg(d["surec"].pid, signal.SIGTERM)
             except (ProcessLookupError, PermissionError):
@@ -4718,7 +4761,9 @@ class Kopru:
                     surum = o.decode().strip().splitlines()[0] if o else None
                 except (OSError, asyncio.TimeoutError, IndexError):
                     pass
-            out.append({"ad": ad, "kurulu": bool(yol), "surum": surum, "giris": giris_var(ad)})
+            sorun = self.giris_sorunlari.get(ad)
+            out.append({"ad": ad, "kurulu": bool(yol), "surum": surum, "giris": giris_var(ad),
+                        "hesap": giris_hesabi(ad), "giris_sorunu": sorun[0] if sorun else None})
         return out
 
     def _sunucu(self, ad: str | None) -> dict:
@@ -5397,7 +5442,9 @@ class Kopru:
             self.sunucu_kur_iptal(m.get("ad") or "")
             return {}
         if op == "sunucu_giris_aktar":
-            return await self.sunucu_giris_aktar(m.get("ad") or "", m.get("ajan") or "")
+            # Kaldırıldı: bir cihazın girişini öbürüne kopyalamak iki cihazın aynı anahtarı paylaşmasına,
+            # birinde yeniden giriş yapılınca ötekinin girişinin iptaline yol açıyordu.
+            raise ValueError("Giriş aktarma kaldırıldı; sunucuda kendi girişini yap.")
         if op == "sunucu_anahtar_guven":
             s = self.sunucular().get(m.get("ad"))
             if not s:
