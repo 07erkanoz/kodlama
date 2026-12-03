@@ -40,7 +40,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.23.0';
+  static const gerekenKopruSurumu = '0.26.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -888,6 +888,19 @@ class Calisma extends ChangeNotifier {
   final _terminaller = <String, TerminalOturumu>{};
   TerminalOturumu terminal(String cwd) =>
       _terminaller[cwd] ??= TerminalOturumu(istemci, cwd);
+
+  /// Kayıtlı bir sunucuya SSH terminali (sunucu başına bir tane, açık kalır).
+  TerminalOturumu sunucuTerminali(String sunucu) =>
+      _terminaller['ssh:$sunucu'] ??= TerminalOturumu(
+        istemci,
+        '~',
+        sunucu: sunucu,
+        klasor: '~',
+      );
+
+  /// Köprüde açılmış bir terminal (ajanın komut hazırladığı).
+  TerminalOturumu acikTerminal(String tid) =>
+      _terminaller['tid:$tid'] ??= TerminalOturumu(istemci, '', tid: tid);
 
   /// Arka planda açık kalma ayarı (bildirim alanındaki servis).
   void arkaPlandaAcikDegistir(bool v) {

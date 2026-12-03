@@ -23,6 +23,7 @@ import '../servis/pano.dart';
 import '../servis/yerel_dosya.dart';
 import 'ayarlar_ekrani.dart';
 import 'canli_onizleme.dart';
+import 'terminal_sayfasi.dart';
 import 'onizleme.dart';
 
 /// Sohbetin ekrandaki birimi: tek tek öğeler değil, okunur gruplar.
@@ -101,6 +102,11 @@ class _IncelemeIletildiBlok extends _Blok {
   final KullaniciOge oge;
 }
 
+class _TerminalIstekBlok extends _Blok {
+  _TerminalIstekBlok(this.oge);
+  final TerminalIstekOge oge;
+}
+
 class _UyariBlok extends _Blok {
   _UyariBlok(this.metin, {this.bilgi = false, this.ssh, this.kur});
   final String metin;
@@ -173,6 +179,8 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
       case BittiOge():
         out.add(_BittiBlok(o, turMetni.join('\n\n')));
         turMetni.clear();
+      case TerminalIstekOge():
+        out.add(_TerminalIstekBlok(o));
       case UyariOge():
         out.add(_UyariBlok(o.metin, bilgi: o.bilgi, ssh: o.ssh, kur: o.kur));
     }
@@ -384,6 +392,8 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     widget.calisma.paylasim.addListener(_paylasimiAl);
     WidgetsBinding.instance.addPostFrameCallback((_) => _paylasimiAl());
     widget.sohbet.addListener(_ulasmayaniAl);
+    widget.sohbet.addListener(_terminalIstegiBak);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _terminalIstegiBak());
     WidgetsBinding.instance.addPostFrameCallback((_) => _ulasmayaniAl());
     // Liste ters: 0 en alt. Biraz yukarı çıkınca "en alta in" düğmesi görünür.
     _kaydirma.addListener(() {
@@ -436,6 +446,50 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       0,
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeOutCubic,
+    );
+  }
+
+  /// Ajan kullanıcının çalıştıracağı bir komut hazırladı: sohbet ekrandaysa
+  /// terminal kendiliğinden açılır (her istek için bir kez; köprüde hâlâ
+  /// yaşıyorsa). Değilse bildirim gelir, dokununca sohbet ve terminal açılır.
+  final _acilanTerminaller = <String>{};
+  void _terminalIstegiBak() {
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    for (final o in s.ogeler.whereType<TerminalIstekOge>()) {
+      if (o.durum != 'bekliyor' || !_acilanTerminaller.add(o.tid)) continue;
+      unawaited(_terminaliAc(o, yalnizCanliysa: true));
+    }
+  }
+
+  Future<void> _terminaliAc(
+    TerminalIstekOge o, {
+    bool yalnizCanliysa = false,
+  }) async {
+    if (yalnizCanliysa) {
+      try {
+        final g = await widget.calisma.istemci.iste('terminal_gecmis', {
+          'tid': o.tid,
+        });
+        if (g['canli'] != true) return;
+      } catch (_) {
+        return; // köprü yeniden başlamış: terminal yok
+      }
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TerminalSayfasi(
+          calisma: widget.calisma,
+          cwd: s.cwd,
+          oturum: widget.calisma.acikTerminal(o.tid),
+          baslik: o.sunucu == null ? 'Terminal' : 'Terminal · ${o.sunucu}',
+          ipucu: o.durum == 'bekliyor'
+              ? '${ajanKisaAdi(s.ajan)} bu komutu senin çalıştırmanı istiyor: '
+                    'inceleyip Enter\'a bas; istenirse parolanı gir. '
+                    'Sonuç ${ajanaYonelme(s.ajan)} döner.'
+              : null,
+        ),
+      ),
     );
   }
 
@@ -493,6 +547,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
   void dispose() {
     widget.calisma.paylasim.removeListener(_paylasimiAl);
     widget.sohbet.removeListener(_ulasmayaniAl);
+    widget.sohbet.removeListener(_terminalIstegiBak);
     _yazi.dispose();
     _yaziOdak.dispose();
     _kaydirma.dispose();
@@ -1117,7 +1172,18 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
           ? '${ajanaYonelme((s.inceleme?['ajan'] as String?) ?? (s.ajan == 'claude' ? 'codex' : 'claude'))} incelet'
           : (s.ajan == 'claude' ? "Codex'e incelet" : "Claude'a incelet"),
     ),
-    _IncelemeBlok(:final oge) => IncelemeKarti(oge: oge, onLink: _dosyaAc),
+    _IncelemeBlok(:final oge) => IncelemeKarti(
+      oge: oge,
+      onLink: _dosyaAc,
+      yazan: s.ajan,
+      // Otomatik inceleme açıkken yazan ajan incelemeyi kendisi yürütür
+      // (incelet aracı); düğme yalnız elle, tek seferlik inceleme için.
+      ilet:
+          widget.calisma.yetenek('inceleme_ilet') &&
+              s.inceleme?['bicim'] != 'oto'
+          ? s.incelemeIlet
+          : null,
+    ),
     _IncelemeSonucBlok(:final oge) => IncelemeSonucSatiri(oge: oge),
     _IncelemeIletildiBlok(:final oge) => IncelemeIletildiSatiri(
       oge: oge,
@@ -1126,6 +1192,11 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     _UyariBlok(:final metin, :final ssh?) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: SshHataKarti(calisma: widget.calisma, mesaj: metin, ayrinti: ssh),
+    ),
+    _TerminalIstekBlok(:final oge) => _TerminalIstekKarti(
+      oge: oge,
+      ajan: s.ajan,
+      ac: () => _terminaliAc(oge),
     ),
     _UyariBlok(:final metin, :final kur?) => _KurulmamisAjanSatiri(
       calisma: widget.calisma,
@@ -2486,6 +2557,124 @@ class _BittiSatiriState extends State<_BittiSatiri> {
                 style: t.textTheme.labelSmall?.copyWith(color: r.outline),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Ajanın kullanıcıya bıraktığı komut: ne ve neden, durum, "Terminali aç".
+class _TerminalIstekKarti extends StatelessWidget {
+  const _TerminalIstekKarti({
+    required this.oge,
+    required this.ajan,
+    required this.ac,
+  });
+  final TerminalIstekOge oge;
+  final String ajan;
+  final VoidCallback ac;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final r = t.colorScheme;
+    final bekliyor = oge.durum == 'bekliyor';
+    final (simge, renk, durum) = switch (oge.durum) {
+      'bitti' when oge.kod == 0 => (
+        Icons.check_circle_rounded,
+        const Color(0xFF16A34A),
+        'Çalıştı · sonuç ${ajanaYonelme(ajan)} döndü',
+      ),
+      'bitti' => (
+        Icons.error_outline_rounded,
+        r.error,
+        'Hata ile bitti (çıkış ${oge.kod}) · sonuç ${ajanaYonelme(ajan)} döndü',
+      ),
+      'kapandi' => (
+        Icons.cancel_outlined,
+        r.onSurfaceVariant,
+        'Terminal çalıştırılmadan kapatıldı',
+      ),
+      'zaman_asimi' => (
+        Icons.schedule_rounded,
+        const Color(0xFFD97706),
+        'Beklenmedi; terminal hâlâ açık',
+      ),
+      _ => (Icons.keyboard_rounded, const Color(0xFFD97706), 'Seni bekliyor'),
+    };
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: bekliyor
+            ? const Color(0xFFF59E0B).withValues(alpha: .08)
+            : r.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: bekliyor
+              ? const Color(0xFFF59E0B).withValues(alpha: .6)
+              : r.outlineVariant,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.terminal_rounded, size: 18, color: r.onSurface),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${ajanKisaAdi(ajan)} bu komutu senin çalıştırmanı istiyor'
+                  '${oge.sunucu == null ? '' : ' (${oge.sunucu})'}',
+                  style: t.textTheme.titleSmall,
+                ),
+              ),
+            ],
+          ),
+          if (oge.neden.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                oge.neden,
+                style: t.textTheme.bodySmall?.copyWith(
+                  color: r.onSurfaceVariant,
+                ),
+              ),
+            ),
+          Container(
+            margin: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0F1117),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: SelectableText(
+              '\$ ${oge.komut}',
+              style: monospace.copyWith(
+                color: const Color(0xFFE5E7EB),
+                fontSize: 12.5,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Icon(simge, size: 16, color: renk),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  durum,
+                  style: t.textTheme.bodySmall?.copyWith(color: renk),
+                ),
+              ),
+              (bekliyor ? FilledButton.icon : TextButton.icon)(
+                onPressed: ac,
+                icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                label: Text(bekliyor ? 'Terminali aç' : 'Terminal'),
+              ),
+            ],
+          ),
         ],
       ),
     );

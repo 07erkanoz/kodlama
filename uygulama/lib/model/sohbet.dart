@@ -31,6 +31,7 @@ class IncelemeOge extends Oge {
     this.sayi,
     this.ust,
     this.elle = false,
+    this.degerlendirme = '',
   });
   final String ajan;
   final String? model;
@@ -38,12 +39,59 @@ class IncelemeOge extends Oge {
   final int? ust;
   final bool elle;
 
+  /// Yazan ajanın önceki bulgulara yanıtı (doğruladığı, düzelttiği, itiraz
+  /// ettiği); bu inceleme onu da görerek yapıldı.
+  final String degerlendirme;
+
   /// 'basladi' (inceliyor), 'rapor' ya da 'hata'.
   String durum = 'basladi';
   String? karar; // 'onay' | 'duzelt'
-  List<({String onem, String metin})> bulgular = const [];
+  String ozet = '';
+  List<Bulgu> bulgular = const [];
   String metin = '';
   String? hata;
+
+  /// Bulgular yazan ajana gönderildi (kendiliğinden ya da düğmeyle).
+  bool iletildi = false;
+}
+
+/// İncelemenin bir bulgusu: önem, yer (dosya:satır), kısa başlık, ayrıntı.
+class Bulgu {
+  const Bulgu({
+    required this.onem,
+    required this.metin,
+    this.dosya,
+    this.satir,
+    this.baslik = '',
+    this.ayrinti = '',
+  });
+  final String onem; // 'onemli' | 'not'
+  final String metin; // tam metin (eski biçim)
+  final String? dosya;
+  final int? satir;
+  final String baslik;
+  final String ayrinti;
+
+  factory Bulgu.json(Map b) => Bulgu(
+    onem: b['onem'] as String? ?? 'not',
+    metin: b['metin'] as String? ?? '',
+    dosya: b['dosya'] as String?,
+    satir: (b['satir'] as num?)?.toInt(),
+    baslik: b['baslik'] as String? ?? '',
+    ayrinti: b['ayrinti'] as String? ?? '',
+  );
+}
+
+/// Ajan, parola ya da etkileşim isteyen bir komutu kullanıcının terminaline
+/// hazırladı: kullanıcı açıp Enter'a basar, sonucu ajana döner.
+class TerminalIstekOge extends Oge {
+  TerminalIstekOge(this.tid, this.komut, this.neden, this.sunucu);
+  final String tid;
+  final String komut;
+  final String neden;
+  final String? sunucu;
+  String durum = 'bekliyor'; // bekliyor, bitti, kapandi, zaman_asimi
+  int? kod;
 }
 
 /// İnceleme döngüsünün sonucu: "2 incelemede onaylandı · 1 not".
@@ -307,6 +355,10 @@ class Sohbet extends ChangeNotifier {
   void _isle(Map<String, dynamic> e) {
     switch (e['ev']) {
       case 'kullanici':
+        // bulgular yazana gitti: son inceleme kartı "iletildi"
+        if (e['inceleme'] != null) {
+          ogeler.reversed.whereType<IncelemeOge>().firstOrNull?.iletildi = true;
+        }
         ogeler.add(
           KullaniciOge(
             e['metin'] as String? ?? '',
@@ -316,6 +368,24 @@ class Sohbet extends ChangeNotifier {
         );
       case 'inceleme':
         _incelemeIsle(e);
+      case 'terminal_istek':
+        final tid = e['tid'] as String? ?? '';
+        var o = ogeler
+            .whereType<TerminalIstekOge>()
+            .where((x) => x.tid == tid)
+            .firstOrNull;
+        if (o == null) {
+          o = TerminalIstekOge(
+            tid,
+            e['komut'] as String? ?? '',
+            e['neden'] as String? ?? '',
+            e['sunucu'] as String?,
+          );
+          ogeler.add(o);
+        }
+        o
+          ..durum = e['durum'] as String? ?? o.durum
+          ..kod = (e['kod'] as num?)?.toInt() ?? o.kod;
       case 'parca':
         _dusunmeyiBitir();
         final anahtar = e['anahtar'] as String? ?? '';
@@ -459,8 +529,13 @@ class Sohbet extends ChangeNotifier {
           sayi: (e['sayi'] as num?)?.toInt(),
           ust: (e['ust'] as num?)?.toInt(),
           elle: e['elle'] == true,
+          degerlendirme: e['degerlendirme'] as String? ?? '',
         ),
       );
+      return;
+    }
+    if (durum == 'iletildi') {
+      ogeler.reversed.whereType<IncelemeOge>().firstOrNull?.iletildi = true;
       return;
     }
     if (durum == 'bitti') {
@@ -502,13 +577,10 @@ class Sohbet extends ChangeNotifier {
     kart.hata = e['hata'] as String?;
     kart.karar = e['karar'] as String?;
     kart.metin = e['metin'] as String? ?? '';
+    kart.ozet = e['ozet'] as String? ?? '';
     kart.bulgular = [
       for (final b in (e['bulgular'] as List?) ?? const [])
-        if (b is Map)
-          (
-            onem: b['onem'] as String? ?? 'not',
-            metin: b['metin'] as String? ?? '',
-          ),
+        if (b is Map) Bulgu.json(b),
     ];
   }
 
@@ -532,6 +604,11 @@ class Sohbet extends ChangeNotifier {
 
   /// Son turun (yoksa commit edilmemiş farkın) tek seferlik incelemesi.
   Future<void> incelet() => istemci.iste('incelet', {'oturum': id});
+
+  /// Son incelemenin bulgularını yazan ajana gönder: düzeltsin, düzeltme
+  /// turu yeniden incelensin.
+  Future<void> incelemeIlet({bool notlar = false}) =>
+      istemci.iste('inceleme_ilet', {'oturum': id, 'notlar': notlar});
 
   void _dusunmeyiBitir() {
     for (final d in _dusunceler.values) {

@@ -52,10 +52,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.23.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.26.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -552,6 +552,19 @@ async def tur_farki(o, bas: float | None = None, yollar: set[str] | None = None)
 
 
 INCELEME_FARK_SINIRI = 60000
+
+
+def inceleme_notu(o) -> str:
+    """İnceleme açık oturumda yazan ajana: kimin incelediği ve incelemeyi kendisinin istemesi."""
+    i = o.inceleme or {}
+    ad = ajanin_adi(i.get("ajan")) + (f" · {i['model']}" if i.get("model") else "")
+    return (f"[Atölye: Bu sohbette çapraz inceleme açık; inceleyen {ad}. Dosya değiştirdiysen işini bitirince, "
+            "commit etmeden ve kullanıcıya teslim etmeden önce oturumlar aracının incelet işlevini çağır (ozet: ne "
+            "yaptığını bir iki cümleyle yaz). Rapor aracın sonucu olarak sana döner. Bulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz bulduğunu değiştirme. Sonra yeniden "
+            "incelet çağır ve degerlendirme alanına her bulgu için ne yaptığını ya da neden katılmadığını yaz; "
+            "inceleyen itirazını görüp ya kabul eder ya gerekçeyle sürdürür. KARAR: ONAY gelince ya da araç sınıra "
+            "gelindiğini söyleyince dur; anlaşamadığınız bulguları iki tarafın gerekçesiyle kullanıcıya bırak. "
+            "Dosya değiştirmediysen (yalnız soru yanıtladıysan) çağırma.]\n\n")
 AJAN_ADLARI = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity"}
 
 
@@ -571,21 +584,58 @@ def inceleme_ayari(v) -> dict | None:
             "bicim": "rapor" if v.get("bicim") == "rapor" else "oto", "tur": tur}
 
 
+_BULGU_BAS = re.compile(r"^\s*(?:[-*•]|\d+[.)])?\s*\**\[?\s*(ÖNEMLİ|ONEMLI|ÖNEMLI|NOT)\s*\]?\**\s*[:—–-]?\s*(.+)$", re.I)
+_KONUM = re.compile(r"^`?([\w./~+-]+\.[\w]+)(?::(\d+)(?:[-–]\d+)?)?`?\s*")
+
+
+def _bulgu(onem: str, govde: str, ek: list[str]) -> dict:
+    """"dosya:satır | kısa başlık" + ayrıntı satırları → yapılandırılmış bulgu. Eski biçim ("dosya:satır —
+    uzun cümle") de ayrılır: ilk cümle başlık, gerisi ayrıntı."""
+    dosya = satir = None
+    m = _KONUM.match(govde)
+    if m:
+        dosya, satir = m.group(1), int(m.group(2)) if m.group(2) else None
+        govde = govde[m.end():].lstrip("|—–-: ").strip()
+    if "|" in govde:
+        baslik, kalan = govde.split("|", 1)
+    else:
+        c = re.match(r"(.{12,110}?[.;!?])(\s+|$)(.*)", govde, re.S)
+        baslik, kalan = (c.group(1), c.group(3)) if c else (govde, "")
+    ayrinti = " ".join([kalan.strip(), *(x.strip() for x in ek)]).strip()
+    ayrinti = re.sub(r"^(Ayrıntı|Ayrinti|Detay)\s*[:：]\s*", "", ayrinti, flags=re.I)
+    baslik = baslik.strip().rstrip(".")
+    metin = (f"{dosya}:{satir} — " if dosya and satir else f"{dosya} — " if dosya else "") + baslik
+    if ayrinti:
+        metin += ". " + ayrinti
+    return {"onem": onem, "dosya": dosya, "satir": satir, "baslik": baslik, "ayrinti": ayrinti, "metin": metin}
+
+
 def inceleme_raporu(metin: str) -> dict:
-    """İnceleyenin yanıtı → karar ve bulgular. Biçim: "KARAR: ONAY|DÜZELT", "- [ÖNEMLİ] …", "- [NOT] …"."""
-    bulgular = []
+    """İnceleyenin yanıtı → karar, özet ve bulgular. Biçim: "KARAR: ONAY|DÜZELT", "ÖZET: …",
+    "- [ÖNEMLİ] dosya:satır | kısa başlık" ve altında girintili ayrıntı; "- [NOT] …"."""
+    bulgular, acik = [], None  # acik: (onem, gövde, ek satırlar)
     for satir in (metin or "").splitlines():
-        m = re.match(r"^\s*(?:[-*•]|\d+[.)])?\s*\**\[?\s*(ÖNEMLİ|ONEMLI|ÖNEMLI|NOT)\s*\]?\**\s*[:—–-]?\s*(.+)$",
-                     satir, re.I)
+        m = _BULGU_BAS.match(satir)
         if m and m.group(2).strip():
-            onem = "not" if m.group(1).upper() == "NOT" else "onemli"
-            bulgular.append({"onem": onem, "metin": m.group(2).strip()})
+            if acik:
+                bulgular.append(_bulgu(*acik))
+            acik = ("not" if m.group(1).upper() == "NOT" else "onemli", m.group(2).strip(), [])
+        elif acik and satir.strip() and (satir[:1].isspace() or satir.strip().lower().startswith(("ayrıntı", "detay"))):
+            acik[2].append(satir.strip())
+        elif acik and not satir.strip():
+            continue
+        elif acik:
+            bulgular.append(_bulgu(*acik))
+            acik = None
+    if acik:
+        bulgular.append(_bulgu(*acik))
     k = re.search(r"KARAR\s*[:：]\s*\**\s*(ONAY|DÜZELT|DUZELT)", metin or "", re.I)
     if k:
         karar = "onay" if k.group(1).upper() == "ONAY" else "duzelt"
     else:
         karar = "duzelt" if any(b["onem"] == "onemli" for b in bulgular) else "onay"
-    return {"karar": karar, "bulgular": bulgular[:40]}
+    o = re.search(r"^\s*\**ÖZET\**\s*[:：]\s*(.+)$", metin or "", re.I | re.M)
+    return {"karar": karar, "ozet": o.group(1).strip() if o else "", "bulgular": bulgular[:40]}
 
 
 async def git_durum(cwd: Path | str, kos=None) -> dict:
@@ -760,12 +810,16 @@ async def mcp_islem(op: str, m: dict) -> dict:
 class Terminal:
     GECMIS_SINIRI = 200_000
 
-    def __init__(self, k: "Kopru", cwd: Path, sutun: int, satir: int):
+    def __init__(self, k: "Kopru", cwd: Path, sutun: int, satir: int, argv: list[str] | None = None,
+                 baslik: str | None = None):
+        """[argv] verilirse kabuk yerine o çalışır (ör. sunucuya ssh -tt)."""
         import pty  # yalnız POSIX
         self.k = k
         self.id = uuid.uuid4().hex[:10]
         self.cwd = cwd
+        self.baslik = baslik or str(cwd)
         self.canli = True
+        self.dinleyiciler: list = []  # her çıktı parçasıyla çağrılır (ajanın bekleyen komutu)
         self.gecmis: deque[str] = deque()
         self._boy = 0
         self.fd, ikincil = pty.openpty()
@@ -773,15 +827,15 @@ class Terminal:
         kabuk = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
         env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"}
         env.pop("DEBIAN_FRONTEND", None)
-        self.surec = subprocess.Popen([kabuk, "-l"], cwd=str(cwd), env=env, stdin=ikincil, stdout=ikincil,
-                                      stderr=ikincil, start_new_session=True, close_fds=True)
+        self.surec = subprocess.Popen(argv or [kabuk, "-l"], cwd=str(cwd), env=env, stdin=ikincil,
+                                      stdout=ikincil, stderr=ikincil, start_new_session=True, close_fds=True)
         os.close(ikincil)
         os.set_blocking(self.fd, False)
         self._cozucu = codecs.getincrementaldecoder("utf-8")(errors="replace")
         asyncio.get_running_loop().add_reader(self.fd, self._oku)
 
     def ozet(self) -> dict:
-        return {"tid": self.id, "cwd": str(self.cwd), "canli": self.canli}
+        return {"tid": self.id, "cwd": str(self.cwd), "canli": self.canli, "baslik": self.baslik}
 
     @staticmethod
     def _boyut_ver(fd, sutun, satir):
@@ -805,6 +859,8 @@ class Terminal:
         while self._boy > self.GECMIS_SINIRI and len(self.gecmis) > 1:
             self._boy -= len(self.gecmis.popleft())
         self.k.yayinla({"ev": "terminal", "tid": self.id, "veri": veri})
+        for f in list(self.dinleyiciler):
+            f(veri)
 
     def _bitti(self):
         if not self.canli:
@@ -821,6 +877,8 @@ class Terminal:
             except subprocess.TimeoutExpired:
                 kod = None
         self.k.yayinla({"ev": "terminal", "tid": self.id, "tur": "kapandi", "kod": kod})
+        for f in list(self.dinleyiciler):
+            f(None)  # kapandı
 
     def yaz(self, veri: str):
         if self.canli and veri:
@@ -1837,6 +1895,9 @@ class Oturum:
         self._inc_istek = ""  # kullanıcının son isteği (inceleyene bağlam)
         self._inc_son: dict | None = None  # son turun farkı ("İncelet" düğmesi için)
         self._inc_bekleyen: dict | None = None  # düzeltmesi istenen inceleme (döngü kapanışı için)
+        # Yazan ajan incelemeyi kendisi istediyse ("incelet" aracı): beklenen rapor ve bu turdaki son sonuç.
+        self._inc_arac: asyncio.Future | None = None
+        self._inc_arac_son: dict | None = None
         self.son_cevap: str = veri.get("son_cevap") or ""  # ajanın son yanıtı (rapor için)
         self.raporlar: list[str] = veri.get("raporlar") or []  # ana oturum meşgulken bekleyen raporlar
         self.olusturma: float = veri.get("olusturma", simdi())
@@ -1913,6 +1974,7 @@ class Oturum:
 
     def tur_basi(self):
         self._tur_bas = time.time()  # turda yapılan commit'ler incelemeye girsin
+        self._inc_arac_son = None
         self._inc_durdu = False
         self._inc_once = asyncio.ensure_future(git_agaci(self.cwd)) if self.inceleme_acik() else None
         if self.sunucu:  # uzak klasör buradan taranamaz
@@ -2437,7 +2499,11 @@ OTURUMLAR_NOTU = (
     "anlaşılacak kadar eksiksiz yaz (dosyalar, amaç, bitti sayılacak durum). Yan oturum bitince sonucu sana "
     "\"[Yan oturum raporu]\" diye yeni bir mesaj olarak gelir; beklemek için araç çağırma, kendi işine devam et "
     "ya da turunu bitir. oturumlar (liste), oturum_durumu, oturuma_yaz ve oturumu_durdur ile yönetirsin. Yalnız "
-    "gerçekten ayrı ve paralel yürüyebilecek işler için aç; küçük işleri kendin yap."
+    "gerçekten ayrı ve paralel yürüyebilecek işler için aç; küçük işleri kendin yap.\n\n"
+    "sudo, parola, giriş ya da etkileşim isteyen bir komut gerekirse (ör. sudo pacman -S paket) kullanıcıdan "
+    "kopyalayıp çalıştırmasını isteme: oturumlar aracının kullaniciya_calistir işleviyle komutu kullanıcının "
+    "Atölye terminaline hazırla. Kullanıcı Enter'a basıp parolasını girer, çıkış kodu ve çıktı sana döner; "
+    "sonra işine devam et. Kullanıcı bir komutu kendisinin çalıştırması gerektiğini söylerse de bunu kullan."
 )
 
 
@@ -4522,11 +4588,80 @@ class Kopru:
 
     # --- terminal
 
+    def terminal_ac(self, cwd, sutun: int = 80, satir: int = 24, sunucu: str | None = None,
+                    klasor: str | None = None) -> Terminal:
+        """Bu makinede bir kabuk ya da kayıtlı bir sunucuya SSH terminali (ssh -tt, giriş kabuğu)."""
+        if sunucu:
+            s = self.sunucular().get(sunucu)
+            if not s:
+                raise ValueError("sunucu bulunamadı")
+            hedef = [("-tt" if x == "-T" else x) for x in ssh_hedef(s)]
+            ic = f"cd {_uzak_hedef(klasor or '~')} 2>/dev/null; exec \"${{SHELL:-bash}}\" -l"
+            t = Terminal(self, Path.home(), sutun, satir, argv=hedef + ["--", uzak_bash(ic)],
+                         baslik=f"{sunucu}:{klasor or '~'}")
+        else:
+            t = Terminal(self, guvenli_yol(cwd or KOK), sutun, satir)
+        self.terminaller[t.id] = t
+        return t
+
+    async def kullaniciya_calistir(self, o: "Oturum", komut: str, neden: str) -> dict:
+        """Ajanın "kullaniciya_calistir" aracı: parola ya da etkileşim isteyen bir komutu oturumun makinesinde
+        açılan terminale hazır yazar; kullanıcı Enter'a basar, parolasını girer. Komut bitince çıkış kodu ve
+        çıktı ajana döner (parola ekrana yansımaz, çıktıda yoktur)."""
+        komut = (komut or "").strip()
+        if not komut or "\n" in komut:
+            raise ValueError("tek satırlık bir komut ver")
+        t = self.terminal_ac(o.cwd, 100, 30, sunucu=o.sunucu, klasor=o.uzak_klasor if o.sunucu else None)
+        isaret = "[atölye: çıkış $?]"
+        yazi = f"{komut}; echo \"{isaret}\""
+        tampon: list[str] = []
+        bitti: asyncio.Future = asyncio.get_running_loop().create_future()
+        desen = re.compile(r"\[atölye: çıkış (\d+)\]")
+
+        def dinle(veri):
+            if bitti.done():
+                return
+            if veri is None:
+                bitti.set_result(None)
+                return
+            tampon.append(veri)
+            duz = ANSI.sub("", "".join(tampon)[-20000:])
+            if (m := desen.search(duz)):
+                bitti.set_result(int(m.group(1)))
+        t.dinleyiciler.append(dinle)
+        asyncio.get_running_loop().call_later(1.2, t.yaz, yazi)
+        istek = {"ev": "terminal_istek", "tid": t.id, "komut": komut, "neden": neden, "sunucu": o.sunucu,
+                 "durum": "bekliyor"}
+        o.yay(istek)
+        try:
+            kod = await asyncio.wait_for(asyncio.shield(bitti), 570)
+        except asyncio.TimeoutError:
+            o.yay({**istek, "durum": "zaman_asimi"})
+            return {"durum": "bekliyor", "metin": "Kullanıcı 9,5 dakikada komutu çalıştırmadı. Terminal açık "
+                                                  "duruyor; kullanıcıya çalıştırmasını hatırlat ve turu bitir."}
+        finally:
+            if dinle in t.dinleyiciler:
+                t.dinleyiciler.remove(dinle)
+        if kod is None:
+            o.yay({**istek, "durum": "kapandi"})
+            return {"durum": "kapandi", "metin": "Kullanıcı terminali komutu çalıştırmadan kapattı."}
+        # kabuğun görünmez dizileri (OSC: başlık, komut işaretleri) ve renkler atılır
+        duz = ANSI.sub("", re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", "".join(tampon))).replace("\r", "")
+        # yalnız komutun çıktısı: hazır yazılan satırın yankısından sonra, gerçek işaretten önce
+        ilk = duz.find(isaret)
+        bas = duz.find("\n", ilk) + 1 if ilk >= 0 else 0
+        m = desen.search(duz, bas)
+        cikti = duz[bas:m.start() if m else len(duz)].strip()
+        o.yay({**istek, "durum": "bitti", "kod": kod})
+        return {"durum": "bitti", "kod": kod,
+                "metin": f"Kullanıcı komutu çalıştırdı; çıkış kodu {kod}.\nÇıktı (son kısım):\n{kisa(cikti[-4000:], 4000)}"}
+
     async def terminal_islem(self, op: str, m: dict) -> dict:
         if op == "terminal_ac":
-            t = Terminal(self, guvenli_yol(m.get("cwd") or KOK), int(m.get("sutun") or 80),
-                         int(m.get("satir") or 24))
-            self.terminaller[t.id] = t
+            t = self.terminal_ac(m.get("cwd"), int(m.get("sutun") or 80), int(m.get("satir") or 24),
+                                 sunucu=m.get("sunucu") or None, klasor=m.get("klasor") or None)
+            if m.get("on_yazi"):
+                asyncio.get_running_loop().call_later(1.2, t.yaz, str(m["on_yazi"]))
             return t.ozet()
         if op == "terminal_liste":
             return {"terminaller": [t.ozet() for t in self.terminaller.values()]}
@@ -4918,6 +5053,16 @@ class Kopru:
                 return {"karar": "red", "neden": "oturum bulunamadı"}
             return {"karar": await o.kopru_onayi(str(m.get("arac") or "Araç"), str(m.get("ozet") or ""),
                                                  m.get("girdi") or {})}
+        if op == "yan_terminal":
+            ana = self.oturumlar.get(m.get("ana") or "")
+            if not ana:
+                raise ValueError("ana oturum bulunamadı")
+            return await self.kullaniciya_calistir(ana, str(m.get("komut") or ""), str(m.get("neden") or ""))
+        if op == "yan_incele":
+            ana = self.oturumlar.get(m.get("ana") or "")
+            if not ana:
+                raise ValueError("ana oturum bulunamadı")
+            return await self.arac_incelet(ana, str(m.get("ozet") or ""), str(m.get("degerlendirme") or ""))
         if op in ("yan_ac", "yan_liste", "yan_durum", "yan_yaz", "yan_durdur"):
             return await self.yan_istek(m)
         if op == "dis_istemciler":
@@ -5027,6 +5172,9 @@ class Kopru:
         if op == "incelet":
             await self.incelet(self._oturum(m), inceleme_ayari(m.get("inceleme")))
             return {}
+        if op == "inceleme_ilet":
+            await self.inceleme_ilet(self._oturum(m), notlar=bool(m.get("notlar")))
+            return {}
         if op == "oturum_sil":
             o = self.oturumlar.pop(m.get("oturum"), None)
             if o and o.inceleyen and (r := self.oturumlar.pop(o.inceleyen, None)):
@@ -5065,7 +5213,10 @@ class Kopru:
                 o.yay({"ev": "kullanici", "metin": metin, "ekler": ekler})
                 if ws is not None or not m.get("_ic"):
                     o._inc_sayac, o._inc_istek, o._inc_bekleyen = 0, metin, None
-            await o.gonder(metin, ekler)
+            if o.inceleme_acik() and not m.get("_ic"):
+                await o.gonder(inceleme_notu(o) + metin, ekler)
+            else:
+                await o.gonder(metin, ekler)
             return {}
         if op == "durdur":
             o = self._oturum(m)
@@ -5557,6 +5708,17 @@ class Kopru:
     # turu yeniden incelenir; ONAY ya da tur sınırında durur. "rapor" biçiminde yalnız kart çıkar.
 
     async def tur_incele(self, o: "Oturum", olay: dict):
+        son_arac = o._inc_arac_son
+        if son_arac is not None:
+            # Ajan incelemeyi bu turda kendisi yürüttü: dışarıdan yeniden inceleme yok, yalnız sonuç satırı.
+            o._inc_once, o._inc_arac_son = None, None
+            karar = ("onay" if son_arac["karar"] == "onay" else
+                     "sinir" if (son_arac.get("sayi") or 0) >= (son_arac.get("ust") or 3) else "itiraz")
+            o.yay({"ev": "inceleme", "durum": "bitti", "karar": karar,
+                   "acik": 0 if karar == "onay" else son_arac["acik"], "notlar": son_arac["notlar"],
+                   "ajan": son_arac["ajan"], "model": son_arac["model"], "sayi": son_arac["sayi"],
+                   "ust": son_arac["ust"]})
+            return
         once_g, o._inc_once = o._inc_once, None
         once = await once_g if once_g is not None else None
         dosyalar = sorted(goreli(y, o.cwd) for y in o.bildirilen)
@@ -5626,7 +5788,8 @@ class Kopru:
         r._inc_ayar = {**ayar, "ajan": ajan, "elle": elle, "sayi": o._inc_sayac, "ust": ust}
         self.oturumlari_kaydet()
         o.yay({"ev": "inceleme", "durum": "basladi", "ajan": ajan, "model": r.model, "sayi": o._inc_sayac,
-               "ust": ust, "elle": elle, "dosyalar": [str(d) for d in (son.get("dosyalar") or [])[:60]]})
+               "ust": ust, "elle": elle, "dosyalar": [str(d) for d in (son.get("dosyalar") or [])[:60]],
+               **({"degerlendirme": kisa(son["degerlendirme"], 4000)} if son.get("degerlendirme") else {})})
         fark = son.get("fark") or ""
         kesildi = len(fark) > INCELEME_FARK_SINIRI
         parcalar = [
@@ -5637,6 +5800,12 @@ class Kopru:
             "Kullanıcının isteği:\n" + (kisa(son.get("istek") or "(bilinmiyor)", 4000)),
             "Ajanın son yanıtı:\n" + (kisa(son.get("yanit") or "(yok)", 3000)),
         ]
+        if son.get("degerlendirme"):
+            parcalar.append(
+                "Yazan ajanın önceki bulgularına yanıtı (her bulguyu doğrulayıp ne yaptığı ya da neden katılmadığı):\n"
+                + kisa(son["degerlendirme"], 4000) + "\n\nİtirazı haklıysa o bulguyu yeniden yazma. Haklı değilse "
+                "bulguyu koru ve başlığın sonuna kısaca neden haklı olmadığını ekle. Düzeltildiğini söylediği "
+                "bulguların gerçekten düzeldiğini koddan doğrula.")
         if fark.strip():
             parcalar.append("Bu turdaki değişiklik (git diff)" + (" — çok uzun olduğu için kesildi, gerisini "
                             "dosyalardan oku" if kesildi else "") + ":\n```diff\n" + fark[:INCELEME_FARK_SINIRI]
@@ -5648,10 +5817,14 @@ class Kopru:
             "Yalnız gerçek sorunları bildir: hata, eksik iş, isteğe uymayan davranış, güvenlik ve veri kaybı. "
             "Zevk ve stil tercihleri bulgu değildir. Her önemli bulguda dosya:satır ve hangi durumda neyin yanlış "
             "olacağını yaz. Önceki incelemelerde söyleyip düzeltilenleri tekrarlama.\n\n"
-            "Yanıtını TAM bu biçimde ver (başka giriş cümlesi yazma):\n"
+            "Yanıtını TAM bu biçimde ver (başka giriş cümlesi yazma). Başlık en çok 10 kelime; ayrıntı en çok iki "
+            "kısa cümle: hangi durumda ne olur. En önemli bulgu en üstte; aynı kökten gelenleri birleştir:\n"
             "KARAR: ONAY   (önemli bulgu yoksa)  ya da  KARAR: DÜZELT\n"
-            "- [ÖNEMLİ] dosya:satır — sorun ve sonucu\n"
-            "- [NOT] küçük öneri (düzeltilmesi şart değil)")
+            "ÖZET: tek cümlelik genel değerlendirme\n"
+            "- [ÖNEMLİ] dosya:satır | kısa başlık\n"
+            "  Ayrıntı: hangi durumda neyin yanlış olacağı.\n"
+            "- [NOT] dosya:satır | küçük öneri (düzeltilmesi şart değil)\n"
+            "  Ayrıntı: kısa açıklama.")
         await self.istek(None, {"op": "gonder", "oturum": r.id, "metin": "\n\n".join(parcalar), "_ic": True})
 
     async def inceleme_bitti(self, r: "Oturum", olay: dict):
@@ -5663,30 +5836,148 @@ class Kopru:
                  "ust": ayar.get("ust"), "inceleyen": r.id}
         if olay.get("hata"):
             o.yay({**temel, "durum": "hata", "hata": str(olay["hata"])})
+            g = getattr(o, "_inc_arac", None)
+            if g is not None and not g.done():
+                g.set_exception(RuntimeError(f"inceleme yapılamadı: {olay['hata']}"))
             return
         rapor = inceleme_raporu(r.son_cevap)
         o.yay({**temel, "durum": "rapor", **rapor, "metin": kisa(r.son_cevap, 8000)})
-        onemli = [b["metin"] for b in rapor["bulgular"] if b["onem"] == "onemli"]
-        oto = ayar.get("bicim", "oto") == "oto" and not ayar.get("elle")
+        onemli = [b for b in rapor["bulgular"] if b["onem"] == "onemli"]
+        # Son rapor yazanın oturumunda kalır: "düzelttir" düğmesi sonradan iletebilsin.
+        o._inc_son_rapor = {"rapor": rapor, "ajan": r.ajan, "model": r.model, "sayi": ayar.get("sayi"),
+                            "ust": ayar.get("ust"), "iletildi": False}
+        g = getattr(o, "_inc_arac", None)
+        if g is not None and not g.done():
+            # Yazan ajan kendisi istedi: rapor aracının sonucu olarak döner (o.yay ile kart da güncellendi).
+            o._inc_son_rapor["iletildi"] = True
+            o._inc_arac_son = {"karar": rapor["karar"], "ajan": r.ajan, "model": r.model, "sayi": ayar.get("sayi"),
+                               "ust": ayar.get("ust"),
+                               "acik": sum(1 for b in rapor["bulgular"] if b["onem"] == "onemli"),
+                               "notlar": sum(1 for b in rapor["bulgular"] if b["onem"] == "not")}
+            o.yay({"ev": "inceleme", "durum": "iletildi", "ajan": r.ajan})
+            g.set_result(rapor)
+            return
+        # Elle başlatılan da döngüye girer: biçim "oto" ise bulgular yazana kendiliğinden gider.
+        oto = ayar.get("bicim", "oto") == "oto"
         if rapor["karar"] == "duzelt" and onemli and oto and o._inc_sayac < int(ayar.get("ust") or 3):
             if o.durum == "calisiyor":
-                o.yay({"ev": "uyari", "metin": "İnceleme bulguları geldi ama ajan çalışıyor; iletilmedi.",
-                       "bilgi": True})
-                return
-            ad = ajanin_adi(r.ajan) + (f" · {r.model}" if r.model else "")
-            metin = (f"[İnceleme — {ad}, {ayar.get('sayi')}. inceleme]\n"
-                     + "\n".join(f"- {x}" for x in onemli)
-                     + "\n\nBu önemli bulguları düzelt. Katılmadığın bir bulgu varsa onu değiştirme, kısaca nedenini yaz.")
-            o._inc_bekleyen = {"acik": len(onemli), "ajan": r.ajan, "model": r.model, "sayi": ayar.get("sayi"),
-                               "ust": ayar.get("ust"),
-                               "notlar": sum(1 for b in rapor["bulgular"] if b["onem"] == "not")}
-            await self.istek(None, {"op": "gonder", "oturum": o.id, "metin": metin, "_ic": True,
-                                    "_inceleme": {"ajan": r.ajan, "model": r.model, "sayi": ayar.get("sayi")}})
+                o.yay({"ev": "uyari", "metin": "İnceleme bulguları geldi ama ajan çalışıyor; kartındaki "
+                       "düğmeyle sonra iletebilirsin.", "bilgi": True})
+            else:
+                await self.inceleme_ilet(o)
             return
         acik = len(onemli) if rapor["karar"] == "duzelt" else 0
         karar = rapor["karar"] if oto or rapor["karar"] == "onay" else "rapor"
         o.yay({**temel, "durum": "bitti", "karar": karar, "acik": acik,
                "notlar": sum(1 for b in rapor["bulgular"] if b["onem"] == "not")})
+
+    async def arac_incelet(self, o: "Oturum", ozet: str, degerlendirme: str = "") -> dict:
+        """Yazan ajanın "incelet" aracı: bu turun farkını inceleyene verir, raporu bekler ve aracın sonucu
+        olarak döndürür. Ajan bulguları aynı turda düzeltip yeniden isteyebilir; kart ve şehir ilerlemeyi gösterir."""
+        if not o.inceleme_acik():
+            raise ValueError("Bu sohbette çapraz inceleme kapalı; kullanıcı açmadıkça incelet çağırma.")
+        ayar = dict(o.inceleme or {})
+        ust = int(ayar.get("tur") or 3)
+        if o._inc_sayac >= ust:
+            return {"karar": "sinir", "metin": f"İnceleme sınırına gelindi ({ust}). Düzeltemediğin bulguları "
+                                               "kullanıcıya açıkça bildir ve turu bitir."}
+        r = self.oturumlar.get(o.inceleyen or "")
+        if r is not None and r.durum == "calisiyor":
+            raise RuntimeError("Önceki inceleme sürüyor; birazdan yeniden dene.")
+        once_g = o._inc_once
+        once = await once_g if once_g is not None else None
+        fark, dosyalar = "", sorted(goreli(y, o.cwd) for y in o.bildirilen)
+        if once:
+            sonra = await git_agaci(o.cwd)
+            if sonra and sonra[1] != once[1]:
+                _, fark, _ = await calistir(["git", "diff", "-M", "--no-color", once[1], sonra[1]], once[0], 60)
+                _, isimler, _ = await calistir(["git", "diff", "--name-only", once[1], sonra[1]], once[0], 30)
+                dosyalar = [x for x in isimler.splitlines() if x.strip()] or dosyalar
+        if not fark.strip():
+            dis_fark, dis_dosyalar = await tur_farki(o, yollar=set(o.bildirilen) | gecmisten_degisiklik(o)[0])
+            if dis_fark.strip():
+                fark, dosyalar = dis_fark, dis_dosyalar
+        if not fark.strip() and not dosyalar:
+            return {"karar": "degisiklik_yok", "metin": "Bu turda incelenecek değişiklik bulunamadı."}
+        son = {"fark": fark, "dosyalar": dosyalar, "istek": o._inc_istek,
+               "yanit": ozet or o.son_cevap, "degerlendirme": degerlendirme.strip()}
+        o._inc_son = son
+        gelecek = asyncio.get_running_loop().create_future()
+        o._inc_arac = gelecek
+        await self.inceleme_baslat(o, son, {**ayar, "bicim": "oto"})
+        try:
+            rapor = await asyncio.wait_for(asyncio.shield(gelecek), 540)
+        except asyncio.TimeoutError:
+            o._inc_arac = None  # sonuç gelince kart görünür; ajana mesaj olarak gitmez
+            return {"karar": "suruyor", "metin": "İnceleme 9 dakikada bitmedi; sonucu kullanıcı kartta görecek. "
+                                                 "Turu bitirip durumu kullanıcıya bildir."}
+        finally:
+            if o._inc_arac is gelecek and gelecek.done():
+                o._inc_arac = None
+        sayi = o._inc_sayac
+        satirlar = [f"KARAR: {'ONAY' if rapor['karar'] == 'onay' else 'DÜZELT'} ({sayi}/{ust}. inceleme)"]
+        if rapor.get("ozet"):
+            satirlar.append(f"ÖZET: {rapor['ozet']}")
+        for b in rapor["bulgular"]:
+            yer = f"{b['dosya']}:{b['satir']}" if b.get("dosya") and b.get("satir") else (b.get("dosya") or "")
+            satirlar.append(f"- [{'ÖNEMLİ' if b['onem'] == 'onemli' else 'NOT'}] {yer + ' | ' if yer else ''}"
+                            f"{b.get('baslik') or b.get('metin')}" + (f"\n  {b['ayrinti']}" if b.get("ayrinti") else ""))
+        if rapor["karar"] != "onay":
+            satirlar.append("Bulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz bulduğunu değiştirme. Sonra yeniden incelet çağır; degerlendirme alanına her bulgu "
+                            "için ne yaptığını ya da neden katılmadığını yaz."
+                            if sayi < ust else
+                            "Bu son incelemeydi. Bulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz bulduğunu değiştirme. Yeniden incelet çağırma; düzeltmediğin ve anlaşamadığın "
+                            "bulguları iki tarafın gerekçesiyle kullanıcıya bildir.")
+        return {"karar": rapor["karar"], "metin": "\n".join(satirlar)}
+
+    async def inceleme_ilet(self, o: "Oturum", notlar: bool = False):
+        """Son incelemenin bulgularını yazan ajana gönderir (otomatik döngü ya da kartın "düzelttir" düğmesi).
+        Düzeltme turu, oturumda inceleme açıksa yeniden incelenir."""
+        son = getattr(o, "_inc_son_rapor", None)
+        if not son:
+            # Köprü yeniden başladıysa: kayıtlı geçmişteki son rapor (sonrasında iletilmemişse).
+            for e in reversed(o.k.gecmis(o.id, 3000)):
+                if e.get("ev") == "kullanici" and e.get("inceleme"):
+                    break  # son rapor zaten iletilmiş
+                if e.get("ev") == "inceleme" and e.get("durum") == "iletildi":
+                    break
+                if e.get("ev") == "inceleme" and e.get("durum") == "rapor":
+                    bulgular = [b if b.get("baslik") else _bulgu(b.get("onem") or "not", b.get("metin") or "", [])
+                                for b in (e.get("bulgular") or []) if isinstance(b, dict)]
+                    son = {"rapor": {"karar": e.get("karar") or "duzelt", "ozet": e.get("ozet") or "",
+                                     "bulgular": bulgular},
+                           "ajan": e.get("ajan") or "codex", "model": e.get("model"), "sayi": e.get("sayi"),
+                           "ust": e.get("ust"), "iletildi": False}
+                    o._inc_son_rapor = son
+                    break
+        if not son:
+            raise ValueError("iletilecek inceleme raporu yok")
+        if son.get("iletildi"):
+            raise ValueError("bu rapor zaten iletildi")
+        if o.durum == "calisiyor":
+            raise RuntimeError("ajan çalışıyor; tur bitince ilet")
+        bulgular = [b for b in son["rapor"]["bulgular"] if b["onem"] == "onemli" or notlar]
+        if not bulgular:
+            raise ValueError("iletilecek bulgu yok")
+
+        def satir(b: dict) -> str:
+            yer = f"{b['dosya']}:{b['satir']}" if b.get("dosya") and b.get("satir") else (b.get("dosya") or "")
+            on = "" if b["onem"] == "onemli" else "[not] "
+            return f"- {on}{yer + ' — ' if yer else ''}{b['baslik']}" + (f"\n  {b['ayrinti']}" if b.get("ayrinti") else "")
+        ad = ajanin_adi(son["ajan"]) + (f" · {son['model']}" if son.get("model") else "")
+        metin = (f"[İnceleme — {ad}, {son.get('sayi') or 1}. inceleme]\n"
+                 + (f"Özet: {son['rapor']['ozet']}\n" if son["rapor"].get("ozet") else "")
+                 + "\n".join(satir(b) for b in bulgular)
+                 + "\n\nBulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz bulduğunu değiştirme. Yanıtında her bulgu için kararını ve ne yaptığını kısaca yaz.")
+        son["iletildi"] = True
+        onemli = sum(1 for b in son["rapor"]["bulgular"] if b["onem"] == "onemli")
+        o._inc_bekleyen = {"acik": onemli, "ajan": son["ajan"], "model": son.get("model"), "sayi": son.get("sayi"),
+                           "ust": son.get("ust"),
+                           "notlar": sum(1 for b in son["rapor"]["bulgular"] if b["onem"] == "not")}
+        await self.istek(None, {"op": "gonder", "oturum": o.id, "metin": metin, "_ic": True,
+                                "_inceleme": {"ajan": son["ajan"], "model": son.get("model"),
+                                              "sayi": son.get("sayi")}})
+        o.yay({"ev": "inceleme", "durum": "iletildi", "ajan": son["ajan"]}, kaydet=True)
 
     async def incelet(self, o: "Oturum", ayar: dict | None):
         if o.incelenen or o.yanki or o.istemci or o.sunucu:
@@ -5707,7 +5998,9 @@ class Kopru:
                                  "dokunduğu depolarda commit edilmemiş ya da bu turda commit edilmiş fark var")
             son = {"fark": fark, "dosyalar": dosyalar,
                    "istek": o._inc_istek or "(son turun değişikliklerinin genel incelemesi)", "yanit": o.son_cevap}
-        await self.inceleme_baslat(o, son, {**(o.inceleme or {}), **(ayar or {}), "bicim": "rapor"}, elle=True)
+        # Oturumun inceleme biçimi geçerli ("oto": bulgular yazana gider ve düzeltme yeniden incelenir);
+        # inceleme hiç ayarlanmamışsa yine döngü: iki ajan birbirinden kopuk çalışmasın.
+        await self.inceleme_baslat(o, son, {"bicim": "oto", **(o.inceleme or {}), **(ayar or {})}, elle=True)
 
     def _yan(self, ana_id: str, oid: str) -> "Oturum":
         o = self.oturumlar.get(oid or "")
@@ -6720,11 +7013,13 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 
     async def iste(m: dict) -> dict:
         token = (ev / "token").read_text().strip()
-        async with connect(f"ws://127.0.0.1:{port}", max_size=None, open_timeout=10) as w:
+        sure = 600 if m.get("op") in ("yan_incele", "yan_terminal") else 120  # dakikalar sürebilir
+        async with connect(f"ws://127.0.0.1:{port}", max_size=None, open_timeout=10,
+                           ping_interval=20, ping_timeout=60) as w:
             await w.send(json.dumps({"no": 1, "op": "hello", "token": token}))
             await w.send(json.dumps({"no": 2, "ana": ana, **m}, ensure_ascii=False))
             while True:
-                y = json.loads(await asyncio.wait_for(w.recv(), 120))
+                y = json.loads(await asyncio.wait_for(w.recv(), sure))
                 if y.get("no") == 1 and y.get("hata"):
                     raise RuntimeError("köprü anahtarı kabul etmedi")
                 if y.get("no") == 2:
@@ -6756,9 +7051,30 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
                          "required": ["oturum", "metin"]}},
         {"name": "oturumu_durdur", "description": "Çalışan bir yan oturumu durdurur.",
          "inputSchema": {"type": "object", "properties": {"oturum": kimlik}, "required": ["oturum"]}},
+        {"name": "kullaniciya_calistir",
+         "description": ("sudo, parola, giriş ya da etkileşim isteyen bir komutu kendin çalıştıramazsın: bu araç "
+                         "komutu kullanıcının Atölye'de açılan terminaline (bu oturumun makinesinde) hazır yazar. "
+                         "Kullanıcı inceleyip Enter'a basar, istenirse parolasını girer. Komut bitince çıkış kodu ve "
+                         "çıktı sana döner (birkaç dakika sürebilir). Parolayı asla kendin isteme ya da yazma."),
+         "inputSchema": {"type": "object", "properties": {
+             "komut": {"type": "string", "description": "Tek satırlık komut, ör. sudo pacman -S --needed restic"},
+             "neden": {"type": "string", "description": "Kullanıcıya bir cümleyle neden gerektiği."}},
+             "required": ["komut", "neden"]}},
+        {"name": "incelet",
+         "description": ("Çapraz inceleme açıksa: bu turdaki değişikliklerini inceleyen ajana (Claude, Codex ya da "
+                         "Antigravity) verir ve raporu bekler (birkaç dakika sürebilir). Rapor bu aracın sonucu "
+                         "olarak döner: KARAR, ÖZET ve bulgular. Bulguları körü körüne uygulama: her birini kodla "
+                         "doğrula, yalnız geçerli olanları düzelt, sonra degerlendirme ile yeniden çağır; ONAY "
+                         "gelince dur. İnceleme kapalıysa hata döner."),
+         "inputSchema": {"type": "object", "properties": {
+             "ozet": {"type": "string", "description": "Ne yaptığın, bir iki cümle (inceleyene bağlam)."},
+             "degerlendirme": {"type": "string", "description": (
+                 "Yeniden incelet çağırıyorsan: önceki her bulgu için kararın (geçerli/kısmen/geçersiz), ne "
+                 "yaptığın ya da neden katılmadığın. İnceleyen bunu görür.")}}}},
     ]
     islem = {"oturum_baslat": "yan_ac", "oturumlar": "yan_liste", "oturum_durumu": "yan_durum",
-             "oturuma_yaz": "yan_yaz", "oturumu_durdur": "yan_durdur"}
+             "oturuma_yaz": "yan_yaz", "oturumu_durdur": "yan_durdur", "incelet": "yan_incele",
+             "kullaniciya_calistir": "yan_terminal"}
 
     def yaz(o):
         sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
@@ -6784,7 +7100,10 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
                 if prm.get("name") not in islem:
                     raise RuntimeError("bilinmeyen araç")
                 sonuc = asyncio.run(iste({"op": islem[prm["name"]], **(prm.get("arguments") or {})}))
-                metin, hata = json.dumps(sonuc, ensure_ascii=False, indent=1) if sonuc else "tamam", False
+                if prm["name"] in ("incelet", "kullaniciya_calistir") and isinstance(sonuc, dict) and sonuc.get("metin"):
+                    metin, hata = sonuc["metin"], False  # rapor düz metin: ajan doğrudan okusun
+                else:
+                    metin, hata = json.dumps(sonuc, ensure_ascii=False, indent=1) if sonuc else "tamam", False
             except Exception as h:
                 metin, hata = str(h) or type(h).__name__, True
             yaz({"jsonrpc": "2.0", "id": no, "result": {"content": [{"type": "text", "text": metin}], "isError": hata}})

@@ -7,17 +7,32 @@ import '../model/terminal_oturumu.dart';
 /// Proje klasöründe gerçek bir kabuk. Telefon klavyesinde olmayan tuşlar
 /// (Esc, Tab, Ctrl+C, oklar…) alttaki çubuktadır.
 class TerminalSayfasi extends StatefulWidget {
-  const TerminalSayfasi({super.key, required this.calisma, required this.cwd});
+  const TerminalSayfasi({
+    super.key,
+    required this.calisma,
+    required this.cwd,
+    this.oturum,
+    this.baslik,
+    this.ipucu,
+  });
 
   final Calisma calisma;
   final String cwd;
+
+  /// Hazır terminal (sunucu ya da ajanın açtığı); yoksa [cwd]'de kabuk.
+  final TerminalOturumu? oturum;
+  final String? baslik;
+
+  /// Üstte gösterilen kısa yönerge (ör. "Enter'a bas, parolanı gir").
+  final String? ipucu;
 
   @override
   State<TerminalSayfasi> createState() => _TerminalSayfasiState();
 }
 
 class _TerminalSayfasiState extends State<TerminalSayfasi> {
-  late final TerminalOturumu t = widget.calisma.terminal(widget.cwd);
+  late final TerminalOturumu t =
+      widget.oturum ?? widget.calisma.terminal(widget.cwd);
   final _odak = FocusNode();
 
   @override
@@ -66,9 +81,9 @@ class _TerminalSayfasiState extends State<TerminalSayfasi> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Terminal'),
+            Text(widget.baslik ?? 'Terminal'),
             Text(
-              widget.cwd,
+              t.sunucu != null ? '${t.sunucu}:${t.klasor ?? '~'}' : widget.cwd,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall,
@@ -98,6 +113,22 @@ class _TerminalSayfasiState extends State<TerminalSayfasi> {
       body: SafeArea(
         child: Column(
           children: [
+            if (widget.ipucu != null)
+              Container(
+                width: double.infinity,
+                color: const Color(0xFF1E293B),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                child: Text(
+                  widget.ipucu!,
+                  style: const TextStyle(
+                    color: Color(0xFFFDE68A),
+                    fontSize: 13,
+                  ),
+                ),
+              ),
             ListenableBuilder(
               listenable: t,
               builder: (context, _) => t.hata == null

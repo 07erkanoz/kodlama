@@ -237,6 +237,13 @@ class BildirimYoneticisi {
               : 'Durdu · ${_baslik(oturum)}',
           hata ?? 'Ajan işini bitirdi. Sonucu görmek için dokun.',
         );
+      case 'terminal_istek' when e['durum'] == 'bekliyor':
+        _goster(
+          oturum,
+          'Terminalde seni bekliyor · ${_baslik(oturum)}',
+          '\$ ${e['komut'] ?? ''} — Enter\'a basman, gerekirse parolanı girmen gerekiyor.',
+          onemli: true,
+        );
       case 'kurulum' when e['tur'] == 'bitti':
         final basarili = e['kod'] == 0;
         _goster(

@@ -17,6 +17,7 @@ import '../servis/termux.dart';
 import 'giris_penceresi.dart';
 import 'kurulum_paneli.dart';
 import 'mcp_ekrani.dart';
+import 'terminal_sayfasi.dart';
 import 'widget_ayarlari.dart';
 import 'zamanlanmis_isler.dart';
 
@@ -1172,6 +1173,21 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                           )
                         : const Icon(Icons.hub_outlined, size: 18),
                     label: const Text("Atölye'sine bağlan"),
+                  ),
+                if (c.yetenek('ssh_terminal'))
+                  TextButton.icon(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => TerminalSayfasi(
+                          calisma: c,
+                          cwd: '~',
+                          oturum: c.sunucuTerminali(ad),
+                          baslik: 'Terminal · $ad',
+                        ),
+                      ),
+                    ),
+                    icon: const Icon(Icons.terminal_rounded, size: 18),
+                    label: const Text('Terminal'),
                   ),
                 TextButton.icon(
                   onPressed: mesgul ? null : () => _sunucuDene(ad),

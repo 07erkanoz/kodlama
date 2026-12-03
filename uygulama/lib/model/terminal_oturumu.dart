@@ -9,7 +9,15 @@ import '../servis/kopru_istemci.dart';
 /// çıkılınca kapanmaz; Terminal sayfası yeniden açılınca kaldığı yerden
 /// sürer. Köprü yeniden başlarsa yeni kabuk açılır.
 class TerminalOturumu extends ChangeNotifier {
-  TerminalOturumu(this.istemci, this.cwd) {
+  /// [sunucu] verilirse o sunucuya SSH terminali; [tid] verilirse köprüde
+  /// zaten açılmış terminale (ör. ajanın komut hazırladığı) bağlanır.
+  TerminalOturumu(
+    this.istemci,
+    this.cwd, {
+    this.sunucu,
+    this.klasor,
+    String? tid,
+  }) : _baglanacak = tid {
     terminal = Terminal(
       maxLines: 5000,
       platform: defaultTargetPlatform == TargetPlatform.android
@@ -27,6 +35,9 @@ class TerminalOturumu extends ChangeNotifier {
 
   final KopruIstemci istemci;
   final String cwd;
+  final String? sunucu;
+  final String? klasor;
+  String? _baglanacak;
   late final Terminal terminal;
   StreamSubscription? _abone;
 
@@ -43,6 +54,19 @@ class TerminalOturumu extends ChangeNotifier {
     hata = null;
     notifyListeners();
     try {
+      final b = _baglanacak;
+      if (b != null) {
+        // köprüde açık terminale bağlan: o ana kadarki ekranı da getir
+        _baglanacak = null;
+        final g = await istemci.iste('terminal_gecmis', {'tid': b});
+        _tid = b;
+        final v = g['veri'] as String?;
+        if (v != null && v.isNotEmpty) terminal.write(v);
+        canli = g['canli'] == true;
+        if (canli)
+          _gonder('terminal_boyut', {'sutun': _sutun, 'satir': _satir});
+        return;
+      }
       if (_tid != null) {
         try {
           final g = await istemci.iste('terminal_gecmis', {'tid': _tid});
@@ -61,6 +85,8 @@ class TerminalOturumu extends ChangeNotifier {
         'cwd': cwd,
         'sutun': _sutun,
         'satir': _satir,
+        'sunucu': ?sunucu,
+        'klasor': ?klasor,
       });
       _tid = r['tid'] as String?;
       canli = true;
@@ -75,7 +101,11 @@ class TerminalOturumu extends ChangeNotifier {
   void _gonder(String op, Map<String, dynamic> p) {
     final tid = _tid;
     if (tid == null || !canli) return;
-    unawaited(istemci.iste(op, {'tid': tid, ...p}).catchError((_) => <String, dynamic>{}));
+    unawaited(
+      istemci
+          .iste(op, {'tid': tid, ...p})
+          .catchError((_) => <String, dynamic>{}),
+    );
   }
 
   /// Klavyede olmayan tuşlar ve kısayollar için (araç çubuğu).
