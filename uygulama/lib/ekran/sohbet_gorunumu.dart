@@ -1134,7 +1134,13 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
   Widget _blok(_Blok b) => switch (b) {
     _KullaniciBlok(:final oge) => _KullaniciBalonu(
       oge: oge,
-      dosyaAc: _dosyaAc,
+      // Ek her ekran düzeninde tam ekran açılsın (dar ekranda yan panel görünmez).
+      dosyaAc: (yol) => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => OnizlemeSayfasi(calisma: widget.calisma, yol: yol),
+        ),
+      ),
+      resimAdresi: (yol) => widget.calisma.istemci.dosyaAdresi(yol),
       duzenle: _duzenle,
       yenidenGonder: _yenidenGonder,
     ),
@@ -1516,9 +1522,18 @@ class _KullaniciBalonu extends StatelessWidget {
     required this.dosyaAc,
     required this.duzenle,
     required this.yenidenGonder,
+    this.resimAdresi,
   });
   final KullaniciOge oge;
   final void Function(String) dosyaAc;
+
+  /// Resim ekinin köprüdeki adresi (balonda küçük resim için).
+  final Uri Function(String)? resimAdresi;
+
+  static final _resimUzantisi = RegExp(
+    r'\.(png|jpe?g|gif|webp|bmp)$',
+    caseSensitive: false,
+  );
   final void Function(KullaniciOge) duzenle;
   final void Function(KullaniciOge) yenidenGonder;
 
@@ -1597,15 +1612,59 @@ class _KullaniciBalonu extends StatelessWidget {
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
+                  alignment: WrapAlignment.end,
                   children: [
                     for (final e in oge.ekler)
-                      ActionChip(
-                        avatar: Icon(dosyaSimgesi(e), size: 14),
-                        label: Text(
-                          e.split('/').last.replaceFirst(RegExp(r'^\d+_'), ''),
+                      if (resimAdresi != null && _resimUzantisi.hasMatch(e))
+                        GestureDetector(
+                          onTap: () => dosyaAc(e),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.network(
+                              resimAdresi!(e).toString(),
+                              height: 140,
+                              width: 140,
+                              fit: BoxFit.cover,
+                              cacheWidth: 420,
+                              errorBuilder: (_, _, _) => Container(
+                                width: 140,
+                                height: 140,
+                                color: r.surfaceContainerHighest,
+                                alignment: Alignment.center,
+                                child: Icon(
+                                  Icons.broken_image_outlined,
+                                  color: r.onSurfaceVariant,
+                                ),
+                              ),
+                              loadingBuilder: (context, cocuk, ilerleme) =>
+                                  ilerleme == null
+                                  ? cocuk
+                                  : Container(
+                                      width: 140,
+                                      height: 140,
+                                      color: r.surfaceContainerHighest,
+                                      alignment: Alignment.center,
+                                      child: const SizedBox.square(
+                                        dimension: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        )
+                      else
+                        ActionChip(
+                          avatar: Icon(dosyaSimgesi(e), size: 14),
+                          label: Text(
+                            e
+                                .split('/')
+                                .last
+                                .replaceFirst(RegExp(r'^\d+_'), ''),
+                          ),
+                          onPressed: () => dosyaAc(e),
                         ),
-                        onPressed: () => dosyaAc(e),
-                      ),
                   ],
                 ),
               ],

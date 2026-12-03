@@ -2708,12 +2708,28 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                               contentPadding: EdgeInsets.zero,
                               leading: Radio<String>(value: p['id'] as String),
                               title: Text(p['ad'] as String),
-                              subtitle: Text(
-                                [
-                                  if (p['makine'] != null) p['makine'],
-                                  'sunucu: ${p['sunucu']}',
-                                  'port ${p['port']}',
-                                ].join('  ·  '),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    [
+                                      if (p['makine'] != null) p['makine'],
+                                      'sunucu: ${p['sunucu']}',
+                                      'port ${p['port']}',
+                                    ].join('  ·  '),
+                                  ),
+                                  if (c.ayniMakine(p) case final x?)
+                                    Text(
+                                      'Bu, ${x['ad']} ile aynı makine: "${p['sunucu']}" '
+                                      'kaydının adresi o makineye çıkıyor. Sunucunun '
+                                      'adresini kontrol et ya da bu profili sil.',
+                                      style: TextStyle(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .error,
+                                      ),
+                                    ),
+                                ],
                               ),
                               onTap: () => c.profilSec(p['id'] as String),
                               trailing: IconButton(

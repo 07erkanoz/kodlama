@@ -206,4 +206,43 @@ void main() {
     expect(coz('README.md'), '/h/Projeler/bios/README.md');
     s.dispose();
   });
+
+  testWidgets('gönderilen resim balonda görünür, dokununca tam ekran açılır', (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final c = Calisma(await Ayarlar.yukle());
+    final s = Sohbet(c.istemci, {
+      'id': 'o4',
+      'ajan': 'claude',
+      'baslik': 'deneme',
+      'cwd': '/p',
+    });
+    s.isle({
+      'ev': 'kullanici',
+      'metin': 'şuna bak',
+      'ekler': [
+        '/p/.atolye/ekler/1_klavye.jpeg',
+        '/p/.atolye/ekler/2_rapor.pdf',
+      ],
+    });
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SohbetGorunumu(calisma: c, sohbet: s, dosyaAc: (_) {}),
+        ),
+      ),
+    );
+    await t.pump();
+    expect(find.byType(Image), findsWidgets); // resim küçük resim olarak
+    expect(find.text('rapor.pdf'), findsOneWidget); // öteki ek çip
+    await t.tap(find.byType(Image).first);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    expect(
+      find.text('klavye.jpeg'),
+      findsWidgets,
+    ); // önizleme sayfasının başlığı
+    s.dispose();
+  });
 }

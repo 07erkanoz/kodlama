@@ -686,7 +686,12 @@ class OnizlemeSayfasi extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(yol.split('/').last),
+        // gönderilen eklerin önündeki zaman damgası başlıkta görünmesin
+        title: Text(
+          yol.contains('/.atolye/ekler/')
+              ? yol.split('/').last.replaceFirst(RegExp(r'^\d+_'), '')
+              : yol.split('/').last,
+        ),
         actions: [
           ..._disariDugmeleri(context, calisma, yol),
           const SizedBox(width: 4),

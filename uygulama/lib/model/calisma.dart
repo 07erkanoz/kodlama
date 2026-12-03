@@ -242,6 +242,17 @@ class Calisma extends ChangeNotifier {
       throw KopruHatasi('Profil yalnız "Bu cihaz" seçiliyken eklenir');
     }
     final r = await istemci.iste('uzak_kopru_hazirla', {'sunucu': sunucu});
+    // Başka bir profille aynı köprü: sunucu kaydının adresi o makineye çıkıyor.
+    final ayni = ayarlar.kopruProfilleri
+        .where((x) => x['sunucu'] != sunucu && x['token'] == r['token'])
+        .firstOrNull;
+    if (ayni != null) {
+      throw KopruHatasi(
+        '"$sunucu" kaydı aslında ${ayni['ad']} makinesine (${r['ad'] ?? ayni['makine'] ?? '?'}) '
+        'bağlanıyor; ayrı bir makine değil. Sunucunun adresini ve "üzerinden" '
+        'seçimini kontrol et.',
+      );
+    }
     final liste = ayarlar.kopruProfilleri
       ..removeWhere((x) => x['sunucu'] == sunucu);
     final p = <String, dynamic>{
@@ -989,11 +1000,32 @@ class Calisma extends ChangeNotifier {
   List<(String, String)> get makineListesi => [
     ('yerel', 'Bu cihaz'),
     for (final p in ayarlar.kopruProfilleri)
-      (p['id'] as String, p['ad'] as String? ?? p['sunucu'] as String? ?? '?'),
+      // aynı köprüye çıkan ikinci profil ayrı makine gibi listelenmez
+      if (ayniMakine(p) == null)
+        (
+          p['id'] as String,
+          p['ad'] as String? ?? p['sunucu'] as String? ?? '?',
+        ),
   ];
 
-  String makineAdi(String id) =>
-      makineListesi.where((m) => m.$1 == id).firstOrNull?.$2 ?? id;
+  /// [p] profili, kendinden önce eklenmiş bir profille aynı köprüye mi
+  /// çıkıyor (her köprünün anahtarı kendine özgü): öyleyse o profil.
+  /// Örn. "t100" kaydının adresi aslında ofis makinesine çıkıyorsa.
+  Map<String, dynamic>? ayniMakine(Map<String, dynamic> p) {
+    final tok = p['token'];
+    if (tok == null) return null;
+    for (final x in ayarlar.kopruProfilleri) {
+      if (identical(x, p) || x['id'] == p['id']) return null;
+      if (x['token'] == tok) return x;
+    }
+    return null;
+  }
+
+  String makineAdi(String id) {
+    if (id == 'yerel') return 'Bu cihaz';
+    final p = ayarlar.kopruProfilleri.where((x) => x['id'] == id).firstOrNull;
+    return p?['ad'] as String? ?? p?['sunucu'] as String? ?? id;
+  }
 
   /// Etkin olmayan makinelerin arka plan bağlantıları.
   final arkaMakineler = <String, Makine>{};
