@@ -42,6 +42,30 @@ class Kamera {
   /// Yatay bir yüzey normalinin kameraya bakıp bakmadığı (yan yüzler için).
   bool bakiyor(double nx, double nz) => (nx * _sa + nz * _ca) > 0;
 
+  /// Robotun işini izler: odaklanan işte yaklaşır, boşta şehrin tamamı.
+  /// Dikey ekranda daha yukarıdan bakar. [odakla] kapalıysa (Üs) hep geniş.
+  void izle(
+    SehirOyunu oyun,
+    double dt, {
+    double carpan = 1,
+    bool odakla = true,
+  }) {
+    final k = 1 - math.pow(.97, dt).toDouble();
+    final dik = boyut.height > boyut.width * 1.2;
+    egim += ((dik ? .98 : .62) - egim) * k;
+    if (boyut == Size.zero) return;
+    final yarim = 21 * math.pi / 180;
+    final yatay = math.atan(math.tan(yarim) * boyut.width / boyut.height);
+    final tam =
+        (oyun.sehir.yaricap + 2.5) / math.tan(math.min(yarim, yatay)) * carpan;
+    final y = odakla ? oyun.yakinlik : 0.0;
+    final yakin = math.max(16.0, tam * .5);
+    uzaklik += (tam + (yakin - tam) * y - uzaklik) * k;
+    final o = odakla ? oyun.odak : const V3(0, 0, 0);
+    final h = V3(o.x, 1.5 + y * 1.2, o.z);
+    hedef = hedef.lerp(h, k);
+  }
+
   /// Kameranın dünyada durduğu yatay yön (sıralama için).
   double derinlik(double x, double z) =>
       -((x - hedef.x) * _sa + (z - hedef.z) * _ca);
@@ -79,12 +103,23 @@ class SehirRessami extends CustomPainter {
       _bina(c, b);
     }
     if (!kuleCizildi) _kule(c);
+    _paketler(c);
     _uydu(c);
     _efektler(c);
+    _bayraklar(c);
+    _iz(c, oyun.robot);
     final y = oyun.yanRobot;
-    if (y != null) _robot(c, y, 1.2);
-    _robot(c, oyun.robot, 1.6);
+    if (y != null) _robot(c, y, 1.5);
+    final inc = oyun.inceleme;
+    if (inc != null) {
+      _incelemeTaramasi(c, inc);
+      _iz(c, inc.robot);
+      _robot(c, inc.robot, 1.9);
+      _buyutec(c, inc.robot);
+    }
+    _robot(c, oyun.robot, 2.2);
     _parcaciklar(c);
+    _sonucIsigi(c, s);
     _etiketler(c);
   }
 
@@ -92,9 +127,23 @@ class SehirRessami extends CustomPainter {
   void _etiketler(Canvas c) {
     final e = oyun.simdiki;
     final o = oyun.onay;
-    final b = o?.bina ?? oyun.bina(e?.yol);
+    if (o == null &&
+        e != null &&
+        (e.tur == 'komut' || e.tur == 'test') &&
+        e.metin.isNotEmpty) {
+      final k = oyun.sehir.kule;
+      final (p, _) = kam.izdus(V3(k.x, 7.2, k.z));
+      _etiket(
+        c,
+        p,
+        '\$ ${e.metin.length > 40 ? '${e.metin.substring(0, 39)}…' : e.metin}',
+        e.tur == 'test' ? const Color(0xFF4ADE80) : const Color(0xFF62D0FF),
+      );
+    }
+    final b = o?.bina ?? oyun.bina(e?.yol) ?? oyun.aramaDuragi;
     if (b == null) return;
-    final (p, _) = kam.izdus(V3(b.x, b.h + .4, b.z));
+    // ad binanın dibinde (robot tepede durur, üst üste binmesin)
+    final (p, _) = kam.izdus(V3(b.x, -.2, b.z + 1.1));
     _etiket(
       c,
       p,
@@ -290,12 +339,28 @@ class SehirRessami extends CustomPainter {
           kam.olcek(kam.izdus(k(0, h / 2, 0)).$2) * .06,
         )
         ..color = b.renk.withValues(alpha: .38 + parlak * .5);
+      final okunanY = h * (1 - b.okunan);
+      final okuPen = Paint()
+        ..strokeWidth = pen.strokeWidth
+        ..color = Colors.white.withValues(alpha: .85);
       for (var i = 0; i < katlar && i < b.katlar.length; i++) {
-        if (!b.katlar[i]) continue;
-        final t = (.3 + i * .45) / h;
+        final kY = .3 + i * .45;
+        final t = kY / h;
         if (t >= 1) break;
+        final okundu = b.okunan > 0 && kY >= okunanY;
+        if (!b.katlar[i] && !okundu) continue;
         final s1 = Offset.lerp(a, d, t)!, s2 = Offset.lerp(bb, cc, t)!;
-        c.drawLine(Offset.lerp(s1, s2, .12)!, Offset.lerp(s1, s2, .88)!, pen);
+        c.drawLine(
+          Offset.lerp(s1, s2, .12)!,
+          Offset.lerp(s1, s2, .88)!,
+          okundu ? okuPen : pen,
+        );
+      }
+      if (b.vurgu != null && b.vurguO > 0) {
+        c.drawPath(
+          yuz,
+          Paint()..color = b.vurgu!.withValues(alpha: b.vurguO * .45),
+        );
       }
       c.drawPath(yuz, kenar);
     }
@@ -319,6 +384,10 @@ class SehirRessami extends CustomPainter {
     if (parlak > .05) {
       final (m, d) = kam.izdus(k(0, h, 0));
       _parilti(c, m, kam.olcek(d) * 1.8, b.renk, parlak * .55);
+    }
+    if (b.vurgu != null && b.vurguO > .05) {
+      final (m, d) = kam.izdus(k(0, h, 0));
+      _parilti(c, m, kam.olcek(d) * 2.4, b.vurgu!, b.vurguO * .6);
     }
   }
 
@@ -348,9 +417,20 @@ class SehirRessami extends CustomPainter {
         oyun.onay != null && oyun.onay!.bina == null;
     final renk = oyun.onay != null && oyun.onay!.bina == null
         ? const Color(0xFFFFB547)
+        : oyun.sonucO > .05 && oyun.sonucRenk != null
+        ? oyun.sonucRenk!
         : e?.tur == 'test'
         ? const Color(0xFF4ADE80)
         : const Color(0xFF62D0FF);
+    if (oyun.sonucO > .05) {
+      _parilti(
+        c,
+        tepe.$1,
+        kam.olcek(tepe.$2) * (3 + 5 * (1 - oyun.sonucO)),
+        renk,
+        oyun.sonucO * .8,
+      );
+    }
     _parilti(
       c,
       tepe.$1,
@@ -406,7 +486,170 @@ class SehirRessami extends CustomPainter {
           ..strokeWidth = 1.4
           ..color = const Color(0xFF93C5FD),
       );
+      // gidip gelen veri
+      for (var i = 0; i < 4; i++) {
+        final t = ((oyun.zaman * .02) + i / 4) % 1;
+        final q = Offset.lerp(i.isEven ? r : p, i.isEven ? p : r, t)!;
+        _parilti(c, q, 9, const Color(0xFFBFDBFE), .9);
+        c.drawCircle(q, 2.2, Paint()..color = Colors.white);
+      }
     }
+  }
+
+  /// Komut paketleri: sokaklarda kayan, kuyruklu ışıklar.
+  void _paketler(Canvas c) {
+    for (final p in oyun.paketler) {
+      final (s, d) = kam.izdus(p.konum);
+      final o = kam.olcek(d);
+      final geri = Paket(p.yol, p.renk)..t = math.max(0, p.t - .06);
+      final (g, _) = kam.izdus(geri.konum);
+      c.drawLine(
+        g,
+        s,
+        Paint()
+          ..strokeWidth = math.max(1.2, o * .12)
+          ..strokeCap = StrokeCap.round
+          ..shader = ui.Gradient.linear(g, s, [
+            p.renk.withValues(alpha: 0),
+            p.renk.withValues(alpha: .9),
+          ]),
+      );
+      _parilti(c, s, o * .5, p.renk, .8);
+    }
+  }
+
+  /// Bulgu bayrakları: binanın tepesinde dalgalanan kırmızı (önemli) ya da
+  /// sarı (not) bayrak.
+  void _bayraklar(Canvas c) {
+    for (final MapEntry(key: b, value: (onem, _)) in oyun.bayraklar.entries) {
+      final renk = onem == 'onemli'
+          ? const Color(0xFFFF5A6A)
+          : const Color(0xFFFBBF24);
+      final dip = kam.izdus(V3(b.x, b.h, b.z));
+      final tepe = kam.izdus(V3(b.x, b.h + 2.6, b.z));
+      final o = kam.olcek(tepe.$2);
+      c.drawLine(
+        dip.$1,
+        tepe.$1,
+        Paint()
+          ..strokeWidth = math.max(1.2, o * .06)
+          ..color = const Color(0xFFCBD5EA),
+      );
+      final dalga = math.sin(oyun.zaman * .12 + b.x) * o * .12;
+      final en = o * 1.7, boy = o * .95;
+      final bayrak = Path()
+        ..moveTo(tepe.$1.dx, tepe.$1.dy)
+        ..quadraticBezierTo(
+          tepe.$1.dx + en * .5,
+          tepe.$1.dy - dalga,
+          tepe.$1.dx + en,
+          tepe.$1.dy + boy * .5 + dalga * .5,
+        )
+        ..quadraticBezierTo(
+          tepe.$1.dx + en * .5,
+          tepe.$1.dy + boy + dalga,
+          tepe.$1.dx,
+          tepe.$1.dy + boy,
+        )
+        ..close();
+      _parilti(c, tepe.$1, o * 1.6, renk, .35 + .2 * math.sin(oyun.zaman * .1));
+      c.drawPath(bayrak, Paint()..color = renk);
+      c.drawCircle(
+        dip.$1,
+        o * .18,
+        Paint()..color = renk.withValues(alpha: .9),
+      );
+    }
+  }
+
+  /// İnceleyenin taradığı bina: çevresinde dönen kesikli bir halka ve
+  /// robottan binaya ince bir bakış çizgisi.
+  void _incelemeTaramasi(Canvas c, Inceleme i) {
+    final b = oyun.incelenenBina;
+    if (b == null) return;
+    final renk = i.robot.renk;
+    const yar = 1.25;
+    final y = b.h * (.5 + .5 * math.sin(i.zaman * .05));
+    final nok = <Offset>[
+      for (var k = 0; k <= 48; k++)
+        kam
+            .izdus(
+              V3(
+                b.x + math.cos(k / 48 * math.pi * 2 + i.zaman * .03) * yar,
+                y,
+                b.z + math.sin(k / 48 * math.pi * 2 + i.zaman * .03) * yar,
+              ),
+            )
+            .$1,
+    ];
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..color = renk.withValues(alpha: .9);
+    for (var k = 0; k < 48; k += 2) {
+      c.drawLine(nok[k], nok[k + 1], p);
+    }
+    final r = kam.izdus(i.robot.p).$1, h = kam.izdus(V3(b.x, y, b.z)).$1;
+    c.drawLine(
+      r,
+      h,
+      Paint()
+        ..strokeWidth = 1.2
+        ..blendMode = BlendMode.plus
+        ..color = renk.withValues(alpha: .55),
+    );
+  }
+
+  /// İnceleyen robotun büyüteci.
+  void _buyutec(Canvas c, Robot r) {
+    final (p, d) = kam.izdus(r.p + const V3(.7, -.5, 0));
+    final o = kam.olcek(d);
+    final cam = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.5, o * .09)
+      ..color = r.renk;
+    c.drawCircle(p, o * .38, Paint()..color = r.renk.withValues(alpha: .18));
+    c.drawCircle(p, o * .38, cam);
+    c.drawLine(
+      p + Offset(o * .27, o * .27),
+      p + Offset(o * .62, o * .62),
+      cam..strokeWidth = math.max(2, o * .13),
+    );
+  }
+
+  /// Robotun izi: geçtiği yoldan solarak kalan ince bir şerit.
+  void _iz(Canvas c, Robot r) {
+    final iz = r.iz;
+    if (iz.length < 3) return;
+    for (var i = 1; i < iz.length; i++) {
+      final a = kam.izdus(iz[i - 1]), b = kam.izdus(iz[i]);
+      final t = i / iz.length;
+      c.drawLine(
+        a.$1,
+        b.$1,
+        Paint()
+          ..strokeWidth = math.max(1, kam.olcek(b.$2) * .16 * t)
+          ..strokeCap = StrokeCap.round
+          ..blendMode = BlendMode.plus
+          ..color = r.renk.withValues(alpha: .45 * t),
+      );
+    }
+  }
+
+  /// Test/komut sonucu: ekranın kenarlarından içe doğru renkli bir hâle.
+  void _sonucIsigi(Canvas c, Size s) {
+    final r = oyun.sonucRenk;
+    if (r == null || oyun.sonucO <= .02) return;
+    c.drawRect(
+      Offset.zero & s,
+      Paint()
+        ..shader = ui.Gradient.radial(
+          Offset(s.width / 2, s.height / 2),
+          s.longestSide * .75,
+          [r.withValues(alpha: 0), r.withValues(alpha: .22 * oyun.sonucO)],
+          const [.55, 1],
+        ),
+    );
   }
 
   void _dalgalar(Canvas c) {
@@ -464,8 +707,13 @@ class SehirRessami extends CustomPainter {
         c.drawLine(n(dx, 0, dz), n(dx, h, dz), p);
       }
     }
+    if (o == null && oyun.dusunuyor && e == null) _dusunce(c);
     if (e == null || o != null) return;
-    final b = oyun.bina(e.yol);
+    final yb = oyun.bina(e.yol);
+    if (yb != null && (e.tur == 'yaz' || e.tur == 'yeni') && oyun.robotVardi) {
+      _iskele(c, yb, e);
+    }
+    final b = oyun.bina(e.yol) ?? oyun.aramaDuragi;
     if (b != null && (e.tur == 'oku' || e.tur == 'ara')) {
       // tarama halkası binanın tepesinden aşağı iner
       final y = b.h * (1 - oyun.taramaOrani);
@@ -490,20 +738,126 @@ class SehirRessami extends CustomPainter {
           ..strokeWidth = 1.6
           ..color = renk,
       );
-      // robottan binaya ışık konisi
+      // robottan tarama halkasına ışık konisi
       final r = kam.izdus(oyun.robot.p).$1;
       c.drawPath(
         Path()..addPolygon([r, n(-w, w), n(w, w)], true),
-        Paint()..color = renk.withValues(alpha: .12),
+        Paint()
+          ..blendMode = BlendMode.plus
+          ..color = renk.withValues(alpha: .22),
+      );
+      c.drawPath(
+        Path()..addPolygon([r, n(-w, -w), n(w, -w)], true),
+        Paint()
+          ..blendMode = BlendMode.plus
+          ..color = renk.withValues(alpha: .12),
+      );
+      _parilti(c, Offset.lerp(n(-w, w), n(w, -w), .5)!, 40, renk, .35);
+    }
+  }
+
+  /// Yazarken binanın çevresinde iskele ve robottan kaynak ışını; eklenen
+  /// satırlar yeşil, silinenler kırmızı kıvılcım.
+  void _iskele(Canvas c, Bina b, Eylem e) {
+    const w = .95;
+    final h = b.h + .5;
+    Offset n(double dx, double y, double dz) =>
+        kam.izdus(V3(b.x + dx, y, b.z + dz)).$1;
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1
+      ..color = const Color(0xFFFFD38A).withValues(alpha: .55);
+    for (var y = 0.0; y <= h; y += .9) {
+      c.drawPath(
+        Path()..addPolygon([
+          n(-w, y, -w),
+          n(w, y, -w),
+          n(w, y, w),
+          n(-w, y, w),
+        ], true),
+        p,
+      );
+    }
+    for (final (dx, dz) in const [(-w, -w), (w, -w), (w, w), (-w, w)]) {
+      c.drawLine(n(dx, 0, dz), n(dx, h, dz), p);
+    }
+    // kaynak ışını: robottan binanın üst kısmında gezinen bir noktaya
+    final z = oyun.zaman;
+    final nokta = V3(
+      b.x + math.sin(z * .09) * .6,
+      b.h * (.55 + .4 * math.sin(z * .05).abs()),
+      b.z + w * .7,
+    );
+    final rp = kam.izdus(oyun.robot.p).$1, np = kam.izdus(nokta);
+    final renk = e.eksi > e.arti
+        ? const Color(0xFFFF8A80)
+        : const Color(0xFFFFE4A8);
+    c.drawLine(
+      rp,
+      np.$1,
+      Paint()
+        ..strokeWidth = 4
+        ..blendMode = BlendMode.plus
+        ..color = renk.withValues(alpha: .25),
+    );
+    c.drawLine(
+      rp,
+      np.$1,
+      Paint()
+        ..strokeWidth = 1.4
+        ..color = Colors.white.withValues(alpha: .9),
+    );
+    _parilti(c, np.$1, kam.olcek(np.$2) * .9, renk, .95);
+  }
+
+  /// Düşünürken robotun çevresinde dönen düğümler ve aralarındaki bağlar.
+  void _dusunce(Canvas c) {
+    final r = oyun.robot;
+    final z = oyun.zaman;
+    final noktalar = <(Offset, double)>[];
+    for (var i = 0; i < 7; i++) {
+      final a = z * (.018 + i * .003) + i * 2.4;
+      final yar = 1.4 + (i % 3) * .5;
+      final q =
+          r.p +
+          V3(math.cos(a) * yar, math.sin(a * 1.3 + i) * .7, math.sin(a) * yar);
+      noktalar.add(kam.izdus(q));
+    }
+    final bag = Paint()
+      ..strokeWidth = 1
+      ..blendMode = BlendMode.plus;
+    for (var i = 0; i < noktalar.length; i++) {
+      final j = (i + 2) % noktalar.length;
+      final parla = .5 + .5 * math.sin(z * .07 + i);
+      bag.color = r.renk.withValues(alpha: .18 + .3 * parla);
+      c.drawLine(noktalar[i].$1, noktalar[j].$1, bag);
+    }
+    for (final (q, d) in noktalar) {
+      _parilti(c, q, kam.olcek(d) * .45, r.renk, .8);
+      c.drawCircle(
+        q,
+        math.max(1.2, kam.olcek(d) * .06),
+        Paint()..color = Colors.white,
       );
     }
   }
 
   void _robot(Canvas c, Robot r, double boy) {
-    final (p, d) = kam.izdus(r.p);
+    final sars = r.sarsinti > 0
+        ? Offset(
+            math.sin(oyun.zaman * 1.7) * 6 * r.sarsinti,
+            math.cos(oyun.zaman * 2.3) * 3 * r.sarsinti,
+          )
+        : Offset.zero;
+    final (p0, d) = kam.izdus(r.p);
+    final p = p0 + sars;
     final o = kam.olcek(d) * boy;
     final onay = oyun.onay != null && identical(r, oyun.robot);
-    final renk = onay ? const Color(0xFFFFB547) : r.renk;
+    final renk = onay
+        ? const Color(0xFFFFB547)
+        : r.sarsinti > .3
+        ? const Color(0xFFFF5A6A)
+        : r.renk;
     _parilti(c, p, o * 1.7, renk, .4 + .15 * math.sin(oyun.zaman * .08));
     // kol
     final kol = kam.izdus(r.p + const V3(0, -1, 0)).$1;
@@ -530,6 +884,7 @@ class SehirRessami extends CustomPainter {
     final a = oyun.zaman * .04;
     c.save();
     c.translate(p.dx, p.dy);
+    c.rotate(r.yatma * .45); // dönüşte yatar
     c.drawOval(
       Rect.fromCenter(
         center: Offset.zero,

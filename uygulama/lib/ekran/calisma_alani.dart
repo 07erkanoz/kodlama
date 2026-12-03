@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../arayuz/kod_sehri/is_karti.dart';
 import '../arayuz/kod_sehri/ressam.dart';
 import '../arayuz/kod_sehri/sehir.dart';
 import '../arayuz/ortak.dart';
@@ -193,19 +194,8 @@ class _CalismaAlaniState extends State<CalismaAlani>
     oyun.ilerle(dt);
     if (!_elle) {
       _kam.aci += .0011 * dt;
-      // Dikey ekranda daha yukarıdan bak: şehir ekranın boyunu doldursun.
-      final dik = _kam.boyut.height > _kam.boyut.width * 1.2;
-      _kam.egim += ((dik ? .98 : .62) - _kam.egim) * .03;
-    }
-    final boyut = _kam.boyut;
-    if (boyut != Size.zero) {
-      final yarim = 21 * math.pi / 180;
-      final yatay = math.atan(math.tan(yarim) * boyut.width / boyut.height);
-      final hedef =
-          (oyun.sehir.yaricap + 2.5) /
-          math.tan(math.min(yarim, yatay)) *
-          (_us ? 1.05 : 1);
-      if (!_elle) _kam.uzaklik += (hedef - _kam.uzaklik) * .03;
+      // İşi izle: odaklanan işte yaklaş, boşta şehrin tamamı (Üs hep geniş).
+      _kam.izle(oyun, dt, carpan: _us ? 1.05 : 1, odakla: !_us);
     }
     _saat.value++;
     if (++_kare % 8 == 0) _hud.value++;
@@ -390,8 +380,21 @@ class _CalismaAlaniState extends State<CalismaAlani>
             ],
           ),
         ),
-        // şu anki adım
-        if (adim.isNotEmpty)
+        // turun sayaçları (projede)
+        if (!_us && oyun != null && oyun.sayac.isNotEmpty)
+          Positioned(
+            left: 16,
+            right: 16,
+            top: pad.top + 64,
+            child: TurSayaclari(oyun: oyun),
+          ),
+        // şu anki adım: Üs'te ya da iş kartı boşken
+        if (adim.isNotEmpty &&
+            (_us ||
+                oyun == null ||
+                (oyun.simdiki == null && !oyun.dusunuyor) ||
+                s == null) &&
+            !(oyun?.sayac.isNotEmpty == true && !_us))
           Positioned(
             left: 0,
             right: 0,
@@ -526,6 +529,26 @@ class _CalismaAlaniState extends State<CalismaAlani>
                       ),
                     ),
                 ],
+              ),
+            ),
+          ),
+        // canlı iş kartı: robotun o anki işinin kendisi
+        if (!_us && oyun != null && s != null && oyun.onay == null)
+          Positioned(
+            left: math.max(16, pad.left),
+            right: math.max(16, pad.right),
+            bottom: pad.bottom + 52,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: 560,
+                  maxHeight: MediaQuery.sizeOf(context).height * .38,
+                ),
+                child: SingleChildScrollView(
+                  reverse: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  child: IsKarti(oyun: oyun, sohbet: s),
+                ),
               ),
             ),
           ),

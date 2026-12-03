@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -52,6 +53,19 @@ class _DusunceBlok extends _Blok {
 class _EtkinlikBlok extends _Blok {
   _EtkinlikBlok(this.araclar);
   final List<AracOge> araclar;
+}
+
+/// Bitmiş bir turun ara çalışması (araç adımları, ara notlar, düşünceler):
+/// tek satıra katlanır, dokununca açılır. Son yanıt dışarıda kalır.
+class _CalismaBlok extends _Blok {
+  _CalismaBlok(this.icerik, this.kimlik, {this.suruyor = false});
+  final List<_Blok> icerik;
+
+  /// Tur sürüyor: satır canlı güncellenir.
+  final bool suruyor;
+
+  /// Açık/kapalı durumunun yeniden çizimlerde korunması için ilk öğe.
+  final Object kimlik;
 }
 
 class _OnayBlok extends _Blok {
@@ -136,8 +150,14 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
       case DusunceOge():
         out.add(_DusunceBlok(o));
       case AracOge():
+        final n = out.length;
         if (out.lastOrNull case _EtkinlikBlok(:final araclar)) {
           araclar.add(o);
+        } else if (n >= 2 &&
+            out[n - 1] is _DusunceBlok &&
+            !(out[n - 1] as _DusunceBlok).oge.akiyor &&
+            out[n - 2] is _EtkinlikBlok) {
+          (out[n - 2] as _EtkinlikBlok).araclar.add(o);
         } else {
           out.add(_EtkinlikBlok([o]));
         }
@@ -157,7 +177,154 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
         out.add(_UyariBlok(o.metin, bilgi: o.bilgi, ssh: o.ssh, kur: o.kur));
     }
   }
+  return _katla(out);
+}
+
+/// Underlying öğe: katlanan bölümün kimliği için.
+Object _blokKimligi(_Blok b) => switch (b) {
+  _MetinBlok(:final oge) => oge,
+  _DusunceBlok(:final oge) => oge,
+  _EtkinlikBlok(:final araclar) => araclar.first,
+  _OnayBlok(:final oge) => oge,
+  _ => b,
+};
+
+/// Her turun ara çalışmasını (araç adımları, ara notlar, düşünceler) tek bir
+/// [_CalismaBlok]'a katlar; dışarıda yalnız ajanın son notu (tur bitince son
+/// yanıtı) kalır. Tur sürerken de aynı yapı: satır yerinde güncellenir, iş
+/// için arka arkaya kart dizilmez. Dosyalar, uyarılar, inceleme kartları ve
+/// süren düşünce dışarıda kalır.
+List<_Blok> _katla(List<_Blok> bloklar) {
+  final out = <_Blok>[];
+  var tur = <_Blok>[];
+  void bitir({bool suruyor = false}) {
+    var son = -1;
+    for (var i = tur.length - 1; i >= 0; i--) {
+      if (tur[i] case _MetinBlok(:final oge) when oge.metin.trim().isNotEmpty) {
+        son = i;
+        break;
+      }
+    }
+    bool araMi(_Blok b) =>
+        b is _MetinBlok ||
+        b is _DusunceBlok ||
+        b is _EtkinlikBlok ||
+        b is _OnayBlok;
+    // Son nottan sonra gelen adımlar da satıra katılır: tur sürerken ve
+    // bitince yapı aynı kalır (bitişte ekran yerinden oynamaz).
+    final ara = [
+      for (var i = 0; i < tur.length; i++)
+        if (i != son &&
+            araMi(tur[i]) &&
+            !(suruyor && tur[i] is _DusunceBlok && i == tur.length - 1))
+          tur[i],
+    ];
+    final adimVar = ara.any((b) => b is _EtkinlikBlok);
+    if (!adimVar && ara.length < 2) {
+      out.addAll(tur);
+    } else {
+      final grup = _CalismaBlok(ara, _blokKimligi(ara.first), suruyor: suruyor);
+      var kondu = false;
+      for (final b in tur) {
+        if (ara.contains(b)) {
+          if (!kondu) out.add(grup);
+          kondu = true;
+        } else {
+          out.add(b);
+        }
+      }
+    }
+    tur = [];
+  }
+
+  for (final b in bloklar) {
+    switch (b) {
+      case _KullaniciBlok() || _IncelemeIletildiBlok():
+        if (tur.isNotEmpty) bitir(); // yarım kalmış tur
+        out.add(b);
+      case _BittiBlok():
+        bitir();
+        out.add(b);
+      default:
+        tur.add(b);
+    }
+  }
+  bitir(suruyor: true); // süren (ya da yarım kalmış) son tur
   return out;
+}
+
+final _yolDeseni = RegExp(r'''/[^\s"'`<>()]+''');
+
+/// Göreli bir bağlantıyı çözer. Ajan oturum klasörünün dışında (başka bir
+/// depoda) çalışmış olabilir: önce sohbette geçen tam yollardan bu göreli
+/// yolla biteni, sonra kardeş bir proje klasöründe aynı alt klasörü içeren
+/// bir kök aranır; yoksa oturum klasörüne göre.
+String goreliBaglantiCoz(String goreli, String cwd, List<Oge> ogeler) {
+  final yollar = <String>[];
+  for (final o in ogeler.reversed) {
+    switch (o) {
+      case DosyaOge(:final yol):
+        yollar.add(yol);
+      case AracOge(:final ozet, :final girdi):
+        yollar.addAll(
+          _yolDeseni.allMatches('$ozet $girdi').map((m) => m.group(0)!),
+        );
+      case _:
+    }
+    if (yollar.length > 400) break;
+  }
+  for (final y in yollar) {
+    if (y.endsWith('/$goreli')) return y;
+  }
+  final ilk = goreli.split('/').first;
+  if (!goreli.contains('/') || ilk.isEmpty) return '$cwd/$goreli';
+  // yalnız oturum klasörünün kardeşleri (ör. Projeler/LifeosArch-yedek):
+  // /usr/lib gibi alakasız yerler göreli bağlantıyı kaçırmasın
+  final ust = cwd.substring(0, cwd.lastIndexOf('/'));
+  for (final y in yollar) {
+    if (y.startsWith('$cwd/') || !y.startsWith('$ust/')) continue;
+    final i = y.indexOf('/$ilk/');
+    if (i > 0) return '${y.substring(0, i)}/$goreli';
+  }
+  return '$cwd/$goreli';
+}
+
+/// Proje klasörünü yoldan atar, komutun başındaki `cd PROJE &&` önekini gizler.
+String kisaYol(String s, String? kok) {
+  if (kok == null || kok.isEmpty) return s;
+  final k = kok.endsWith('/') ? kok.substring(0, kok.length - 1) : kok;
+  var x = s;
+  for (final on in ['cd $k && ', 'cd "$k" && ', "cd '$k' && "]) {
+    if (x.startsWith(on)) x = x.substring(on.length);
+  }
+  return x.replaceAll('$k/', '');
+}
+
+/// Bir grup aracın özeti: "7 komut çalıştırdı, 2 dosya okudu".
+String aracOzeti(List<AracOge> a) {
+  final say = <String, int>{};
+  for (final x in a) {
+    final ad = aracGorunumu(x.ad).$1;
+    say[ad] = (say[ad] ?? 0) + 1;
+  }
+  return say.entries
+      .map(
+        (e) => switch ((e.key, e.value)) {
+          ('Komut', 1) => '1 komut çalıştırdı',
+          ('Komut', final n) => '$n komut çalıştırdı',
+          ('Okudu', final n) => '$n dosya okudu',
+          ('Yazdı', final n) => '$n dosya yazdı',
+          ('Düzenledi', final n) => '$n düzenleme',
+          ('Dosya aradı', final n) => '$n dosya araması',
+          ('İçerik aradı', final n) => '$n içerik araması',
+          ("Web'de aradı", final n) => '$n web araması',
+          ('Sayfa okudu', final n) => '$n sayfa okudu',
+          ('Plan', _) => 'planı güncelledi',
+          (final ad, 1) => ad,
+          (final ad, final n) => '$ad ×$n',
+        },
+      )
+      .join(', ');
 }
 
 /// Sohbet: ajanın yazdıkları zengin metin; araç adımları tek bir etkinlik
@@ -183,9 +350,21 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
   final _yazi = TextEditingController();
   final _yaziOdak = FocusNode();
   final _ekler = <String>[];
-  final _kaydirma = ScrollController();
+  final _kaydirma = _CapaKaydirma();
   final _altta = ValueNotifier(true);
   bool _ekYukleniyor = false;
+
+  // Okuma yerini koruma: liste ters (0 en alt) olduğundan alttaki yanıt uzadıkça
+  // yukarıdaki her şey yukarı kayar. Kullanıcı yukarı çıktıysa, ekranın üstündeki
+  // öğe ve altındakiler büyüdükçe kaydırma aynı karede o kadar düzeltilir
+  // (_CapaKutusu); yalnız en alttayken yanıt izlenir.
+  late final _capa = _CapaYonetici(_kaydirma);
+  final _listeAnahtari = GlobalKey();
+  bool _capaBekliyor = false;
+  bool _icerikDegisti = false;
+
+  /// Yukarıdayken yeni içerik geldi: "en alta in" düğmesi bunu söyler.
+  final _yeniVar = ValueNotifier(false);
 
   Sohbet get s => widget.sohbet;
 
@@ -207,12 +386,51 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     widget.sohbet.addListener(_ulasmayaniAl);
     WidgetsBinding.instance.addPostFrameCallback((_) => _ulasmayaniAl());
     // Liste ters: 0 en alt. Biraz yukarı çıkınca "en alta in" düğmesi görünür.
-    _kaydirma.addListener(
-      () => _altta.value = !_kaydirma.hasClients || _kaydirma.offset < 400,
-    );
+    _kaydirma.addListener(() {
+      _altta.value = !_kaydirma.hasClients || _kaydirma.offset < 400;
+      if (_enAltta) _yeniVar.value = false;
+      _capaIste();
+    });
+  }
+
+  bool get _enAltta => !_kaydirma.hasClients || _kaydirma.offset <= 2;
+
+  /// Kare çizildikten sonra: ekranın üstündeki öğeyi bul, öğe sayısını kaydet;
+  /// yukarıdayken içerik değiştiyse "yeni" de.
+  void _capaIste() {
+    if (_capaBekliyor) return;
+    _capaBekliyor = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _capaBekliyor = false;
+      if (!mounted) return;
+      _capa.ustSira = _ustSira();
+      if (_icerikDegisti && !_enAltta) _yeniVar.value = true;
+      _icerikDegisti = false;
+    });
+  }
+
+  /// Ekranın üst kenarındaki (ya da onu kesen) öğenin kronolojik sırası.
+  int? _ustSira() {
+    final liste = _listeAnahtari.currentContext?.findRenderObject();
+    if (liste is! RenderBox || !liste.hasSize) return null;
+    final vUst = liste.localToGlobal(Offset.zero).dy;
+    int? sira;
+    double? enUst;
+    for (final e in _capa.kutular.entries) {
+      final k = e.value;
+      if (!k.attached || !k.hasSize) continue;
+      final ust = k.localToGlobal(Offset.zero).dy;
+      if (ust + k.size.height <= vUst) continue; // tamamen ekranın üstünde
+      if (enUst == null || ust < enUst) {
+        enUst = ust;
+        sira = e.key;
+      }
+    }
+    return sira;
   }
 
   void _enAlta() {
+    _yeniVar.value = false;
     if (!_kaydirma.hasClients) return;
     _kaydirma.animateTo(
       0,
@@ -279,6 +497,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     _yaziOdak.dispose();
     _kaydirma.dispose();
     _altta.dispose();
+    _yeniVar.dispose();
     super.dispose();
   }
 
@@ -349,7 +568,11 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
         ? yol
         : yol.startsWith('~/')
         ? '${_ev(s.cwd)}${yol.substring(1)}'
-        : '${s.cwd}/${yol.replaceFirst(RegExp(r'^\./'), '')}';
+        : goreliBaglantiCoz(
+            yol.replaceFirst(RegExp(r'^\./'), ''),
+            s.cwd,
+            s.ogeler,
+          );
     final u = tam.split('.').last.toLowerCase();
     if ((u == 'html' || u == 'htm') && !widget.calisma.kopruEski) {
       onizlemeAc(
@@ -436,6 +659,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     final ekler = List<String>.of(_ekler);
     _yazi.clear();
     setState(_ekler.clear);
+    _enAlta(); // gönderen yanıtı görmek ister
     try {
       await s.gonder(metin, ekler: ekler);
     } catch (e) {
@@ -552,6 +776,10 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
           modSec: s.modDegistir,
         );
         final say = bloklar.length + (s.calisiyor ? 1 : 0);
+        // İçerik değişti: yukarıdaysak okunan yer korunsun, yeni var denilsin.
+        _capa.sayi(bloklar.length);
+        _icerikDegisti = true;
+        _capaIste();
         final bekleyen = _bekleyenOnaylar();
         return Column(
           children: [
@@ -584,6 +812,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                   : Stack(
                       children: [
                         ListView.builder(
+                          key: _listeAnahtari,
                           controller: _kaydirma,
                           reverse: true,
                           keyboardDismissBehavior:
@@ -594,35 +823,58 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                             if (s.calisiyor && i == 0) {
                               return _sar(_Calisiyor(sohbet: s));
                             }
-                            final b =
-                                bloklar[bloklar.length -
-                                    1 -
-                                    (i - (s.calisiyor ? 1 : 0))];
-                            return _sar(_blok(b));
+                            final sira =
+                                bloklar.length -
+                                1 -
+                                (i - (s.calisiyor ? 1 : 0));
+                            return _Capa(
+                              sira: sira,
+                              yonetici: _capa,
+                              child: _sar(_blok(bloklar[sira])),
+                            );
                           },
                         ),
                         Positioned(
                           right: 0,
                           left: 0,
                           bottom: 8,
-                          child: ValueListenableBuilder(
-                            valueListenable: _altta,
-                            builder: (context, altta, _) => IgnorePointer(
-                              ignoring: altta,
-                              child: AnimatedOpacity(
-                                opacity: altta ? 0 : 1,
-                                duration: const Duration(milliseconds: 150),
-                                child: Center(
-                                  child: IconButton.filledTonal(
-                                    tooltip: 'En alta in',
-                                    onPressed: _enAlta,
-                                    icon: const Icon(
-                                      Icons.arrow_downward_rounded,
-                                    ),
+                          child: ListenableBuilder(
+                            listenable: Listenable.merge([_altta, _yeniVar]),
+                            builder: (context, _) {
+                              // Yukarıdayken yeni içerik geldiyse düğme hep
+                              // görünür ve bunu söyler.
+                              final yeni = _yeniVar.value;
+                              final gizli = _altta.value && !yeni;
+                              return IgnorePointer(
+                                ignoring: gizli,
+                                child: AnimatedOpacity(
+                                  opacity: gizli ? 0 : 1,
+                                  duration: const Duration(milliseconds: 150),
+                                  child: Center(
+                                    child: yeni
+                                        ? FilledButton.tonalIcon(
+                                            onPressed: _enAlta,
+                                            icon: const Icon(
+                                              Icons.arrow_downward_rounded,
+                                              size: 18,
+                                            ),
+                                            label: Text(
+                                              s.calisiyor
+                                                  ? 'Yanıt sürüyor'
+                                                  : 'Yeni ileti',
+                                            ),
+                                          )
+                                        : IconButton.filledTonal(
+                                            tooltip: 'En alta in',
+                                            onPressed: _enAlta,
+                                            icon: const Icon(
+                                              Icons.arrow_downward_rounded,
+                                            ),
+                                          ),
                                   ),
                                 ),
-                              ),
-                            ),
+                              );
+                            },
                           ),
                         ),
                       ],
@@ -821,6 +1073,9 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     ),
   );
 
+  /// Yolları kısaltmak için projenin klasörü (uzakta uzak klasör).
+  String? get _kok => s.sunucu == null ? s.cwd : s.uzakKlasor;
+
   Widget _blok(_Blok b) => switch (b) {
     _KullaniciBlok(:final oge) => _KullaniciBalonu(
       oge: oge,
@@ -834,7 +1089,13 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       child: Markdown(oge.metin, size: 15, onLink: _dosyaAc),
     ),
     _DusunceBlok(:final oge) => _Dusunce(oge: oge),
-    _EtkinlikBlok(:final araclar) => _Etkinlik(araclar: araclar),
+    _EtkinlikBlok(:final araclar) => _Etkinlik(araclar: araclar, kok: _kok),
+    _CalismaBlok(:final icerik, :final kimlik, :final suruyor) => _CalismaOzeti(
+      key: ObjectKey(kimlik),
+      icerik: icerik,
+      suruyor: suruyor && s.calisiyor,
+      cizici: _blok,
+    ),
     _OnayBlok(:final oge) => _OnayKarti(
       oge: oge,
       ajan: oge.kaynak ?? s.ajan,
@@ -1060,6 +1321,32 @@ class _DusunceState extends State<_Dusunce> {
       fontSize: 13.5,
       height: 1.5,
     );
+    // Düşünürken başlık yazılmaz: alttaki gösterge zaten "Düşünüyor" der.
+    if (o.akiyor && !_acik) {
+      if (metin.isEmpty) return const SizedBox.shrink();
+      return Container(
+        margin: const EdgeInsets.only(left: 7, top: 4, bottom: 4),
+        padding: const EdgeInsets.only(left: 14),
+        decoration: BoxDecoration(
+          border: Border(left: BorderSide(color: r.outlineVariant, width: 2)),
+        ),
+        child: ShaderMask(
+          shaderCallback: (b) => const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.transparent, Colors.black],
+            stops: [0, .45],
+          ).createShader(b),
+          blendMode: BlendMode.dstIn,
+          child: Text(
+            _sonSatirlar(metin, 3),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: stil,
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
@@ -1276,9 +1563,12 @@ class _KullaniciBalonu extends StatelessWidget {
   _ => (ad, Icons.extension_outlined),
 };
 
+/// Araç adımları: çerçevesiz, soluk tek satır ("7 komut çalıştırdı · …");
+/// dokununca adımlar tek tek açılır.
 class _Etkinlik extends StatefulWidget {
-  const _Etkinlik({required this.araclar});
+  const _Etkinlik({required this.araclar, this.kok});
   final List<AracOge> araclar;
+  final String? kok;
 
   @override
   State<_Etkinlik> createState() => _EtkinlikState();
@@ -1296,71 +1586,184 @@ class _EtkinlikState extends State<_Etkinlik> {
     final hata = a.where((x) => x.hata).length;
     final son = a.last;
     final (sonAd, sonSimge) = aracGorunumu(son.ad);
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      decoration: BoxDecoration(
-        color: r.surfaceContainerLow,
-        border: Border.all(color: r.outlineVariant),
-        borderRadius: BorderRadius.circular(12),
-      ),
+    final baslik = a.length == 1 ? sonAd : aracOzeti(a);
+    final ayrinti = kisaYol(son.ozet, widget.kok);
+    final soluk = r.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(8),
             onTap: () => setState(() => _acik = !_acik),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              padding: const EdgeInsets.symmetric(vertical: 5),
               child: Row(
                 children: [
                   SizedBox(
-                    width: 16,
-                    height: 16,
+                    width: 15,
+                    height: 15,
                     child: suruyor
-                        ? const CircularProgressIndicator(strokeWidth: 1.8)
+                        ? CircularProgressIndicator(
+                            strokeWidth: 1.6,
+                            color: soluk,
+                          )
                         : Icon(
-                            hata > 0
-                                ? Icons.error_outline
-                                : Icons.check_circle_outline,
-                            size: 16,
-                            color: hata > 0 ? r.error : r.onSurfaceVariant,
+                            hata > 0 ? Icons.error_outline : sonSimge,
+                            size: 15,
+                            color: hata > 0 ? r.error : soluk,
                           ),
                   ),
-                  const SizedBox(width: 10),
-                  Text(
-                    '${a.length} adım',
-                    style: t.textTheme.labelLarge?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Icon(sonSimge, size: 14, color: r.onSurfaceVariant),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '$sonAd  ${son.ozet}',
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(text: baslik),
+                          if (ayrinti.isNotEmpty)
+                            TextSpan(
+                              text: a.length == 1
+                                  ? '  $ayrinti'
+                                  : '  · $ayrinti',
+                              style: TextStyle(color: r.outline),
+                            ),
+                        ],
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.textTheme.bodySmall?.copyWith(
-                        color: r.onSurfaceVariant,
+                        color: soluk,
+                        fontSize: 13,
                       ),
                     ),
                   ),
                   Icon(
-                    _acik ? Icons.expand_less : Icons.expand_more,
-                    size: 18,
-                    color: r.onSurfaceVariant,
+                    _acik ? Icons.expand_more : Icons.chevron_right,
+                    size: 16,
+                    color: r.outline,
                   ),
                 ],
               ),
             ),
           ),
           if (_acik)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            Container(
+              margin: const EdgeInsets.only(left: 7, bottom: 4),
+              padding: const EdgeInsets.only(left: 8),
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(color: r.outlineVariant, width: 1.5),
+                ),
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [for (final x in a) _AracSatiri(oge: x)],
+                children: [
+                  for (final x in a) _AracSatiri(oge: x, kok: widget.kok),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Bitmiş turun katlanmış ara çalışması: "12 komut çalıştırdı, 3 dosya
+/// yazdı"; açılınca adımlar, ara notlar ve düşünceler sırasıyla görünür.
+class _CalismaOzeti extends StatefulWidget {
+  const _CalismaOzeti({
+    super.key,
+    required this.icerik,
+    required this.cizici,
+    this.suruyor = false,
+  });
+  final List<_Blok> icerik;
+  final bool suruyor;
+  final Widget Function(_Blok) cizici;
+
+  @override
+  State<_CalismaOzeti> createState() => _CalismaOzetiState();
+}
+
+class _CalismaOzetiState extends State<_CalismaOzeti> {
+  bool _acik = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final r = t.colorScheme;
+    final araclar = [
+      for (final b in widget.icerik)
+        if (b case _EtkinlikBlok(:final araclar)) ...araclar,
+    ];
+    final notlar = widget.icerik.whereType<_MetinBlok>().length;
+    final hata = araclar.where((x) => x.hata).length;
+    final parcalar = [
+      if (araclar.isNotEmpty) aracOzeti(araclar),
+      if (notlar > 0) '$notlar ara not',
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => setState(() => _acik = !_acik),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: widget.suruyor
+                        ? CircularProgressIndicator(
+                            strokeWidth: 1.6,
+                            color: r.onSurfaceVariant,
+                          )
+                        : Icon(
+                            hata > 0
+                                ? Icons.error_outline
+                                : Icons.layers_outlined,
+                            size: 15,
+                            color: hata > 0 ? r.error : r.onSurfaceVariant,
+                          ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      parcalar.isEmpty ? 'Ara çalışma' : parcalar.join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.textTheme.bodySmall?.copyWith(
+                        color: r.onSurfaceVariant,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    _acik ? Icons.expand_more : Icons.chevron_right,
+                    size: 16,
+                    color: r.outline,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_acik)
+            Container(
+              margin: const EdgeInsets.only(left: 7, bottom: 6),
+              padding: const EdgeInsets.only(left: 10),
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(color: r.outlineVariant, width: 1.5),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [for (final b in widget.icerik) widget.cizici(b)],
               ),
             ),
         ],
@@ -1370,8 +1773,9 @@ class _EtkinlikState extends State<_Etkinlik> {
 }
 
 class _AracSatiri extends StatefulWidget {
-  const _AracSatiri({required this.oge});
+  const _AracSatiri({required this.oge, this.kok});
   final AracOge oge;
+  final String? kok;
 
   @override
   State<_AracSatiri> createState() => _AracSatiriState();
@@ -1414,7 +1818,7 @@ class _AracSatiriState extends State<_AracSatiri> {
                 ),
                 Expanded(
                   child: Text(
-                    o.ozet,
+                    kisaYol(o.ozet, widget.kok),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: monospace.copyWith(
@@ -2370,4 +2774,143 @@ class _TamEkranDugmesi extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// Sohbetin kaydırıcısı: çapa yerleşim sırasında kaydırmayı düzelttiyse liste
+/// aynı karede yeni konumla yeniden yerleşir.
+class _CapaKaydirma extends ScrollController {
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _CapaKonumu(
+    physics: physics,
+    context: context,
+    initialPixels: initialScrollOffset,
+    keepScrollOffset: keepScrollOffset,
+    oldPosition: oldPosition,
+    debugLabel: debugLabel,
+  );
+}
+
+class _CapaKonumu extends ScrollPositionWithSingleContext {
+  _CapaKonumu({
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.keepScrollOffset,
+    super.oldPosition,
+    super.debugLabel,
+  });
+
+  bool duzeltildi = false;
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    final tamam = super.applyContentDimensions(
+      minScrollExtent,
+      maxScrollExtent,
+    );
+    if (duzeltildi) {
+      duzeltildi = false;
+      return false; // görünüm yeniden yerleşsin
+    }
+    return tamam;
+  }
+}
+
+/// Okuma yerini koruyan çapanın ortak durumu: öğelerin kutuları ve son
+/// yükseklikleri, ekranın üstündeki öğe, bir önceki karedeki öğe sayısı.
+class _CapaYonetici {
+  _CapaYonetici(this.kaydirma);
+  final ScrollController kaydirma;
+  final kutular = <int, RenderBox>{};
+  final yukseklik = <int, double>{};
+  int? ustSira;
+  int _bilinen = 0; // önceki karede kaç öğe vardı (yeni öğeyi tanımak için)
+  int _simdiki = 0;
+
+  /// Bu karedeki öğe sayısı. Sohbet yeniden yüklendiyse (azaldıysa) eski
+  /// yükseklikler geçersizdir.
+  void sayi(int n) {
+    if (n < _simdiki) {
+      yukseklik.clear();
+      ustSira = null;
+    }
+    _bilinen = _simdiki;
+    _simdiki = n;
+  }
+
+  /// Öğe yerleşti: üstteki öğe ya da altındakilerden biri büyüdüyse (ya da
+  /// yeni geldiyse) kaydırmayı aynı karede o kadar düzelt.
+  void yerlesti(int sira, double h) {
+    final eski = yukseklik[sira];
+    yukseklik[sira] = h;
+    if (!kaydirma.hasClients) return;
+    final konum = kaydirma.position;
+    if (konum.pixels <= 2) return; // en altta: yanıt izlenir
+    final ust = ustSira;
+    if (ust == null || sira < ust) return;
+    final double fark;
+    if (eski != null) {
+      fark = h - eski;
+    } else if (sira >= _bilinen) {
+      fark = h; // bu karede gelen yeni öğe
+    } else {
+      return; // kaydırınca ilk kez çizilen eski öğe
+    }
+    if (fark.abs() > .1) {
+      konum.correctBy(fark);
+      // Aynı karede yeniden yerleşsin (yoksa düzeltme bir kare geç görünür).
+      if (konum is _CapaKonumu) konum.duzeltildi = true;
+    }
+  }
+}
+
+/// Sohbet öğesinin kutusunu kronolojik sırasıyla kaydeder ve her
+/// yerleşmesini çapaya bildirir.
+class _Capa extends SingleChildRenderObjectWidget {
+  const _Capa({required this.sira, required this.yonetici, super.child});
+  final int sira;
+  final _CapaYonetici yonetici;
+
+  @override
+  _CapaKutusu createRenderObject(BuildContext context) =>
+      _CapaKutusu(sira, yonetici);
+
+  @override
+  void updateRenderObject(BuildContext context, _CapaKutusu r) {
+    if (r.sira != sira) {
+      final k = r.yonetici.kutular;
+      if (identical(k[r.sira], r)) k.remove(r.sira);
+      r.sira = sira;
+      if (r.attached) k[sira] = r;
+      r.markNeedsLayout();
+    }
+  }
+}
+
+class _CapaKutusu extends RenderProxyBox {
+  _CapaKutusu(this.sira, this.yonetici);
+  int sira;
+  final _CapaYonetici yonetici;
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    yonetici.kutular[sira] = this;
+  }
+
+  @override
+  void detach() {
+    if (identical(yonetici.kutular[sira], this)) yonetici.kutular.remove(sira);
+    super.detach();
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    yonetici.yerlesti(sira, size.height);
+  }
 }

@@ -52,7 +52,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.21.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.22.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan"]
@@ -453,6 +453,58 @@ async def git_agaci(cwd: Path | str) -> tuple[str, str] | None:
             os.unlink(gecici)
         except OSError:
             pass
+
+
+BOS_AGAC = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # git'in boş ağacı
+
+
+async def depo_koku(yol: Path | str) -> str | None:
+    """Yolun (dosya ya da klasör) bulunduğu git deposunun kökü."""
+    d = Path(yol)
+    while not d.is_dir() and d != d.parent:
+        d = d.parent
+    kod, out, _ = await calistir(["git", "rev-parse", "--show-toplevel"], d, 15)
+    return out.strip() if kod == 0 and out.strip() else None
+
+
+async def depo_farki(kok: str, bas: float | None) -> tuple[str, list[str]]:
+    """Depodaki fark: [bas]tan beri yapılan commit'ler + commit edilmemiş değişiklikler + izlenmeyen yeni
+    dosyalar. Ajan işini commit etse de inceleme boş kalmaz."""
+    taban = "HEAD"
+    if bas:
+        kod, out, _ = await calistir(["git", "log", f"--since=@{int(bas)}", "--format=%H"], kok, 20)
+        hs = out.split() if kod == 0 else []
+        if hs:
+            kod, ust, _ = await calistir(["git", "rev-parse", "--verify", "-q", hs[-1] + "^"], kok, 15)
+            taban = ust.strip() if kod == 0 and ust.strip() else BOS_AGAC
+    _, fark, _ = await calistir(["git", "diff", "-M", "--no-color", taban], kok, 60)
+    _, isimler, _ = await calistir(["git", "diff", "--name-only", taban], kok, 30)
+    _, yeni, _ = await calistir(["git", "ls-files", "--others", "--exclude-standard"], kok, 30)
+    dosyalar = [x for x in isimler.splitlines() if x.strip()]
+    yeniler = [x for x in yeni.splitlines() if x.strip()]
+    if yeniler:
+        fark += "\n# Yeni (izlenmeyen) dosyalar:\n" + "\n".join(yeniler)
+        dosyalar += yeniler
+    return fark, dosyalar
+
+
+async def tur_farki(o) -> tuple[str, list[str]]:
+    """Son turun farkı: oturum klasörünün ve ajanın bu turda dokunduğu dosyaların bulunduğu bütün git
+    depoları (ajan başka bir klasörde çalışmış olabilir)."""
+    kokler: list[str] = []
+    for yol in [o.cwd, *sorted({str(Path(y).parent) for y in o.bildirilen})]:
+        k = await depo_koku(yol)
+        if k and k not in kokler:
+            kokler.append(k)
+    parcalar, dosyalar = [], []
+    for k in kokler:
+        fark, d = await depo_farki(k, getattr(o, "_tur_bas", None))
+        if not fark.strip():
+            continue
+        coklu = len(kokler) > 1 or Path(k) != Path(o.cwd)
+        parcalar.append((f"# Depo: {k}\n" if coklu else "") + fark)
+        dosyalar += [str(Path(k) / x) if coklu else x for x in d]
+    return "\n".join(parcalar), dosyalar
 
 
 INCELEME_FARK_SINIRI = 60000
@@ -1804,6 +1856,7 @@ class Oturum:
                 and not self.incelenen and not self.ana_oturum)
 
     def tur_basi(self):
+        self._tur_bas = time.time()  # turda yapılan commit'ler incelemeye girsin
         self._inc_durdu = False
         self._inc_once = asyncio.ensure_future(git_agaci(self.cwd)) if self.inceleme_acik() else None
         if self.sunucu:  # uzak klasör buradan taranamaz
@@ -3860,6 +3913,11 @@ class Kopru:
             # Gizli inceleyen oturum: olayları uygulamaya gitmez (sonucu ana sohbette kart olarak görünür).
             if ev == "bitti":
                 asyncio.create_task(self.tur_bitti(inceleyen, olay))
+            elif ev == "arac":
+                # Kod şehri inceleyeni gösterebilsin: yalnız ne açtığı, yazan oturumun adına; kaydedilmez.
+                self.yayinla({"ev": "inceleme_arac", "oturum": inceleyen.incelenen, "zaman": olay.get("zaman"),
+                              "ad": olay.get("ad"), "ozet": kisa(olay.get("ozet") or "", 300),
+                              "girdi": kisa(olay.get("girdi") or "", 1200)})
             return
         if sahip:
             # Başka bir uygulamanın oturumu: olay yalnız ona gider; Atölye'nin sırasına ve tamponuna girmez.
@@ -5430,6 +5488,11 @@ class Kopru:
                 dosyalar = [x for x in isimler.splitlines() if x.strip()] or dosyalar
             elif sonra:
                 fark, dosyalar = "", []
+        if not fark.strip() and o.bildirilen:
+            # ajan oturum klasörünün dışında (başka bir depoda) çalışmış olabilir
+            dis_fark, dis_dosyalar = await tur_farki(o)
+            if dis_fark.strip():
+                fark, dosyalar = dis_fark, dis_dosyalar
         if not fark.strip() and not dosyalar:
             kapat("itiraz")  # yazan ajan bulguya katılmadı ya da değişiklik gerekmedi
             return  # bu turda dosya değişmedi: inceleme yok
@@ -5468,7 +5531,7 @@ class Kopru:
         r._inc_ayar = {**ayar, "ajan": ajan, "elle": elle, "sayi": o._inc_sayac, "ust": ust}
         self.oturumlari_kaydet()
         o.yay({"ev": "inceleme", "durum": "basladi", "ajan": ajan, "model": r.model, "sayi": o._inc_sayac,
-               "ust": ust, "elle": elle})
+               "ust": ust, "elle": elle, "dosyalar": [str(d) for d in (son.get("dosyalar") or [])[:60]]})
         fark = son.get("fark") or ""
         kesildi = len(fark) > INCELEME_FARK_SINIRI
         parcalar = [
@@ -5537,13 +5600,13 @@ class Kopru:
             raise RuntimeError("ajan çalışıyor; tur bitince incelet")
         son = o._inc_son
         if not son:
-            _, fark, _ = await calistir(["git", "diff", "HEAD", "-M", "--no-color"], o.cwd, 60)
-            _, yeni, _ = await calistir(["git", "ls-files", "--others", "--exclude-standard"], o.cwd, 30)
-            if not fark.strip() and not yeni.strip():
-                raise ValueError("incelenecek değişiklik yok (son turda ya da git'te commit edilmemiş fark yok)")
-            son = {"fark": fark + ("\n# Yeni (izlenmeyen) dosyalar:\n" + yeni if yeni.strip() else ""),
-                   "dosyalar": [], "istek": o._inc_istek or "(commit edilmemiş değişikliklerin genel incelemesi)",
-                   "yanit": o.son_cevap}
+            # Son turun farkı: oturum klasörü ve ajanın dokunduğu öteki depolar; turda yapılan commit'ler dahil.
+            fark, dosyalar = await tur_farki(o)
+            if not fark.strip():
+                raise ValueError("incelenecek değişiklik bulunamadı: ne oturum klasöründe ne de ajanın son turda "
+                                 "dokunduğu depolarda commit edilmemiş ya da bu turda commit edilmiş fark var")
+            son = {"fark": fark, "dosyalar": dosyalar,
+                   "istek": o._inc_istek or "(son turun değişikliklerinin genel incelemesi)", "yanit": o.son_cevap}
         await self.inceleme_baslat(o, son, {**(o.inceleme or {}), **(ayar or {}), "bicim": "rapor"}, elle=True)
 
     def _yan(self, ana_id: str, oid: str) -> "Oturum":
