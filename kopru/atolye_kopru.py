@@ -52,7 +52,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.20.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.20.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme"]
@@ -1943,6 +1943,8 @@ class ClaudeOturum(Oturum):
         if tanim or dis:
             a += ["--mcp-config", json.dumps({"mcpServers": {
                 ad: {"type": "stdio", **t} for ad, t in {**tanim, **dis}.items()}}, ensure_ascii=False)]
+            # Atölye'nin kendi araçları Claude'a da sorulmadan açık (değiştiren adımı köprü kendi kartıyla sorar).
+            a += ["--allowedTools", *(f"mcp__{ad}" for ad in {**tanim, **dis})]
         if tanim:
             rehber = (rehber + "\n\n" if rehber else "") + OTURUMLAR_NOTU
         if rehber:
@@ -2247,7 +2249,7 @@ OTURUMLAR_NOTU = (
 def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
     """Bu cihazdaki ana oturumlara yan oturum açma aracı (oturumlar MCP'si). Yan oturumlar, uzak
     oturumlar, başka uygulamaların oturumları ve Asistan'ın Claude yardımcısı almaz (iç içe açılmasın)."""
-    if o.sunucu or o.istemci or o.ana_oturum or isinstance(o, ClaudeYardimci) or not o.k.port:
+    if o.sunucu or o.istemci or o.ana_oturum or o.incelenen or isinstance(o, ClaudeYardimci) or not o.k.port:
         return {}
     return {"oturumlar": {"command": sys.executable,
                           "args": [str(Path(__file__).resolve()), "--oturumlar-mcp", str(EV.resolve()),
@@ -2368,7 +2370,8 @@ class ClaudeYardimci(ClaudeOturum):
         tanim = {} if self.sunucu else cihaz_mcp_tanimlari(self.ana)
         if tanim:
             a += ["--mcp-config", json.dumps({"mcpServers": {
-                ad: {"type": "stdio", **t} for ad, t in tanim.items()}}, ensure_ascii=False)]
+                ad: {"type": "stdio", **t} for ad, t in tanim.items()}}, ensure_ascii=False),
+                  "--allowedTools", *(f"mcp__{ad}" for ad in tanim)]
         return a
 
     def durum_ver(self, durum: str):
@@ -2511,8 +2514,11 @@ class CodexOturum(Oturum):
         mcp.update(oturum_mcp_tanimi(self))
         mcp.update(istemci_mcp_tanimi(self))
         for ad, t in mcp.items():
+            # default_tools_approval_mode: Codex Atölye'nin kendi araçları (makineler, oturumlar, cihaz_*,
+            # bağlı uygulama) için hiç onay sormaz. Sorup köprünün yanıtlamasına güvenmek kırılgandı: telefonda
+            # her Kira sorgusu onlarca kart çıkarıyordu. Değiştiren uzak araçları köprü kendi kartıyla sorar.
             args += ["-c", f"mcp_servers.{ad}={{command={_toml(t['command'])}, args={_toml(t['args'])}, "
-                           f"startup_timeout_sec=30, tool_timeout_sec=600}}"]
+                           f"startup_timeout_sec=30, tool_timeout_sec=600, default_tools_approval_mode=\"approve\"}}"]
         await self._baslat(args)
         # experimentalApi: sesli konuşma (thread/realtime/*) bu yetenekle açılır.
         await self._rpc("initialize", {"clientInfo": {"name": "atolye", "version": SURUM},
