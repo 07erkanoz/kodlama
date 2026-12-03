@@ -268,33 +268,40 @@ final _yolDeseni = RegExp(r'''/[^\s"'`<>()]+''');
 /// yolla biteni, sonra kardeş bir proje klasöründe aynı alt klasörü içeren
 /// bir kök aranır; yoksa oturum klasörüne göre.
 String goreliBaglantiCoz(String goreli, String cwd, List<Oge> ogeler) {
-  final yollar = <String>[];
-  for (final o in ogeler.reversed) {
-    switch (o) {
-      case DosyaOge(:final yol):
-        yollar.add(yol);
-      case AracOge(:final ozet, :final girdi):
-        yollar.addAll(
-          _yolDeseni.allMatches('$ozet $girdi').map((m) => m.group(0)!),
-        );
-      case _:
-    }
-    if (yollar.length > 400) break;
-  }
-  for (final y in yollar) {
-    if (y.endsWith('/$goreli')) return y;
-  }
+  // Bütün sohbet taranır (en yeniden geriye): uzun oturumlarda dosyanın
+  // okunduğu ya da yazıldığı adım çok geride kalabilir.
   final ilk = goreli.split('/').first;
-  if (!goreli.contains('/') || ilk.isEmpty) return '$cwd/$goreli';
+  final kardesAra = goreli.contains('/') && ilk.isNotEmpty;
   // yalnız oturum klasörünün kardeşleri (ör. Projeler/LifeosArch-yedek):
   // /usr/lib gibi alakasız yerler göreli bağlantıyı kaçırmasın
   final ust = cwd.substring(0, cwd.lastIndexOf('/'));
-  for (final y in yollar) {
-    if (y.startsWith('$cwd/') || !y.startsWith('$ust/')) continue;
-    final i = y.indexOf('/$ilk/');
-    if (i > 0) return '${y.substring(0, i)}/$goreli';
+  String? kardes;
+  String? bak(String y) {
+    if (y.endsWith('/$goreli')) return y;
+    if (kardesAra &&
+        kardes == null &&
+        !y.startsWith('$cwd/') &&
+        y.startsWith('$ust/')) {
+      final i = y.indexOf('/$ilk/');
+      if (i > 0) kardes = '${y.substring(0, i)}/$goreli';
+    }
+    return null;
   }
-  return '$cwd/$goreli';
+
+  for (final o in ogeler.reversed) {
+    final metin = switch (o) {
+      DosyaOge(:final yol) => yol,
+      AracOge(:final ozet, :final girdi) => '$ozet $girdi',
+      MetinOge(:final metin) => metin,
+      _ => null,
+    };
+    if (metin == null) continue;
+    for (final m in _yolDeseni.allMatches(metin)) {
+      final bulunan = bak(m.group(0)!);
+      if (bulunan != null) return bulunan;
+    }
+  }
+  return kardes ?? '$cwd/$goreli';
 }
 
 /// Proje klasörünü yoldan atar, komutun başındaki `cd PROJE &&` önekini gizler.
