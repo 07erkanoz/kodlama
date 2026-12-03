@@ -185,6 +185,7 @@ class KopruIstemci {
     'gh_anahtar_ekle',
     'sunucu_anahtar_gonder',
     'sunucu_dene',
+    'sunucu_giris_aktar',
     'yukle',
     'derleme_baslat',
     'derleme_indir',

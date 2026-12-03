@@ -117,8 +117,11 @@ class BittiOge extends Oge {
 }
 
 class UyariOge extends Oge {
-  UyariOge(this.metin, {this.bilgi = false, this.ssh});
+  UyariOge(this.metin, {this.bilgi = false, this.ssh, this.kur});
   final String metin;
+
+  /// Ajan sunucuda kurulu değil: {sunucu, ajan} (kurma düğmesi için).
+  final Map<String, dynamic>? kur;
 
   /// SSH hatasıysa köprünün ayrıntısı (çözüm düğmesi için).
   final Map<String, dynamic>? ssh;
@@ -433,6 +436,7 @@ class Sohbet extends ChangeNotifier {
             e['metin'] as String? ?? '',
             bilgi: e['bilgi'] == true,
             ssh: (e['ssh'] as Map?)?.cast<String, dynamic>(),
+            kur: (e['kur'] as Map?)?.cast<String, dynamic>(),
           ),
         );
       case 'durum':

@@ -52,10 +52,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.20.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.21.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -1171,6 +1171,88 @@ def uzak_komut(s: dict, klasor: str, args: list[str]) -> list[str]:
     return ssh_hedef(s) + ["--", uzak_bash(ic)]
 
 
+# --- sunucuya ajan kurulumu ve girişi
+#
+# Ajanlar SSH'li sunucuda çalışır; orada kurulu ve girişli olmaları gerekir. Kurulum root
+# istemez: her şey ~/.local/bin'e (Claude ve Antigravity resmi kurulum betikleriyle, Codex
+# GitHub sürümünden). Giriş, bu cihazdaki giriş akışının aynısıdır; komut SSH ile sunucuda
+# çalışır, adres ve kod uygulamaya gelir.
+
+SUNUCU_AJANLARI = ("claude", "codex", "agy")
+
+SUNUCU_KUR_BETIK = r"""
+set -u
+export PATH="$HOME/.local/bin:$HOME/bin:$PATH"
+adim() { echo "==> $*"; }
+tamam() { echo "✓ $*"; }
+uyar() { echo "! $*"; }
+if ! command -v curl >/dev/null 2>&1; then
+  uyar "Sunucuda curl yok. Önce kur: sudo apt install curl (ya da dağıtımın paket yöneticisiyle)."
+  exit 1
+fi
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64|Linux-amd64) mimari=x86_64 ;;
+  Linux-aarch64|Linux-arm64) mimari=aarch64 ;;
+  *) uyar "Desteklenmeyen sistem: $(uname -sm). Yalnız Linux x86_64 ve arm64."; exit 1 ;;
+esac
+mkdir -p "$HOME/.local/bin"
+hata=0
+for ajan in $ATOLYE_AJANLAR; do
+  case "$ajan" in
+    claude)
+      adim "Claude Code kuruluyor (resmi kurulum)"
+      if curl -fsSL https://claude.ai/install.sh | bash && command -v claude >/dev/null 2>&1; then
+        tamam "Claude Code $(claude --version 2>/dev/null | head -1)"
+      else uyar "Claude Code kurulamadı"; hata=1; fi ;;
+    codex)
+      adim "Codex kuruluyor (GitHub sürümü, $mimari)"
+      t="$(mktemp -d)"; ad="codex-$mimari-unknown-linux-musl"
+      if curl -fsSL -o "$t/codex.tgz" "https://github.com/openai/codex/releases/latest/download/$ad.tar.gz" \
+         && tar xzf "$t/codex.tgz" -C "$t" && [ -f "$t/$ad" ] \
+         && install -m 755 "$t/$ad" "$HOME/.local/bin/codex.yeni" \
+         && mv -f "$HOME/.local/bin/codex.yeni" "$HOME/.local/bin/codex"; then
+        tamam "Codex $("$HOME/.local/bin/codex" --version 2>/dev/null | head -1)"
+      else uyar "Codex kurulamadı"; hata=1; fi
+      rm -rf "$t" ;;
+    agy)
+      adim "Antigravity kuruluyor (resmi kurulum)"
+      if curl -fsSL https://antigravity.google/cli/install.sh | bash && [ -x "$HOME/.local/bin/agy" ]; then
+        tamam "Antigravity $("$HOME/.local/bin/agy" --version 2>/dev/null | head -1)"
+      else uyar "Antigravity kurulamadı"; hata=1; fi ;;
+  esac
+done
+exit $hata
+"""
+
+# Sunucuda hangi araçlar var, hangi ajanlara giriş yapılmış (kimlik dosyası ya da anahtar).
+SUNUCU_DENE_BETIK = (
+    "echo ATOLYE_OK; command -v claude codex agy git lifeos lifeos-folio lifeos_folio; "
+    'for a in "claude:${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" '
+    '"codex:${CODEX_HOME:-$HOME/.codex}/auth.json" '
+    '"agy:$HOME/.config/antigravity/credential-user-scope"; do '
+    '[ -f "${a#*:}" ] && echo "ATOLYE_GIRIS ${a%%:*}"; done; '
+    '[ -n "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && echo "ATOLYE_GIRIS claude"; '
+    '[ -n "${OPENAI_API_KEY:-}" ] && echo "ATOLYE_GIRIS codex"; '
+    '[ -n "${GEMINI_API_KEY:-}" ] && echo "ATOLYE_GIRIS agy"; true')
+
+
+async def sunucu_durumu(s: dict, sure: float = 25) -> tuple[int, str, str, dict]:
+    """(kod, out, err, {"araclar": [...], "ajanlar": [{ad, kurulu, giris}]})"""
+    kod, out, err = await calistir(ssh_hedef(s) + ["--", uzak_bash(SUNUCU_DENE_BETIK)], sure=sure)
+    araclar = [Path(x).name for x in out.split() if x.startswith("/")]
+    girisli = {x.split()[1] for x in out.splitlines() if x.startswith("ATOLYE_GIRIS ") and len(x.split()) > 1}
+    ajanlar = [{"ad": a, "kurulu": a in araclar, "giris": a in girisli} for a in SUNUCU_AJANLARI]
+    return kod, out, err, {"araclar": araclar, "ajanlar": ajanlar}
+
+
+async def uzak_giris_var(s: dict, ajan: str) -> bool:
+    try:
+        kod, out, _, d = await sunucu_durumu(s, sure=20)
+    except Exception:
+        return False
+    return kod == 0 and any(a["ad"] == ajan and a["giris"] for a in d["ajanlar"])
+
+
 def _uzak_hedef(klasor: str) -> str:
     if klasor == "~" or klasor.startswith("~/"):  # tırnak içinde ~ açılmaz
         return '"$HOME"' + (shlex.quote(klasor[1:]) if len(klasor) > 1 else "")
@@ -1816,7 +1898,11 @@ class Oturum:
             metin = "\n".join(son)[-1500:]
             s = self.k.sunucular().get(self.sunucu) if self.sunucu else None
             # ssh'nin kendi hatası (255): anlaşılır açıklama ve çözüm düğmesi için ayrıntı.
-            if s and surec.returncode == 255 and ssh_hata_turu(metin):
+            if s and surec.returncode == 127:
+                self.yay({"ev": "uyari", "metin": f"{ajanin_adi(self.ajan)} {self.sunucu} sunucusunda kurulu değil. "
+                          f"Ayarlar › Sunucular › {self.sunucu} bölümünden kurabilirsin.",
+                          "kur": {"sunucu": self.sunucu, "ajan": self.ajan}})
+            elif s and surec.returncode == 255 and ssh_hata_turu(metin):
                 h = await ssh_hatasi(s, metin, "")
                 self.yay({"ev": "uyari", "metin": str(h), "ssh": h.ayrinti})
             else:
@@ -3541,6 +3627,7 @@ class Kopru:
         self._kota_gorevi: asyncio.Task | None = None
         self._codex_modelleri: tuple[float, list] | None = None
         self._kur: dict | None = None      # çalışan ya da son biten kurulum
+        self._skur: dict[str, dict] = {}   # sunucu adı → çalışan ya da son biten sunucu kurulumu
         self._giris: dict | None = None    # çalışan ya da son biten giriş akışı
         self.terminaller: dict[str, Terminal] = {}
         self.tuneller: dict[str, Tunel] = {}  # sunucu adı → başka makinedeki köprüye tünel
@@ -3994,38 +4081,137 @@ class Kopru:
             except (ProcessLookupError, PermissionError):
                 pass
 
+    # --- sunucuya ajan kurulumu (SSH ile; çıktı "sunucu_kurulum" olayı olarak akar)
+
+    def _sunucu(self, ad: str) -> dict:
+        s = self.sunucular().get(ad)
+        if not s:
+            raise ValueError("sunucu bulunamadı")
+        return s
+
+    async def sunucu_kur(self, ad: str, ajanlar: list[str]):
+        s = self._sunucu(ad)
+        ajanlar = [a for a in dict.fromkeys(ajanlar) if a in SUNUCU_AJANLARI]
+        if not ajanlar:
+            raise ValueError("kurulacak ajan seçilmedi")
+        d = self._skur.get(ad)
+        if d and not d["bitti"]:
+            raise ValueError("Bu sunucuda bir kurulum zaten sürüyor.")
+        ic = f"ATOLYE_AJANLAR={shlex.quote(' '.join(ajanlar))} bash -s"
+        surec = await asyncio.create_subprocess_exec(
+            *ssh_hedef(s), "--", uzak_bash(ic), stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            env={**os.environ, **KOMUT_ORTAMI}, start_new_session=True, limit=16 * 1024 * 1024)
+        durum = {"surec": surec, "satirlar": deque(maxlen=200), "adim": "", "bitti": False, "kod": None,
+                 "ajanlar": ajanlar}
+        self._skur[ad] = durum
+        self.yayinla({"ev": "sunucu_kurulum", "sunucu": ad, "tur": "basladi", "ajanlar": ajanlar})
+        surec.stdin.write(SUNUCU_KUR_BETIK.encode())
+        await surec.stdin.drain()
+        surec.stdin.close()
+        asyncio.create_task(self._sunucu_kur_oku(ad, durum))
+
+    async def _sunucu_kur_oku(self, ad: str, durum: dict):
+        surec, kalan = durum["surec"], ""
+        while True:
+            parca = await surec.stdout.read(4096)
+            if not parca:
+                break
+            kalan += parca.decode(errors="replace")
+            *satirlar, kalan = kalan.split("\n")
+            if len(kalan) > 4000:
+                satirlar.append(kalan)
+                kalan = ""
+            for ham in satirlar:
+                satir = temiz(ham).rstrip()[:400]
+                if not satir.strip() or set(satir.strip()) <= set("#=-. %0123456789"):
+                    continue  # boş ve yalnız ilerleme çubuğu olan satırlar
+                tur = olay_turu(satir)
+                metin = satir[4:] if tur == "adim" else satir[2:] if tur in ("tamam", "uyari") else satir
+                if tur == "adim":
+                    durum["adim"] = metin
+                durum["satirlar"].append({"tur": tur, "metin": metin})
+                self.yayinla({"ev": "sunucu_kurulum", "sunucu": ad, "tur": tur, "metin": metin})
+        kod = await surec.wait()
+        durum["bitti"], durum["kod"] = True, kod
+        self.yayinla({"ev": "sunucu_kurulum", "sunucu": ad, "tur": "bitti", "kod": kod,
+                      "hata": None if kod == 0 else "İptal edildi." if durum.get("iptal") else
+                      "SSH bağlantısı kurulamadı." if kod == 255 else "Kurulum tamamlanamadı."})
+
+    def sunucu_kur_durum(self, ad: str) -> dict:
+        d = self._skur.get(ad)
+        if not d:
+            return {"var": False}
+        return {"var": True, "calisiyor": not d["bitti"], "kod": d["kod"], "adim": d["adim"],
+                "satirlar": list(d["satirlar"])[-80:], "ajanlar": d["ajanlar"]}
+
+    def sunucu_kur_iptal(self, ad: str):
+        d = self._skur.get(ad)
+        if d and not d["bitti"]:
+            d["iptal"] = True
+            try:
+                os.killpg(d["surec"].pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+    async def sunucu_giris_aktar(self, ad: str, ajan: str) -> dict:
+        """Bu cihazdaki Codex girişini (auth.json) sunucuya kopyalar. Claude'unki kopyalanmaz: oturum
+        anahtarı yenilendikçe değişir, iki cihaz aynı kopyayı kullanınca biri girişten düşer."""
+        s = self._sunucu(ad)
+        if ajan != "codex":
+            raise ValueError("Yalnız Codex girişi aktarılabilir; diğerleri için sunucuda giriş yap.")
+        dosya = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json"
+        if not dosya.is_file():
+            raise RuntimeError("Bu cihazda Codex giriş dosyası yok. Sunucuda yeni giriş yap.")
+        ic = ('umask 077; d="${CODEX_HOME:-$HOME/.codex}"; mkdir -p "$d" && cat > "$d/auth.json.atolye" '
+              '&& mv -f "$d/auth.json.atolye" "$d/auth.json" && echo ATOLYE_OK')
+        kod, out, err = await calistir(ssh_hedef(s) + ["--", uzak_bash(ic)], sure=30, girdi=dosya.read_bytes())
+        if kod != 0 or "ATOLYE_OK" not in out:
+            raise await ssh_hatasi(s, err, "giriş aktarılamadı")
+        return {"tamam": True}
+
     # --- ajan girişi (tarayıcıda hesap girişi; adres ve kod uygulamaya iletilir)
 
-    async def giris_baslat(self, ajan: str):
+    async def giris_baslat(self, ajan: str, sunucu: str | None = None):
+        """Ajanın hesap girişi. [sunucu] verilirse giriş komutu SSH ile o sunucuda çalışır."""
         if ajan not in GIRIS_KOMUT:
             raise ValueError("bilinmeyen ajan")
         self.giris_iptal()
         komut = GIRIS_KOMUT[ajan]
-        yol = shutil.which(komut[0])
-        if not yol:
-            raise RuntimeError(f"{ajan} kurulu değil; önce kur.")
-        if ajan == "agy":
-            return await self._agy_giris(yol)
         # Tarayıcıyı CLI değil uygulama açar (adres olay olarak gelir).
         env = {**os.environ, "BROWSER": "true", "NO_COLOR": "1"}
-        if ajan == "agy":  # uzaktan giriş akışı: adres + yapıştırılan kod (tarayıcı bu cihazda açılmaz)
-            env.update({"SSH_CONNECTION": "127.0.0.1 1 127.0.0.1 22", "SSH_CLIENT": "127.0.0.1 1 22"})
+        if sunucu:
+            s = self._sunucu(sunucu)
+            if ajan not in SUNUCU_AJANLARI:
+                raise ValueError("bu ajanın sunucuda girişi yok")
+            if ajan == "agy":
+                return await self._agy_giris(None, s)
+            argv = ssh_hedef(s) + ["--", uzak_bash(f"cd ~ && BROWSER=true NO_COLOR=1 exec {shlex.join(komut)}")]
+        else:
+            yol = shutil.which(komut[0])
+            if not yol:
+                raise RuntimeError(f"{ajan} kurulu değil; önce kur.")
+            if ajan == "agy":
+                return await self._agy_giris(yol)
+            argv = [yol, *komut[1:]]
         surec = await asyncio.create_subprocess_exec(
-            yol, *komut[1:], stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT, env=env, start_new_session=True)
         durum = {"surec": surec, "ajan": ajan, "url": None, "kod": None, "kod_iste": False,
-                 "bitti": False, "basarili": None, "satirlar": deque(maxlen=60)}
+                 "bitti": False, "basarili": None, "satirlar": deque(maxlen=60),
+                 "sunucu": self.sunucular().get(sunucu) if sunucu else None}
         self._giris = durum
-        self.yayinla({"ev": "giris", "tur": "basladi", "ajan": ajan})
+        self.yayinla({"ev": "giris", "tur": "basladi", "ajan": ajan, "sunucu": sunucu})
         asyncio.create_task(self._giris_oku(durum))
         asyncio.get_running_loop().call_later(GIRIS_SURESI, self._giris_zaman_asimi, durum)
 
-    async def _agy_giris(self, yol: str):
+    async def _agy_giris(self, yol: str | None, s: dict | None = None):
         """Antigravity'nin girişi: `agy -p` adresi verip yalnız 60 sn bekliyor (telefonda tarayıcıya gidip
         dönmeye yetmiyor). Etkileşimli agy ise süresiz bekler: onu geniş bir sanal terminalde açar, "Google
         OAuth"u seçer, adresi okur, yapıştırılan kodu yazar; kimlik dosyası oluşunca kapatırız."""
-        if giris_var("agy"):  # zaten girişli: etkileşimli agy giriş ekranı göstermez
-            self.yayinla({"ev": "giris", "tur": "basladi", "ajan": "agy"})
+        if (await uzak_giris_var(s, "agy")) if s else giris_var("agy"):
+            # zaten girişli: etkileşimli agy giriş ekranı göstermez
+            self.yayinla({"ev": "giris", "tur": "basladi", "ajan": "agy", "sunucu": s and s["ad"]})
             self._giris = {"ajan": "agy", "url": None, "kod": None, "kod_iste": False, "bitti": True,
                            "basarili": True, "surec": None}
             self.yayinla({"ev": "giris", "tur": "bitti", "ajan": "agy", "basarili": True, "hata": None})
@@ -4036,13 +4222,18 @@ class Kopru:
         klasor = Path(tempfile.mkdtemp(prefix="agy-giris-"))
         env = {**os.environ, "BROWSER": "true", "TERM": "xterm-256color",
                "SSH_CONNECTION": "127.0.0.1 1 127.0.0.1 22", "SSH_CLIENT": "127.0.0.1 1 22"}
-        surec = await asyncio.create_subprocess_exec(yol, stdin=alt, stdout=alt, stderr=alt, env=env, cwd=klasor,
+        if s:  # sunucuda: ssh -tt bu sanal terminalin boyutunu karşıya iletir, SSH_CONNECTION orada zaten var
+            argv = [("-tt" if x == "-T" else x) for x in ssh_hedef(s)] + [
+                "--", uzak_bash('d="$(mktemp -d)"; cd "$d" && BROWSER=true agy; cd ~; rm -rf "$d"')]
+        else:
+            argv = [yol]
+        surec = await asyncio.create_subprocess_exec(*argv, stdin=alt, stdout=alt, stderr=alt, env=env, cwd=klasor,
                                                      start_new_session=True)
         os.close(alt)
         durum = {"surec": surec, "ajan": "agy", "url": None, "kod": None, "kod_iste": False, "pty": ana,
-                 "bitti": False, "basarili": None, "satirlar": deque(maxlen=60)}
+                 "bitti": False, "basarili": None, "satirlar": deque(maxlen=60), "sunucu": s, "_son_bakis": 0.0}
         self._giris = durum
-        self.yayinla({"ev": "giris", "tur": "basladi", "ajan": "agy"})
+        self.yayinla({"ev": "giris", "tur": "basladi", "ajan": "agy", "sunucu": s and s["ad"]})
         asyncio.create_task(self._agy_giris_oku(durum, klasor))
         asyncio.get_running_loop().call_later(GIRIS_SURESI, self._giris_zaman_asimi, durum)
 
@@ -4068,7 +4259,7 @@ class Kopru:
                     veri = None
                 if veri == b"" or surec.returncode is not None:
                     break
-                if giris_var("agy") and (durum["url"] or secildi):
+                if (durum["url"] or secildi) and await self._agy_girisli(durum):
                     break  # giriş tamam
                 if not veri:
                     continue
@@ -4088,7 +4279,7 @@ class Kopru:
                     break
         finally:
             loop.remove_reader(ana)
-            basarili = giris_var("agy") and hata is None
+            basarili = hata is None and await self._agy_girisli(durum, zorla=True)
             try:
                 os.killpg(surec.pid, signal.SIGTERM)
             except (ProcessLookupError, PermissionError):
@@ -4115,6 +4306,16 @@ class Kopru:
                     hata = ("Süre doldu." if durum.get("zaman_asimi") else
                             "İptal edildi." if durum.get("iptal") else "Giriş tamamlanamadı.")
             self.yayinla({"ev": "giris", "tur": "bitti", "ajan": "agy", "basarili": basarili, "hata": hata})
+
+    async def _agy_girisli(self, durum: dict, zorla: bool = False) -> bool:
+        s = durum.get("sunucu")
+        if not s:
+            return giris_var("agy")
+        # sunucuda SSH ile bakılır: adres geldikten sonra 3 sn'de bir
+        if not zorla and (not durum["url"] or time.monotonic() - durum["_son_bakis"] < 3):
+            return False
+        durum["_son_bakis"] = time.monotonic()
+        return await uzak_giris_var(s, "agy")
 
     def _giris_zaman_asimi(self, durum: dict):
         if not durum["bitti"]:
@@ -4143,7 +4344,10 @@ class Kopru:
                     durum["kod_iste"] = True
                     self.yayinla({"ev": "giris", "tur": "kod_iste", "ajan": ajan})
         kod = await surec.wait()
-        basarili = kod == 0 and (giris_var(ajan) if ajan in ("claude", "codex") else True)
+        if durum.get("sunucu"):
+            basarili = kod == 0 and await uzak_giris_var(durum["sunucu"], ajan)
+        else:
+            basarili = kod == 0 and (giris_var(ajan) if ajan in ("claude", "codex") else True)
         if basarili and ajan == "gh":
             # git push/clone de GitHub CLI'ın kimliğini kullansın
             await calistir(["gh", "auth", "setup-git"], sure=30)
@@ -4872,7 +5076,7 @@ class Kopru:
             self.kur_iptal()
             return {}
         if op == "giris_baslat":
-            await self.giris_baslat(m.get("ajan") or "")
+            await self.giris_baslat(m.get("ajan") or "", m.get("sunucu") or None)
             return {}
         if op == "giris_kod":
             await self.giris_kod_gonder(m.get("kod") or "")
@@ -5077,11 +5281,20 @@ class Kopru:
             s = self.sunucular().get(m.get("ad"))
             if not s:
                 raise ValueError("sunucu bulunamadı")
-            kod, out, err = await calistir(ssh_hedef(s) + ["--", uzak_bash("echo ATOLYE_OK; command -v claude codex git lifeos lifeos-folio lifeos_folio")], sure=25)
+            kod, out, err, d = await sunucu_durumu(s)
             if kod != 0 or "ATOLYE_OK" not in out:
                 raise await ssh_hatasi(s, err, "bağlanılamadı")
-            araclar = [Path(x).name for x in out.split() if x.startswith("/")]
-            return {"tamam": True, "araclar": araclar}
+            return {"tamam": True, **d}
+        if op == "sunucu_kur":
+            await self.sunucu_kur(m.get("ad") or "", list(m.get("ajanlar") or []))
+            return {}
+        if op == "sunucu_kur_durum":
+            return self.sunucu_kur_durum(m.get("ad") or "")
+        if op == "sunucu_kur_iptal":
+            self.sunucu_kur_iptal(m.get("ad") or "")
+            return {}
+        if op == "sunucu_giris_aktar":
+            return await self.sunucu_giris_aktar(m.get("ad") or "", m.get("ajan") or "")
         if op == "sunucu_anahtar_guven":
             s = self.sunucular().get(m.get("ad"))
             if not s:

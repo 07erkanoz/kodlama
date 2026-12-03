@@ -20,6 +20,7 @@ import '../model/sesli_konusma.dart';
 import '../model/sohbet.dart';
 import '../servis/pano.dart';
 import '../servis/yerel_dosya.dart';
+import 'ayarlar_ekrani.dart';
 import 'canli_onizleme.dart';
 import 'onizleme.dart';
 
@@ -87,10 +88,11 @@ class _IncelemeIletildiBlok extends _Blok {
 }
 
 class _UyariBlok extends _Blok {
-  _UyariBlok(this.metin, {this.bilgi = false, this.ssh});
+  _UyariBlok(this.metin, {this.bilgi = false, this.ssh, this.kur});
   final String metin;
   final bool bilgi;
   final Map<String, dynamic>? ssh;
+  final Map<String, dynamic>? kur;
 }
 
 List<_Blok> _bloklar(List<Oge> ogeler) {
@@ -152,7 +154,7 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
         out.add(_BittiBlok(o, turMetni.join('\n\n')));
         turMetni.clear();
       case UyariOge():
-        out.add(_UyariBlok(o.metin, bilgi: o.bilgi, ssh: o.ssh));
+        out.add(_UyariBlok(o.metin, bilgi: o.bilgi, ssh: o.ssh, kur: o.kur));
     }
   }
   return out;
@@ -705,7 +707,11 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                               } catch (e) {
                                 if (context.mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('İnceleme ayarlanamadı: $e')),
+                                    SnackBar(
+                                      content: Text(
+                                        'İnceleme ayarlanamadı: $e',
+                                      ),
+                                    ),
                                   );
                                 }
                               }
@@ -859,6 +865,11 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     _UyariBlok(:final metin, :final ssh?) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: SshHataKarti(calisma: widget.calisma, mesaj: metin, ayrinti: ssh),
+    ),
+    _UyariBlok(:final metin, :final kur?) => _KurulmamisAjanSatiri(
+      calisma: widget.calisma,
+      metin: metin,
+      sunucu: kur['sunucu'] as String? ?? '',
     ),
     _UyariBlok(:final metin, :final bilgi) => _UyariSatiri(
       metin: metin,
@@ -2071,6 +2082,66 @@ class _BittiSatiriState extends State<_BittiSatiri> {
                 style: t.textTheme.labelSmall?.copyWith(color: r.outline),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Ajan sunucuda kurulu değil: uyarı ve sunucunun ayarlarına giden düğme
+/// (orada kurulum ve giriş yapılır).
+class _KurulmamisAjanSatiri extends StatelessWidget {
+  const _KurulmamisAjanSatiri({
+    required this.calisma,
+    required this.metin,
+    required this.sunucu,
+  });
+  final Calisma calisma;
+  final String metin;
+  final String sunucu;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final r = t.colorScheme;
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.fromLTRB(12, 10, 8, 6),
+      decoration: BoxDecoration(
+        color: r.errorContainer.withValues(alpha: .35),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.download_for_offline_outlined,
+                size: 18,
+                color: r.error,
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Text(metin, style: t.textTheme.bodySmall)),
+            ],
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.tonalIcon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => AyarlarEkrani(
+                    calisma: calisma,
+                    kategori: 'baglanti',
+                    sunucuDene: sunucu,
+                  ),
+                ),
+              ),
+              icon: const Icon(Icons.dns_outlined, size: 18),
+              label: Text('$sunucu ayarlarında kur'),
+            ),
+          ),
         ],
       ),
     );

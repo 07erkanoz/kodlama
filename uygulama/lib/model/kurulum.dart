@@ -18,6 +18,7 @@ class KurulumDurumu extends ChangeNotifier {
   bool calisiyor = false;
   bool bitti = false;
   int? kod;
+  String? hata;
   String adim = '';
   List<String> adimlar = [];
   List<String> ajanlar = [];
@@ -32,6 +33,7 @@ class KurulumDurumu extends ChangeNotifier {
     calisiyor = false;
     bitti = false;
     kod = null;
+    hata = null;
     adim = '';
     adimlar = [];
     ajanlar = [];
@@ -64,6 +66,7 @@ class KurulumDurumu extends ChangeNotifier {
         calisiyor = false;
         bitti = true;
         kod = (e['kod'] as num?)?.toInt();
+        hata = e['hata'] as String?;
       default:
         return;
     }

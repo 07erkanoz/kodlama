@@ -16,8 +16,20 @@ import '../servis/termux.dart';
 Future<void> girisPenceresi(
   BuildContext context,
   Calisma c,
-  String ajan,
-) async {
+  String ajan, {
+  String? sunucu,
+}) async {
+  if (sunucu != null) {
+    await c.girisBaslat(ajan, sunucu: sunucu);
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) =>
+          _GirisPenceresi(calisma: c, ajan: ajan, sunucu: sunucu),
+    );
+    return;
+  }
   if (!c.yetenek('giris')) {
     final mesaj = ScaffoldMessenger.of(context);
     bool acildi;
@@ -49,9 +61,16 @@ Future<void> girisPenceresi(
 }
 
 class _GirisPenceresi extends StatefulWidget {
-  const _GirisPenceresi({required this.calisma, required this.ajan});
+  const _GirisPenceresi({
+    required this.calisma,
+    required this.ajan,
+    this.sunucu,
+  });
   final Calisma calisma;
   final String ajan;
+
+  /// Giriş bu sunucuda yapılıyor (null: bu cihaz).
+  final String? sunucu;
 
   @override
   State<_GirisPenceresi> createState() => _GirisPenceresiState();
@@ -161,7 +180,8 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
           Text(switch (widget.ajan) {
             'codex' => '1. Tarayıcıda ChatGPT hesabınla giriş yap.',
             'gh' => '1. Tarayıcıda GitHub hesabınla giriş yap.',
-            'agy' => '1. Tarayıcıda Google hesabınla giriş yap; verilen kodu kopyala.',
+            'agy' =>
+              '1. Tarayıcıda Google hesabınla giriş yap; verilen kodu kopyala.',
             _ => '1. Tarayıcıda Claude hesabınla giriş yap ve izin ver.',
           }, style: t.textTheme.bodyMedium),
           const SizedBox(height: 10),
@@ -261,7 +281,9 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
     }
 
     return AlertDialog(
-      title: Text('$ad girişi'),
+      title: Text(
+        widget.sunucu == null ? '$ad girişi' : '$ad girişi · ${widget.sunucu}',
+      ),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(child: icerik),

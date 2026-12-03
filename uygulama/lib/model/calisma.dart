@@ -40,7 +40,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.20.1';
+  static const gerekenKopruSurumu = '0.21.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -52,6 +52,9 @@ class Calisma extends ChangeNotifier {
 
   /// Köprüde çalışan kurulum betiği ve ajan girişi: canlı olaylarla güncellenir.
   final kurulum = KurulumDurumu();
+
+  /// Sunucuya SSH ile ajan kurulumları (sunucu adı → durum).
+  final sunucuKurulum = <String, KurulumDurumu>{};
 
   /// Köprünün bütün olayları; istemci yeniden kurulsa da aynı akış.
   final _olayAkisi = StreamController<Map<String, dynamic>>.broadcast();
@@ -303,6 +306,12 @@ class Calisma extends ChangeNotifier {
         kurulum.isle(e);
         // Kurulum bitince ajanların kurulu/sürüm bilgisi değişmiştir.
         if (e['tur'] == 'bitti') yenile();
+      case 'sunucu_kurulum':
+        final ad = e['sunucu'];
+        if (ad is String) {
+          sunucuKurulum.putIfAbsent(ad, KurulumDurumu.new).isle(e);
+          notifyListeners();
+        }
       case 'giris':
         giris.isle(e);
         if (e['tur'] == 'bitti') yenile();
@@ -392,7 +401,8 @@ class Calisma extends ChangeNotifier {
         !yetenek('kopru_guncelle')) {
       return;
     }
-    if (!_otomatikGuncellenen.add('${profil?['id'] ?? 'yerel'}:$kopruSurumu')) return;
+    if (!_otomatikGuncellenen.add('${profil?['id'] ?? 'yerel'}:$kopruSurumu'))
+      return;
     unawaited(() async {
       try {
         if (profil != null) {
@@ -667,12 +677,29 @@ class Calisma extends ChangeNotifier {
   }
 
   /// Ajanın hesap girişini köprüde başlatır; adres ve kod [giris]e gelir.
-  Future<void> girisBaslat(String ajan) async {
+  /// [sunucu] verilirse giriş SSH ile o sunucuda yapılır.
+  Future<void> girisBaslat(String ajan, {String? sunucu}) async {
     giris.baslat(ajan);
     try {
-      await istemci.iste('giris_baslat', {'ajan': ajan});
+      await istemci.iste('giris_baslat', {
+        'ajan': ajan,
+        'sunucu': ?sunucu,
+      });
     } catch (e) {
       giris.basarisiz('$e');
+    }
+  }
+
+  /// Sunucuya ajan kurulumunu başlatır; ilerleme [sunucuKurulum]'a gelir.
+  Future<void> sunucuyaKur(String sunucu, List<String> ajanlar) async {
+    final d = sunucuKurulum.putIfAbsent(sunucu, KurulumDurumu.new);
+    d.isle({'tur': 'basladi', 'ajanlar': ajanlar});
+    notifyListeners();
+    try {
+      await istemci.iste('sunucu_kur', {'ad': sunucu, 'ajanlar': ajanlar});
+    } catch (e) {
+      d.isle({'tur': 'bitti', 'kod': -1, 'hata': '$e'});
+      notifyListeners();
     }
   }
 

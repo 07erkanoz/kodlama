@@ -8,6 +8,7 @@ import '../arayuz/pencere.dart';
 import '../arayuz/ssh_hatasi.dart';
 import '../arayuz/yanki/yanki_paneli.dart';
 import '../model/calisma.dart';
+import '../model/kurulum.dart';
 import '../model/istemler.dart';
 import '../servis/bildirim.dart';
 import '../servis/guncelleme.dart';
@@ -22,7 +23,15 @@ import 'zamanlanmis_isler.dart';
 /// Ayarlar: GitHub hesabı, SSH anahtarı, uzak sunucular, görünüm ve bağlantı.
 /// Giriş işlemleri her aracın kendi akışıyla Termux'ta yapılır.
 class AyarlarEkrani extends StatefulWidget {
-  const AyarlarEkrani({super.key, required this.calisma, this.kategori});
+  const AyarlarEkrani({
+    super.key,
+    required this.calisma,
+    this.kategori,
+    this.sunucuDene,
+  });
+
+  /// Açılınca bu sunucu denensin (ajanlarının durumu görünsün).
+  final String? sunucuDene;
   final Calisma calisma;
 
   /// Gösterilecek kategori ([ayarKategorileri]'ndeki kimlik); null ise
@@ -41,6 +50,9 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   final _sinananSsh =
       <String, Map<String, dynamic>>{}; // sunucu → SSH hata ayrıntısı
   final _hatalar = <String, String>{}; // işlem → yüklenemediyse neden
+  final _sunucuAjan =
+      <String, List<Map<String, dynamic>>>{}; // sunucu → ajanların durumu
+  final _kurIzlenen = <String>{}; // kurulumu süren sunucular (bitince denenir)
   String? _calisan;
 
   Calisma get c => widget.calisma;
@@ -141,9 +153,20 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     c.addListener(_ciz);
     _yasam;
     _yukle();
+    final dene = widget.sunucuDene;
+    if (dene != null && dene.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _sunucuDene(dene));
+    }
   }
 
   void _ciz() {
+    // Sunucu kurulumu bittiyse ajanların yeni durumunu oku.
+    for (final ad in _kurIzlenen.toList()) {
+      if (c.sunucuKurulum[ad]?.bitti == true) {
+        _kurIzlenen.remove(ad);
+        Future.microtask(() => _sunucuDene(ad));
+      }
+    }
     if (mounted) setState(() {});
   }
 
@@ -1040,6 +1063,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 ),
               ),
             ),
+          if (_sunucuAjan[ad] != null && c.yetenek('sunucu_ajan'))
+            _sunucuAjanlari(t, ad, _sunucuAjan[ad]!),
           Padding(
             padding: const EdgeInsets.fromLTRB(28, 4, 0, 0),
             child: Wrap(
@@ -1100,12 +1125,235 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     );
   }
 
+  /// Sunucudaki ajanlar: kurulu mu, giriş var mı; kurma ve giriş düğmeleri.
+  /// Kurulum sürerken ilerlemesi altta akar.
+  Widget _sunucuAjanlari(
+    ThemeData t,
+    String ad,
+    List<Map<String, dynamic>> ajanlar,
+  ) {
+    final r = t.colorScheme;
+    final kur = c.sunucuKurulum[ad];
+    final kuruluyor = kur?.calisiyor == true;
+    final mesgul = _calisan != null || kuruluyor;
+    final eksik = [
+      for (final a in ajanlar)
+        if (a['kurulu'] != true) a['ad'] as String,
+    ];
+    Widget satir(Map<String, dynamic> a) {
+      final ajan = a['ad'] as String;
+      final kurulu = a['kurulu'] == true;
+      final giris = a['giris'] == true;
+      final (durum, renk) = !kurulu
+          ? ('kurulu değil', r.onSurfaceVariant)
+          : giris
+          ? ('giriş var', const Color(0xFF22C55E))
+          : ('giriş yok', r.error);
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          children: [
+            AjanRozeti(ajan: ajan, boyut: 18),
+            const SizedBox(width: 10),
+            SizedBox(
+              width: 96,
+              child: Text(ajanKisaAdi(ajan), style: t.textTheme.bodyMedium),
+            ),
+            Expanded(
+              child: Text(
+                durum,
+                style: t.textTheme.bodySmall?.copyWith(color: renk),
+              ),
+            ),
+            if (!kurulu)
+              TextButton(
+                onPressed: mesgul ? null : () => _sunucuyaKur(ad, [ajan]),
+                child: const Text('Kur'),
+              )
+            else if (!giris)
+              FilledButton.tonal(
+                onPressed: mesgul ? null : () => _sunucuGiris(ad, ajan),
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('Giriş yap'),
+              ),
+            if (kurulu)
+              PopupMenuButton<String>(
+                enabled: !mesgul,
+                tooltip: 'Diğer',
+                icon: const Icon(Icons.more_vert, size: 18),
+                onSelected: (s) => switch (s) {
+                  'giris' => _sunucuGiris(ad, ajan),
+                  'aktar' => _girisAktar(ad, ajan),
+                  _ => _sunucuyaKur(ad, [ajan]),
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'giris',
+                    child: Text(
+                      giris ? 'Yeniden giriş yap' : 'Sunucuda giriş yap',
+                    ),
+                  ),
+                  if (ajan == 'codex')
+                    const PopupMenuItem(
+                      value: 'aktar',
+                      child: Text('Bu cihazdaki girişi aktar'),
+                    ),
+                  const PopupMenuItem(value: 'kur', child: Text('Güncelle')),
+                ],
+              )
+            else
+              const SizedBox(width: 40),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(36, 8, 0, 0),
+      padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+      decoration: BoxDecoration(
+        color: r.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: r.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final a in ajanlar) satir(a),
+          if (eksik.length > 1 && !kuruluyor)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: mesgul ? null : () => _sunucuyaKur(ad, eksik),
+                icon: const Icon(Icons.download_outlined, size: 18),
+                label: const Text('Eksikleri kur'),
+              ),
+            ),
+          if (kur != null && kur.basladi) _sunucuKurulumDurumu(t, kur),
+        ],
+      ),
+    );
+  }
+
+  Widget _sunucuKurulumDurumu(ThemeData t, KurulumDurumu k) {
+    final r = t.colorScheme;
+    final son = k.satirlar.length > 4
+        ? k.satirlar.sublist(k.satirlar.length - 4)
+        : k.satirlar;
+    final (simge, metin, renk) = k.calisiyor
+        ? (
+            null,
+            k.adim.isEmpty ? 'Sunucuya bağlanılıyor…' : k.adim,
+            r.onSurface,
+          )
+        : k.basarili
+        ? (Icons.check_circle, 'Kurulum tamamlandı', const Color(0xFF22C55E))
+        : (Icons.error_outline, k.hata ?? 'Kurulum tamamlanamadı.', r.error);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 8, 8, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (simge == null)
+                const SizedBox.square(
+                  dimension: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                Icon(simge, size: 16, color: renk),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  metin,
+                  style: t.textTheme.bodySmall?.copyWith(
+                    color: renk,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          for (final s in son)
+            if (s.tur != 'adim')
+              Padding(
+                padding: const EdgeInsets.only(left: 22, top: 2),
+                child: Text(
+                  s.metin,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.textTheme.bodySmall?.copyWith(
+                    color: s.tur == 'uyari' ? r.error : r.onSurfaceVariant,
+                    fontFamily: 'monospace',
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _sunucuyaKur(String ad, List<String> ajanlar) async {
+    _kurIzlenen.add(ad);
+    await c.sunucuyaKur(ad, ajanlar);
+  }
+
+  Future<void> _sunucuGiris(String ad, String ajan) async {
+    await girisPenceresi(context, c, ajan, sunucu: ad);
+    if (mounted) await _sunucuDene(ad);
+  }
+
+  Future<void> _girisAktar(String ad, String ajan) async {
+    final evet = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Codex girişi $ad sunucusuna aktarılsın mı?'),
+        content: const Text(
+          'Bu cihazdaki Codex giriş dosyası sunucuya kopyalanır; sunucuda '
+          'önceki Codex girişi varsa yerini alır. Sunucuya erişebilen herkes '
+          'bu hesabı kullanabilir: yalnız kendi sunucunda yap.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Aktar'),
+          ),
+        ],
+      ),
+    );
+    if (evet != true) return;
+    await _yap('aktar:$ad', () async {
+      try {
+        await c.istemci.iste('sunucu_giris_aktar', {'ad': ad, 'ajan': ajan});
+      } catch (e) {
+        _sinanan[ad] = '✗ Giriş aktarılamadı: $e';
+        return;
+      }
+    });
+    if (mounted) await _sunucuDene(ad);
+  }
+
   Future<void> _sunucuDene(String ad) => _yap('dene:$ad', () async {
     try {
       final r = await c.istemci.iste('sunucu_dene', {'ad': ad});
       final araclar = (r['araclar'] as List).join(', ');
       _sinanan[ad] =
           '✓ bağlandı · ${araclar.isEmpty ? 'ajan bulunamadı' : araclar}';
+      final ajanlar = r['ajanlar'];
+      if (ajanlar is List) {
+        _sunucuAjan[ad] = ajanlar
+            .cast<Map>()
+            .map((m) => m.cast<String, dynamic>())
+            .toList();
+      }
       _sinananSsh.remove(ad);
     } catch (e) {
       _sinanan[ad] = '✗ $e';
@@ -2331,7 +2579,8 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
               'eklenen anahtarı yalnız köprüye tünel açabilir, komut çalıştıramaz.',
           // Profiller bu cihazın köprüsünün işi: başka makinenin profiline geçilmişken ya da
           // profil değişirken (köprü sürümü henüz okunmadı) "eski" denmez.
-          child: c.profil == null &&
+          child:
+              c.profil == null &&
                   c.kopruSurumu != null &&
                   !c.yetenek('kopru_profili')
               ? Column(
@@ -2347,7 +2596,8 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                     Align(
                       alignment: Alignment.centerLeft,
                       child: FilledButton.icon(
-                        onPressed: c.kopruGuncelleniyor ||
+                        onPressed:
+                            c.kopruGuncelleniyor ||
                                 (!Termux.destekleniyor &&
                                     !MasaustuKopru.destekleniyor)
                             ? null
