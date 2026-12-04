@@ -40,7 +40,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.27.0';
+  static const gerekenKopruSurumu = '0.28.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -148,6 +148,13 @@ class Calisma extends ChangeNotifier {
   /// Profile bağlanılamadıysa nedeni (tünel açılamadı gibi).
   String? profilHatasi;
 
+  /// Masaüstünde makinenin köprüsü başka bir portta (systemd servisi) çıktıysa
+  /// uygulama ona bağlanır; ikinci köprü açılmaz.
+  void _masaustuPortu() {
+    final p = MasaustuKopru.sonPort;
+    if (p != null && p != ayarlar.port) ayarlar.port = p;
+  }
+
   /// Bu cihazın köprüsünü başlatır (Termux ya da masaüstü); açıksa bir şey yapmaz.
   Future<void> _yerelKopruyuBaslat() async {
     if (Termux.destekleniyor && await Termux.komutIzniVar()) {
@@ -158,6 +165,7 @@ class Calisma extends ChangeNotifier {
       try {
         final anahtar = await MasaustuKopru.baslat(port: ayarlar.port);
         if (anahtar != null) ayarlar.token = anahtar;
+        _masaustuPortu();
       } catch (e) {
         hata = '$e';
       }
@@ -672,6 +680,11 @@ class Calisma extends ChangeNotifier {
         // Masaüstü: köprü uygulamanın içinden gelir; eskisi kapatılıp bu sürüm başlatılır.
         final anahtar = await MasaustuKopru.yenidenBaslat(port: ayarlar.port);
         if (anahtar != null) ayarlar.token = anahtar;
+        _masaustuPortu();
+        if (istemci.port != ayarlar.port || istemci.token != ayarlar.token) {
+          _istemciKur(ayarlar.port, ayarlar.token);
+          unawaited(istemci.baglan());
+        }
       } else if (yetenek('kopru_guncelle')) {
         final kopru = await rootBundle.loadString(
           'assets/kurulum/atolye_kopru.py',

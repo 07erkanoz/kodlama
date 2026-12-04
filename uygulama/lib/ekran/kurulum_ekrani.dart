@@ -782,6 +782,8 @@ class _ElleBaglanState extends State<_ElleBaglan> {
         port: int.tryParse(_port.text) ?? 8765,
       );
       if (anahtar != null) _token.text = anahtar;
+      final p = MasaustuKopru.sonPort;
+      if (p != null) _port.text = '$p';
       await _baglan();
     } catch (e) {
       if (mounted) {

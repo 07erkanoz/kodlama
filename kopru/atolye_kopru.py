@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.27.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.28.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -1726,7 +1726,7 @@ else
   kok="$HOME/projeler"; [ -d "$HOME/Projeler" ] && kok="$HOME/Projeler"
   if [ "$SERVIS" = 1 ] && command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
     mkdir -p "$HOME/.config/systemd/user"
-    printf '%s\n' '[Unit]' 'Description=Atölye köprüsü' '' '[Service]' "Environment=ATOLYE_KOK=$kok"       "ExecStart=$py $EVD/kopru/atolye_kopru.py --port $PORT" 'Restart=on-failure' 'RestartSec=5' ''       '[Install]' 'WantedBy=default.target' > "$HOME/.config/systemd/user/atolye-kopru.service"
+    printf '%s\n' '[Unit]' 'Description=Atölye köprüsü' '' '[Service]' "Environment=ATOLYE_KOK=$kok"       "ExecStart=$py $EVD/kopru/atolye_kopru.py --port $PORT" 'Restart=on-failure' 'RestartSec=5' 'RestartPreventExitStatus=4' ''       '[Install]' 'WantedBy=default.target' > "$HOME/.config/systemd/user/atolye-kopru.service"
     systemctl --user daemon-reload
     systemctl --user enable --now atolye-kopru.service >/dev/null 2>&1
     loginctl enable-linger "$(id -un)" >/dev/null 2>&1 && echo ATOLYE_LINGER=1 || echo ATOLYE_LINGER=0
@@ -6376,7 +6376,32 @@ def token_al(yeni: str | None) -> str:
     return f.read_text().strip()
 
 
+def tek_kopru_kilidi(port: int, bekle: float = 12.0):
+    """Bir ~/.atolye klasöründe tek köprü: iki köprü aynı oturum dosyalarını birbirinin üstüne yazar.
+    Kilit süreç yaşadıkça tutulur (kapanınca kendiliğinden bırakılır). Güncellemede eski köprü kapanırken
+    yenisi biraz bekler. Alınamazsa çalışan köprünün portunu söyleyip çıkar."""
+    EV.mkdir(parents=True, exist_ok=True)
+    f = open(EV / "kopru.kilit", "a+")
+    son = time.time() + bekle
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            if time.time() > son:
+                try:
+                    diger = (EV / "kopru.port").read_text().strip()
+                except OSError:
+                    diger = "?"
+                print(f"başlatılamadı: {EV} klasöründe başka bir Atölye köprüsü çalışıyor (port {diger}); "
+                      "aynı klasörde ikinci köprü açılmaz.", file=sys.stderr, flush=True)
+                sys.exit(4)
+            time.sleep(0.25)
+    return f
+
+
 async def ana(port: int, token: str):
+    kilit = tek_kopru_kilidi(port)  # noqa: F841 — süreç boyunca açık kalmalı
     k = Kopru(token)
     k.port = port
 
@@ -6395,6 +6420,8 @@ async def ana(port: int, token: str):
     async with serve(k.baglanti, "127.0.0.1", port, process_request=k.http, max_size=64 * 1024 * 1024,
                      ping_interval=20, ping_timeout=60):
         print(f"atolye köprüsü {SURUM} — ws://127.0.0.1:{port}  kök: {KOK}", flush=True)
+        # Bu klasörün köprüsü hangi portta: masaüstü uygulaması ikinci bir köprü açmak yerine buna bağlanır.
+        (EV / "kopru.port").write_text(str(port))
         await dur
     zamanlayici.cancel()
     for o in k.oturumlar.values():
