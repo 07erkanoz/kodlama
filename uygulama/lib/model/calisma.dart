@@ -1008,17 +1008,32 @@ class Calisma extends ChangeNotifier {
         ),
   ];
 
-  /// [p] profili, kendinden önce eklenmiş bir profille aynı köprüye mi
-  /// çıkıyor (her köprünün anahtarı kendine özgü): öyleyse o profil.
-  /// Örn. "t100" kaydının adresi aslında ofis makinesine çıkıyorsa.
+  /// [p] profili başka bir profille aynı köprüye mi çıkıyor (her köprünün
+  /// anahtarı kendine özgü): öyleyse listede kalan o profil. Kalan, adı
+  /// köprünün bildirdiği makine adına uyan profildir (ör. "erkan-ofis" için
+  /// "ofis"); hiçbiri ya da ikisi de uyuyorsa önce eklenen. Örn. "t100"
+  /// kaydının adresi aslında ofis makinesine çıkıyorsa "t100" gizlenir.
   Map<String, dynamic>? ayniMakine(Map<String, dynamic> p) {
     final tok = p['token'];
     if (tok == null) return null;
-    for (final x in ayarlar.kopruProfilleri) {
-      if (identical(x, p) || x['id'] == p['id']) return null;
-      if (x['token'] == tok) return x;
+    final grup = [
+      for (final x in ayarlar.kopruProfilleri)
+        if (x['token'] == tok) x,
+    ];
+    if (grup.length < 2) return null;
+    bool uyar(Map<String, dynamic> x) {
+      final makine = (x['makine'] as String? ?? '').toLowerCase();
+      if (makine.isEmpty) return false;
+      return [x['ad'], x['sunucu']].whereType<String>().any(
+        (a) => a.isNotEmpty && makine.contains(a.toLowerCase()),
+      );
     }
-    return null;
+
+    // Etkin olan her zaman görünür (o anki makinenin oturumları kaybolmasın).
+    final etkin = grup.where((x) => x['id'] == ayarlar.etkinProfil).firstOrNull;
+    final uyanlar = grup.where(uyar).toList();
+    final kalan = etkin ?? (uyanlar.length == 1 ? uyanlar.first : grup.first);
+    return kalan['id'] == p['id'] ? null : kalan;
   }
 
   String makineAdi(String id) {
