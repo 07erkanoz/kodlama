@@ -206,13 +206,34 @@ class _Grafik extends StatelessWidget {
   }
 }
 
+const _parcalar = {
+  'giris': 'Yeni giriş',
+  'onbellek_okuma': 'Önbellek',
+  'onbellek_yazma': 'Önb. yazma',
+  'cikis': 'Çıkış',
+  'akil': 'Akıl',
+};
+
+const _roller = {
+  'ana': 'Ana iş',
+  'inceleme': 'İnceleme',
+  'yan': 'Yan oturum',
+  'yanki': 'Yankı',
+};
+
 class _Toplamlar extends StatelessWidget {
   const _Toplamlar({required this.gunler});
   final List<Map<String, dynamic>> gunler;
 
   Map<String, num> _topla(String ajan, int gun) {
     final sinir = DateTime.now().subtract(Duration(days: gun));
-    final out = <String, num>{'tur': 0, 'jeton': 0, 'sure': 0, 'maliyet': 0};
+    final out = <String, num>{
+      'tur': 0,
+      'jeton': 0,
+      'sure': 0,
+      'maliyet': 0,
+      for (final k in _parcalar.keys) k: 0,
+    };
     for (final g in gunler) {
       final tarih = DateTime.tryParse(g['gun'] as String? ?? '');
       if (tarih == null || tarih.isBefore(sinir)) continue;
@@ -220,6 +241,11 @@ class _Toplamlar extends StatelessWidget {
       if (a == null) continue;
       for (final k in out.keys.toList()) {
         out[k] = out[k]! + ((a[k] as num?) ?? 0);
+      }
+      // rol başına jeton: rol_ana, rol_inceleme, rol_yan, rol_yanki
+      for (final e in ((a['roller'] as Map?) ?? const {}).entries) {
+        final k = 'rol_${e.key}';
+        out[k] = (out[k] ?? 0) + ((e.value as num?) ?? 0);
       }
     }
     return out;
@@ -280,10 +306,64 @@ class _Toplamlar extends StatelessWidget {
                 }(),
           ],
         ),
+        const SizedBox(height: 16),
+        Text('Jetonun dağılımı · 30 gün', style: t.textTheme.titleSmall),
+        const SizedBox(height: 4),
+        Text(
+          'Önbellekten okunan giriş çok ucuzdur ve toplamı şişirir; ajanları '
+          'karşılaştırırken yeni giriş ve çıkışa bak. Boş hücre: sağlayıcı '
+          'bildirmiyor ya da bu sürümden önceki turlar.',
+          style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
+        ),
+        const SizedBox(height: 6),
+        Table(
+          columnWidths: const {0: FlexColumnWidth(1.3)},
+          border: TableBorder(
+            horizontalInside: BorderSide(color: r.outlineVariant),
+          ),
+          children: [
+            TableRow(
+              children: [
+                hucre('', stil: baslik),
+                for (final ad in _parcalar.values) hucre(ad, stil: baslik),
+              ],
+            ),
+            for (final a in _ajanlar)
+              () {
+                final x = _topla(a, 30);
+                return TableRow(
+                  children: [
+                    hucre(ajanAdi(a)),
+                    for (final k in _parcalar.keys)
+                      hucre(x[k]! > 0 ? _kisaSayi(x[k]!) : '—'),
+                  ],
+                );
+              }(),
+          ],
+        ),
+        const SizedBox(height: 10),
+        for (final a in _ajanlar)
+          () {
+            final x = _topla(a, 30);
+            final roller = [
+              for (final e in _roller.entries)
+                if ((x['rol_${e.key}'] ?? 0) > 0)
+                  '${e.value} ${_kisaSayi(x['rol_${e.key}']!)}',
+            ];
+            if (roller.length < 2) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                '${ajanAdi(a)}: ${roller.join(' · ')}',
+                style: t.textTheme.bodySmall,
+              ),
+            );
+          }(),
         const SizedBox(height: 8),
         Text(
           'Claude\'un maliyeti API fiyatıyla karşılığıdır; abonelikte ayrıca ödenmez. '
-          'Codex jeton sayar, maliyet bildirmez. Yankı\'da Claude\'a verilen işler sayılmaz.',
+          'Codex jeton sayar, maliyet bildirmez. Yankı\'da Claude\'a verilen işler '
+          'bu sürümden itibaren sayılır.',
           style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
         ),
       ],

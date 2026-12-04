@@ -64,6 +64,21 @@ class Kamera {
     final o = odakla ? oyun.odak : const V3(0, 0, 0);
     final h = V3(o.x, 1.5 + y * 1.2, o.z);
     hedef = hedef.lerp(h, k);
+    if (!odakla) return;
+    // Robot (ve tepesindeki etiket) kadrajın güvenli alanında kalsın: alt
+    // kısımda iş kartı var. Dışarı taşıyorsa geri çekil ve ona doğru kay.
+    final (rp, _) = izdus(oyun.robot.p);
+    final guvenli = Rect.fromLTRB(
+      boyut.width * .1,
+      boyut.height * .14,
+      boyut.width * .9,
+      boyut.height * (dik ? .6 : .72),
+    );
+    if (!guvenli.contains(rp)) {
+      uzaklik += uzaklik * .35 * k;
+      final r = oyun.robot.p;
+      hedef = hedef.lerp(V3(r.x, hedef.y, r.z), k * .5);
+    }
   }
 
   /// Kameranın dünyada durduğu yatay yön (sıralama için).
@@ -121,6 +136,51 @@ class SehirRessami extends CustomPainter {
     _parcaciklar(c);
     _sonucIsigi(c, s);
     _etiketler(c);
+    _robotEtiketi(c);
+  }
+
+  /// Robotun üstünde şu anki işin adı: ne yaptığını anlamak için karta
+  /// dönmek gerekmesin.
+  void _robotEtiketi(Canvas c) {
+    final e = oyun.simdiki;
+    final o = oyun.onay;
+    final (String, Color)? et = o != null
+        ? (
+            'ONAY BEKLİYOR${oyun.onaylar.length > 1 ? ' ×${oyun.onaylar.length}' : ''}',
+            const Color(0xFFFFB547),
+          )
+        : e == null
+        ? (oyun.dusunuyor ? ('DÜŞÜNÜYOR', const Color(0xFFC4B5FD)) : null)
+        : e.basarili == false && e.gosterildi
+        ? ('HATA', const Color(0xFFFF5A6A))
+        : switch (e.tur) {
+            'oku' => ('OKUYOR', const Color(0xFF62D0FF)),
+            'ara' =>
+              e.duraklar.isEmpty && e.basarili == null
+                  ? ('TARANIYOR', const Color(0xFFA78BFA))
+                  : e.duraklar.isEmpty
+                  ? ('EŞLEŞME YOK', const Color(0xFFA78BFA))
+                  : ('BULDU · ${e.duraklar.length}', const Color(0xFFA78BFA)),
+            'yaz' => ('DÜZENLİYOR', const Color(0xFFFFD38A)),
+            'yeni' => ('YENİ DOSYA', const Color(0xFFFFD38A)),
+            'test' => (
+              e.basarili == null
+                  ? 'TEST'
+                  : e.basarili!
+                  ? 'TEST GEÇTİ'
+                  : 'TEST KALDI',
+              const Color(0xFF4ADE80),
+            ),
+            'komut' => ('KOMUT', const Color(0xFF62D0FF)),
+            'web' => ('WEB', const Color(0xFF93C5FD)),
+            'yan' => ('YAN AJAN', const Color(0xFFDCEFFF)),
+            'dusun' => ('PLAN', const Color(0xFFC4B5FD)),
+            'izle' => ('ÇALIŞIYOR', const Color(0xFF62D0FF)),
+            _ => ('ARAÇ', const Color(0xFF94A3B8)),
+          };
+    if (et == null) return;
+    final (p, d) = kam.izdus(oyun.robot.p);
+    _etiket(c, p.translate(0, -kam.olcek(d) * 1.6), et.$1, et.$2);
   }
 
   /// Hedef binanın adı ve (yazarken) canlı +/− sayacı.

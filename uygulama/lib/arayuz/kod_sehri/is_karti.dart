@@ -598,6 +598,7 @@ class TurSayaclari extends StatelessWidget {
     ('komut', Icons.terminal_rounded, Color(0xFF62D0FF), 'komut'),
     ('test', Icons.fact_check_rounded, Color(0xFF4ADE80), 'test'),
     ('web', Icons.travel_explore_rounded, Color(0xFF93C5FD), 'web'),
+    ('arac', Icons.extension_rounded, Color(0xFF94A3B8), 'araç'),
   ];
 
   @override

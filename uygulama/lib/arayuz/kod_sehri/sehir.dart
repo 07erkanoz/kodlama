@@ -234,8 +234,9 @@ class Eylem {
     this.arti = 0,
     this.eksi = 0,
     this.aid,
-    this.duraklar = const [],
-  });
+    List<Bina> duraklar = const [],
+    this.bolge = const [],
+  }) : duraklar = duraklar;
   final String tur; // oku, ara, yaz, yeni, komut, test, web, yan, dusun
   final String metin;
   final String? yol;
@@ -244,8 +245,13 @@ class Eylem {
   /// Aracın kimliği: sonucu (başarı/hata) eşlemek için.
   final String? aid;
 
-  /// Aramada robotun sırayla uğradığı binalar.
-  final List<Bina> duraklar;
+  /// Aramada robotun sırayla uğradığı binalar: aramanın sonucunda gerçekten
+  /// eşleşen dosyalar (sonuç gelince dolar).
+  List<Bina> duraklar;
+
+  /// Aramanın kapsadığı bölge (aranan klasörün binaları): sonuç gelene dek
+  /// robot bölgenin üstünde tarar, rastgele binalara gitmez.
+  final List<Bina> bolge;
 
   /// Aracın sonucu geldiyse: true başarı, false hata.
   bool? basarili;
@@ -338,11 +344,21 @@ class SehirOyunu {
   bool dusunuyor = false;
   double zaman = 0;
 
-  /// Bekleyen onay: (rid, araç, özet, hedef bina).
-  ({String rid, String arac, String ozet, Bina? bina})? onay;
+  /// Bekleyen onaylar, geliş sırasıyla: (rid, araç, özet, hedef bina). Biri
+  /// kapanınca ötekiler sürer; robot ilkinde bekler.
+  final onaylar = <({String rid, String arac, String ozet, Bina? bina})>[];
+  ({String rid, String arac, String ozet, Bina? bina})? get onay =>
+      onaylar.isEmpty ? null : onaylar.first;
+  set onay(({String rid, String arac, String ozet, Bina? bina})? v) {
+    onaylar.clear();
+    if (v != null) onaylar.add(v);
+  }
 
-  /// Değişen dosyalar: göreli yol → (+, −).
+  /// Değişen dosyalar (oturum boyunca): göreli yol → (+, −).
   final degisen = <String, (int, int)>{};
+
+  /// Yalnız bu turda değişenler: tur sonucu bundan sayılır.
+  final turDegisen = <String, (int, int)>{};
 
   /// Son adımlar (alttaki şerit), en yenisi başta.
   final gecmis = <String>[];
@@ -393,7 +409,11 @@ class SehirOyunu {
       case 'durum':
         final once = calisiyor;
         calisiyor = e['durum'] == 'calisiyor';
-        if (calisiyor && !once) sayac.clear(); // yeni tur
+        if (calisiyor && !once) {
+          // yeni tur
+          sayac.clear();
+          turDegisen.clear();
+        }
         if (!calisiyor) dusunuyor = false;
       case 'inceleme':
         _inceleme(e);
@@ -416,6 +436,11 @@ class SehirOyunu {
         final x = _aidden[e['aid']];
         if (x != null) {
           x.basarili = e['hata'] != true;
+          if (x.tur == 'ara' && x.duraklar.isEmpty) {
+            // Arama bitti: robot artık gerçekten eşleşen dosyalara uğrar.
+            x.duraklar = _eslesenler(e['cikti'] as String?);
+            if (identical(x, simdiki)) sure = 0;
+          }
           // eylem çoktan bittiyse sonucu hemen göster; sürüyorsa robot
           // yerine varınca gösterilir (ilerle)
           if (!identical(x, simdiki) && !kuyruk.contains(x)) _sonuc(x);
@@ -435,21 +460,25 @@ class SehirOyunu {
           sehir.binaEkle(g);
         }
         degisen.putIfAbsent(g, () => (0, 0));
+        turDegisen.putIfAbsent(g, () => (0, 0));
       case 'onay':
         final g = _girdi(e['girdi']);
-        onay = (
-          rid: e['rid'] as String? ?? '',
+        final rid = e['rid'] as String? ?? '';
+        if (onaylar.any((o) => o.rid == rid)) break;
+        onaylar.add((
+          rid: rid,
           arac: e['arac'] as String? ?? '',
           ozet: e['ozet'] as String? ?? '',
           bina: bina(g['file_path'] as String? ?? g['path'] as String?),
-        );
+        ));
       case 'onay_kapandi':
-        if (onay?.rid == e['rid']) {
-          onay = null;
+        final n = onaylar.length;
+        onaylar.removeWhere((o) => o.rid == e['rid']);
+        if (onaylar.length < n) {
           _sac(robot.p, const Color(0xFF4ADE80), 50, .22);
         }
       case 'bitti':
-        onay = null;
+        onaylar.clear();
         calisiyor = false;
         dusunuyor = false;
         _bitti(e['hata'] as String?);
@@ -471,22 +500,17 @@ class SehirOyunu {
         eksi: x.eksi,
         aid: aid,
         duraklar: x.duraklar,
+        bolge: x.bolge,
       ),
     );
     switch (ad) {
       case 'Read' || 'NotebookRead':
         ekle(Eylem('oku', 'Oku · ${_kisa(yol ?? ozet)}', yol: yol));
       case 'Grep' || 'Glob' || 'LS':
-        final kok = goreli(g['path'] as String? ?? '');
-        final adaylar = sehir.binalar
-            .where((b) => kok.isEmpty || kok == cwd || b.yol.startsWith(kok))
-            .toList();
-        adaylar.shuffle(_r);
         ekle(
-          Eylem(
-            'ara',
+          _arama(
             '$ad · ${_kisa(g['pattern'] as String? ?? ozet)}',
-            duraklar: adaylar.take(4).toList(),
+            g['path'] as String?,
           ),
         );
       case 'Edit' || 'MultiEdit' || 'NotebookEdit':
@@ -538,9 +562,37 @@ class SehirOyunu {
         }
       case 'Bash' || 'Komut':
         final komut = g['command'] as String? ?? ozet;
-        final test = RegExp(r'\b(test|pytest|jest|vitest|analyze|lint)\b')
-            .hasMatch(komut);
-        ekle(Eylem(test ? 'test' : 'komut', _kisa(komut, 46)));
+        // Codex komutu ne yaptığını ayrıca bildirir (commandActions): okuma
+        // ve arama komutları kuleye değil, gerçek dosyaya ya da bölgeye gider.
+        final eylemler = [
+          for (final x in (g['eylemler'] as List? ?? const []).whereType<Map>())
+            x,
+        ];
+        final okunan = [
+          for (final x in eylemler)
+            if (x['type'] == 'read' && x['path'] is String) x['path'] as String,
+        ];
+        final arama = eylemler
+            .where((x) => x['type'] == 'search' || x['type'] == 'listFiles')
+            .firstOrNull;
+        if (eylemler.isNotEmpty && okunan.length == eylemler.length) {
+          for (final y in okunan) {
+            ekle(Eylem('oku', 'Oku · ${_kisa(y)}', yol: _mutlak(y)));
+          }
+        } else if (arama != null &&
+            eylemler.every((x) => x['type'] != 'unknown')) {
+          ekle(
+            _arama(
+              '${arama['type'] == 'search' ? 'Ara' : 'Listele'} · '
+              '${_kisa(arama['query'] as String? ?? arama['path'] as String? ?? komut)}',
+              arama['path'] as String?,
+            ),
+          );
+        } else {
+          final test = RegExp(r'\b(test|pytest|jest|vitest|analyze|lint)\b')
+              .hasMatch(komut);
+          ekle(Eylem(test ? 'test' : 'komut', _kisa(komut, 46)));
+        }
       case 'WebSearch' || 'WebFetch' || 'Web araması':
         ekle(Eylem('web', 'Web · ${_kisa(ozet, 40)}'));
       case 'Task' || 'Agent':
@@ -548,8 +600,47 @@ class SehirOyunu {
       case 'TodoWrite':
         ekle(Eylem('dusun', 'Plan güncellendi'));
       default:
-        ekle(Eylem('web', '${_kisa(ad, 18)} · ${_kisa(ozet, 30)}'));
+        // Tanınmayan araç (MCP vb.): web değil, genel araç; şehrin üstünde.
+        ekle(Eylem('arac', '${_kisa(ad, 18)} · ${_kisa(ozet, 30)}'));
     }
+  }
+
+  /// Göreli yolu çalışma klasörüne göre mutlak yapar (bina() ikisini de bulur).
+  String _mutlak(String y) => y.startsWith('/') || cwd.isEmpty ? y : '$cwd/$y';
+
+  /// Arama eylemi: kapsadığı bölge bilinir, durakları sonuç gelince dolar.
+  Eylem _arama(String metin, String? yol) {
+    final kok = goreli(yol ?? '');
+    final tek = bina(yol);
+    if (tek != null) {
+      // tek bir dosyada arama: doğrudan o bina
+      return Eylem('ara', metin, duraklar: [tek], bolge: [tek]);
+    }
+    final bolge =
+        sehir.binalar
+            .where(
+              (b) =>
+                  kok.isEmpty ||
+                  kok == '.' ||
+                  kok == cwd ||
+                  b.yol.startsWith(kok.endsWith('/') ? kok : '$kok/'),
+            )
+            .toList()
+          ..sort((a, b) => (a.x + a.z).compareTo(b.x + b.z)); // tarama yönü
+    return Eylem('ara', metin, bolge: bolge);
+  }
+
+  /// Arama çıktısındaki dosyalar (Grep/Glob/rg: "yol" ya da "yol:satır:…").
+  List<Bina> _eslesenler(String? cikti) {
+    final out = <Bina>[];
+    for (final s in const LineSplitter().convert(cikti ?? '')) {
+      final t = s.trim();
+      if (t.isEmpty) continue;
+      final b = bina(t) ?? bina(t.split(':').first);
+      if (b != null && !out.contains(b)) out.add(b);
+      if (out.length >= 5) break;
+    }
+    return out;
   }
 
   String _kisa(String? s, [int n = 34]) {
@@ -561,13 +652,16 @@ class SehirOyunu {
 
   void _bitti(String? hata) {
     bittiParlama = 1;
-    final t = degisen.values.fold((0, 0), (s, v) => (s.$1 + v.$1, s.$2 + v.$2));
+    final t = turDegisen.values.fold((
+      0,
+      0,
+    ), (s, v) => (s.$1 + v.$1, s.$2 + v.$2));
     bittiMetni = hata != null
         ? 'Durdu · ${_kisa(hata, 40)}'
-        : degisen.isEmpty
+        : turDegisen.isEmpty
         ? 'Tamamlandı'
-        : 'Tamamlandı · ${degisen.length} dosya · +${t.$1} −${t.$2}';
-    for (final y in degisen.keys) {
+        : 'Tamamlandı · ${turDegisen.length} dosya · +${t.$1} −${t.$2}';
+    for (final y in turDegisen.keys) {
       final b = sehir.yoldan[y];
       if (b != null) _sac(V3(b.x, b.h, b.z), b.renk, 40, .14, yukari: .1);
     }
@@ -625,7 +719,11 @@ class SehirOyunu {
           e['model'] as String?,
           r,
           dosyalar.isEmpty
-              ? [...degisen.keys.map(bina).whereType<Bina>()]
+              ? [
+                  ...(turDegisen.isEmpty ? degisen : turDegisen).keys
+                      .map(bina)
+                      .whereType<Bina>(),
+                ]
               : dosyalar,
           sayi: (e['sayi'] as num?)?.toInt(),
           ust: (e['ust'] as num?)?.toInt(),
@@ -743,6 +841,8 @@ class SehirOyunu {
       final g = goreli(e.yol!);
       final eski = degisen[g] ?? (0, 0);
       degisen[g] = (eski.$1 + e.arti, eski.$2 + e.eksi);
+      final t = turDegisen[g] ?? (0, 0);
+      turDegisen[g] = (t.$1 + e.arti, t.$2 + e.eksi);
       if (atlandi) b.hedefH = (b.hedefH + .2).clamp(.6, 10.0);
     }
     if (!atlandi && e.basarili != null) _sonuc(e);
@@ -885,6 +985,22 @@ class SehirOyunu {
     }
     final b = bina(e.yol) ?? aramaDuragi;
     if (b != null) return V3(b.x, b.h + 1.9, b.z + .2);
+    if (e.tur == 'ara' && e.bolge.isNotEmpty) {
+      // sonuç beklenirken bölgenin üstünde, tarayan bir yay çizerek
+      var x = 0.0, z = 0.0, ust = 0.0;
+      for (final q in e.bolge) {
+        x += q.x;
+        z += q.z;
+        ust = math.max(ust, q.h);
+      }
+      x /= e.bolge.length;
+      z /= e.bolge.length;
+      return V3(
+        x + math.sin(zaman * .05) * 1.6,
+        ust + 3,
+        z + math.cos(zaman * .05) * 1.2,
+      );
+    }
     return switch (e.tur) {
       'komut' || 'test' => V3(sehir.kule.x, 7.8, sehir.kule.z + 1.4),
       'web' => uydu * .6,
@@ -932,7 +1048,9 @@ class SehirOyunu {
         // varınca en az ~2 sn (aramada her durak ~0,7 sn); arkada iş birikmişse kısalır
         final yigin = kuyruk.length;
         final enAz = e.tur == 'ara'
-            ? _durak * math.max(1, e.duraklar.length) + 20
+            ? (e.basarili == null && e.duraklar.isEmpty
+                  ? (yigin == 0 ? 400.0 : 90.0) // sonucu bekle; iş birikirse kısa
+                  : _durak * math.max(1, e.duraklar.length) + 20)
             : yigin == 0
             ? 130.0
             : yigin < 4
@@ -1052,6 +1170,13 @@ class SehirOyunu {
         }
       case 'ara':
         final d = aramaDuragi;
+        if (d == null && e.bolge.isNotEmpty) {
+          // bölge taraması: binalar sırayla hafifçe yanar
+          final q = e.bolge[(zaman ~/ 6) % e.bolge.length];
+          q
+            ..vurgu = const Color(0xFFA78BFA)
+            ..vurguO = math.max(q.vurguO, .55);
+        }
         if (d != null) {
           d.parlak = 1;
           d

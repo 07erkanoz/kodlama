@@ -54,13 +54,19 @@ class KopruIstemci {
 
   Uri get _wsAdres => Uri.parse('ws://127.0.0.1:$port');
 
+  /// Dosya ve sayfa adreslerindeki anahtar (köprü 0.27+): ana anahtar
+  /// değil; önizlenen bir sayfa adresini okusa da köprüyü yönetemez. Eski
+  /// köprüde ana anahtar.
+  String? onizlemeAnahtari;
+  String get _adresAnahtari => onizlemeAnahtari ?? token;
+
   /// Köprünün sunduğu bir dosyanın adresi (resim, PDF…).
   Uri dosyaAdresi(String yol) => Uri(
     scheme: 'http',
     host: '127.0.0.1',
     port: port,
     path: '/dosya',
-    queryParameters: {'yol': yol, 't': token},
+    queryParameters: {'yol': yol, 't': _adresAnahtari},
   );
 
   /// Dosyayı yolu adreste olacak biçimde verir (köprü 0.7+): HTML
@@ -71,7 +77,7 @@ class KopruIstemci {
     port: port,
     pathSegments: [
       's',
-      token,
+      _adresAnahtari,
       ...yol.split('/').where((p) => p.isNotEmpty),
       if (yol.endsWith('/')) '',
     ],
@@ -148,6 +154,7 @@ class KopruIstemci {
     final kimlik = s['kimlik'] as String?;
     devam = s['devam'] == true && kimlik != null && kimlik == _kopruKimlik;
     _kopruKimlik = kimlik;
+    onizlemeAnahtari = s['onizleme'] as String?;
     // Devam edilmiyorsa sıra köprünün şimdiki numarasından başlar.
     if (!devam) _sira = s['sira'] as int?;
     final o = s['onaylar'];

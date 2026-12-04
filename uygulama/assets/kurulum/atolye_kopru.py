@@ -24,6 +24,7 @@ import base64
 import codecs
 import csv
 import fcntl
+import hashlib
 import io
 import json
 import mimetypes
@@ -52,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.26.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.27.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -160,6 +161,22 @@ def guvenli_yol(yol: str | os.PathLike) -> Path:
     if r != kok and kok not in r.parents:
         raise PermissionError(f"çalışma kökünün dışında: {yol}")
     return r
+
+
+JETON_ALANLARI = ("giris", "cikis", "onbellek_okuma", "onbellek_yazma", "akil")
+
+
+def jetonlar(**alanlar) -> dict | None:
+    """Tur kullanımının parçaları: giris (önbellekten gelmeyen giriş), cikis, onbellek_okuma, onbellek_yazma,
+    akil (çıkışın içindeki akıl yürütme). Sağlayıcının bildirmediği alan yazılmaz (bilinmiyor)."""
+    d = {k: int(v) for k, v in alanlar.items() if v is not None and k in JETON_ALANLARI}
+    return d if any(d.values()) else None
+
+
+def gizli_yol(p: Path) -> bool:
+    """HTTP ile sunulmayacak yollar: köprünün kendi klasörü (anahtarlar) ve SSH anahtarları."""
+    ev = EV.resolve()
+    return p == ev or ev in p.parents or ".ssh" in p.parts
 
 
 def goreli(yol: str, cwd: Path) -> str:
@@ -632,8 +649,11 @@ def inceleme_raporu(metin: str) -> dict:
     k = re.search(r"KARAR\s*[:：]\s*\**\s*(ONAY|DÜZELT|DUZELT)", metin or "", re.I)
     if k:
         karar = "onay" if k.group(1).upper() == "ONAY" else "duzelt"
+    elif any(b["onem"] == "onemli" for b in bulgular):
+        karar = "duzelt"
     else:
-        karar = "duzelt" if any(b["onem"] == "onemli" for b in bulgular) else "onay"
+        # KARAR satırı da önemli bulgu da yok: boş yanıt, "dosyalara erişemedim"… Onay sayılmaz.
+        karar = None
     o = re.search(r"^\s*\**ÖZET\**\s*[:：]\s*(.+)$", metin or "", re.I | re.M)
     return {"karar": karar, "ozet": o.group(1).strip() if o else "", "bulgular": bulgular[:40]}
 
@@ -2344,6 +2364,9 @@ class ClaudeOturum(Oturum):
                                                      "cache_read_input_tokens")) or None
             self.yay({"ev": "bitti", "hata": hata, "maliyet": ev.get("total_cost_usd"),
                       "sure": ev.get("duration_ms"), "jeton": jeton,
+                      "jetonlar": jetonlar(giris=u.get("input_tokens"), cikis=u.get("output_tokens"),
+                                           onbellek_okuma=u.get("cache_read_input_tokens"),
+                                           onbellek_yazma=u.get("cache_creation_input_tokens")),
                       "reddedilen": [d.get("tool_name") for d in ev.get("permission_denials") or []]})
             self.guncelleme = simdi()
             self.durum_ver("bos")
@@ -2666,6 +2689,11 @@ class ClaudeYardimci(ClaudeOturum):
             return
         olay = {**olay, "kaynak": "claude"}  # sohbette Claude başlığıyla görünsün
         if ev == "bitti":
+            # Sohbette ayrı bir "bitti" görünmez, ama tüketim kullanım ekranına girsin.
+            if olay.get("jeton") or olay.get("maliyet"):
+                self.k.kayda_yaz(self.ana.id, {
+                    "oturum": self.ana.id, "zaman": simdi(), "ev": "kullanim", "kaynak": "claude", "rol": "yanki",
+                    **{k: olay.get(k) for k in ("jeton", "jetonlar", "maliyet", "sure") if olay.get(k) is not None}})
             if self.sid and self.sid != self.ana.claude_sid:
                 self.ana.claude_sid = self.sid
                 self.k.oturumlari_kaydet()
@@ -2695,6 +2723,7 @@ class CodexOturum(Oturum):
         super().__init__(*a)
         self._rid = 0
         self._bekleyen: dict[int, asyncio.Future] = {}
+        self._soru_grup: dict = {}  # çok sorulu kullanıcı girdisi: istek no → bekleyen sorular, cevaplar
         self._hazir: asyncio.Future | None = None
         self.tur: str | None = None
         self._ogeler: dict[str, dict] = {}
@@ -2705,6 +2734,8 @@ class CodexOturum(Oturum):
         self.sesle_onay = False  # sesli konuşmada "onayla / reddet" sözleri bekleyen onaya uygulanır
         self._jeton_toplam: int | None = None  # thread'in toplam jetonu (Codex bildirir)
         self._jeton_bas: int | None = None  # tur başındaki toplam
+        self._ayri_toplam: dict | None = None  # thread'in toplamı, parça parça (tokenUsage.total)
+        self._ayri_bas: dict | None = None
         self._tur_bas_zaman = 0.0
 
     def yay(self, olay: dict, kaydet: bool = True):
@@ -2753,10 +2784,14 @@ class CodexOturum(Oturum):
             return None
         self._rid += 1
         m["id"] = self._rid
+        no = self._rid
         f = asyncio.get_running_loop().create_future()
-        self._bekleyen[self._rid] = f
-        await self.yaz(m)
-        return await f
+        self._bekleyen[no] = f
+        try:
+            await self.yaz(m)
+            return await f
+        finally:
+            self._bekleyen.pop(no, None)  # iptal ya da hata: bekleyen kayıt kalmasın
 
     def _politika(self):
         onay, sandbox = CODEX_MOD.get(self.mod, CODEX_MOD["otomatik"])
@@ -3107,9 +3142,15 @@ class CodexOturum(Oturum):
                 cevap = bul("run the tool", "allow", "run", "izin", "yes") or (sec[0] if sec else "")
             else:
                 cevap = bul("cancel", "decline", "deny", "iptal", "no") or (sec[-1] if sec else "")
-            await self.yaz({"jsonrpc": "2.0", "id": istek["_id"],
-                            "result": {"answers": {istek.get("_soru"): {"answers": [cevap]}}}})
+            grup = self._soru_grup.get(istek["_id"])
+            if grup is None:  # tek soru (eski biçim)
+                grup = {"kalan": {rid}, "cevap": {}}
+            grup["cevap"][istek.get("_soru")] = {"answers": [cevap]}
+            grup["kalan"].discard(rid)
             self.onay_kapandi(rid)
+            if not grup["kalan"]:
+                self._soru_grup.pop(istek["_id"], None)
+                await self.yaz({"jsonrpc": "2.0", "id": istek["_id"], "result": {"answers": grup["cevap"]}})
             return
         decision = {"izin": "accept", "hep": "acceptForSession"}.get(karar, "decline")
         await self.yaz({"jsonrpc": "2.0", "id": istek["_id"], "result": {"decision": decision}})
@@ -3179,17 +3220,28 @@ class CodexOturum(Oturum):
                 self.yay({"ev": "onay", "rid": anahtar, "arac": f"MCP: {prm.get('serverName') or '?'}",
                           "ozet": kisa(ozet, 300), "girdi": kisa(prm, 60000), "neden": ""})
             elif yontem == "item/tool/requestUserInput" and prm.get("questions"):
-                q = prm["questions"][0]
-                secenek = [o.get("label", "") for o in q.get("options") or []]
-                anahtar = f"cx{rid}"
-                self.onaylar[anahtar] = {"arac": q.get("header") or "Soru", "_id": rid, "_tur": "soru",
-                                         "_soru": q.get("id"), "_secenek": secenek,
-                                         "_hep": f"Soru:{q.get('header') or ''}:{q.get('question') or ''}"}
-                if self._hep_mi(anahtar):
-                    return
-                self.yay({"ev": "onay", "rid": anahtar, "arac": q.get("header") or "Onay",
-                          "ozet": kisa(q.get("question") or "", 300),
-                          "girdi": kisa({"seçenekler": secenek}, 4000), "neden": ""})
+                # Bir istekte birden çok soru olabilir: her biri ayrı kart; hepsi cevaplanınca tek yanıt gider.
+                sorular = prm["questions"]
+                grup = {"kalan": set(), "cevap": {}}
+                self._soru_grup[rid] = grup
+                for i, q in enumerate(sorular):
+                    secenek = [o.get("label", "") for o in q.get("options") or []]
+                    anahtar = f"cx{rid}" if i == 0 else f"cx{rid}.{i}"
+                    grup["kalan"].add(anahtar)
+                    self.onaylar[anahtar] = {"arac": q.get("header") or "Soru", "_id": rid, "_tur": "soru",
+                                             "_soru": q.get("id"), "_secenek": secenek,
+                                             "_hep": f"Soru:{q.get('header') or ''}:{q.get('question') or ''}"}
+                for i, q in enumerate(sorular):
+                    anahtar = f"cx{rid}" if i == 0 else f"cx{rid}.{i}"
+                    if self._hep_mi(anahtar):
+                        continue
+                    secenek = self.onaylar[anahtar]["_secenek"]
+                    baslik = q.get("header") or "Onay"
+                    if len(sorular) > 1:
+                        baslik += f" ({i + 1}/{len(sorular)})"
+                    self.yay({"ev": "onay", "rid": anahtar, "arac": baslik,
+                              "ozet": kisa(q.get("question") or "", 300),
+                              "girdi": kisa({"seçenekler": secenek}, 4000), "neden": ""})
             elif yontem == "item/permissions/requestApproval":
                 # Kum içindeki Codex ağ ya da çalışma klasörü dışına erişim istiyor (ör. ssh, ~/.ssh).
                 izinler = prm.get("permissions") or {}
@@ -3219,8 +3271,12 @@ class CodexOturum(Oturum):
             if tur == "commandExecution":
                 komut = oge.get("command", "")
                 m = re.match(r"^\S*?(?:ba|z)?sh -lc '(.*)'$", komut, re.S)
+                # commandActions: Codex komutun ne yaptığını ayrıca bildirir (read/search/listFiles/unknown);
+                # kod şehri okuma ve aramayı gerçek dosyaya/bölgeye götürür.
+                eylemler = [{k: x.get(k) for k in ("type", "path", "query", "name") if x.get(k) is not None}
+                            for x in oge.get("commandActions") or [] if isinstance(x, dict)]
                 self.yay({"ev": "arac", "aid": oge.get("id"), "ad": "Komut", "ozet": kisa(m.group(1) if m else komut, 200),
-                          "girdi": kisa({"command": komut})})
+                          "girdi": kisa({"command": komut, **({"eylemler": eylemler[:20]} if eylemler else {})})})
             elif tur == "fileChange":
                 yollar = [goreli(c.get("path", ""), self.cwd) for c in oge.get("changes") or []]
                 self.yay({"ev": "arac", "aid": oge.get("id"), "ad": "Düzenle", "ozet": ", ".join(yollar),
@@ -3267,6 +3323,10 @@ class CodexOturum(Oturum):
             if self._jeton_bas is None:
                 self._jeton_bas = toplam - int((tu.get("last") or {}).get("totalTokens") or 0)
             self._jeton_toplam = toplam
+            t, son = tu.get("total") or {}, tu.get("last") or {}
+            if self._ayri_bas is None:
+                self._ayri_bas = {k: int(t.get(k) or 0) - int(son.get(k) or 0) for k in t}
+            self._ayri_toplam = {k: int(t.get(k) or 0) for k in t}
         elif yontem == "account/rateLimits/updated":
             pencereler = codex_kota_pencereleri(prm.get("rateLimits") or {})
             if pencereler:
@@ -3317,6 +3377,7 @@ class CodexOturum(Oturum):
             if t.get("id"):
                 self.tur = t["id"]
             self._jeton_bas = self._jeton_toplam
+            self._ayri_bas = self._ayri_toplam
             self._tur_bas_zaman = simdi()
             if self.durum != "calisiyor":
                 self.tur_basi()
@@ -3337,8 +3398,16 @@ class CodexOturum(Oturum):
             jeton = (self._jeton_toplam - self._jeton_bas
                      if self._jeton_toplam is not None and self._jeton_bas is not None else None)
             self._jeton_bas = self._jeton_toplam
+            ayri = None
+            if self._ayri_toplam is not None and self._ayri_bas is not None:
+                f = {k: v - self._ayri_bas.get(k, 0) for k, v in self._ayri_toplam.items()}
+                # Codex'te inputTokens önbellekten gelenleri de içerir.
+                ayri = jetonlar(giris=f.get("inputTokens", 0) - f.get("cachedInputTokens", 0),
+                                cikis=f.get("outputTokens"), onbellek_okuma=f.get("cachedInputTokens"),
+                                onbellek_yazma=f.get("cacheWriteInputTokens"), akil=f.get("reasoningOutputTokens"))
+            self._ayri_bas = self._ayri_toplam
             sure = int((simdi() - self._tur_bas_zaman) * 1000) if self._tur_bas_zaman else None
-            self.yay({"ev": "bitti", "hata": hata, "jeton": jeton or None, "sure": sure})
+            self.yay({"ev": "bitti", "hata": hata, "jeton": jeton or None, "jetonlar": ayri, "sure": sure})
             self.guncelleme = simdi()
             self.durum_ver("bos")
 
@@ -3465,6 +3534,7 @@ class AgyOturum(Oturum):
         super().__init__(k, veri)
         self._rid = 0
         self._bekleyen: dict[int, asyncio.Future] = {}
+        self._soru_grup: dict = {}  # çok sorulu kullanıcı girdisi: istek no → bekleyen sorular, cevaplar
         self._yukleniyor = False
         self._metin_anahtar: str | None = None
         self._metin = ""
@@ -3480,10 +3550,14 @@ class AgyOturum(Oturum):
             return None
         self._rid += 1
         m["id"] = self._rid
+        no = self._rid
         f = asyncio.get_running_loop().create_future()
-        self._bekleyen[self._rid] = f
-        await self.yaz(m)
-        return await f
+        self._bekleyen[no] = f
+        try:
+            await self.yaz(m)
+            return await f
+        finally:
+            self._bekleyen.pop(no, None)  # iptal ya da hata: bekleyen kayıt kalmasın
 
     async def _oku(self):
         await super()._oku()
@@ -3568,7 +3642,13 @@ class AgyOturum(Oturum):
             self.onay_kapandi(rid)
         self.tur_sonu()
         jeton = kullanim.get("totalTokens") or (kullanim.get("inputTokens", 0) + kullanim.get("outputTokens", 0))
-        self.yay({"ev": "bitti", "hata": hata, "jeton": jeton or None, "sure": round(simdi() - bas, 1)})
+        ayri = jetonlar(giris=(kullanim["inputTokens"] - (kullanim.get("cachedReadTokens") or 0)
+                               if kullanim.get("inputTokens") is not None else None),
+                        cikis=kullanim.get("outputTokens"), onbellek_okuma=kullanim.get("cachedReadTokens"),
+                        onbellek_yazma=kullanim.get("cachedWriteTokens"), akil=kullanim.get("thoughtTokens"))
+        # sure öteki ajanlar gibi milisaniye (önceden saniyeydi; kullanım ekranı ms toplar)
+        self.yay({"ev": "bitti", "hata": hata, "jeton": jeton or None, "jetonlar": ayri,
+                  "sure": int((simdi() - bas) * 1000)})
         self.durum_ver("bos")
 
     async def durdur(self):
@@ -3779,6 +3859,9 @@ CLAUDE_EFFORTLARI = ["low", "medium", "high", "xhigh", "max"]
 class Kopru:
     def __init__(self, token: str):
         self.token = token
+        # Dosya/sayfa adreslerindeki anahtar: ana anahtardan türetilir ama ondan geri çıkarılamaz. Önizlenen
+        # HTML'deki betik adresi okusa da köprüyü yönetemez, yalnız çalışma kökündeki dosyaları okuyabilir.
+        self.onizleme = hashlib.sha256(f"atolye-onizleme:{token}".encode()).hexdigest()[:32]
         self.port: int | None = None  # ana() verir; yan oturum aracı köprüye bununla bağlanır
         self.istemciler: set = set()
         # Atölye'nin izniyle bağlanan başka uygulamaların bağlantıları: ws → paket adı.
@@ -3891,8 +3974,8 @@ class Kopru:
                                     "baslik": f"⏰ {is_.get('ad') or 'Zamanlanmış iş'}"})
         oid = r["oturum"]["id"]
         self.yayinla({"ev": "oturum", "oturum": oid, "ozet": r["oturum"], "yeni": True})
-        o = self.oturumlar[oid]
-        await o.gonder(is_["metin"], [])
+        # Normal gönderim yolundan: talimat sohbet geçmişine de yazılsın.
+        await self.istek(None, {"op": "gonder", "oturum": oid, "metin": is_["metin"]})
         return oid
 
     async def zamanlayici(self):
@@ -3944,15 +4027,17 @@ class Kopru:
                 satirlar = (EV / "kayit" / f"{o.id}.jsonl").read_text(encoding="utf-8").splitlines()
             except OSError:
                 continue
+            # Rol: ana iş, çapraz inceleme, yan oturum ya da Yankı'nın Claude'u (ayrı "kullanim" satırı).
+            rol_o = "inceleme" if o.incelenen else "yan" if o.ana_oturum else "ana"
             for satir in satirlar:
-                if '"bitti"' not in satir:
+                if '"bitti"' not in satir and '"kullanim"' not in satir:
                     continue
                 try:
                     e = json.loads(satir)
                 except ValueError:
                     continue
                 z = e.get("zaman") or 0
-                if e.get("ev") != "bitti" or z < sinir:
+                if e.get("ev") not in ("bitti", "kullanim") or z < sinir:
                     continue
                 ajan = e.get("kaynak") or o.ajan
                 g = time.strftime("%Y-%m-%d", time.localtime(z))
@@ -3961,6 +4046,12 @@ class Kopru:
                 a["maliyet"] += float(e.get("maliyet") or 0)
                 a["jeton"] += int(e.get("jeton") or 0)
                 a["sure"] += int(e.get("sure") or 0)
+                for k, v in (e.get("jetonlar") or {}).items():
+                    if k in JETON_ALANLARI:
+                        a[k] = a.get(k, 0) + int(v or 0)
+                rol = e.get("rol") or rol_o
+                roller = a.setdefault("roller", {})
+                roller[rol] = roller.get(rol, 0) + int(e.get("jeton") or 0)
         kota = []
         try:
             for satir in (EV / "kota_gecmisi.jsonl").read_text(encoding="utf-8").splitlines()[-3000:]:
@@ -5645,7 +5736,7 @@ class Kopru:
             try:
                 await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {
                     "surum": SURUM, "kimlik": self.kimlik, "sira": self.sira,
-                    "devam": kacan is not None,
+                    "devam": kacan is not None, "onizleme": self.onizleme,
                     "onaylar": [v for k, v in self.acik_onaylar.items()
                                 if not getattr(self.oturumlar.get(k[0]), "istemci", None)],
                 }}, ensure_ascii=False))
@@ -5698,10 +5789,13 @@ class Kopru:
         await asyncio.sleep(0.5)  # turun kendi bitişi tamamlansın
         if ana.durum == "calisiyor" or not ana.raporlar or ana.id not in self.oturumlar:
             return
-        metin = "\n\n---\n\n".join(ana.raporlar)
-        ana.raporlar = []
-        self.oturumlari_kaydet()
+        # Raporlar ancak gönderim kabul edilince kuyruktan düşer; hata verirse kalır, ana oturumun bir sonraki
+        # turu bitince yeniden denenir. Bu arada gelen yeni raporlar da korunur.
+        giden = list(ana.raporlar)
+        metin = "\n\n---\n\n".join(giden)
         await self.istek(None, {"op": "gonder", "oturum": ana.id, "metin": metin})
+        ana.raporlar = ana.raporlar[len(giden):]
+        self.oturumlari_kaydet()
 
     # --- çapraz inceleme: oturumun ajanı dosya değiştiren bir turu bitirince başka bir ajan (gizli, yalnız
     # okuyan bir oturum) o turun farkını inceler. "oto" biçiminde önemli bulgular yazana geri gider ve düzeltme
@@ -5841,6 +5935,11 @@ class Kopru:
                 g.set_exception(RuntimeError(f"inceleme yapılamadı: {olay['hata']}"))
             return
         rapor = inceleme_raporu(r.son_cevap)
+        if rapor["karar"] is None:
+            neden = "inceleyen geçerli bir karar vermedi" + (
+                f": {kisa(r.son_cevap.strip(), 300)}" if (r.son_cevap or "").strip() else " (boş yanıt)")
+            await self.inceleme_bitti(r, {"hata": neden})
+            return
         o.yay({**temel, "durum": "rapor", **rapor, "metin": kisa(r.son_cevap, 8000)})
         onemli = [b for b in rapor["bulgular"] if b["onem"] == "onemli"]
         # Son rapor yazanın oturumunda kalır: "düzelttir" düğmesi sonradan iletebilsin.
@@ -6221,6 +6320,10 @@ class Kopru:
     def http(self, baglanti, istek):
         """WebSocket olmayan istekler: dosya sunumu."""
         if istek.headers.get("Upgrade", "").lower() == "websocket":
+            # Tarayıcıdaki bir sayfa (önizleme dahil) WebSocket açarken Origin gönderir; Atölye ve izinli
+            # uygulamalar göndermez. Sayfadan köprüye bağlanılamasın.
+            if istek.headers.get("Origin"):
+                return Response(403, "Forbidden", Headers([("Content-Type", "text/plain")]), b"yetkisiz")
             return None
         u = urllib.parse.urlsplit(istek.path)
         q = urllib.parse.parse_qs(u.query)
@@ -6247,10 +6350,12 @@ class Kopru:
             t, yol = q.get("t", [""])[0], q.get("yol", [""])[0]
         else:
             t, yol = "", ""
-        if not t or not secrets.compare_digest(t, self.token):
+        if not t or not (secrets.compare_digest(t, self.onizleme) or secrets.compare_digest(t, self.token)):
             return Response(403, "Forbidden", basliklar, b"yetkisiz")
         try:
             p = guvenli_yol(yol)
+            if gizli_yol(p):
+                raise PermissionError("bu dosya sunulmaz")
             if p.is_dir():
                 p = p / "index.html"
             govde = p.read_bytes()

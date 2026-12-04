@@ -125,6 +125,8 @@ class _CalismaAlaniState extends State<CalismaAlani>
     if (oyun.gecmis.length > 12)
       oyun.gecmis.removeRange(12, oyun.gecmis.length);
     oyun.calisiyor = s.calisiyor;
+    // Geçmiş turların dosyaları sonraki turun sonucuna sayılmasın.
+    if (!s.calisiyor) oyun.turDegisen.clear();
     if (!mounted) return;
     setState(() => _proje = oyun);
   }
@@ -186,10 +188,24 @@ class _CalismaAlaniState extends State<CalismaAlani>
   SehirOyunu? get _oyun => _us ? _usOyun : _proje;
 
   void _tik(Duration d) {
+    final oyun = _oyun;
+    if (oyun == null) {
+      _son = d;
+      return;
+    }
+    // Boşta (iş, onay, inceleme, parçacık yok) ~20 kare/sn yeter: pil.
+    final bosta =
+        !oyun.calisiyor &&
+        oyun.simdiki == null &&
+        oyun.kuyruk.isEmpty &&
+        oyun.onay == null &&
+        oyun.inceleme == null &&
+        oyun.parcaciklar.isEmpty &&
+        !_elle &&
+        !(_us && _usDurum.values.any((x) => x.$1 || x.$2));
+    if (bosta && (d - _son).inMicroseconds < 48000) return;
     final dt = ((d - _son).inMicroseconds / 16667).clamp(0.0, 3.0);
     _son = d;
-    final oyun = _oyun;
-    if (oyun == null) return;
     if (_us) _usAnimasyon(oyun, dt);
     oyun.ilerle(dt);
     if (!_elle) {
@@ -219,7 +235,7 @@ class _CalismaAlaniState extends State<CalismaAlani>
       oyun.onay = null;
     if (oyun.simdiki == null && oyun.kuyruk.isEmpty && calisan.isNotEmpty) {
       final b = calisan[(oyun.zaman ~/ 300) % calisan.length];
-      oyun.kuyruk.add(Eylem('oku', b.yol, yol: b.yol));
+      oyun.kuyruk.add(Eylem('izle', '${b.yol} · çalışıyor', yol: b.yol));
     }
   }
 
@@ -303,6 +319,7 @@ class _CalismaAlaniState extends State<CalismaAlani>
         ? '${_usDurum.values.where((d) => d.$1).length} projede ajan çalışıyor'
         : oyun.onay != null
         ? 'Onay bekliyor · ${oyun.onay!.arac}'
+              '${oyun.onaylar.length > 1 ? ' (+${oyun.onaylar.length - 1})' : ''}'
         : oyun.simdiki?.metin ??
               (oyun.dusunuyor
                   ? 'Düşünüyor…'

@@ -6,12 +6,22 @@ import 'dart:ui' as ui;
 import 'package:atolye/arayuz/kod_sehri/ressam.dart';
 import 'package:atolye/arayuz/kod_sehri/sehir.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   final dizin = Platform.environment['KARE_DIZIN'];
   testWidgets('kod şehri kareleri', (t) async {
     if (dizin == null) return;
+    // Etiketler okunsun: sistemdeki eş aralıklı yazı tipi (yoksa kutu çıkar).
+    await t.runAsync(() async {
+      final f = File('/usr/share/fonts/TTF/DejaVuSansMono.ttf');
+      if (f.existsSync()) {
+        final y = FontLoader('monospace')
+          ..addFont(Future.value(ByteData.sublistView(f.readAsBytesSync())));
+        await y.load();
+      }
+    });
     final r = math.Random(3);
     final dosyalar = <(String, int)>[
       for (final k in [
@@ -80,8 +90,15 @@ void main() {
         'ozet': 'kur',
         'girdi': {'pattern': 'kur', 'path': '/p/lib'},
       });
-      ilerle(110);
+      ilerle(50);
       await cek('03_ariyor');
+      olay({
+        'ev': 'arac_sonuc',
+        'aid': 'a2',
+        'cikti': '/p/lib/ekran/dosya1.dart:4: kur()\n/p/lib/model/dosya3.dart',
+      });
+      ilerle(60);
+      await cek('03_buldu');
       olay({
         'ev': 'arac',
         'aid': 'a3',
