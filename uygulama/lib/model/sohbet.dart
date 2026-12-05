@@ -196,6 +196,10 @@ class Sohbet extends ChangeNotifier {
 
   /// Canlı izlenen turun başladığı an (geçmişten yüklenince bilinmez).
   DateTime? turBasi;
+
+  /// API yanıt vermedi, ajan yeniden deniyor: (deneme, üst sınır). Ajandan
+  /// yeni bir şey gelince kalkar.
+  (int, int?)? yeniden;
   final _araclar = <String, AracOge>{};
   final _onaylar = <String, OnayOge>{};
   bool yukleniyor = false;
@@ -353,7 +357,22 @@ class Sohbet extends ChangeNotifier {
   }
 
   void _isle(Map<String, dynamic> e) {
+    if (const {
+      'parca',
+      'metin',
+      'arac',
+      'arac_sonuc',
+      'dusunce_parca',
+      'bitti',
+    }.contains(e['ev'])) {
+      yeniden = null;
+    }
     switch (e['ev']) {
+      case 'yeniden':
+        yeniden = (
+          (e['deneme'] as num?)?.toInt() ?? 1,
+          (e['ust'] as num?)?.toInt(),
+        );
       case 'kullanici':
         // bulgular yazana gitti: son inceleme kartı "iletildi"
         if (e['inceleme'] != null) {
@@ -623,6 +642,14 @@ class Sohbet extends ChangeNotifier {
   /// Ajanın şu an ne yaptığı, kısa bir cümleyle; çalışmıyorsa null.
   ({String metin, String? ayrinti, bool onay})? get etkinlik {
     if (!calisiyor) return null;
+    final y = yeniden;
+    if (y != null) {
+      return (
+        metin: 'Yanıt alınamadı, yeniden deniyor',
+        ayrinti: '${y.$1}${y.$2 != null ? '/${y.$2}' : ''}',
+        onay: false,
+      );
+    }
     for (final o in ogeler.reversed) {
       switch (o) {
         case OnayOge(kapandi: false, :final ozet):

@@ -320,6 +320,9 @@ class _CalismaAlaniState extends State<CalismaAlani>
         : oyun.onay != null
         ? 'Onay bekliyor · ${oyun.onay!.arac}'
               '${oyun.onaylar.length > 1 ? ' (+${oyun.onaylar.length - 1})' : ''}'
+        : oyun.yeniden != null
+        ? 'Yanıt alınamadı, yeniden deniyor · ${oyun.yeniden!.$1}'
+              '${oyun.yeniden!.$2 != null ? '/${oyun.yeniden!.$2}' : ''}'
         : oyun.simdiki?.metin ??
               (oyun.dusunuyor
                   ? 'Düşünüyor…'

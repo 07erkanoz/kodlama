@@ -83,4 +83,57 @@ void main() {
     o.ilerle(1);
     expect(o.simdiki?.tur, 'arac');
   });
+
+  test('alt ajan kendi robotuyla kendi dosyasına gider, bitince ayrılır', () {
+    final o = _oyun();
+    o.olay({'ev': 'arac', 'aid': 't1', 'ad': 'Agent', 'ozet': 'incele'});
+    o.olay({
+      'ev': 'alt_ajan',
+      'aid': 't1',
+      'durum': 'basladi',
+      'aciklama': 'incele',
+    });
+    o.olay({
+      'ev': 'arac',
+      'aid': 'r1',
+      'ad': 'Read',
+      'alt': 't1',
+      'girdi': {'file_path': '/p/lib/b.dart'},
+    });
+    final a = o.altlar['t1']!;
+    expect(a.tur, 'oku');
+    expect(a.hedef?.yol, 'lib/b.dart');
+    // ana robotun sırasına alt ajanın okuması girmez
+    expect(o.kuyruk.where((e) => e.tur == 'oku'), isEmpty);
+    o.olay({'ev': 'arac_sonuc', 'aid': 't1', 'cikti': 'tamam'});
+    expect(a.ayrilis, greaterThanOrEqualTo(0));
+    for (var i = 0; i < 200; i++) {
+      o.ilerle(1);
+    }
+    expect(o.altlar, isEmpty);
+  });
+
+  test('arka plandaki alt ajan görev bildirimiyle biter', () {
+    final o = _oyun();
+    o.olay({'ev': 'arac', 'aid': 't2', 'ad': 'Agent', 'ozet': 'x'});
+    o.olay({'ev': 'alt_ajan', 'aid': 't2', 'durum': 'basladi', 'arka': true});
+    o.olay({'ev': 'arac_sonuc', 'aid': 't2', 'cikti': 'Async agent launched'});
+    expect(o.altlar['t2']!.ayrilis, -1);
+    o.olay({
+      'ev': 'alt_ajan',
+      'aid': 't2',
+      'durum': 'bitti',
+      'basarili': false,
+    });
+    expect(o.altlar['t2']!.basarili, isFalse);
+    expect(o.altlar['t2']!.ayrilis, greaterThanOrEqualTo(0));
+  });
+
+  test('yeniden deneme yeni olay gelince kalkar', () {
+    final o = _oyun();
+    o.olay({'ev': 'yeniden', 'deneme': 2, 'ust': 10});
+    expect(o.yeniden, (2, 10));
+    o.olay({'ev': 'parca', 'anahtar': 'a', 'metin': 'x'});
+    expect(o.yeniden, isNull);
+  });
 }

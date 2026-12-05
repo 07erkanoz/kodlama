@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.28.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.29.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -656,6 +656,108 @@ def inceleme_raporu(metin: str) -> dict:
         karar = None
     o = re.search(r"^\s*\**ÖZET\**\s*[:：]\s*(.+)$", metin or "", re.I | re.M)
     return {"karar": karar, "ozet": o.group(1).strip() if o else "", "bulgular": bulgular[:40]}
+
+
+# Claude inceleyenin yanıtı (--json-schema): karar metinden ayıklanmaz, bu şemaya uyan nesne olarak gelir.
+INCELEME_SEMASI = {
+    "type": "object",
+    "properties": {
+        "karar": {"type": "string", "enum": ["ONAY", "DUZELT"],
+                  "description": "Önemli bulgu yoksa ONAY, varsa DUZELT."},
+        "ozet": {"type": "string", "description": "Tek cümlelik genel değerlendirme."},
+        "bulgular": {
+            "type": "array",
+            "description": "En önemlisi en üstte; aynı kökten gelenler birleştirilmiş.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "onem": {"type": "string", "enum": ["ONEMLI", "NOT"],
+                             "description": "ONEMLI: düzeltilmeli. NOT: küçük öneri."},
+                    "dosya": {"type": "string", "description": "Proje içindeki yol."},
+                    "satir": {"type": "integer"},
+                    "baslik": {"type": "string", "description": "En çok 10 kelime."},
+                    "ayrinti": {"type": "string", "description": "Hangi durumda neyin yanlış olacağı, en çok iki cümle."},
+                },
+                "required": ["onem", "baslik"],
+            },
+        },
+    },
+    "required": ["karar", "ozet", "bulgular"],
+}
+
+
+def yapili_rapor(d) -> dict | None:
+    """--json-schema ile gelen inceleme yanıtı → inceleme_raporu biçimi; geçersizse None."""
+    if not isinstance(d, dict):
+        return None
+    karar = str(d.get("karar") or "").upper().replace("Ü", "U")
+    if karar not in ("ONAY", "DUZELT"):
+        return None
+    bulgular = []
+    for b in d.get("bulgular") or []:
+        if not isinstance(b, dict) or not str(b.get("baslik") or "").strip():
+            continue
+        onem = "not" if str(b.get("onem") or "").upper() == "NOT" else "onemli"
+        dosya = str(b.get("dosya") or "").strip() or None
+        try:
+            satir = int(b["satir"]) if b.get("satir") is not None else None
+        except (TypeError, ValueError):
+            satir = None
+        baslik = str(b["baslik"]).strip().rstrip(".")
+        ayrinti = str(b.get("ayrinti") or "").strip()
+        metin = (f"{dosya}:{satir} — " if dosya and satir else f"{dosya} — " if dosya else "") + baslik
+        if ayrinti:
+            metin += ". " + ayrinti
+        bulgular.append({"onem": onem, "dosya": dosya, "satir": satir, "baslik": baslik,
+                         "ayrinti": ayrinti, "metin": metin})
+    if karar == "ONAY" and any(b["onem"] == "onemli" for b in bulgular):
+        karar = "DUZELT"  # önemli bulgu varken onay tutarsız: düzeltme sayılır
+    return {"karar": "onay" if karar == "ONAY" else "duzelt", "ozet": str(d.get("ozet") or "").strip(),
+            "bulgular": bulgular[:40]}
+
+
+def rapor_metni(r: dict) -> str:
+    """Yapılı rapordan inceleme kartı için düz metin (inceleyenin yazdığı biçimde)."""
+    s = [f"KARAR: {'ONAY' if r['karar'] == 'onay' else 'DÜZELT'}"]
+    if r.get("ozet"):
+        s.append(f"ÖZET: {r['ozet']}")
+    for b in r.get("bulgular") or []:
+        yer = f"{b['dosya']}:{b['satir']}" if b.get("dosya") and b.get("satir") else (b.get("dosya") or "")
+        s.append(f"- [{'ÖNEMLİ' if b['onem'] == 'onemli' else 'NOT'}] {yer + ' | ' if yer else ''}{b['baslik']}")
+        if b.get("ayrinti"):
+            s.append(f"  Ayrıntı: {b['ayrinti']}")
+    return "\n".join(s)
+
+
+def claude_yedek_modeli(model: str | None) -> str:
+    """Seçilen model meşgulken geçilecek model (asıldan farklı olmalı)."""
+    m = (model or "opus").lower()
+    if "haiku" in m or "fable" in m:
+        return "sonnet" if "haiku" in m else "opus"
+    return "opus" if "sonnet" in m else "sonnet"
+
+
+_CLAUDE_BAYRAKLARI: dict[str, set[str]] = {}
+YENI_CLAUDE_BAYRAKLARI = ("--fallback-model", "--json-schema")
+
+
+async def claude_bayraklari(k, sunucu: str | None, komut: str) -> set[str]:
+    """Bu makinedeki Claude'un desteklediği yeni bayraklar (eski Claude bilinmeyen bayrakla açılmaz)."""
+    anahtar = f"{sunucu or ''}|{komut}"
+    if anahtar in _CLAUDE_BAYRAKLARI:
+        return _CLAUDE_BAYRAKLARI[anahtar]
+    args = [komut, "--help"]
+    if sunucu:
+        s = k.sunucular().get(sunucu)
+        if not s:
+            return set()
+        args = uzak_komut(s, "~", args)
+    kod, out, err = await calistir(args, sure=30)
+    if kod != 0:
+        return set()  # okunamadı: kaydetme, sonraki açılışta yeniden bakılır
+    var = {b for b in YENI_CLAUDE_BAYRAKLARI if b in out + err}
+    _CLAUDE_BAYRAKLARI[anahtar] = var
+    return var
 
 
 async def git_durum(cwd: Path | str, kos=None) -> dict:
@@ -2204,6 +2306,14 @@ class ClaudeOturum(Oturum):
         self._acik: list[str] = []  # akışta başlayıp henüz tamamlanmamış metin anahtarları
         self._dusAcik: list[str] = []  # aynısı, düşünme blokları için
         self._yazacak: dict[str, str] = {}  # araç kimliği → yazacağı dosya (sonuç gelince bildirilir)
+        self._bayrak: set[str] = set()  # bu Claude'un desteklediği yeni bayraklar (--help'ten)
+        self._kontroller: dict[str, asyncio.Future] = {}  # control_request kimliği → yanıt bekleyen
+        self._ana_model: str | None = None  # Claude'un bildirdiği asıl model (yedeğe geçişi fark etmek için)
+        self._yedek_uyarildi = False
+        self._sonra_kapat = False  # tur bitince yeniden açılsın (canlı değişmeyen ayar)
+        self._gizli: set[str] = set()  # sohbette gösterilmeyen araç çağrıları (StructuredOutput)
+        self._gorevler: dict[str, str] = {}  # alt ajan görev kimliği → başlatan araç kimliği
+        self.yapili: dict | None = None  # --json-schema ile gelen yapılı yanıt (inceleme kararı)
 
     def _args(self):
         a = [self.komut("claude"), "-p",
@@ -2214,6 +2324,12 @@ class ClaudeOturum(Oturum):
             a += ["--model", self.model]
         if self.effort:
             a += ["--effort", self.effort]
+        if "--fallback-model" in self._bayrak:
+            # Seçilen model meşgulse iş hata vermesin, yedekle sürsün (her turda önce asıl model denenir).
+            a += ["--fallback-model", claude_yedek_modeli(self.model)]
+        if self.mod == "inceleme" and "--json-schema" in self._bayrak:
+            # İnceleme kararı metinden ayıklanmaz: Claude onu şemaya uyan bir nesne olarak verir.
+            a += ["--json-schema", json.dumps(INCELEME_SEMASI, ensure_ascii=False)]
         rehber = self.rehber()
         tanim = oturum_mcp_tanimi(self)
         dis = istemci_mcp_tanimi(self)
@@ -2237,9 +2353,12 @@ class ClaudeOturum(Oturum):
         if ekler:
             metin += "\n\nEkler (Read aracıyla bakabilirsin):\n" + "\n".join(f"- {e}" for e in ekler)
         if not self.surec:
+            self._bayrak = await claude_bayraklari(self.k, self.sunucu, self.komut("claude"))
             await self._baslat(self._args())
         if self.durum != "calisiyor":
             self.tur_basi()
+            self._yedek_uyarildi = False
+        self.yapili = None
         self.durum_ver("calisiyor")
         await self.yaz({"type": "user", "message": {"role": "user", "content": metin}})
 
@@ -2247,6 +2366,47 @@ class ClaudeOturum(Oturum):
         if self.surec:
             await self.yaz({"type": "control_request", "request_id": uuid.uuid4().hex,
                             "request": {"subtype": "interrupt"}})
+
+    async def _kontrol(self, istek: dict, sure: float = 6.0) -> dict | None:
+        """Çalışan Claude'a control_request gönderir; başarılıysa yanıtını, değilse None döndürür."""
+        if not self.surec or self.surec.returncode is not None:
+            return None
+        rid = uuid.uuid4().hex
+        f = asyncio.get_running_loop().create_future()
+        self._kontroller[rid] = f
+        try:
+            await self.yaz({"type": "control_request", "request_id": rid, "request": istek})
+            return await asyncio.wait_for(f, sure)
+        except Exception:
+            return None
+        finally:
+            self._kontroller.pop(rid, None)
+
+    async def canli_ayar(self, degisen: set[str]) -> bool:
+        """Kip, model ve effort'u Claude'u yeniden başlatmadan değiştirir. Olmayanı tur bitince
+        yeniden açarak uygular; False: hemen yeniden açılmalı (boşta, kayıp yok)."""
+        if not self.surec or self.surec.returncode is not None:
+            return True  # çalışan süreç yok: sonraki başlatma yeni ayarla açılır
+        tamam = True
+        if "mod" in degisen:
+            tamam = await self._kontrol({"subtype": "set_permission_mode",
+                                         "mode": CLAUDE_MOD.get(self.mod, "default")}) is not None and tamam
+        if "model" in degisen:
+            y = await self._kontrol({"subtype": "set_model", **({"model": self.model} if self.model else {})})
+            if y is not None and y.get("model"):
+                self._ana_model = y["model"]
+            tamam = y is not None and tamam
+        if "effort" in degisen:
+            # effort'un canlı değiştiği doğrulanmadı: çalışırken dene, tur bitince yine de yeniden aç.
+            if self.durum == "calisiyor" and self.effort:
+                await self._kontrol({"subtype": "apply_flag_settings", "settings": {"effortLevel": self.effort}})
+            tamam = False
+        if tamam:
+            return True
+        if self.durum == "calisiyor":
+            self._sonra_kapat = True  # süren işi öldürme: tur bitince yeni ayarla açılır
+            return True
+        return False
 
     async def onayla(self, rid, karar):
         if self.kopru_karari(rid, karar):
@@ -2273,7 +2433,35 @@ class ClaudeOturum(Oturum):
             if ev.get("session_id") and ev["session_id"] != self.sid:
                 self.sid = ev["session_id"]
                 self.k.oturumlari_kaydet()
+            self._ana_model = ev.get("model") or self._ana_model
             self.yay({"ev": "bilgi", "model": ev.get("model"), "araclar": len(ev.get("tools") or [])}, kaydet=False)
+        elif t == "control_response":
+            r = ev.get("response") or {}
+            f = self._kontroller.get(r.get("request_id"))
+            if f and not f.done():
+                f.set_result((r.get("response") or {}) if r.get("subtype") == "success" else None)
+        elif t == "system" and ev.get("subtype") == "api_retry":
+            # API yanıt vermedi, Claude bekleyip yeniden deniyor: kullanıcı "takıldı mı" diye beklemesin.
+            self.yay({"ev": "yeniden", "deneme": ev.get("attempt"), "ust": ev.get("max_retries"),
+                      "bekleme": ev.get("retry_delay_ms"), "hata": ev.get("error_status") or ev.get("error")},
+                     kaydet=False)
+        elif t == "system" and ev.get("subtype") in ("task_started", "task_progress", "task_notification"):
+            st, gid = ev["subtype"], ev.get("task_id") or ""
+            aid = ev.get("tool_use_id") or self._gorevler.get(gid)
+            if st == "task_started" and aid:
+                self._gorevler[gid] = aid
+            if not aid:
+                return
+            if st == "task_notification":
+                self._gorevler.pop(gid, None)
+            self.yay({"ev": "alt_ajan", "aid": aid,
+                      "durum": {"task_started": "basladi", "task_progress": "ilerliyor"}.get(st, "bitti"),
+                      "aciklama": kisa(ev.get("description") or ev.get("summary") or "", 120),
+                      "tur": ev.get("subagent_type"), "arka": bool(ev.get("is_backgrounded")),
+                      "son_arac": ev.get("last_tool_name"),
+                      "basarili": (ev.get("status") or "completed") == "completed"}, kaydet=False)
+        elif t == "stream_event" and ev.get("parent_tool_use_id"):
+            pass  # alt ajanın akan metni sohbete karışmasın
         elif t == "stream_event":
             e = ev.get("event") or {}
             et = e.get("type")
@@ -2294,8 +2482,32 @@ class ClaudeOturum(Oturum):
                     self.yay({"ev": "dusunce_parca", "anahtar": anahtar,
                               "metin": e["delta"].get("thinking", "")}, kaydet=False)
         elif t == "assistant":
-            for c in (ev.get("message") or {}).get("content") or []:
+            ust = ev.get("parent_tool_use_id")  # alt ajanın mesajıysa onu başlatan araç
+            mesaj = ev.get("message") or {}
+            model = mesaj.get("model")
+            if (not ust and model and self._ana_model and model != self._ana_model
+                    and not model.startswith("<") and not self._yedek_uyarildi):
+                self._yedek_uyarildi = True
+                self.yay({"ev": "uyari", "bilgi": True,
+                          "metin": f"{self._ana_model} şu an meşgul; bu tur yedek modelle ({model}) sürüyor."})
+            for c in mesaj.get("content") or []:
                 ct = c.get("type")
+                if ust:
+                    # Alt ajanın yalnız araçları gösterilir (kod şehrinde kendi robotu); metni sohbete karışmaz.
+                    if ct == "tool_use":
+                        girdi = c.get("input") or {}
+                        self.yay({"ev": "arac", "aid": c.get("id"), "ad": c.get("name"), "alt": ust,
+                                  "ozet": arac_ozeti(c.get("name", ""), girdi, self.cwd),
+                                  "girdi": kisa(girdi, 60000)})
+                        if c.get("name") in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+                            yol = girdi.get("file_path") or girdi.get("notebook_path")
+                            if yol:
+                                self._yazacak[c.get("id")] = yol
+                    continue
+                if ct == "tool_use" and c.get("name") == "StructuredOutput":
+                    self.yapili = c.get("input") if isinstance(c.get("input"), dict) else None
+                    self._gizli.add(c.get("id"))
+                    continue
                 if ct == "text" and c.get("text", "").strip():
                     anahtar = self._acik.pop(0) if self._acik else uuid.uuid4().hex
                     self.yay({"ev": "metin", "anahtar": anahtar, "metin": c["text"]})
@@ -2315,11 +2527,15 @@ class ClaudeOturum(Oturum):
             if isinstance(icerik, list):
                 for c in icerik:
                     if c.get("type") == "tool_result":
+                        if c.get("tool_use_id") in self._gizli:
+                            self._gizli.discard(c.get("tool_use_id"))
+                            continue
                         cikti = c.get("content")
                         if isinstance(cikti, list):
                             cikti = "\n".join(x.get("text", "") for x in cikti if isinstance(x, dict))
                         self.yay({"ev": "arac_sonuc", "aid": c.get("tool_use_id"),
-                                  "hata": bool(c.get("is_error")), "cikti": kisa(cikti or "")})
+                                  "hata": bool(c.get("is_error")), "cikti": kisa(cikti or ""),
+                                  **({"alt": ev["parent_tool_use_id"]} if ev.get("parent_tool_use_id") else {})})
                         yol = self._yazacak.pop(c.get("tool_use_id"), None)
                         if yol and not c.get("is_error"):
                             self.dosya(yol)
@@ -2355,6 +2571,8 @@ class ClaudeOturum(Oturum):
         elif t == "result":
             if ev.get("session_id") and ev["session_id"] != self.sid:
                 self.sid = ev["session_id"]
+            if isinstance(ev.get("structured_output"), dict):
+                self.yapili = ev["structured_output"]
             self._acik.clear()
             self._dusAcik.clear()
             self.tur_sonu()
@@ -2370,6 +2588,10 @@ class ClaudeOturum(Oturum):
                       "reddedilen": [d.get("tool_name") for d in ev.get("permission_denials") or []]})
             self.guncelleme = simdi()
             self.durum_ver("bos")
+            if self._sonra_kapat:
+                # Canlı değişmeyen ayar (effort ya da eski Claude): oturumu sürdürerek yeni ayarla aç.
+                self._sonra_kapat = False
+                asyncio.create_task(self.kapat())
 
 
 # ---------------------------------------------------------------- Asistan
@@ -5443,16 +5665,24 @@ class Kopru:
             return {}
         if op in ("mod", "ayar"):
             o = self._oturum(m)
+            degisen = set()
             if "mod" in m:
+                if (m["mod"] or "otomatik") != o.mod:
+                    degisen.add("mod")
                 o.mod = m["mod"] or "otomatik"
                 # Oturumda seçilen kip projenin kipi olarak da hatırlanır.
                 if (anahtar := o.proje_anahtari()) and not isinstance(o, ClaudeYardimci):
                     self.proje_izni_guncelle(anahtar, mod=o.mod)
-            if "model" in m:
-                o.model = m["model"] or None
-            if "effort" in m:
-                o.effort = m["effort"] or None
-            await o.kapat()  # yeni ayarla, aynı oturumu sürdürerek yeniden açılır
+            for k in ("model", "effort"):
+                if k in m:
+                    if (m[k] or None) != getattr(o, k):
+                        degisen.add(k)
+                    setattr(o, k, m[k] or None)
+            # Claude ayarı çalışırken değiştirir; olmazsa (ya da başka ajansa) yeni ayarla, aynı oturumu
+            # sürdürerek yeniden açılır.
+            canli = getattr(o, "canli_ayar", None)
+            if degisen and not (canli and await canli(degisen)):
+                await o.kapat()
             self.oturumlari_kaydet()
             ozet = o.ozet()
             self.yayinla({"ev": "oturum", "oturum": o.id, "ozet": ozet})
@@ -5934,7 +6164,10 @@ class Kopru:
             if g is not None and not g.done():
                 g.set_exception(RuntimeError(f"inceleme yapılamadı: {olay['hata']}"))
             return
-        rapor = inceleme_raporu(r.son_cevap)
+        yapili = yapili_rapor(getattr(r, "yapili", None))
+        rapor = yapili or inceleme_raporu(r.son_cevap)
+        if yapili and not (r.son_cevap or "").strip():
+            r.son_cevap = rapor_metni(rapor)
         if rapor["karar"] is None:
             neden = "inceleyen geçerli bir karar vermedi" + (
                 f": {kisa(r.son_cevap.strip(), 300)}" if (r.son_cevap or "").strip() else " (boş yanıt)")

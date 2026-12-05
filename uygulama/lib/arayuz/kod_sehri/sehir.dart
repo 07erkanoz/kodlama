@@ -298,6 +298,33 @@ class Robot {
   }
 }
 
+/// Ajanın başlattığı bir alt ajan (Claude'un Task/Agent aracı): kendi
+/// robotuyla şehre iner, kendi okuduğu ve düzenlediği binalara gider; işi
+/// bitince ana robota döner ve kaybolur.
+class AltAjan {
+  AltAjan(this.aid, this.robot, this.aciklama, this.no);
+  final String aid;
+  final Robot robot;
+  String aciklama;
+  final int no;
+
+  /// Arka planda mı (sonucu araç sonucu değil, görev bildirimiyle gelir).
+  bool arka = false;
+
+  /// Şu anki işi: oku, ara, yaz, yeni, komut, test, web, arac, bekle.
+  String tur = 'bekle';
+  Bina? hedef;
+  List<Bina> bolge = const [];
+  bool? basarili;
+
+  /// Son olaydan beri geçen süre (kare): sessiz kalan alt ajan unutulur.
+  double sessiz = 0;
+
+  /// Bittiyse ayrılmasına kalan süre (kare); −1 sürüyor.
+  double ayrilis = -1;
+  int araclar = 0;
+}
+
 class SehirOyunu {
   SehirOyunu({required this.sehir, required this.cwd, required this.ajan})
     : robot = Robot(switch (ajan) {
@@ -310,9 +337,14 @@ class SehirOyunu {
   final String cwd;
   final String ajan;
   final Robot robot;
-  Robot? yanRobot;
-  Bina? yanHedef;
-  double yanOmur = 0;
+
+  /// Alt ajanlar (başlatan aracın kimliği → alt ajan), başlama sırasıyla.
+  final altlar = <String, AltAjan>{};
+  int _altNo = 0;
+
+  /// API yanıt vermedi, ajan bekleyip yeniden deniyor: (deneme, üst sınır).
+  /// Ajandan yeni bir şey gelince kalkar.
+  (int, int?)? yeniden;
 
   final kuyruk = <Eylem>[];
   Eylem? simdiki;
@@ -405,7 +437,36 @@ class SehirOyunu {
 
   /// Köprü olayı (yalnız bu oturumun).
   void olay(Map<String, dynamic> e) {
+    if (const {
+      'parca',
+      'metin',
+      'arac',
+      'arac_sonuc',
+      'dusunce_parca',
+      'bitti',
+    }.contains(e['ev'])) {
+      yeniden = null;
+    }
+    final alt = e['alt'] as String?;
+    if (alt != null && (e['ev'] == 'arac' || e['ev'] == 'arac_sonuc')) {
+      _altOlay(alt, e);
+      return;
+    }
     switch (e['ev']) {
+      case 'yeniden':
+        yeniden = (
+          (e['deneme'] as num?)?.toInt() ?? 1,
+          (e['ust'] as num?)?.toInt(),
+        );
+      case 'alt_ajan':
+        final aid = e['aid'] as String? ?? '';
+        final a = _altBaslat(aid, e['aciklama'] as String? ?? '');
+        if (a == null) break;
+        a.sessiz = 0;
+        if (e['arka'] == true) a.arka = true;
+        final ac = e['aciklama'] as String?;
+        if (ac != null && ac.isNotEmpty) a.aciklama = ac;
+        if (e['durum'] == 'bitti') _altBitir(a, e['basarili'] != false);
       case 'durum':
         final once = calisiyor;
         calisiyor = e['durum'] == 'calisiyor';
@@ -433,6 +494,9 @@ class SehirOyunu {
         i.adimlar.insert(0, i.adim);
         if (i.adimlar.length > 6) i.adimlar.removeLast();
       case 'arac_sonuc':
+        // Alt ajanı başlatan aracın sonucu: arka planda değilse iş bitti.
+        final a = altlar[e['aid']];
+        if (a != null && !a.arka) _altBitir(a, e['hata'] != true);
         final x = _aidden[e['aid']];
         if (x != null) {
           x.basarili = e['hata'] != true;
@@ -481,8 +545,182 @@ class SehirOyunu {
         onaylar.clear();
         calisiyor = false;
         dusunuyor = false;
+        if (e['hata'] != null) {
+          for (final a in altlar.values) {
+            _altBitir(a, false);
+          }
+        }
         _bitti(e['hata'] as String?);
     }
+  }
+
+  static const _altRenkleri = [
+    Color(0xFFDCEFFF),
+    Color(0xFFFFD38A),
+    Color(0xFF86EFAC),
+    Color(0xFFF0ABFC),
+    Color(0xFF93C5FD),
+  ];
+
+  /// Alt ajanı şehre indirir (zaten varsa onu döndürür).
+  AltAjan? _altBaslat(String aid, String aciklama) {
+    if (aid.isEmpty) return null;
+    final var_ = altlar[aid];
+    if (var_ != null) return var_;
+    // Kalabalık olmasın: en çok 5 alt ajan; fazlası en eskisinin yerine.
+    if (altlar.length >= 5) altlar.remove(altlar.keys.first);
+    final no = ++_altNo;
+    final a = AltAjan(
+      aid,
+      Robot(_altRenkleri[(no - 1) % _altRenkleri.length], robot.p),
+      aciklama,
+      no,
+    );
+    altlar[aid] = a;
+    _sac(robot.p, a.robot.renk, 24, .12);
+    return a;
+  }
+
+  void _altBitir(AltAjan a, bool basarili) {
+    if (a.ayrilis >= 0) return;
+    a
+      ..basarili = basarili
+      ..tur = 'bitti'
+      ..hedef = null
+      ..ayrilis = 150;
+    if (!basarili) a.robot.sarsinti = 1;
+  }
+
+  /// Alt ajanın bir aracı ya da aracının sonucu: ana robotun sırasına
+  /// girmez, alt ajanın robotu o binaya gider.
+  void _altOlay(String aid, Map<String, dynamic> e) {
+    final a = _altBaslat(aid, '');
+    if (a == null || a.ayrilis >= 0) return;
+    a.sessiz = 0;
+    if (e['ev'] == 'arac_sonuc') {
+      a.basarili = e['hata'] != true;
+      if (e['hata'] == true) a.robot.sarsinti = .7;
+      if (a.tur == 'ara') {
+        final m = _eslesenler(e['cikti'] as String?);
+        if (m.isNotEmpty) a.hedef = m.first;
+      }
+      return;
+    }
+    final ad = e['ad'] as String? ?? '';
+    final g = _girdi(e['girdi']);
+    final yol = g['file_path'] as String? ?? g['notebook_path'] as String?;
+    a
+      ..araclar += 1
+      ..basarili = null
+      ..bolge = const [];
+    switch (ad) {
+      case 'Read' || 'NotebookRead':
+        a
+          ..tur = 'oku'
+          ..hedef = bina(yol);
+      case 'Edit' || 'MultiEdit' || 'NotebookEdit' || 'Write':
+        if (ad == 'Write' && bina(yol) == null && yol != null) {
+          sehir.binaEkle(goreli(yol));
+        }
+        a
+          ..tur = 'yaz'
+          ..hedef = bina(yol);
+        sayac['yaz'] = (sayac['yaz'] ?? 0) + 1;
+      case 'Grep' || 'Glob' || 'LS':
+        final ar = _arama('', g['path'] as String?);
+        a
+          ..tur = 'ara'
+          ..hedef = ar.duraklar.firstOrNull
+          ..bolge = ar.bolge;
+      case 'Bash':
+        final komut = g['command'] as String? ?? '';
+        a
+          ..tur =
+              RegExp(r'\b(test|pytest|jest|vitest|analyze|lint)\b')
+                  .hasMatch(komut)
+              ? 'test'
+              : 'komut'
+          ..hedef = null;
+      case 'WebSearch' || 'WebFetch':
+        a
+          ..tur = 'web'
+          ..hedef = null;
+      default:
+        a
+          ..tur = 'arac'
+          ..hedef = null;
+    }
+  }
+
+  /// Alt ajan robotunun hedefi: işinin binası, kule, uydu ya da ana robotun
+  /// çevresinde kendi yeri.
+  V3 _altHedefi(AltAjan a) {
+    if (a.ayrilis >= 0) return robot.p + const V3(0, .4, 0);
+    final b = a.hedef;
+    if (b != null) return V3(b.x, b.h + 1.6, b.z - .3);
+    if (a.tur == 'ara' && a.bolge.isNotEmpty) {
+      var x = 0.0, z = 0.0, ust = 0.0;
+      for (final q in a.bolge) {
+        x += q.x;
+        z += q.z;
+        ust = math.max(ust, q.h);
+      }
+      final t = zaman * .06 + a.no;
+      return V3(
+        x / a.bolge.length + math.sin(t) * 1.3,
+        ust + 2.6,
+        z / a.bolge.length + math.cos(t) * 1,
+      );
+    }
+    switch (a.tur) {
+      case 'komut' || 'test':
+        final aci = a.no * 1.3;
+        return V3(
+          sehir.kule.x + math.cos(aci) * 1.6,
+          6.6,
+          sehir.kule.z + math.sin(aci) * 1.6,
+        );
+      case 'web':
+        return uydu * .5 + V3(0, -1, 0);
+    }
+    // ana robotun çevresinde, her alt ajan kendi açısında dolanır
+    final aci = a.no * 2.1 + zaman * .012;
+    return robot.p + V3(math.cos(aci) * 2.4, .8, math.sin(aci) * 2.4);
+  }
+
+  void _altlariIlerlet(double dt) {
+    final giden = <String>[];
+    for (final a in altlar.values) {
+      a.sessiz += dt;
+      a.robot.hedef = _altHedefi(a);
+      a.robot.uc(dt, guc: 1.3);
+      final b = a.hedef;
+      final vardi = (a.robot.p - a.robot.hedef).uzunluk < 1;
+      if (b != null && vardi && a.ayrilis < 0) {
+        b.parlak = math.max(b.parlak, .55);
+        if (a.tur == 'oku') b.okunan = math.max(b.okunan, .5);
+        if (a.tur == 'yaz') b.vurguO = math.max(b.vurguO, .5);
+        if (_r.nextDouble() < .2 * dt) {
+          _sac(V3(b.x, b.h, b.z), a.robot.renk, 1, .06, yukari: .03);
+        }
+      }
+      // Bildirimi kaçan alt ajan sonsuza dek kalmasın: 2 dk sessizse ayrılır.
+      if (a.ayrilis < 0 && a.sessiz > 7200) _altBitir(a, true);
+      if (a.ayrilis >= 0) {
+        a.ayrilis -= dt;
+        if (a.ayrilis < 0) {
+          // ana robota rapor verip kaybolur
+          _sac(
+            robot.p,
+            a.basarili == false ? const Color(0xFFFF5A6A) : a.robot.renk,
+            30,
+            .16,
+          );
+          giden.add(a.aid);
+        }
+      }
+    }
+    giden.forEach(altlar.remove);
   }
 
   void _arac(Map<String, dynamic> e) {
@@ -1028,14 +1266,7 @@ class SehirOyunu {
         if (e.tur == 'yeni' && bina(e.yol) == null && e.yol != null) {
           sehir.binaEkle(goreli(e.yol!));
         }
-        if (e.tur == 'yan') {
-          final adaylar = sehir.binalar;
-          yanHedef = adaylar.isEmpty
-              ? null
-              : adaylar[_r.nextInt(adaylar.length)];
-          yanRobot = Robot(const Color(0xFFDCEFFF), robot.p);
-          yanOmur = 900;
-        }
+        if (e.tur == 'yan') _altBaslat(e.aid ?? '', e.metin);
       }
       final e = simdiki;
       if (e != null) {
@@ -1049,7 +1280,9 @@ class SehirOyunu {
         final yigin = kuyruk.length;
         final enAz = e.tur == 'ara'
             ? (e.basarili == null && e.duraklar.isEmpty
-                  ? (yigin == 0 ? 400.0 : 90.0) // sonucu bekle; iş birikirse kısa
+                  ? (yigin == 0
+                        ? 400.0
+                        : 90.0) // sonucu bekle; iş birikirse kısa
                   : _durak * math.max(1, e.duraklar.length) + 20)
             : yigin == 0
             ? 130.0
@@ -1105,24 +1338,7 @@ class SehirOyunu {
         yukari: .01,
       );
     }
-    // yan robot
-    final y = yanRobot;
-    if (y != null) {
-      yanOmur -= dt;
-      final b = yanHedef;
-      final hh = b == null ? const V3(3, 8, 3) : V3(b.x, b.h + 1.6, b.z + .2);
-      y.p = y.p.lerp(
-        yanOmur > 0 ? hh : robot.p,
-        1 - math.pow(1 - .04, dt).toDouble(),
-      );
-      if (b != null && yanOmur > 0) {
-        b.parlak = math.max(b.parlak, .6);
-        if (_r.nextDouble() < .25 * dt) {
-          _sac(V3(b.x, b.h, b.z), y.renk, 2, .1);
-        }
-      }
-      if (yanOmur < -120) yanRobot = null;
-    }
+    _altlariIlerlet(dt);
     // binalar: yükseklik ve parlaklık
     for (final b in sehir.binalar) {
       b.h += (b.hedefH - b.h) * (1 - math.pow(1 - .04, dt).toDouble());

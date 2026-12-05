@@ -123,8 +123,10 @@ class SehirRessami extends CustomPainter {
     _efektler(c);
     _bayraklar(c);
     _iz(c, oyun.robot);
-    final y = oyun.yanRobot;
-    if (y != null) _robot(c, y, 1.5);
+    for (final a in oyun.altlar.values) {
+      _iz(c, a.robot);
+      _robot(c, a.robot, a.ayrilis >= 0 ? 1.4 * (a.ayrilis / 150) + .2 : 1.4);
+    }
     final inc = oyun.inceleme;
     if (inc != null) {
       _incelemeTaramasi(c, inc);
@@ -136,7 +138,34 @@ class SehirRessami extends CustomPainter {
     _parcaciklar(c);
     _sonucIsigi(c, s);
     _etiketler(c);
+    _altEtiketleri(c);
     _robotEtiketi(c);
+  }
+
+  /// Her alt ajanın üstünde ne yaptığı: "ALT 2 · OKUYOR".
+  void _altEtiketleri(Canvas c) {
+    for (final a in oyun.altlar.values) {
+      final ne = switch (a.tur) {
+        'oku' => 'OKUYOR',
+        'ara' => 'TARIYOR',
+        'yaz' => 'DÜZENLİYOR',
+        'komut' => 'KOMUT',
+        'test' => a.basarili == false ? 'TEST KALDI' : 'TEST',
+        'web' => 'WEB',
+        'arac' => 'ARAÇ',
+        'bitti' => a.basarili == false ? 'HATA' : 'BİTTİ',
+        _ => 'BAŞLIYOR',
+      };
+      final (p, d) = kam.izdus(a.robot.p);
+      _etiket(
+        c,
+        p.translate(0, -kam.olcek(d) * 1.05),
+        'ALT ${a.no} · $ne',
+        a.tur == 'bitti' && a.basarili == false
+            ? const Color(0xFFFF5A6A)
+            : a.robot.renk,
+      );
+    }
   }
 
   /// Robotun üstünde şu anki işin adı: ne yaptığını anlamak için karta
@@ -144,9 +173,15 @@ class SehirRessami extends CustomPainter {
   void _robotEtiketi(Canvas c) {
     final e = oyun.simdiki;
     final o = oyun.onay;
+    final yd = oyun.yeniden;
     final (String, Color)? et = o != null
         ? (
             'ONAY BEKLİYOR${oyun.onaylar.length > 1 ? ' ×${oyun.onaylar.length}' : ''}',
+            const Color(0xFFFFB547),
+          )
+        : yd != null
+        ? (
+            'YENİDEN DENİYOR · ${yd.$1}${yd.$2 != null ? '/${yd.$2}' : ''}',
             const Color(0xFFFFB547),
           )
         : e == null
