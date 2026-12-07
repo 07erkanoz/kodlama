@@ -36,11 +36,15 @@ class Calisma extends ChangeNotifier {
 
   List<Map<String, dynamic>> oturumlar = [];
   List<Map<String, dynamic>> ajanlar = [];
+
+  /// Başka bir ajan bu ajana iş verdiğinde (yan oturum) kullanılacak model ve
+  /// effort: ajan → {model, effort}. Köprüde saklanır.
+  Map<String, Map<String, dynamic>> gorevVarsayilanlari = {};
   List<Map<String, dynamic>> projeler = [];
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.31.0';
+  static const gerekenKopruSurumu = '0.32.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -439,6 +443,8 @@ class Calisma extends ChangeNotifier {
       kopruYetenekleri = ((d['yetenekler'] as List?) ?? const [])
           .cast<String>()
           .toSet();
+      if (yetenek('gorev_varsayilani'))
+        unawaited(_gorevVarsayilanlariniGetir());
       ajanlar = ((d['ajanlar'] as List?) ?? const [])
           .cast<Map>()
           .map((m) => m.cast<String, dynamic>())
@@ -1138,5 +1144,33 @@ class Calisma extends ChangeNotifier {
       }
     }
     await sec(ozet);
+  }
+
+  Future<void> _gorevVarsayilanlariniGetir() async {
+    try {
+      final r = await istemci.iste('gorev_varsayilanlari');
+      gorevVarsayilanlari = _gorevHaritasi(r['varsayilanlar']);
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  static Map<String, Map<String, dynamic>> _gorevHaritasi(Object? v) =>
+      ((v as Map?) ?? const {}).map(
+        (k, x) => MapEntry(k as String, (x as Map).cast<String, dynamic>()),
+      );
+
+  /// Bir ajanın görev varsayılanını kaydeder (ikisi de boşsa siler).
+  Future<void> gorevVarsayilaniSec(
+    String ajan,
+    String? model,
+    String? effort,
+  ) async {
+    final r = await istemci.iste('gorev_varsayilani', {
+      'ajan': ajan,
+      'model': model ?? '',
+      'effort': effort ?? '',
+    });
+    gorevVarsayilanlari = _gorevHaritasi(r['varsayilanlar']);
+    notifyListeners();
   }
 }

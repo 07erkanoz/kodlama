@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../arayuz/ajan_ayarlari.dart';
+import '../arayuz/inceleme_kartlari.dart' show ajanaYonelme;
 import '../arayuz/tam_ekran.dart';
 import '../arayuz/mesaj_kutusu.dart' show bicim;
 import '../arayuz/ortak.dart';
@@ -588,7 +590,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
               ],
             ),
           ),
-          for (final a in ajanlar)
+          for (final a in ajanlar) ...[
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Row(
@@ -655,6 +657,11 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 ],
               ),
             ),
+            // Başka bir ajan bu ajana iş verdiğinde ("bunu agy'ye yaptır")
+            // kullanılacak model ve effort.
+            if (a['kurulu'] == true && c.yetenek('gorev_varsayilani'))
+              _gorevSatiri(t, a['ad'] as String),
+          ],
           if (c.yetenek('mcp'))
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -669,6 +676,47 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  /// "İş verilince" satırı: ana ajan bu ajana yan oturum açtığında model
+  /// söylenmemişse bu model ve effort kullanılır.
+  Widget _gorevSatiri(ThemeData t, String ajan) {
+    final v = c.gorevVarsayilanlari[ajan];
+    return Padding(
+      padding: const EdgeInsets.only(left: 42, bottom: 6),
+      child: Row(
+        children: [
+          Text(
+            'İş verilince',
+            style: t.textTheme.bodySmall?.copyWith(
+              color: t.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: modelCipi(
+              calisma: c,
+              ajan: ajan,
+              model: v?['model'] as String?,
+              effort: v?['effort'] as String?,
+              rozet: false,
+              altBaslik: 'Başka bir ajan ${ajanaYonelme(ajan)} iş verdiğinde',
+              sec: (m, e) async {
+                try {
+                  await c.gorevVarsayilaniSec(ajan, m, e);
+                } catch (h) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Kaydedilemedi: $h')),
+                    );
+                  }
+                }
+              },
+            ),
+          ),
         ],
       ),
     );

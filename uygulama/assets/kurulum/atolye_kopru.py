@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.31.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.32.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -2808,7 +2808,13 @@ OTURUMLAR_NOTU = (
     "anlaşılacak kadar eksiksiz yaz (dosyalar, amaç, bitti sayılacak durum). Yan oturum bitince sonucu sana "
     "\"[Yan oturum raporu]\" diye yeni bir mesaj olarak gelir; beklemek için araç çağırma, kendi işine devam et "
     "ya da turunu bitir. oturumlar (liste), oturum_durumu, oturuma_yaz ve oturumu_durdur ile yönetirsin. Yalnız "
-    "gerçekten ayrı ve paralel yürüyebilecek işler için aç; küçük işleri kendin yap.\n\n"
+    "gerçekten ayrı ve paralel yürüyebilecek işler için aç; küçük işleri kendin yap.\n"
+    "Başka bir ajana (Claude, Codex, Antigravity = agy, OpenCode = opencode) işi yalnız kullanıcı isterse ver "
+    "(ör. \"bunu agy'ye yaptır\", \"OpenCode'da deepseek ile yap\"). Kullanıcı yalnız ajanı söylerse model ve "
+    "effort verme: kullanıcının Ayarlar'da o ajan için seçtiği görev modeli kullanılır. Belirli bir model "
+    "söylerse ajan_modelleri ile o ajanın modellerine bak, tam kimliğini model alanına yaz; emin değilsen "
+    "kullanıcıya sor. Yan oturum aynı klasörde çalışır: beklerken onun dosyalarına dokunma; rapor gelince "
+    "sonucu kendin doğrula.\n\n"
     "sudo, parola, giriş ya da etkileşim isteyen bir komut gerekirse (ör. sudo pacman -S paket) kullanıcıdan "
     "kopyalayıp çalıştırmasını isteme: oturumlar aracının kullaniciya_calistir işleviyle komutu kullanıcının "
     "Atölye terminaline hazırla. Kullanıcı Enter'a basıp parolasını girer, çıkış kodu ve çıktı sana döner; "
@@ -3917,10 +3923,11 @@ class AcpOturum(Oturum):
                                        "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False},
                                                               "terminal": False}})
         prm = {"cwd": cwd, "mcpServers": self._mcp()}
+        self._acp_sonuc: dict = {}  # session/new|load yanıtı (OpenCode: configOptions, şu anki model)
         if self.sid:
             self._yukleniyor = True  # eski konuşma yeniden oynatılır: sohbette zaten var
             try:
-                await self._rpc("session/load", dict(prm, sessionId=self.sid))
+                self._acp_sonuc = await self._rpc("session/load", dict(prm, sessionId=self.sid)) or {}
             except RuntimeError as e:
                 self.yay({"ev": "uyari", "metin": f"oturum sürdürülemedi, yeni başlıyor: {e}"})
                 self.sid = None
@@ -3928,6 +3935,7 @@ class AcpOturum(Oturum):
                 self._yukleniyor = False
         if not self.sid:
             r = await self._rpc("session/new", prm)
+            self._acp_sonuc = r or {}
             self.sid = r.get("sessionId")
             self.k.oturumlari_kaydet()
         await self._oturum_ayarla()
@@ -4165,6 +4173,59 @@ OPENCODE_ONCELIKLI = ["opencode", "github-copilot", "openai", "anthropic", "open
                       "deepseek", "groq", "mistral"]
 
 
+def acp_secenek(sonuc: dict, kimlik: str) -> str | None:
+    """ACP configOptions içindeki bir seçeneğin şu anki değeri (ör. "model")."""
+    for c in (sonuc or {}).get("configOptions") or []:
+        if isinstance(c, dict) and (c.get("id") == kimlik or c.get("category") == kimlik):
+            return c.get("currentValue")
+    return None
+
+
+def opencode_varsayilani_kaydet(model: str):
+    try:
+        yol = EV / "opencode-varsayilan.json"
+        if not yol.is_file() or json.loads(yol.read_text()).get("model") != model:
+            yol.write_text(json.dumps({"model": model, "zaman": simdi()}))
+    except (OSError, ValueError):
+        pass
+
+
+async def opencode_varsayilani() -> str | None:
+    """OpenCode'un ayarı yoksa kendi seçtiği model: son oturumdan öğrenilen; hiç yoksa OpenCode'a kısa bir
+    ACP bağlantısıyla sorulur (oturum açıp currentValue okunur, süreç kapatılır)."""
+    try:
+        return json.loads((EV / "opencode-varsayilan.json").read_text()).get("model")
+    except (OSError, ValueError):
+        pass
+    yol = shutil.which("opencode")
+    if not yol:
+        return None
+    p = await asyncio.create_subprocess_exec(yol, "acp", cwd=str(Path.home()), stdin=asyncio.subprocess.PIPE,
+                                             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                                             limit=16 * 1024 * 1024)
+    try:
+        async def rpc(no, yontem, prm):
+            p.stdin.write((json.dumps({"jsonrpc": "2.0", "id": no, "method": yontem, "params": prm}) + "\n").encode())
+            await p.stdin.drain()
+            while True:
+                j = json.loads(await p.stdout.readline() or b"{}")
+                if not j:
+                    return {}
+                if j.get("id") == no and "method" not in j:
+                    return j.get("result") or {}
+        await asyncio.wait_for(rpc(1, "initialize", {"protocolVersion": 1, "clientCapabilities": {}}), 60)
+        r = await asyncio.wait_for(rpc(2, "session/new", {"cwd": str(Path.home()), "mcpServers": []}), 60)
+        model = acp_secenek(r, "model")
+        if model:
+            opencode_varsayilani_kaydet(model)
+        return model
+    except (asyncio.TimeoutError, ValueError, OSError):
+        return None
+    finally:
+        if p.returncode is None:
+            p.kill()
+
+
 class OpencodeGiris:
     def __init__(self):
         self.surec: asyncio.subprocess.Process | None = None
@@ -4331,6 +4392,10 @@ class OpencodeOturum(AcpOturum):
         return opencode_girdi(args, konumlar, tur)
 
     async def _oturum_ayarla(self):
+        # OpenCode'un kendi seçtiği model (ayarda model yoksa): uygulama "Varsayılan" yerine adını göstersin
+        su_an = acp_secenek(self._acp_sonuc, "model")
+        if su_an and not self.model:
+            opencode_varsayilani_kaydet(su_an)
         ajan_adi = OPENCODE_MOD.get(self.mod, OPENCODE_MOD["otomatik"])[0]
         for secenek, deger in (("mode", ajan_adi), ("model", self.model), ("effort", self.effort)):
             if not deger:
@@ -5382,6 +5447,8 @@ class Kopru:
         model" yerine onun adını gösterir)."""
         liste = [dict(m) for m in await self._modeller(ajan)]
         model, effort = cli_varsayilani(ajan)
+        if not model and ajan == "opencode" and liste:
+            model = await opencode_varsayilani()
         if not model:
             return liste
         anahtar = model.lower()
@@ -5549,6 +5616,14 @@ class Kopru:
             "depolama": (Path.home() / "storage").exists(),
             "disk_bos": disk.free, "disk_toplam": disk.total,
         }
+
+    def gorev_varsayilanlari(self) -> dict[str, dict]:
+        """Ajan başına, başka bir ajan ona iş verdiğinde kullanılacak model ve effort (kullanıcının seçimi)."""
+        try:
+            d = json.loads((EV / "gorev-varsayilanlari.json").read_text(encoding="utf-8"))
+            return {k: v for k, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
 
     async def ajanlar(self):
         out = []
@@ -5731,7 +5806,7 @@ class Kopru:
             if not ana:
                 raise ValueError("ana oturum bulunamadı")
             return await self.arac_incelet(ana, str(m.get("ozet") or ""), str(m.get("degerlendirme") or ""))
-        if op in ("yan_ac", "yan_liste", "yan_durum", "yan_yaz", "yan_durdur"):
+        if op in ("yan_ac", "yan_modeller", "yan_liste", "yan_durum", "yan_yaz", "yan_durdur"):
             return await self.yan_istek(m)
         if op == "dis_istemciler":
             return {"istemciler": [{k: v for k, v in x.items() if k != "token"} | {
@@ -6263,6 +6338,23 @@ class Kopru:
         if op == "sunucu_kur":
             await self.sunucu_kur(m.get("ad") or "", list(m.get("ajanlar") or []))
             return {}
+        if op == "gorev_varsayilanlari":
+            return {"varsayilanlar": self.gorev_varsayilanlari()}
+        if op == "gorev_varsayilani":
+            ajan = m.get("ajan") or ""
+            if ajan not in SURUCULER:
+                raise ValueError("bilinmeyen ajan")
+            d = self.gorev_varsayilanlari()
+            yeni = {k: (m.get(k) or "").strip() or None for k in ("model", "effort")}
+            if any(yeni.values()):
+                d[ajan] = yeni
+            else:
+                d.pop(ajan, None)
+            EV.mkdir(parents=True, exist_ok=True)
+            gecici = EV / "gorev-varsayilanlari.json.yeni"
+            gecici.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(gecici, EV / "gorev-varsayilanlari.json")
+            return {"varsayilanlar": d}
         if op.startswith("opencode_"):
             g, eid = OPENCODE_GIRIS, str(m.get("entegrasyon") or "")
             cevap = m.get("cevap") if isinstance(m.get("cevap"), dict) else None
@@ -6730,8 +6822,13 @@ class Kopru:
             if not cwd.is_dir():
                 raise ValueError(f"klasör yok: {m.get('proje')}")
             mod = m.get("mod") if m.get("mod") in CLAUDE_MOD else ana.mod
+            # Model söylenmediyse kullanıcının Ayarlar'da bu ajan için seçtiği görev modeli ve effort'u
+            v = self.gorev_varsayilanlari().get(ajan) or {}
+            model = (m.get("model") or "").strip() or v.get("model") or None
+            effort = (m.get("effort") or "").strip() or (
+                v.get("effort") if not m.get("model") or m.get("model") == v.get("model") else None) or None
             o = SURUCULER[ajan](self, {"id": uuid.uuid4().hex[:12], "ajan": ajan, "cwd": str(cwd), "mod": mod,
-                                        "model": m.get("model") or None, "effort": m.get("effort") or None,
+                                        "model": model, "effort": effort,
                                         "baslik": kisa(m.get("baslik") or gorev.splitlines()[0], 60),
                                         "ana_oturum": ana.id})
             self.oturumlar[o.id] = o
@@ -6741,7 +6838,16 @@ class Kopru:
                                     "metin": gorev + f"\n\n(Bu görevi Atölye'de «{ana.baslik}» oturumu verdi; "
                                                      "bitince son mesajın ona rapor olarak gider: sonucu kısa ve "
                                                      "eksiksiz yaz.)"})
-            return {"id": o.id, "baslik": o.baslik, "ajan": ajan, "klasor": str(cwd)}
+            return {"id": o.id, "baslik": o.baslik, "ajan": ajan, "klasor": str(cwd), "model": model or "varsayılan",
+                    "effort": effort}
+        if op == "yan_modeller":
+            ajan = m.get("ajan") or ""
+            if ajan not in SURUCULER:
+                raise ValueError("ajan claude, codex, agy ya da opencode olmalı")
+            liste = await self.modeller(ajan)
+            return {"ajan": ajan, "gorev_varsayilani": self.gorev_varsayilanlari().get(ajan),
+                    "modeller": [{k: x.get(k) for k in ("id", "ad", "aciklama", "effortlar", "varsayilan")
+                                  if x.get(k) not in (None, [], False)} for x in liste[:80]]}
         if op == "yan_liste":
             return {"oturumlar": [{"id": o.id, "baslik": o.baslik, "ajan": o.ajan, "durum": o.durum,
                                    "onay_bekliyor": bool(o.onaylar), "son": o.son_metin}
@@ -7775,6 +7881,11 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
          "inputSchema": {"type": "object", "properties": {
              "gorev": {"type": "string", "description": "Tek başına anlaşılacak eksiksiz görev: amaç, dosyalar, "
                                                          "bitti sayılacak durum."},
+             "model": {"type": "string", "description": (
+                 "Yalnız kullanıcı belirli bir model istediyse: ajan_modelleri'nin verdiği tam kimlik (ör. "
+                 "gemini-4-neon, opencode/deepseek-v4.1-flash-free). Boşsa kullanıcının görev varsayılanı.")},
+             "effort": {"type": "string", "description": "Yalnız kullanıcı istediyse düşünme gücü (ör. low, "
+                                                         "medium, high). Boşsa görev varsayılanı."},
              "ajan": {"type": "string", "enum": ["claude", "codex", "agy", "opencode"],
                       "description": ("Varsayılan: bu oturumun ajanı. agy: Antigravity (Gemini). opencode: OpenCode "
                                       "(ücretsiz ve başka sağlayıcıların modelleri). Kurulu olmayan ajan seçilirse "
@@ -7784,6 +7895,12 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
              "mod": {"type": "string", "enum": ["sor", "otomatik", "duzenle", "plan"],
                      "description": "İzin kipi (varsayılan: bu oturumunki)."}},
              "required": ["gorev"]}},
+        {"name": "ajan_modelleri",
+         "description": ("Bir ajanın seçilebilen modelleri (kimlik, ad, effort düzeyleri) ve kullanıcının o ajan "
+                         "için seçtiği görev varsayılanı. Kullanıcı belirli bir model adı söylediğinde tam kimliği "
+                         "bulmak için kullan."),
+         "inputSchema": {"type": "object", "properties": {
+             "ajan": {"type": "string", "enum": ["claude", "codex", "agy", "opencode"]}}, "required": ["ajan"]}},
         {"name": "oturumlar", "description": "Bu oturumun açtığı yan oturumlar: başlık, ajan, durum, son yanıtın başı.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "oturum_durumu", "description": "Bir yan oturumun durumu, bekleyen onayları ve son yanıtının tamamı.",
@@ -7814,7 +7931,7 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
                  "Yeniden incelet çağırıyorsan: önceki her bulgu için kararın (geçerli/kısmen/geçersiz), ne "
                  "yaptığın ya da neden katılmadığın. İnceleyen bunu görür.")}}}},
     ]
-    islem = {"oturum_baslat": "yan_ac", "oturumlar": "yan_liste", "oturum_durumu": "yan_durum",
+    islem = {"oturum_baslat": "yan_ac", "ajan_modelleri": "yan_modeller", "oturumlar": "yan_liste", "oturum_durumu": "yan_durum",
              "oturuma_yaz": "yan_yaz", "oturumu_durdur": "yan_durdur", "incelet": "yan_incele",
              "kullaniciya_calistir": "yan_terminal"}
 
