@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.30.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.31.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -121,13 +121,22 @@ OPENCODE_ANAHTARLARI = {"ANTHROPIC_API_KEY": "anthropic", "OPENAI_API_KEY": "ope
 
 
 def opencode_saglayicilari() -> list[str]:
-    """OpenCode'a girişi yapılmış sağlayıcılar: ~/.local/share/opencode/auth.json ve ortamdaki anahtarlar."""
+    """OpenCode'a girişi yapılmış sağlayıcılar: v2'de opencode.db'nin credential tablosu, eskiden auth.json;
+    ortamdaki anahtarlar da sayılır."""
     ev = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "opencode"
+    ad: list[str] = []
+    try:
+        import sqlite3
+        if (ev / "opencode.db").is_file():
+            with sqlite3.connect(f"file:{ev / 'opencode.db'}?mode=ro", uri=True, timeout=2) as c:
+                ad = sorted({r[0] for r in c.execute("select integration_id from credential where active = 1")})
+    except Exception:
+        ad = []
     try:
         d = json.loads((ev / "auth.json").read_text(encoding="utf-8"))
-        ad = sorted(k for k in d if isinstance(d, dict)) if isinstance(d, dict) else []
+        ad += [k for k in d if k not in ad] if isinstance(d, dict) else []
     except (OSError, ValueError):
-        ad = []
+        pass
     return ad + [s for k, s in OPENCODE_ANAHTARLARI.items() if os.environ.get(k) and s not in ad]
 
 
@@ -2085,6 +2094,9 @@ class Oturum:
         d.pop("son_cevap", None)
         d.pop("raporlar", None)
         d["durum"] = self.durum
+        altlar = getattr(self, "altlar", None)
+        if altlar:  # çalışan alt ajanlar (Claude'un Agent aracı): listede oturumun altında görünür
+            d["alt_ajanlar"] = [dict(v, aid=k) for k, v in altlar.items()]
         if self.ana_oturum:
             ana = self.k.oturumlar.get(self.ana_oturum)
             d["ana_baslik"] = ana.baslik if ana else None
@@ -2344,6 +2356,10 @@ class ClaudeOturum(Oturum):
         self._gizli: set[str] = set()  # sohbette gösterilmeyen araç çağrıları (StructuredOutput)
         self._gorevler: dict[str, str] = {}  # alt ajan görev kimliği → başlatan araç kimliği
         self.yapili: dict | None = None  # --json-schema ile gelen yapılı yanıt (inceleme kararı)
+        self.altlar: dict[str, dict] = {}  # çalışan alt ajanlar: başlatan araç kimliği → açıklama, tür, arka
+
+    def _altlari_yay(self):
+        self.k.yayinla({"ev": "oturum", "oturum": self.id, "ozet": self.ozet()})
 
     def _args(self):
         a = [self.komut("claude"), "-p",
@@ -2480,10 +2496,14 @@ class ClaudeOturum(Oturum):
             aid = ev.get("tool_use_id") or self._gorevler.get(gid)
             if st == "task_started" and aid:
                 self._gorevler[gid] = aid
+                if aid in self.altlar:
+                    self.altlar[aid]["arka"] = bool(ev.get("is_backgrounded"))
             if not aid:
                 return
             if st == "task_notification":
                 self._gorevler.pop(gid, None)
+                if self.altlar.pop(aid, None) is not None:
+                    self._altlari_yay()
             self.yay({"ev": "alt_ajan", "aid": aid,
                       "durum": {"task_started": "basladi", "task_progress": "ilerliyor"}.get(st, "bitti"),
                       "aciklama": kisa(ev.get("description") or ev.get("summary") or "", 120),
@@ -2524,6 +2544,9 @@ class ClaudeOturum(Oturum):
                 ct = c.get("type")
                 if ust:
                     # Alt ajanın yalnız araçları gösterilir (kod şehrinde kendi robotu); metni sohbete karışmaz.
+                    if ct == "tool_use" and c.get("name") == "SubagentHandback":
+                        self._gizli.add(c.get("id"))  # alt ajanın raporunu teslim etmesi: adım değil
+                        continue
                     if ct == "tool_use":
                         girdi = c.get("input") or {}
                         self.yay({"ev": "arac", "aid": c.get("id"), "ad": c.get("name"), "alt": ust,
@@ -2546,6 +2569,10 @@ class ClaudeOturum(Oturum):
                     self.yay({"ev": "dusunce", "anahtar": anahtar, "metin": c.get("thinking") or ""})
                 elif ct == "tool_use":
                     girdi = c.get("input") or {}
+                    if c.get("name") in ("Agent", "Task"):
+                        self.altlar[c.get("id")] = {"aciklama": kisa(girdi.get("description") or "", 80),
+                                                    "tur": girdi.get("subagent_type"), "arka": False}
+                        self._altlari_yay()
                     self.yay({"ev": "arac", "aid": c.get("id"), "ad": c.get("name"),
                               "ozet": arac_ozeti(c.get("name", ""), girdi, self.cwd), "girdi": kisa(girdi, 60000)})
                     if c.get("name") in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
@@ -2560,6 +2587,10 @@ class ClaudeOturum(Oturum):
                         if c.get("tool_use_id") in self._gizli:
                             self._gizli.discard(c.get("tool_use_id"))
                             continue
+                        alt = self.altlar.get(c.get("tool_use_id"))
+                        if alt is not None and not alt.get("arka"):
+                            self.altlar.pop(c.get("tool_use_id"), None)
+                            self._altlari_yay()
                         cikti = c.get("content")
                         if isinstance(cikti, list):
                             cikti = "\n".join(x.get("text", "") for x in cikti if isinstance(x, dict))
@@ -2603,6 +2634,9 @@ class ClaudeOturum(Oturum):
                 self.sid = ev["session_id"]
             if isinstance(ev.get("structured_output"), dict):
                 self.yapili = ev["structured_output"]
+            if any(not v.get("arka") for v in self.altlar.values()):
+                self.altlar = {k: v for k, v in self.altlar.items() if v.get("arka")}
+                self._altlari_yay()
             self._acik.clear()
             self._dusAcik.clear()
             self.tur_sonu()
@@ -2900,6 +2934,9 @@ class ClaudeYardimci(ClaudeOturum):
     def tur_basi(self):
         # Claude Codex'in turunun içinde çalışır: değişen dosyaları Codex'in tur sonu bildirir.
         self.goruntu = None
+
+    def _altlari_yay(self):
+        pass  # kimliği Asistan'ınki: özeti yayınlamak Asistan sohbetinin özetini ezer
 
     def _args(self):
         a = super()._args()
@@ -4119,6 +4156,165 @@ def opencode_ayari(o: "Oturum") -> dict:
     if o.model:
         d["model"] = o.model
     return d
+
+
+# OpenCode'a sağlayıcı girişi: `opencode serve`in integration API'si (v2). Köprü sunucuyu gerektiğinde
+# 127.0.0.1'de, rastgele parolayla açar; cihaz girişinde bağlantı ve kod uygulamaya gider, anahtar
+# yapıştırılabilir. Kimlik bilgisi OpenCode'un kendi veritabanına yazılır, köprü saklamaz.
+OPENCODE_ONCELIKLI = ["opencode", "github-copilot", "openai", "anthropic", "openrouter", "google", "xai",
+                      "deepseek", "groq", "mistral"]
+
+
+class OpencodeGiris:
+    def __init__(self):
+        self.surec: asyncio.subprocess.Process | None = None
+        self.port = 0
+        self.parola = ""
+        self.son = 0.0
+        self._bekci: asyncio.Task | None = None
+
+    async def _http(self, yontem: str, yol: str, govde=None, sure: float = 30) -> tuple[int, dict]:
+        import urllib.request
+        import urllib.error
+        istek = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{yol}", method=yontem,
+            data=None if govde is None else json.dumps(govde).encode(),
+            headers={"Authorization": "Basic " + base64.b64encode(f"opencode:{self.parola}".encode()).decode(),
+                     "Content-Type": "application/json"})
+
+        def yap():
+            try:
+                with urllib.request.urlopen(istek, timeout=sure) as y:
+                    ham = y.read()
+                    return y.status, (json.loads(ham) if ham else {})
+            except urllib.error.HTTPError as e:
+                try:
+                    return e.code, json.loads(e.read() or b"{}")
+                except ValueError:
+                    return e.code, {}
+        return await asyncio.to_thread(yap)
+
+    async def hazir(self):
+        self.son = simdi()
+        if self.surec and self.surec.returncode is None:
+            return
+        yol = shutil.which("opencode")
+        if not yol:
+            raise RuntimeError("OpenCode bu makinede kurulu değil")
+        with socket.socket() as k:
+            k.bind(("127.0.0.1", 0))
+            self.port = k.getsockname()[1]
+        self.parola = secrets.token_urlsafe(24)
+        self.surec = await asyncio.create_subprocess_exec(
+            yol, "serve", "--hostname", "127.0.0.1", "--port", str(self.port), cwd=str(Path.home()),
+            env={**os.environ, "OPENCODE_SERVER_PASSWORD": self.parola},
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        for _ in range(120):  # ilk açılış sağlayıcı kataloğunu da yükler
+            await asyncio.sleep(0.5)
+            if self.surec.returncode is not None:
+                raise RuntimeError("OpenCode sunucusu açılamadı")
+            try:
+                kod, _ = await self._http("GET", "/api/integration", sure=5)
+                if kod == 200:
+                    break
+            except OSError:
+                continue
+        else:
+            await self.kapat()
+            raise RuntimeError("OpenCode sunucusu yanıt vermedi")
+        if not self._bekci or self._bekci.done():
+            self._bekci = asyncio.create_task(self._bekle())
+
+    async def _bekle(self):
+        while self.surec and self.surec.returncode is None:
+            await asyncio.sleep(60)
+            if simdi() - self.son > 900:  # 15 dk kullanılmadıysa kapat
+                await self.kapat()
+
+    async def kapat(self):
+        s, self.surec = self.surec, None
+        if s and s.returncode is None:
+            try:
+                s.terminate()
+                await asyncio.wait_for(s.wait(), 5)
+            except (ProcessLookupError, asyncio.TimeoutError):
+                try:
+                    s.kill()
+                except ProcessLookupError:
+                    pass
+
+    async def _api(self, yontem: str, yol: str, govde=None) -> dict:
+        await self.hazir()
+        kod, d = await self._http(yontem, yol, govde)
+        if kod == 404 and "NotFound" in str(d.get("_tag")):
+            await self._http("GET", "/api/integration")  # katalog tembel yüklenir: bir kez listele, yeniden dene
+            kod, d = await self._http(yontem, yol, govde)
+        if kod >= 400:
+            raise RuntimeError(d.get("message") or f"OpenCode yanıtı {kod}")
+        return d.get("data", d) if isinstance(d, dict) else {}
+
+    async def entegrasyonlar(self) -> list[dict]:
+        liste = []
+        ham = await self._api("GET", "/api/integration") or []
+        # Açılışta önce yalnız katalog (anahtar) gelir; cihaz/tarayıcı girişini eklentiler biraz sonra ekler.
+        def girisliler(h):
+            return {x.get("id") for x in h if any(m.get("type") == "oauth" for m in x.get("methods") or [])}
+        onceki = girisliler(ham)
+        for _ in range(20):  # cihaz/tarayıcı yöntemleri gelip iki okumada değişmeyene dek (en çok ~10 sn)
+            await asyncio.sleep(0.5)
+            ham = await self._api("GET", "/api/integration") or []
+            simdiki = girisliler(ham)
+            if simdiki and simdiki == onceki:
+                break
+            onceki = simdiki
+        for x in ham:
+            yontemler = []
+            for m in x.get("methods") or []:
+                if m.get("type") == "key":
+                    yontemler.append({"tur": "anahtar", "etiket": m.get("label") or "API anahtarı",
+                                      "form": m.get("form") or []})
+                elif m.get("type") == "oauth":
+                    yontemler.append({"tur": "oauth", "id": m.get("id"), "etiket": m.get("label") or "Giriş",
+                                      "form": m.get("form") or []})
+            if yontemler:
+                liste.append({"id": x["id"], "ad": x.get("name") or x["id"], "yontemler": yontemler,
+                              "bagli": any(c.get("type") == "credential" for c in x.get("connections") or [])})
+        sira = {k: i for i, k in enumerate(OPENCODE_ONCELIKLI)}
+        liste.sort(key=lambda e: (sira.get(e["id"], 99), e["ad"].lower()))
+        return liste
+
+    async def anahtar(self, eid: str, anahtar: str, cevap: dict | None):
+        if not anahtar.strip():
+            raise ValueError("anahtar boş")
+        await self._api("POST", f"/api/integration/{urllib.parse.quote(eid)}/connect/key",
+                        {"key": anahtar.strip(), **({"answer": cevap} if cevap else {})})
+
+    async def baslat(self, eid: str, yontem: str, cevap: dict | None) -> dict:
+        d = await self._api("POST", f"/api/integration/{urllib.parse.quote(eid)}/connect/oauth",
+                            {"methodID": yontem, **({"answer": cevap} if cevap else {})})
+        talimat = d.get("instructions") or ""
+        m = re.search(r"code:?\s*([A-Z0-9][A-Z0-9-]{3,})", talimat, re.I)
+        return {"deneme": d.get("attemptID"), "url": d.get("url"), "talimat": talimat,
+                "kod": m.group(1) if m else None, "mod": d.get("mode"), "yapistir": bool(d.get("paste"))}
+
+    async def durum(self, eid: str, deneme: str) -> dict:
+        d = await self._api("GET", f"/api/integration/{urllib.parse.quote(eid)}/connect/oauth/"
+                                   f"{urllib.parse.quote(deneme)}")
+        return {"durum": d.get("status"), "mesaj": d.get("message")}
+
+    async def tamamla(self, eid: str, deneme: str, kod: str | None):
+        await self._api("POST", f"/api/integration/{urllib.parse.quote(eid)}/connect/oauth/"
+                                f"{urllib.parse.quote(deneme)}/complete", {"code": kod})
+
+    async def iptal(self, eid: str, deneme: str):
+        try:
+            await self._api("DELETE", f"/api/integration/{urllib.parse.quote(eid)}/connect/oauth/"
+                                      f"{urllib.parse.quote(deneme)}")
+        except RuntimeError:
+            pass
+
+
+OPENCODE_GIRIS = OpencodeGiris()
 
 
 class OpencodeOturum(AcpOturum):
@@ -6067,6 +6263,25 @@ class Kopru:
         if op == "sunucu_kur":
             await self.sunucu_kur(m.get("ad") or "", list(m.get("ajanlar") or []))
             return {}
+        if op.startswith("opencode_"):
+            g, eid = OPENCODE_GIRIS, str(m.get("entegrasyon") or "")
+            cevap = m.get("cevap") if isinstance(m.get("cevap"), dict) else None
+            if op == "opencode_entegrasyonlar":
+                return {"entegrasyonlar": await g.entegrasyonlar()}
+            if op == "opencode_anahtar":
+                await g.anahtar(eid, str(m.get("anahtar") or ""), cevap)
+                return {}
+            if op == "opencode_giris_baslat":
+                return await g.baslat(eid, str(m.get("yontem") or ""), cevap)
+            if op == "opencode_giris_durum":
+                return await g.durum(eid, str(m.get("deneme") or ""))
+            if op == "opencode_giris_tamamla":
+                await g.tamamla(eid, str(m.get("deneme") or ""), m.get("kod") or None)
+                return {}
+            if op == "opencode_giris_iptal":
+                await g.iptal(eid, str(m.get("deneme") or ""))
+                return {}
+            raise ValueError("bilinmeyen istek")
         if op == "sunucu_kur_durum":
             return self.sunucu_kur_durum(m.get("ad") or "")
         if op == "sunucu_kur_iptal":
@@ -6507,7 +6722,7 @@ class Kopru:
         if op == "yan_ac":
             ajan = m.get("ajan") or ana.ajan
             if ajan not in SURUCULER:
-                raise ValueError("ajan claude ya da codex olmalı")
+                raise ValueError("ajan claude, codex, agy ya da opencode olmalı")
             gorev = (m.get("gorev") or "").strip()
             if not gorev:
                 raise ValueError("görev boş")
@@ -7560,7 +7775,10 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
          "inputSchema": {"type": "object", "properties": {
              "gorev": {"type": "string", "description": "Tek başına anlaşılacak eksiksiz görev: amaç, dosyalar, "
                                                          "bitti sayılacak durum."},
-             "ajan": {"type": "string", "enum": ["claude", "codex"], "description": "Varsayılan: bu oturumun ajanı."},
+             "ajan": {"type": "string", "enum": ["claude", "codex", "agy", "opencode"],
+                      "description": ("Varsayılan: bu oturumun ajanı. agy: Antigravity (Gemini). opencode: OpenCode "
+                                      "(ücretsiz ve başka sağlayıcıların modelleri). Kurulu olmayan ajan seçilirse "
+                                      "yan oturum hata verir.")},
              "proje": {"type": "string", "description": "~/projeler altındaki klasör (varsayılan: bu oturumun klasörü)."},
              "baslik": {"type": "string", "description": "Listede görünecek kısa başlık."},
              "mod": {"type": "string", "enum": ["sor", "otomatik", "duzenle", "plan"],

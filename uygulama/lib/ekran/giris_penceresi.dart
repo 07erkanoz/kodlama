@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../arayuz/ortak.dart';
 import '../model/calisma.dart';
 import '../servis/termux.dart';
+import 'opencode_giris.dart';
 import 'terminal_sayfasi.dart';
 
 /// Ajanın hesabına giriş: Termux açılmaz. Köprü CLI'ın giriş komutunu çalıştırır;
@@ -21,7 +22,13 @@ Future<void> girisPenceresi(
   String? sunucu,
 }) async {
   if (ajan == 'opencode') {
-    await _opencodeGirisi(context, c, sunucu);
+    // Köprünün makinesinde OpenCode'un giriş API'si: bağlantı ve kod burada.
+    // SSH'li sunucuda ya da eski köprüde terminal açılır.
+    if (sunucu == null && c.yetenek('opencode_giris')) {
+      await opencodeGirisi(context, c);
+    } else {
+      await _opencodeGirisi(context, c, sunucu);
+    }
     return;
   }
   if (sunucu != null) {

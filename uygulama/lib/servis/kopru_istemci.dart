@@ -183,6 +183,8 @@ class KopruIstemci {
   /// Uzun sürebilen işler: yanıtı 60 sn yerine 10 dakika beklenir (yoksa
   /// iş köprüde sürerken uygulama "yanıt vermedi" derdi).
   static const _uzunIsler = {
+    'opencode_entegrasyonlar',
+    'opencode_giris_baslat',
     'uzak_kopru_hazirla',
     'git_klonla',
     'git_push',

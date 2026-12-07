@@ -555,6 +555,16 @@ class _OturumListesiState extends State<OturumListesi> {
                             color: r.primary,
                           ),
                         ),
+                      // Ajanın şu an çalışan alt ajanları (Claude'un Agent aracı).
+                      if ((o['alt_ajanlar'] as List?)?.isNotEmpty == true)
+                        Text(
+                          _altAjanSatiri(o['alt_ajanlar'] as List),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.textTheme.bodySmall?.copyWith(
+                            color: r.tertiary,
+                          ),
+                        ),
                       const SizedBox(height: 1),
                       Text(
                         girinti
@@ -1131,4 +1141,17 @@ class _TemaDugmesi extends StatelessWidget {
       onSelectionChanged: (s) => calisma.temaDegistir(s.first),
     );
   }
+}
+
+/// "↳ 2 alt ajan çalışıyor · Explore: Folio katman haritası"
+String _altAjanSatiri(List altlar) {
+  final ilk = (altlar.first as Map).cast<String, dynamic>();
+  final ne = [
+    if ((ilk['tur'] as String?)?.isNotEmpty == true) ilk['tur'],
+    if ((ilk['aciklama'] as String?)?.isNotEmpty == true) ilk['aciklama'],
+  ].join(': ');
+  final sayi = altlar.length == 1
+      ? 'Alt ajan çalışıyor'
+      : '${altlar.length} alt ajan çalışıyor';
+  return '↳ $sayi${ne.isEmpty ? '' : ' · $ne'}';
 }

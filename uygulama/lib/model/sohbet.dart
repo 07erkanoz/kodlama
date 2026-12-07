@@ -138,6 +138,24 @@ class AracOge extends Oge {
   String? cikti;
   bool hata = false;
   bool bitti = false;
+
+  /// Alt ajan aracıysa (Claude'un Agent/Task'ı): alt ajanın kendi adımları.
+  /// Sohbete karışmaz, bu kartın altında toplanır.
+  final altlar = <AracOge>[];
+
+  /// Alt ajanın durumu (basladi, ilerliyor, bitti); arka planda çalışıyorsa
+  /// aracın sonucu hemen döner, iş görev bildirimiyle biter.
+  String? altDurum;
+  bool arka = false;
+
+  bool get altAjan => ad == 'Agent' || ad == 'Task' || altlar.isNotEmpty;
+
+  /// Alt ajan hâlâ çalışıyor mu (arka planda olan da dahil).
+  bool get altSuruyor =>
+      altAjan &&
+      (altDurum == 'basladi' ||
+          altDurum == 'ilerliyor' ||
+          (altDurum == null && !bitti));
 }
 
 class OnayOge extends Oge {
@@ -465,6 +483,19 @@ class Sohbet extends ChangeNotifier {
           ogeler.add(o);
         }
       case 'arac':
+        // Alt ajanın adımı: kendi kartının altına, sohbete karışmadan.
+        final ust = _araclar[e['alt']];
+        if (ust != null) {
+          final a = AracOge(
+            e['aid'] as String? ?? '',
+            e['ad'] as String? ?? '?',
+            e['ozet'] as String? ?? '',
+            e['girdi'] as String? ?? '',
+          );
+          _araclar[a.aid] = a;
+          ust.altlar.add(a);
+          break;
+        }
         // araç başladıysa önceki düşünme bitmiştir
         _dusunmeyiBitir();
         final o = AracOge(
@@ -482,6 +513,12 @@ class Sohbet extends ChangeNotifier {
             ..cikti = e['cikti'] as String?
             ..hata = e['hata'] == true
             ..bitti = true;
+        }
+      case 'alt_ajan':
+        final o = _araclar[e['aid']];
+        if (o != null) {
+          o.altDurum = e['durum'] as String?;
+          if (e['arka'] == true) o.arka = true;
         }
       case 'onay':
         final o = OnayOge(
@@ -651,6 +688,16 @@ class Sohbet extends ChangeNotifier {
       );
     }
     for (final o in ogeler.reversed) {
+      if (o is AracOge && o.altSuruyor) {
+        final son = o.altlar.lastOrNull;
+        return (
+          metin: son == null
+              ? 'Alt ajan çalışıyor'
+              : 'Alt ajan · ${aracEylemi(son.ad).toLowerCase()}',
+          ayrinti: son?.ozet ?? o.ozet,
+          onay: false,
+        );
+      }
       switch (o) {
         case OnayOge(kapandi: false, :final ozet):
           return (metin: 'Onayın bekleniyor', ayrinti: ozet, onay: true);

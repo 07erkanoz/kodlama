@@ -1719,7 +1719,7 @@ class _EtkinlikState extends State<_Etkinlik> {
     final t = Theme.of(context);
     final r = t.colorScheme;
     final a = widget.araclar;
-    final suruyor = a.any((x) => !x.bitti);
+    final suruyor = a.any((x) => !x.bitti || x.altSuruyor);
     final hata = a.where((x) => x.hata).length;
     final son = a.last;
     final (sonAd, sonSimge) = aracGorunumu(son.ad);
@@ -1964,11 +1964,24 @@ class _AracSatiriState extends State<_AracSatiri> {
                     ),
                   ),
                 ),
-                if (!o.bitti)
-                  const SizedBox(
-                    width: 12,
-                    height: 12,
-                    child: CircularProgressIndicator(strokeWidth: 1.5),
+                if (o.altlar.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: Text(
+                      '${o.altlar.length} adım',
+                      style: t.textTheme.labelSmall?.copyWith(
+                        color: r.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                if (!o.bitti || o.altSuruyor)
+                  const Padding(
+                    padding: EdgeInsets.only(left: 6),
+                    child: SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 1.5),
+                    ),
                   ),
               ],
             ),
@@ -1980,7 +1993,34 @@ class _AracSatiriState extends State<_AracSatiri> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (_komutMu(o.ad))
+                if (o.altAjan) ...[
+                  // Alt ajanın görevi, adımları ve (bitince) raporu
+                  Text(
+                    _altGorev(o.girdi) ?? o.ozet,
+                    maxLines: 6,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.textTheme.bodySmall?.copyWith(
+                      color: r.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  for (final x in o.altlar)
+                    _AracSatiri(oge: x, kok: widget.kok),
+                  if (o.altlar.isEmpty && o.altSuruyor)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Text(
+                        'Alt ajan başladı…',
+                        style: t.textTheme.bodySmall?.copyWith(
+                          color: r.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  if ((o.cikti ?? '').trim().isNotEmpty && !o.altSuruyor) ...[
+                    const SizedBox(height: 6),
+                    KodKutusu(metin: o.cikti!, hata: o.hata, enFazla: 400),
+                  ],
+                ] else if (_komutMu(o.ad))
                   KomutKarti(
                     komut: _komutMetni(o.girdi) ?? o.ozet,
                     cikti: o.cikti,
@@ -2003,6 +2043,7 @@ class _AracSatiriState extends State<_AracSatiri> {
                   KodKutusu(metin: _girdiMetni(o.girdi), enFazla: 160),
                 if ((o.cikti ?? '').trim().isNotEmpty &&
                     fark == null &&
+                    !o.altAjan &&
                     !_komutMu(o.ad) &&
                     o.ad != 'TodoWrite') ...[
                   const SizedBox(height: 6),
@@ -2017,6 +2058,15 @@ class _AracSatiriState extends State<_AracSatiri> {
 }
 
 bool _komutMu(String ad) => ad == 'Bash' || ad == 'Komut';
+
+/// Alt ajana verilen görev (Agent/Task girdisindeki prompt).
+String? _altGorev(String girdi) {
+  try {
+    final j = jsonDecode(girdi);
+    if (j is Map && j['prompt'] is String) return j['prompt'] as String;
+  } catch (_) {}
+  return null;
+}
 
 String? _komutMetni(String girdi) {
   try {

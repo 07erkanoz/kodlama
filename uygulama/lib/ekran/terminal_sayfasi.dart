@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
 
 import '../model/calisma.dart';
@@ -193,6 +194,30 @@ class _TusCubugu extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
         children: [
+          // Telefonda terminale uzun basıp yapıştırmak yok: panodaki metin
+          // olduğu gibi kabuğa yazılır (anahtar, kod, adres…).
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            child: TextButton.icon(
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFF0F1117),
+                backgroundColor: const Color(0xFF93C5FD),
+                minimumSize: const Size(44, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              onPressed: () async {
+                final pano = await Clipboard.getData(Clipboard.kTextPlain);
+                final metin = pano?.text;
+                if (metin != null && metin.isNotEmpty) t.yaz(metin);
+                odak.requestFocus();
+              },
+              icon: const Icon(Icons.content_paste_rounded, size: 15),
+              label: const Text('Yapıştır', style: TextStyle(fontSize: 13)),
+            ),
+          ),
           for (final (ad, veri) in tuslar)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 3),
