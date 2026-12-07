@@ -15,6 +15,7 @@ String ajanAdi(String ajan) => switch (ajan) {
   'claude' => 'Claude Code',
   'codex' => 'Codex',
   'agy' => 'Antigravity',
+  'opencode' => 'OpenCode',
   _ => ajan,
 };
 
@@ -23,6 +24,7 @@ String ajanKisaAdi(String ajan) => switch (ajan) {
   'claude' => 'Claude',
   'codex' => 'Codex',
   'agy' => 'Antigravity',
+  'opencode' => 'OpenCode',
   _ => ajan,
 };
 

@@ -330,6 +330,7 @@ class SehirOyunu {
     : robot = Robot(switch (ajan) {
         'codex' => const Color(0xFFDCEFFF),
         'agy' => const Color(0xFF7AA7FF),
+        'opencode' => const Color(0xFFE5E7EB),
         _ => const Color(0xFFFF8A5C),
       }, const V3(0, 9, 6));
 
@@ -934,6 +935,7 @@ class SehirOyunu {
   static Color inceleyenRengi(String ajan) => switch (ajan) {
     'codex' => const Color(0xFFDCEFFF),
     'agy' => const Color(0xFF7AA7FF),
+    'opencode' => const Color(0xFFE5E7EB),
     _ => const Color(0xFFFF8A5C),
   };
 

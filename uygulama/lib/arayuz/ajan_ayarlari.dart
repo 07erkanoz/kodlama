@@ -247,6 +247,7 @@ List<AyarBolumu> ajanAyarBolumleri({
           switch (ajan) {
             'claude' => 'Claude ayarlarındaki model',
             'agy' => 'Antigravity ayarlarındaki model',
+            'opencode' => 'OpenCode ayarlarındaki model',
             _ => 'Codex ayarlarındaki model',
           },
           true,
@@ -425,7 +426,7 @@ Future<void> incelemePaneliAc(
           secili: ajan ?? '',
           secenekler: [
             ('', 'Kapalı', 'Turlar incelenmez.', true),
-            for (final x in const ['claude', 'codex', 'agy'])
+            for (final x in const ['claude', 'codex', 'agy', 'opencode'])
               (
                 x,
                 ajanKisaAdi(x),
@@ -455,12 +456,7 @@ Future<void> incelemePaneliAc(
             modelSec: (v) => yaz({
               ...a,
               'model': v,
-              'effort': uygunEffort(
-                calisma,
-                ajan,
-                v,
-                a['effort'] as String?,
-              ),
+              'effort': uygunEffort(calisma, ajan, v, a['effort'] as String?),
             }),
             effortSec: (v) => yaz({...a, 'effort': v}),
             modSec: (_) {},

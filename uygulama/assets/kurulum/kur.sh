@@ -155,6 +155,18 @@ case "$(uname -m)" in
   *) NPM_CPU=""; GLIBC_LD="" ;;
 esac
 
+# glibc ile çalışan programların ortak hazırlığı (Claude, OpenCode).
+glibc_ortami() {
+  # glibc'nin ad çözümü için (Android'de /etc/resolv.conf yok).
+  mkdir -p "$PREFIX/glibc/etc" "$HOME/.atolye"
+  [ -s "$PREFIX/glibc/etc/resolv.conf" ] || printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > "$PREFIX/glibc/etc/resolv.conf"
+  # Termux'un LD_PRELOAD'ı (bionic) glibc sürecine yüklenemez: program için
+  # kaldırılır, programın açtığı kabuklara BASH_ENV ile geri verilir.
+  cat > "$HOME/.atolye/termux-ortam.sh" <<'SH'
+[ -n "$ATOLYE_LD_PRELOAD" ] && export LD_PRELOAD="$ATOLYE_LD_PRELOAD"
+SH
+}
+
 claude_kur() {
   if [ -z "$NPM_CPU" ]; then
     uyar "Claude Code bu işlemcide desteklenmiyor: $(uname -m)"
@@ -190,15 +202,7 @@ claude_kur() {
   chmod 755 "$hedef/claude.yeni"
   mv -f "$hedef/claude.yeni" "$hedef/claude"
 
-  # glibc'nin ad çözümü için (Android'de /etc/resolv.conf yok).
-  mkdir -p "$glibc/etc"
-  [ -s "$glibc/etc/resolv.conf" ] || printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > "$glibc/etc/resolv.conf"
-
-  # Termux'un LD_PRELOAD'ı (bionic) glibc sürecine yüklenemez: Claude için
-  # kaldırılır, Claude'un açtığı kabuklara BASH_ENV ile geri verilir.
-  cat > "$HOME/.atolye/termux-ortam.sh" <<'SH'
-[ -n "$ATOLYE_LD_PRELOAD" ] && export LD_PRELOAD="$ATOLYE_LD_PRELOAD"
-SH
+  glibc_ortami
   cat > "$PREFIX/bin/claude" <<SH
 #!$PREFIX/bin/sh
 # Atölye: Claude Code'un resmi linux paketi, Termux glibc ile.
@@ -227,6 +231,103 @@ agy_kur() {
   ln -sf "$HOME/.local/bin/agy" "$PREFIX/bin/agy"
   hash -r
   agy --version
+}
+
+# OpenCode: Android derlemesi yok. Resmi linux paketi (Bun ile derlenmiş tek dosya)
+# Termux'un glibc'siyle çalışır. Yükleyici yolu yerinde yamalanır: patchelf
+# bölümleri kaydırıp bu tür programları bozuyor. Yolun kendisi programın içinde
+# kaldığı için OpenCode'un kendini yeniden açtığı arka plan sunucusu da çalışır.
+opencode_kur() {
+  if [ -z "$NPM_CPU" ]; then
+    uyar "OpenCode bu işlemcide desteklenmiyor: $(uname -m)"
+    return 1
+  fi
+  echo "Termux glibc deposu ve araçları kuruluyor…"
+  "${APT[@]}" install glibc-repo || return 1
+  pkg update -y || return 1
+  "${APT[@]}" install glibc-runner python curl ripgrep || return 1
+  local ld="$PREFIX/glibc/lib/$GLIBC_LD" hedef="$HOME/.atolye/opencode" gecici bilgi ad url ozet
+  if [ ! -f "$ld" ]; then
+    uyar "glibc yükleyicisi bulunamadı: $ld"
+    return 1
+  fi
+  ad="opencode-linux-$NPM_CPU.tar.gz"
+  bilgi="$(curl -fsSL https://api.github.com/repos/anomalyco/opencode/releases/latest)" || return 1
+  read -r url ozet < <(printf '%s' "$bilgi" | python -c '
+import json, sys
+d = json.load(sys.stdin)
+a = next(x for x in d["assets"] if x["name"] == sys.argv[1])
+print(a["browser_download_url"], (a.get("digest") or "").removeprefix("sha256:"))
+' "$ad") || { uyar "OpenCode sürümü bulunamadı"; return 1; }
+  echo "İndiriliyor: $ad (yaklaşık 130 MB, açılınca 270 MB)…"
+  gecici="$(mktemp -d)"
+  if ! curl -fL --retry 3 -o "$gecici/$ad" "$url"; then
+    rm -rf "$gecici"; return 1
+  fi
+  if [ -n "$ozet" ] && ! echo "$ozet  $gecici/$ad" | sha256sum -c --status; then
+    uyar "İndirilen OpenCode doğrulanamadı (SHA-256 eşleşmedi)"
+    rm -rf "$gecici"; return 1
+  fi
+  tar xzf "$gecici/$ad" -C "$gecici" opencode || { rm -rf "$gecici"; return 1; }
+  python - "$gecici/opencode" "$ld" <<'PY' || { rm -rf "$gecici"; return 1; }
+# ELF64 programının yükleyicisini (PT_INTERP) yerinde değiştirir: hiçbir bayt kaydırılmaz.
+# Yeni yol, ilk PT_LOAD bölümünün sonundaki hizalama boşluğuna yazılır; PT_INTERP oraya
+# yönlendirilir. patchelf bölümleri kaydırıp tek dosyalık Bun programlarını bozuyor.
+import struct, sys
+yol, yeni = sys.argv[1], sys.argv[2].encode() + b"\0"
+with open(yol, "r+b") as f:
+    v = bytearray(f.read())
+    if v[:4] != b"\x7fELF" or v[4] != 2 or v[5] != 1:
+        sys.exit("64 bit küçük sonlu ELF değil")
+    phoff, = struct.unpack_from("<Q", v, 0x20)
+    phsize, phnum = struct.unpack_from("<HH", v, 0x36)
+    bolumler = []
+    for i in range(phnum):
+        o = phoff + i * phsize
+        bolumler.append((o,) + struct.unpack_from("<IIQQQQQQ", v, o))
+    interp = next((b for b in bolumler if b[1] == 3), None)
+    yuk = sorted((b for b in bolumler if b[1] == 1), key=lambda b: b[3])
+    if not interp or not yuk:
+        sys.exit("PT_INTERP ya da PT_LOAD yok")
+    eski = bytes(v[interp[3]:interp[3] + interp[6]])
+    if eski == yeni:
+        print("zaten yamalı"); sys.exit(0)
+    if len(yeni) <= interp[6]:  # sığıyorsa olduğu yere
+        v[interp[3]:interp[3] + interp[6]] = yeni.ljust(interp[6], b"\0")
+        struct.pack_into("<QQ", v, interp[0] + 32, len(yeni), len(yeni))
+    else:
+        o, tip, bay, off, va, pa, fs, ms, hiza = yuk[0]
+        son = off + fs
+        sonraki = min([b[3] for b in bolumler if b[3] >= son and b[6] > 0 and b is not yuk[0]] + [len(v)])
+        sonraki_va = min([b[4] for b in yuk[1:] if b[4] > va] + [1 << 63])
+        if fs != ms or son + len(yeni) > sonraki or va + fs + len(yeni) > sonraki_va \
+                or any(v[son:son + len(yeni)]):
+            sys.exit("ilk PT_LOAD'ın sonunda yer yok")
+        v[son:son + len(yeni)] = yeni
+        struct.pack_into("<QQQQ", v, interp[0] + 8, son, va + fs, va + fs, len(yeni))
+        struct.pack_into("<Q", v, interp[0] + 40, len(yeni))  # p_memsz
+        struct.pack_into("<QQ", v, o + 32, fs + len(yeni), ms + len(yeni))  # PT_LOAD büyür
+    f.seek(0); f.write(v)
+print("yamalandı:", sys.argv[2])
+PY
+  mkdir -p "$hedef"
+  chmod 755 "$gecici/opencode"
+  mv -f "$gecici/opencode" "$hedef/opencode"
+  rm -rf "$gecici"
+  glibc_ortami
+  cat > "$PREFIX/bin/opencode" <<SH
+#!$PREFIX/bin/sh
+# Atölye: OpenCode'un resmi linux paketi, Termux glibc ile.
+export ATOLYE_LD_PRELOAD="\${LD_PRELOAD:-}"
+export BASH_ENV="\$HOME/.atolye/termux-ortam.sh"
+unset LD_PRELOAD
+exec "\$HOME/.atolye/opencode/opencode" "\$@"
+SH
+  chmod 755 "$PREFIX/bin/opencode"
+  hash -r
+  # --version açılışta biten bir komut; Bun'un çalışma zamanı ancak gerçek işte
+  # çöker. Model listesi sunucuyu açar: çalıştığını o gösterir.
+  opencode --version && timeout 120 opencode models >/dev/null
 }
 
 codex_kur() {
@@ -317,6 +418,15 @@ faz_paketler() {
         else
           uyar "Antigravity kurulamadı; yukarıdaki hataya bak. Komutu yeniden çalıştırmak güvenlidir."
           BASARISIZ+=("agy")
+        fi
+        ;;
+      opencode)
+        adim "OpenCode kuruluyor (resmi linux paketi + Termux glibc)"
+        if opencode_kur; then
+          tamam "OpenCode kuruldu"
+        else
+          uyar "OpenCode kurulamadı; yukarıdaki hataya bak. Komutu yeniden çalıştırmak güvenlidir."
+          BASARISIZ+=("opencode")
         fi
         ;;
       *) uyar "bilinmeyen ajan: $ajan" ;;

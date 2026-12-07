@@ -225,6 +225,7 @@ abstract final class Tema {
   static Color ajanRengi(String ajan) => switch (ajan) {
     'claude' => const Color(0xFFD97757),
     'agy' => const Color(0xFF5B8DEF),
+    'opencode' => const Color(0xFFB8BCC6),
     _ => const Color(0xFF10A37F),
   };
 }

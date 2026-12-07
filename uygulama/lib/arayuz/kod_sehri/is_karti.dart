@@ -288,6 +288,7 @@ class _Icerik {
       'claude' => 'Claude',
       'codex' => 'Codex',
       'agy' => 'Antigravity',
+      'opencode' => 'OpenCode',
       _ => i.ajan,
     };
     final model = i.model == null || i.model!.isEmpty ? '' : ' · ${i.model}';

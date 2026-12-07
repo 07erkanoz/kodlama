@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../arayuz/ortak.dart';
 import '../model/calisma.dart';
 import '../servis/termux.dart';
+import 'terminal_sayfasi.dart';
 
 /// Ajanın hesabına giriş: Termux açılmaz. Köprü CLI'ın giriş komutunu çalıştırır;
 /// adres (ve Codex'te cihaz kodu) burada gösterilir, hesap girişi tarayıcıda
@@ -19,6 +20,10 @@ Future<void> girisPenceresi(
   String ajan, {
   String? sunucu,
 }) async {
+  if (ajan == 'opencode') {
+    await _opencodeGirisi(context, c, sunucu);
+    return;
+  }
   if (sunucu != null) {
     await c.girisBaslat(ajan, sunucu: sunucu);
     if (!context.mounted) return;
@@ -315,4 +320,35 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
     _kod.clear();
     await c.girisKodGonder(kod);
   }
+}
+
+/// OpenCode'un girişi sağlayıcı başınadır (OpenCode Zen, OpenRouter, GitHub
+/// Copilot, kendi API anahtarın…) ve etkileşimli bir seçiciyle yapılır: köprü
+/// onu sürmez, makinede bir terminal açılır ve `opencode auth login` hazır
+/// yazılır. Anahtar uygulamaya değil, OpenCode'un kendi dosyasına gider.
+Future<void> _opencodeGirisi(
+  BuildContext context,
+  Calisma c,
+  String? sunucu,
+) async {
+  final t = sunucu != null ? c.sunucuTerminali(sunucu) : c.terminal('');
+  await t.baslat();
+  t.yaz('opencode auth login\r');
+  if (!context.mounted) return;
+  await Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => TerminalSayfasi(
+        calisma: c,
+        cwd: t.cwd,
+        oturum: t,
+        baslik: sunucu == null
+            ? 'OpenCode girişi'
+            : 'OpenCode girişi · $sunucu',
+        ipucu:
+            'Oklarla sağlayıcını seç, Enter\'a bas; istenen anahtarı yapıştır '
+            'ya da tarayıcı girişini tamamla. Bitince geri dön.',
+      ),
+    ),
+  );
+  await c.yenile();
 }

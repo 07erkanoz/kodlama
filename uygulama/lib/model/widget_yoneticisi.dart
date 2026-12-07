@@ -53,6 +53,7 @@ class WidgetYoneticisi {
     'claude' => 'Claude',
     'codex' => 'Codex',
     'agy' => 'Antigravity',
+    'opencode' => 'OpenCode',
     _ => ajan.isEmpty ? 'Ajan' : '${ajan[0].toUpperCase()}${ajan.substring(1)}',
   };
 

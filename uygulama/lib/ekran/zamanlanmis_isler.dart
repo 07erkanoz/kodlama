@@ -247,6 +247,10 @@ class _IsPenceresiState extends State<_IsPenceresi> {
                           value: 'agy',
                           child: Text('Antigravity'),
                         ),
+                        DropdownMenuItem(
+                          value: 'opencode',
+                          child: Text('OpenCode'),
+                        ),
                       ],
                       onChanged: (v) => setState(() => _ajan = v ?? _ajan),
                     ),

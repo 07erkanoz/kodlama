@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.29.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.30.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -105,6 +105,8 @@ def giris_var(ajan: str) -> bool:
     if ajan == "codex":
         ev = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
         return (ev / "auth.json").is_file() or bool(os.environ.get("OPENAI_API_KEY"))
+    if ajan == "opencode":  # ücretsiz modelleri girişsiz çalışır; öteki sağlayıcılar auth.json'da
+        return True
     if ajan == "agy":  # Antigravity: Google girişi anahtarlıkta; işareti bu dosya
         return ((Path.home() / ".config" / "antigravity" / "credential-user-scope").is_file()
                 or bool(os.environ.get("GEMINI_API_KEY")))
@@ -113,8 +115,26 @@ def giris_var(ajan: str) -> bool:
             or bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")))
 
 
+OPENCODE_ANAHTARLARI = {"ANTHROPIC_API_KEY": "anthropic", "OPENAI_API_KEY": "openai",
+                        "OPENROUTER_API_KEY": "openrouter", "GEMINI_API_KEY": "google",
+                        "DEEPSEEK_API_KEY": "deepseek", "GROQ_API_KEY": "groq"}
+
+
+def opencode_saglayicilari() -> list[str]:
+    """OpenCode'a girişi yapılmış sağlayıcılar: ~/.local/share/opencode/auth.json ve ortamdaki anahtarlar."""
+    ev = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "opencode"
+    try:
+        d = json.loads((ev / "auth.json").read_text(encoding="utf-8"))
+        ad = sorted(k for k in d if isinstance(d, dict)) if isinstance(d, dict) else []
+    except (OSError, ValueError):
+        ad = []
+    return ad + [s for k, s in OPENCODE_ANAHTARLARI.items() if os.environ.get(k) and s not in ad]
+
+
 def giris_hesabi(ajan: str) -> str | None:
     """Girişin hangi hesapla yapıldığı (e-posta), yerel kimlik dosyalarından; bilinmiyorsa None."""
+    if ajan == "opencode":
+        return ", ".join(opencode_saglayicilari()) or "yalnız ücretsiz modeller"
     try:
         if ajan == "codex":
             ev = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
@@ -582,7 +602,7 @@ def inceleme_notu(o) -> str:
             "inceleyen itirazını görüp ya kabul eder ya gerekçeyle sürdürür. KARAR: ONAY gelince ya da araç sınıra "
             "gelindiğini söyleyince dur; anlaşamadığınız bulguları iki tarafın gerekçesiyle kullanıcıya bırak. "
             "Dosya değiştirmediysen (yalnız soru yanıtladıysan) çağırma.]\n\n")
-AJAN_ADLARI = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity"}
+AJAN_ADLARI = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity", "opencode": "OpenCode"}
 
 
 def ajanin_adi(ajan: str | None) -> str:
@@ -1424,7 +1444,7 @@ async def anahtara_guven(s: dict, parmak: str) -> dict:
 
 # Giriş kabuğu ~/.local/bin'i PATH'e her zaman koymaz (çoğu dağıtımda yalnız .bashrc
 # ekler); claude'un kurulum betiği oraya kurduğu için başa eklenir.
-UZAK_PATH = 'export PATH="$HOME/.local/bin:$HOME/bin:$PATH"; '
+UZAK_PATH = 'export PATH="$HOME/.local/bin:$HOME/bin:$HOME/.opencode/bin:$PATH"; '
 
 
 def proje_anahtari(sunucu: str | None, uzak_klasor: str | None, cwd: str | Path | None) -> str | None:
@@ -1454,7 +1474,7 @@ def uzak_komut(s: dict, klasor: str, args: list[str]) -> list[str]:
 # GitHub sürümünden). Giriş, bu cihazdaki giriş akışının aynısıdır; komut SSH ile sunucuda
 # çalışır, adres ve kod uygulamaya gelir.
 
-SUNUCU_AJANLARI = ("claude", "codex", "agy")
+SUNUCU_AJANLARI = ("claude", "codex", "agy", "opencode")
 
 SUNUCU_KUR_BETIK = r"""
 set -u
@@ -1495,6 +1515,12 @@ for ajan in $ATOLYE_AJANLAR; do
       if curl -fsSL https://antigravity.google/cli/install.sh | bash && [ -x "$HOME/.local/bin/agy" ]; then
         tamam "Antigravity $("$HOME/.local/bin/agy" --version 2>/dev/null | head -1)"
       else uyar "Antigravity kurulamadı"; hata=1; fi ;;
+    opencode)
+      adim "OpenCode kuruluyor (resmi kurulum)"
+      if curl -fsSL https://opencode.ai/install | bash -s -- --no-modify-path \
+         && [ -x "$HOME/.opencode/bin/opencode" ] && ln -sf "$HOME/.opencode/bin/opencode" "$HOME/.local/bin/opencode"; then
+        tamam "OpenCode $("$HOME/.local/bin/opencode" --version 2>/dev/null | head -1)"
+      else uyar "OpenCode kurulamadı"; hata=1; fi ;;
   esac
 done
 exit $hata
@@ -1502,14 +1528,16 @@ exit $hata
 
 # Sunucuda hangi araçlar var, hangi ajanlara giriş yapılmış (kimlik dosyası ya da anahtar).
 SUNUCU_DENE_BETIK = (
-    "echo ATOLYE_OK; command -v claude codex agy git lifeos lifeos-folio lifeos_folio; "
+    "echo ATOLYE_OK; PATH=\"$PATH:$HOME/.opencode/bin\"; command -v claude codex agy opencode git lifeos lifeos-folio lifeos_folio; "
     'for a in "claude:${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" '
     '"codex:${CODEX_HOME:-$HOME/.codex}/auth.json" '
-    '"agy:$HOME/.config/antigravity/credential-user-scope"; do '
+    '"agy:$HOME/.config/antigravity/credential-user-scope" '
+    '"opencode:${XDG_DATA_HOME:-$HOME/.local/share}/opencode/auth.json"; do '
     '[ -f "${a#*:}" ] && echo "ATOLYE_GIRIS ${a%%:*}"; done; '
     '[ -n "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && echo "ATOLYE_GIRIS claude"; '
     '[ -n "${OPENAI_API_KEY:-}" ] && echo "ATOLYE_GIRIS codex"; '
-    '[ -n "${GEMINI_API_KEY:-}" ] && echo "ATOLYE_GIRIS agy"; true')
+    '[ -n "${GEMINI_API_KEY:-}" ] && echo "ATOLYE_GIRIS agy"; '
+    '[ -n "${ANTHROPIC_API_KEY:-}${OPENAI_API_KEY:-}${OPENROUTER_API_KEY:-}" ] && echo "ATOLYE_GIRIS opencode"; true')
 
 
 async def sunucu_durumu(s: dict, sure: float = 25) -> tuple[int, str, str, dict]:
@@ -1517,7 +1545,9 @@ async def sunucu_durumu(s: dict, sure: float = 25) -> tuple[int, str, str, dict]
     kod, out, err = await calistir(ssh_hedef(s) + ["--", uzak_bash(SUNUCU_DENE_BETIK)], sure=sure)
     araclar = [Path(x).name for x in out.split() if x.startswith("/")]
     girisli = {x.split()[1] for x in out.splitlines() if x.startswith("ATOLYE_GIRIS ") and len(x.split()) > 1}
-    ajanlar = [{"ad": a, "kurulu": a in araclar, "giris": a in girisli} for a in SUNUCU_AJANLARI]
+    # OpenCode'un ücretsiz modelleri girişsiz çalışır: kuruluysa kullanılabilir
+    ajanlar = [{"ad": a, "kurulu": a in araclar, "giris": a in girisli or (a == "opencode" and a in araclar)}
+               for a in SUNUCU_AJANLARI]
     return kod, out, err, {"araclar": araclar, "ajanlar": ajanlar}
 
 
@@ -3672,6 +3702,13 @@ def cli_varsayilani(ajan: str) -> tuple[str | None, str | None]:
             ev = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
             d = tomllib.loads((ev / "config.toml").read_text())
             return d.get("model"), d.get("model_reasoning_effort")
+        if ajan == "opencode":
+            ev = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "opencode"
+            for ad in ("opencode.json", "opencode.jsonc", "config.json"):
+                if (ev / ad).is_file():
+                    metin = re.sub(r"^\s*//.*$", "", (ev / ad).read_text(), flags=re.M)
+                    return json.loads(metin).get("model"), None
+            return None, None
         if ajan == "agy":
             d = json.loads((Path.home() / ".gemini" / "antigravity-cli" / "settings.json").read_text())
             ad = str(d.get("model") or "")
@@ -3683,6 +3720,30 @@ def cli_varsayilani(ajan: str) -> tuple[str | None, str | None]:
 
 
 _AGY_MODELLER: tuple[float, list] | None = None
+_OPENCODE_MODELLER: tuple[float, list] | None = None
+
+
+async def opencode_modelleri() -> list[dict]:
+    """`opencode models`: girişi yapılmış sağlayıcıların "sağlayıcı/model" satırları."""
+    global _OPENCODE_MODELLER
+    if _OPENCODE_MODELLER and simdi() - _OPENCODE_MODELLER[0] < 600:
+        return _OPENCODE_MODELLER[1]
+    yol = shutil.which("opencode")
+    if not yol:
+        return []
+    kod, out, _ = await calistir([yol, "models"], sure=60)
+    if kod != 0:
+        return []
+    liste = []
+    for satir in ANSI.sub("", out).splitlines():
+        kimlik = satir.strip()
+        if not re.match(r"^[\w.-]+/\S+$", kimlik):
+            continue
+        saglayici, model = kimlik.split("/", 1)
+        liste.append({"id": kimlik, "ad": model, "aciklama": saglayici, "effortlar": [],
+                      "varsayilan_effort": None})
+    _OPENCODE_MODELLER = (simdi(), liste)
+    return liste
 
 
 async def agy_modelleri() -> list[dict]:
@@ -3751,7 +3812,10 @@ def agy_girdi(args: dict, konumlar: list) -> dict:
     return g or dict(a)
 
 
-class AgyOturum(Oturum):
+class AcpOturum(Oturum):
+    """Agent Client Protocol (ACP) konuşan ajanların ortak sürücüsü. Alt sınıf komutu, kipi, modeli
+    ve araç adlarını verir (Antigravity, OpenCode)."""
+
     def __init__(self, k, veri):
         super().__init__(k, veri)
         self._rid = 0
@@ -3785,7 +3849,7 @@ class AgyOturum(Oturum):
         await super()._oku()
         for f in self._bekleyen.values():  # süreç kapandı: bekleyen istekler boşa beklemesin
             if not f.done():
-                f.set_exception(RuntimeError("agy kapandı"))
+                f.set_exception(RuntimeError(f"{ajanin_adi(self.ajan)} kapandı"))
         self._bekleyen.clear()
 
     def _mcp(self) -> list[dict]:
@@ -3811,7 +3875,7 @@ class AgyOturum(Oturum):
             if kod != 0:
                 raise RuntimeError(kisa(err.strip(), 300) or "uzak klasör bulunamadı")
             cwd = out.strip().splitlines()[-1]
-        await self._baslat([self.komut("agy"), "acp"])
+        await self._baslat(self._acp_komut())
         await self._rpc("initialize", {"protocolVersion": 1, "clientInfo": {"name": "atolye", "version": SURUM},
                                        "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False},
                                                               "terminal": False}})
@@ -3829,6 +3893,19 @@ class AgyOturum(Oturum):
             r = await self._rpc("session/new", prm)
             self.sid = r.get("sessionId")
             self.k.oturumlari_kaydet()
+        await self._oturum_ayarla()
+
+    def _acp_komut(self) -> list[str]:
+        return [self.komut("agy"), "acp"]
+
+    def _arac_adi(self, ad: str, baslik: str, tur: str) -> str:
+        """Ajanın araç adı → Atölye'nin bildiği ad (sohbet, kod şehri ve izinler aynı adı kullanır)."""
+        return AGY_ARAC.get(ad, ad or baslik or "Araç")
+
+    def _girdi(self, args: dict, konumlar: list, tur: str = "") -> dict:
+        return agy_girdi(args, konumlar)
+
+    async def _oturum_ayarla(self):
         try:
             await self._rpc("session/set_mode", {"sessionId": self.sid, "modeId": AGY_MOD.get(self.mod, "default")})
         except RuntimeError:
@@ -3907,8 +3984,10 @@ class AgyOturum(Oturum):
             self.yay({"ev": "dusunce_parca", "anahtar": self._dusunce_anahtar, "metin": parca}, kaydet=False)
         elif t in ("tool_call", "tool_call_update"):
             aid = u.get("toolCallId") or ""
-            ad = AGY_ARAC.get(u.get("name") or "", u.get("name") or u.get("title") or "Araç")
-            girdi = agy_girdi(u.get("args") or u.get("rawInput") or {}, u.get("locations") or [])
+            ad = self._arac_adi(u.get("name") or "", u.get("title") or "", u.get("kind") or "")
+            girdi = self._girdi(u.get("args") or u.get("rawInput") or {}, u.get("locations") or [], u.get("kind") or "")
+            if aid not in self._gorulen and u.get("status") == "pending" and not (u.get("args") or u.get("rawInput")):
+                return  # girdisi henüz yok (OpenCode önce boş bildirir): dolunca gösterilir
             if aid not in self._gorulen:
                 self._gorulen.add(aid)
                 self._metni_kapat()
@@ -3932,7 +4011,8 @@ class AgyOturum(Oturum):
     def _izin(self, no, prm: dict):
         tc = prm.get("toolCall") or {}
         args = tc.get("args") or tc.get("rawInput") or {}
-        ad = AGY_ARAC.get(tc.get("name") or "", tc.get("name") or tc.get("title") or "Araç")
+        ad = self._arac_adi(tc.get("name") or "", tc.get("title") or "", tc.get("kind") or "")
+        girdi = self._girdi(args, tc.get("locations") or [], tc.get("kind") or "")
         if ad == "call_mcp_tool":
             ad = f"mcp__{args.get('ServerName', '?')}__{args.get('ToolName', '?')}"
         anahtar = f"agy{no}"
@@ -3940,10 +4020,9 @@ class AgyOturum(Oturum):
         sunucu = ad.split("__")[1] if ad.startswith("mcp__") else None
         if (self.mod == "serbest" or self.izinli(ad) or sorulmayan_mcp(sunucu)
                 or (sunucu and sunucu == self.dis_mcp) or mcp_okuma(ad)
-                or (ad == "Bash" and self.mod != "sor" and okuma_komutu(args.get("CommandLine")))):
+                or (ad == "Bash" and self.mod != "sor" and okuma_komutu(girdi.get("command")))):
             asyncio.create_task(self.onayla(anahtar, "izin"))
             return
-        girdi = agy_girdi(args, tc.get("locations") or [])
         self.yay({"ev": "onay", "rid": anahtar, "arac": ad,
                   "ozet": arac_ozeti(ad, girdi, self.cwd) or kisa(tc.get("title") or "", 300),
                   "girdi": kisa(girdi, 60000), "neden": ""})
@@ -3991,7 +4070,84 @@ class AgyOturum(Oturum):
         await super().kapat()
 
 
-SURUCULER = {"claude": ClaudeOturum, "codex": CodexOturum, "agy": AgyOturum}
+AgyOturum = AcpOturum  # Antigravity: tabanın kendi davranışı
+
+
+# --- OpenCode: `opencode acp` (ACP). Kip ve izinler OPENCODE_CONFIG_CONTENT ile verilir (oturum
+# başına süreç, ayar değişince yeniden açılır); model "sağlayıcı/model" adıyla config'te. Sağlayıcı
+# girişi OpenCode'un kendisinde (`opencode auth login`, uygulamada terminal açılır).
+
+# Atölye kipi → (OpenCode ajanı, izinler). Okuma komutlarını köprü kendisi onaylar (okuma_komutu).
+OPENCODE_MOD = {
+    "sor": ("build", {"edit": "ask", "bash": "ask", "webfetch": "ask"}),
+    "duzenle": ("build", {"edit": "allow", "bash": "ask", "webfetch": "ask"}),
+    "otomatik": ("build", {"edit": "allow", "bash": "ask", "webfetch": "allow"}),
+    "serbest": ("build", {"edit": "allow", "bash": "allow", "webfetch": "allow"}),
+    "plan": ("plan", {"edit": "deny", "bash": "ask", "webfetch": "allow"}),
+    "inceleme": ("build", {"edit": "deny", "bash": "ask", "webfetch": "allow"}),
+}
+OPENCODE_ARAC = {
+    "read": "Read", "edit": "Edit", "multiedit": "MultiEdit", "patch": "Edit", "apply_patch": "Edit",
+    "write": "Write", "bash": "Bash", "shell": "Bash", "grep": "Grep", "glob": "Glob", "list": "LS", "ls": "LS",
+    "webfetch": "WebFetch", "websearch": "WebSearch", "codesearch": "WebSearch", "todowrite": "TodoWrite",
+    "todoread": "TodoWrite", "task": "Task",
+}
+OPENCODE_TUR = {"read": "Read", "edit": "Edit", "execute": "Bash", "search": "Grep", "fetch": "WebFetch"}
+
+
+def opencode_girdi(args: dict, konumlar: list, tur: str = "") -> dict:
+    """OpenCode'un araç argümanları (camelCase) → Atölye'nin anahtarları."""
+    a = args if isinstance(args, dict) else {}
+    g = dict(a)
+    for kaynak, hedef in (("filePath", "file_path"), ("oldString", "old_string"), ("newString", "new_string"),
+                          ("command", "command"), ("pattern", "pattern"), ("url", "url"), ("content", "content"),
+                          ("query", "query")):
+        if a.get(kaynak) is not None:
+            g[hedef] = a[kaynak]
+    if a.get("path") and "file_path" not in g and tur in ("read", "edit", "delete"):
+        g["file_path"] = a["path"]  # okuma ve düzenleme: yol dosyanın kendisi (aramada klasör)
+    if "file_path" not in g and konumlar and tur in ("read", "edit", "delete"):
+        yol = (konumlar[0] or {}).get("path")
+        if yol:
+            g["file_path"] = yol
+    return g
+
+
+def opencode_ayari(o: "Oturum") -> dict:
+    ajan_adi, izin = OPENCODE_MOD.get(o.mod, OPENCODE_MOD["otomatik"])
+    d = {"$schema": "https://opencode.ai/config.json", "permission": izin}
+    if o.model:
+        d["model"] = o.model
+    return d
+
+
+class OpencodeOturum(AcpOturum):
+    def _acp_komut(self) -> list[str]:
+        # env ile: yerelde de SSH'li sunucuda da aynı biçimde çalışır
+        return ["env", "OPENCODE_CONFIG_CONTENT=" + json.dumps(opencode_ayari(self), ensure_ascii=False),
+                self.komut("opencode"), "acp"]
+
+    def _arac_adi(self, ad: str, baslik: str, tur: str) -> str:
+        b = (ad or baslik or "").strip()
+        return OPENCODE_ARAC.get(b.lower()) or OPENCODE_TUR.get(tur) or b or "Araç"
+
+    def _girdi(self, args: dict, konumlar: list, tur: str = "") -> dict:
+        return opencode_girdi(args, konumlar, tur)
+
+    async def _oturum_ayarla(self):
+        ajan_adi = OPENCODE_MOD.get(self.mod, OPENCODE_MOD["otomatik"])[0]
+        for secenek, deger in (("mode", ajan_adi), ("model", self.model), ("effort", self.effort)):
+            if not deger:
+                continue
+            try:  # sürdürülen oturum kendi kayıtlı seçimiyle açılır: seçim her açılışta yeniden verilir
+                await self._rpc("session/set_config_option",
+                                {"sessionId": self.sid, "configId": secenek, "value": deger})
+            except RuntimeError as e:
+                if secenek == "model":
+                    self.yay({"ev": "uyari", "metin": f"model seçilemedi ({deger}): {e}"})
+
+
+SURUCULER = {"claude": ClaudeOturum, "codex": CodexOturum, "agy": AgyOturum, "opencode": OpencodeOturum}
 
 SES_DILLERI = {
     "tr": "Yalnızca Türkçe konuş; kullanıcı başka dilde konuşsa da Türkçe cevap ver.",
@@ -5053,6 +5209,8 @@ class Kopru:
             return [dict(m, effortlar=CLAUDE_EFFORTLARI, varsayilan_effort=None) for m in CLAUDE_MODELLERI]
         if ajan == "agy":
             return await agy_modelleri()
+        if ajan == "opencode":
+            return await opencode_modelleri()
         if ajan != "codex":
             return []
         if self._codex_modelleri and simdi() - self._codex_modelleri[0] < 600:
@@ -5198,7 +5356,7 @@ class Kopru:
 
     async def ajanlar(self):
         out = []
-        for ad in ("claude", "codex", "agy"):
+        for ad in ("claude", "codex", "agy", "opencode"):
             yol = shutil.which(ad)
             surum = None
             if yol:
@@ -7483,7 +7641,8 @@ def kullanici_path_ekle():
     kullanıcıya kurduğu araçlar (~/.local/bin, ~/.npm-global/bin…) bulunamaz. Var olanlar PATH'in başına eklenir."""
     ev = Path.home()
     yollar = os.environ.get("PATH", "").split(os.pathsep)
-    for d in (ev / ".local/bin", ev / "bin", ev / ".npm-global/bin", ev / ".bun/bin", ev / ".cargo/bin"):
+    for d in (ev / ".local/bin", ev / "bin", ev / ".npm-global/bin", ev / ".bun/bin", ev / ".cargo/bin",
+              ev / ".opencode/bin"):
         if d.is_dir() and str(d) not in yollar:
             yollar.insert(0, str(d))
     os.environ["PATH"] = os.pathsep.join(yollar)

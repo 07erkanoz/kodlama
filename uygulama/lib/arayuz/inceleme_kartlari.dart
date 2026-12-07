@@ -9,6 +9,7 @@ String ajanaYonelme(String ajan) => switch (ajan) {
   'claude' => "Claude'a",
   'codex' => "Codex'e",
   'agy' => "Antigravity'ye",
+  'opencode' => "OpenCode'a",
   _ => ajan,
 };
 

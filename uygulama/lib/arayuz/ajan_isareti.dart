@@ -17,7 +17,13 @@ const _agySvg =
     '<path fill="#000" d="M12 1.5c.5 4.9 2.6 8.1 10.5 10.5-7.9 2.4-10 5.6-10.5 10.5C11.5 17.6 9.4 14.4 1.5 12 9.4 9.6 11.5 6.4 12 1.5z"/>'
     '<circle cx="19" cy="5" r="1.6" fill="#000"/></svg>';
 
-/// Ajanın işareti: 'claude', 'codex' ya da 'agy'.
+// OpenCode: markanın logosu değil, yalın bir terminal çerçevesi ve imleç.
+const _opencodeSvg =
+    '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">'
+    '<path fill="#000" fill-rule="evenodd" d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h16V5H4z"/>'
+    '<rect x="7" y="8" width="10" height="8" fill="#000"/></svg>';
+
+/// Ajanın işareti: 'claude', 'codex', 'agy' ya da 'opencode'.
 class AjanIsareti extends StatelessWidget {
   const AjanIsareti({
     super.key,
@@ -35,6 +41,7 @@ class AjanIsareti extends StatelessWidget {
     switch (ajan) {
       'claude' => _claudeSvg,
       'agy' => _agySvg,
+      'opencode' => _opencodeSvg,
       _ => _codexSvg,
     },
     width: boyut,
