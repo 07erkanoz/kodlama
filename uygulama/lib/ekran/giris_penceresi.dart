@@ -352,3 +352,28 @@ Future<void> _opencodeGirisi(
   );
   await c.yenile();
 }
+
+/// Termux dışında (masaüstü ya da bağlı olunan başka makinenin köprüsü)
+/// OpenCode'u kurar: köprünün makinesinde terminal açılır, resmi kurulum
+/// komutu hazır yazılır; kullanıcı inceleyip Enter'a basar. Köprü kurulanı
+/// yeniden başlamadan görür (~/.opencode/bin).
+Future<void> opencodeKur(BuildContext context, Calisma c) async {
+  final t = c.terminal('');
+  await t.baslat();
+  t.yaz('curl -fsSL https://opencode.ai/install | bash');
+  if (!context.mounted) return;
+  await Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => TerminalSayfasi(
+        calisma: c,
+        cwd: t.cwd,
+        oturum: t,
+        baslik: 'OpenCode kurulumu · ${c.kopruEtiketi}',
+        ipucu:
+            'OpenCode\'un resmi kurulum komutu hazır: Enter\'a bas. Bitince '
+            'geri dön; OpenCode ajan listesinde görünür.',
+      ),
+    ),
+  );
+  await c.yenile();
+}

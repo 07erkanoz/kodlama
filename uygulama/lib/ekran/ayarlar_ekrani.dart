@@ -641,6 +641,17 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                       child: Text(a['kurulu'] == true ? 'Güncelle' : 'Kur'),
                     ),
                   ],
+                  // Termux dışında (masaüstü, başka makinenin köprüsü) OpenCode
+                  // o makinede terminalde resmi betikle kurulur.
+                  if (!termux &&
+                      a['ad'] == 'opencode' &&
+                      a['kurulu'] != true) ...[
+                    const SizedBox(width: 4),
+                    FilledButton(
+                      onPressed: () => opencodeKur(context, c),
+                      child: const Text('Kur'),
+                    ),
+                  ],
                 ],
               ),
             ),
