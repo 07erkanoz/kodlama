@@ -92,6 +92,7 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
   final _kod = TextEditingController();
   bool _acildi = false;
   bool _kapaniyor = false;
+  bool _kodGitti = false; // kod gönderildi, doğrulama bekleniyor
 
   Calisma get c => widget.calisma;
 
@@ -294,7 +295,9 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
               const SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'Giriş tamamlanınca burası kendiliğinden kapanır.',
+                  _kodGitti
+                      ? 'Kod gönderildi, doğrulanıyor…'
+                      : 'Giriş tamamlanınca burası kendiliğinden kapanır.',
                   style: t.textTheme.bodySmall?.copyWith(
                     color: r.onSurfaceVariant,
                   ),
@@ -339,6 +342,7 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
     final kod = _kod.text.trim();
     if (kod.isEmpty) return;
     _kod.clear();
+    setState(() => _kodGitti = true);
     await c.girisKodGonder(kod);
   }
 }

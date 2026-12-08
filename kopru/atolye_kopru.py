@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.34.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.34.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali"]
@@ -6074,6 +6074,8 @@ class Kopru:
         ana, surec, loop = durum["pty"], durum["surec"], asyncio.get_running_loop()
         tampon, enter, jeton, hata = "", 0, None, None
         kuyruk: asyncio.Queue = asyncio.Queue()
+        temizle = re.compile(r"\x1b\[[0-9;?<>=]*[a-zA-Z~]|\x1b\][^\x07]*\x07|\x1b[=>78()]")
+        jeton_ara = re.compile(r"sk-ant-oat\d+-[A-Za-z0-9_\-]{20,}")
 
         def okunabilir():
             try:
@@ -6090,16 +6092,19 @@ class Kopru:
                     veri = await asyncio.wait_for(kuyruk.get(), 1.0)
                 except asyncio.TimeoutError:
                     veri = None
+                if veri:  # süreç anahtarı yazıp hemen kapanabilir: son parça da okunur
+                    duz = temizle.sub("\n", veri.decode(errors="replace"))
+                    tampon = (tampon + duz)[-30000:]
+                    if m := jeton_ara.search(tampon):
+                        jeton = m.group(0)
+                        break
+                    if m := re.search(r"(?i)oauth error:?\s*([^\n]{0,300})", tampon):
+                        hata = m.group(1).strip()
+                        break
                 if veri == b"" or surec.returncode is not None:
                     break
                 if not veri:
                     continue
-                duz = re.sub(r"\x1b\[[0-9;?<>=]*[a-zA-Z~]|\x1b\][^\x07]*\x07|\x1b[=>78()]", "\n",
-                             veri.decode(errors="replace"))
-                tampon = (tampon + duz)[-30000:]
-                if m := re.search(r"sk-ant-oat\d+-[A-Za-z0-9_\-]{20,}", tampon):
-                    jeton = m.group(0)
-                    break
                 if durum["url"] is None and (m := re.search(r"https://\S*(?:oauth|authorize)\S*", tampon)):
                     durum["url"] = m.group(0).rstrip(".,)")
                     self.yayinla({"ev": "giris", "tur": "url", "ajan": "claude_jeton", "url": durum["url"]})
@@ -6108,8 +6113,6 @@ class Kopru:
                 elif durum["url"] is None and enter < 5 and re.search(r"(?i)enter to (confirm|continue)", duz):
                     enter += 1  # ilk açılış ekranları (tema vb.): varsayılanla geç
                     os.write(ana, b"\r")
-                if m := re.search(r"(?i)(oauth error|error:)\s*([^\n]{0,200})", duz):
-                    hata = m.group(2).strip() or m.group(1)
         finally:
             loop.remove_reader(ana)
             try:
@@ -6134,8 +6137,13 @@ class Kopru:
             basarili = bool(jeton)
             durum["bitti"], durum["basarili"] = True, basarili
             if not basarili:
+                son = " ".join(x.strip() for x in tampon.splitlines() if len(x.strip()) > 3)[-300:]
+                if hata and ("wasn't accepted" in hata or "invalid" in hata.lower()):
+                    hata = ("Kod kabul edilmedi (eksik, süresi dolmuş ya da önceki bir denemeden). "
+                            "Yeniden dene; açılan yeni sayfanın kodunu yapıştır.")
                 hata = ("Süre doldu." if durum.get("zaman_asimi") else "İptal edildi." if durum.get("iptal") else
-                        f"Anahtar alınamadı: {hata}" if hata else "Anahtar alınamadı.")
+                        f"Anahtar alınamadı: {hata}" if hata else
+                        f"Anahtar alınamadı. Claude'un son mesajı: {son}" if son else "Anahtar alınamadı.")
             self.yayinla({"ev": "giris", "tur": "bitti", "ajan": "claude_jeton", "basarili": basarili,
                           "hata": None if basarili else hata})
 
