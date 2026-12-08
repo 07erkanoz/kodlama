@@ -254,7 +254,12 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             ),
           ],
-          if (widget.ajan == 'claude' || widget.ajan == 'agy') ...[
+          // Claude, Claude sunucu anahtarı ve Antigravity tarayıcıda bir kod
+          // gösterir; köprü kod istediğini bildirirse başka girişlerde de.
+          if (widget.ajan == 'claude' ||
+              widget.ajan == 'claude_jeton' ||
+              widget.ajan == 'agy' ||
+              g.kodIste) ...[
             const SizedBox(height: 18),
             Text(
               '2. Sayfa bir kod gösterirse buraya yapıştır:',
