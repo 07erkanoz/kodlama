@@ -120,7 +120,11 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
     }
     // Adres (Codex'te kod da) gelince tarayıcıyı bir kez kendiliğinden aç;
     // yalnız telefonda (masaüstünde istenmeyen pencere açmasın).
-    final hazir = g.url != null && (widget.ajan == 'claude' || g.kod != null);
+    final hazir =
+        g.url != null &&
+        (widget.ajan == 'claude' ||
+            widget.ajan == 'claude_jeton' ||
+            g.kod != null);
     if (hazir && !_acildi && Termux.destekleniyor) {
       _acildi = true;
       if (g.kod != null) Clipboard.setData(ClipboardData(text: g.kod!));
@@ -155,7 +159,12 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
         children: [
           const Icon(Icons.check_circle, size: 48, color: Color(0xFF22C55E)),
           const SizedBox(height: 12),
-          Text('$ad hesabına giriş yapıldı.', style: t.textTheme.titleSmall),
+          Text(
+            widget.ajan == 'claude_jeton'
+                ? 'Sunucular için Claude anahtarı alındı.'
+                : '$ad hesabına giriş yapıldı.',
+            style: t.textTheme.titleSmall,
+          ),
         ],
       );
     } else if (bitti) {

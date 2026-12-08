@@ -31,6 +31,7 @@ String ajanKisaAdi(String ajan) => switch (ajan) {
 /// Giriş penceresinde hesabın adı: ajanlar ve GitHub.
 String girisAdi(String ad) => switch (ad) {
   'gh' => 'GitHub',
+  'claude_jeton' => 'Claude (sunucu anahtarı)',
   _ => ajanAdi(ad),
 };
 

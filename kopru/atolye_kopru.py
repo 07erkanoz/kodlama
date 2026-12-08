@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.33.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.34.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -1558,6 +1558,222 @@ def uzak_komut(s: dict, klasor: str, args: list[str]) -> list[str]:
     return ssh_hedef(s) + ["--", uzak_bash(ic)]
 
 
+# ---------------------------------------------------------------- kimlik kanalı
+#
+# Kimlikler (GitHub, Claude'un uzun ömürlü giriş anahtarı, API anahtarları) yalnız bu köprüde durur; sunuculara
+# yazılmaz. Atölye bir sunucuda komut ya da ajan çalıştırırken SSH bir Unix soketi iletir (ssh -R): sunucudaki
+# küçük yardımcı (atolye-kimlik) gerektiği an kimliği o soketten ister, kimlik yalnız o işin belleğinde durur.
+# SSH ajan iletimi gibi: bağlantı açıkken sunucudaki root soketi kullanabilir, kalıcı bir şey alamaz. Sunucunun
+# kendi girişleri (gh, ~/.git-credentials, ~/.claude) varsa önce onlar kullanılır; hiçbirine dokunulmaz.
+
+KIMLIK_DOSYASI = "kimlik.json"
+KIMLIK_ANAHTARLARI = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY",
+                      "DEEPSEEK_API_KEY")
+KIMLIK_SURUMU = "2"
+UZAK_ATOLYE_BIN = '"$HOME/.atolye/bin"'
+
+# Sunucudaki yardımcı: git'in kimlik yardımcısı ("get") ya da adla (gh, claude, env) bir kimlik ister. Soket
+# ATOLYE_KIMLIK'te ya da (sunucudaki köprünün ajanları için) /tmp'deki sahibine ait iletilmiş soketlerde aranır.
+UZAK_KIMLIK_YARDIMCI = r"""#!/bin/sh
+# surum KIMLIK_SURUMU - Atölye kimlik yardımcısı: kimliği bağlı Atölye köprüsünden ister, diske yazmaz.
+al() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS --max-time 20 --unix-socket "$1" "http://atolye/$2" 2>/dev/null
+  else
+    python3 -c 'import socket,sys
+s=socket.socket(socket.AF_UNIX); s.settimeout(20); s.connect(sys.argv[1])
+s.sendall(("GET /"+sys.argv[2]+" HTTP/1.0\r\n\r\n").encode())
+d=b"".join(iter(lambda: s.recv(65536), b""))
+h,_,b=d.partition(b"\r\n\r\n")
+sys.exit(0 if h.split(b" ")[1:2]==[b"200"] and not sys.stdout.buffer.write(b) else 1)' "$1" "$2" 2>/dev/null
+  fi
+}
+iste() {
+  if [ -n "${ATOLYE_KIMLIK:-}" ] && [ -S "$ATOLYE_KIMLIK" ]; then al "$ATOLYE_KIMLIK" "$1"; return; fi
+  for s in $(ls -t /tmp/.atolye-k-*.sock 2>/dev/null); do
+    [ -S "$s" ] && [ -O "$s" ] || continue
+    if al "$s" "$1"; then return 0; fi
+  done
+  return 1
+}
+case "${1:-}" in
+  get)
+    h=""; while IFS= read -r l && [ -n "$l" ]; do case "$l" in host=*) h="${l#host=}";; esac; done
+    [ "$h" = github.com ] && iste git
+    exit 0 ;;
+  store|erase) cat >/dev/null; exit 0 ;;
+  "") exit 2 ;;
+  *) iste "$1" ;;
+esac
+""".replace("KIMLIK_SURUMU", KIMLIK_SURUMU)
+
+# gh sarmalayıcı: sunucuda gh girişi yoksa jetonu yalnız bu çağrı için ister (GH_TOKEN), sonra asıl gh'yi çalıştırır.
+UZAK_GH_SARMAL = r"""#!/bin/sh
+# surum KIMLIK_SURUMU - Atölye: gh, sunucuda giriş yoksa bağlı köprünün GitHub kimliğiyle
+d="$(cd "$(dirname "$0")" && pwd)"
+p="$(printf '%s' "$PATH" | tr ':' '\n' | grep -vx "$d" | paste -sd: -)"
+g="$(PATH="$p" command -v gh)" || { echo "gh kurulu değil" >&2; exit 127; }
+if [ -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] && ! "$g" auth token -h github.com >/dev/null 2>&1; then
+  t="$("$d/atolye-kimlik" gh)" && [ -n "$t" ] && GH_TOKEN="$t" && export GH_TOKEN
+fi
+exec "$g" "$@"
+""".replace("KIMLIK_SURUMU", KIMLIK_SURUMU)
+
+
+def kimlik_yerel_soket(ad: str, ev: Path = EV) -> Path:
+    """Bu köprünün o sunucu için dinlediği soket (aynı yol köprüde ve makineler MCP'sinde hesaplanır)."""
+    ad_ = hashlib.sha1(ad.encode()).hexdigest()[:12] + ".sock"
+    yol = ev / "kimlik" / ad_
+    if len(str(yol)) > 100:  # Unix soket yolu ~108 bayt sınırlı
+        yol = Path(tempfile.gettempdir()) / f"atolye-kimlik-{os.getuid()}" / ad_
+    return yol
+
+
+def _uzak_kimlik_kur() -> str:
+    """Sunucuda yardımcıyı ~/.atolye/bin'e koyan (sürümü eskiyse yenileyen) kabuk parçası; sır içermez."""
+    b = UZAK_ATOLYE_BIN
+    return (f'[ "$(sed -n 2p {b}/atolye-kimlik 2>/dev/null | cut -d" " -f3)" = {KIMLIK_SURUMU} ] || '
+            f'{{ mkdir -p {b} && printf %s {shlex.quote(UZAK_KIMLIK_YARDIMCI)} > {b}/atolye-kimlik && '
+            f'printf %s {shlex.quote(UZAK_GH_SARMAL)} > {b}/gh && chmod 755 {b}/atolye-kimlik {b}/gh; }} 2>/dev/null; '
+            f'export PATH={b}:"$PATH" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.https://github.com.helper '
+            f'GIT_CONFIG_VALUE_0="!$HOME/.atolye/bin/atolye-kimlik"; ')
+
+
+# Ajan başlarken: sunucuda Claude girişi yoksa köprünün uzun ömürlü anahtarı, tanımlı olmayan API anahtarları.
+UZAK_AJAN_KIMLIGI = (
+    'if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ] && '
+    '[ ! -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" ]; then '
+    'ATOLYE_T="$(atolye-kimlik claude 2>/dev/null)" && [ -n "$ATOLYE_T" ] && '
+    'export CLAUDE_CODE_OAUTH_TOKEN="$ATOLYE_T"; fi; unset ATOLYE_T; '
+    'eval "$(atolye-kimlik env 2>/dev/null)"; ')
+
+
+def kimlik_ssh(s: dict, hedef: list[str], ev: Path = EV) -> tuple[list[str], str]:
+    """SSH komutuna kimlik kanalı: (-R'li ssh argümanları, uzak komutun önüne gelecek kabuk parçası). Sunucu
+    için kanal kapatıldıysa ya da köprü dinlemiyorsa (soket yok) olduğu gibi döner."""
+    yerel = kimlik_yerel_soket(s.get("ad") or "", ev)
+    if s.get("kimlik") is False or not yerel.is_socket():
+        return hedef, ""
+    uzak = f"/tmp/.atolye-k-{secrets.token_hex(8)}.sock"
+    on = f"export ATOLYE_KIMLIK={uzak}; " + _uzak_kimlik_kur()
+    return [hedef[0], "-o", "ExitOnForwardFailure=no", "-R", f"{uzak}:{yerel}", *hedef[1:]], on
+
+
+def kimlikli_komut(s: dict, klasor: str, args: list[str], ajan: bool = False, ev: Path = EV) -> list[str]:
+    """uzak_komut gibi; kimlik kanalıyla. ajan=True: Claude anahtarı ve API anahtarları da (yoksa) verilir."""
+    hedef, on = kimlik_ssh(s, ssh_hedef(s), ev)
+    if not on:
+        return hedef + ["--", uzak_bash(f"cd {_uzak_hedef(klasor)} && exec {shlex.join(args)}")]
+    if ajan:
+        on += UZAK_AJAN_KIMLIGI
+    # exec değil: iş bitince iletilen soket silinsin (sshd onu kendisi silmez).
+    return hedef + ["--", uzak_bash(on + f"cd {_uzak_hedef(klasor)} && {shlex.join(args)}; k=$?; "
+                                         'rm -f "$ATOLYE_KIMLIK"; exit $k')]
+
+
+def kimlik_oku(ev: Path = EV) -> dict:
+    try:
+        d = json.loads((ev / KIMLIK_DOSYASI).read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def kimlik_yaz(d: dict, ev: Path = EV):
+    ev.mkdir(parents=True, exist_ok=True)
+    gecici = ev / (KIMLIK_DOSYASI + ".yeni")
+    fd = os.open(gecici, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f)
+    os.replace(gecici, ev / KIMLIK_DOSYASI)
+
+
+def kimlik_soketlerini_temizle():
+    """/tmp'de bu kullanıcının bayatlamış iletilmiş soketleri (dinleyeni kalmamış: bağlantı reddedilir) silinir."""
+    for p in Path("/tmp").glob(".atolye-k-*.sock"):
+        try:
+            if p.lstat().st_uid != os.getuid() or not p.is_socket():
+                continue
+            with socket.socket(socket.AF_UNIX) as k:
+                k.settimeout(3)
+                k.connect(str(p))
+        except ConnectionRefusedError:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def kimlik_istemcisi(istek: str) -> str | None:
+    """Bu makinede (sunucudaki köprüde) çalışan ajan için: iletilmiş bir kimlik soketinden kimlik ister."""
+    adaylar = []
+    for p in Path("/tmp").glob(".atolye-k-*.sock"):
+        try:
+            st = p.lstat()
+        except OSError:
+            continue
+        if st.st_uid == os.getuid() and p.is_socket():
+            adaylar.append((st.st_mtime, p))
+    for _, p in sorted(adaylar, reverse=True):
+        try:
+            with socket.socket(socket.AF_UNIX) as k:
+                k.settimeout(10)
+                k.connect(str(p))
+                k.sendall(f"GET /{istek} HTTP/1.0\r\n\r\n".encode())
+                veri = b"".join(iter(lambda: k.recv(65536), b""))
+        except OSError:
+            continue
+        bas, _, govde = veri.partition(b"\r\n\r\n")
+        if bas.split(b" ")[1:2] == [b"200"]:
+            return govde.decode(errors="replace")
+    return None
+
+
+def yerel_kimlik_ortami(ajan: str) -> dict[str, str]:
+    """Sunucudaki köprünün başlattığı ajana: git/gh yardımcısı her zaman; Claude anahtarı ve API anahtarları
+    bu makinede kendi girişi yoksa, bağlı köprü (telefon) kimlik soketini iletiyorsa."""
+    # Yalnız bu makine bir sunucu olarak kullanılıyorsa (bağlı bir köprü kimlik iletiyorsa): telefonda ve
+    # kendi masaüstünde ajanların PATH'i ve git ayarı değişmez.
+    def benim(p: Path) -> bool:
+        try:
+            return p.lstat().st_uid == os.getuid()
+        except OSError:
+            return False
+    if TERMUX or not any(benim(p) for p in Path("/tmp").glob(".atolye-k-*.sock")):
+        return {}
+    ev_bin = EV / "bin"
+    env = {}
+    if (ev_bin / "atolye-kimlik").exists():
+        env.update({"PATH": f"{ev_bin}:{os.environ.get('PATH', '')}", "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": "credential.https://github.com.helper",
+                    "GIT_CONFIG_VALUE_0": f"!{ev_bin / 'atolye-kimlik'}"})
+    if ajan == "claude" and not (os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY")) \
+            and not giris_var("claude"):
+        if t := (kimlik_istemcisi("claude") or "").strip():
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = t
+    for satir in (kimlik_istemcisi("env-satir") or "").splitlines():
+        k, _, v = satir.partition("=")
+        if k in KIMLIK_ANAHTARLARI and v and not os.environ.get(k) and not (
+                k == "ANTHROPIC_API_KEY" and "CLAUDE_CODE_OAUTH_TOKEN" in env):
+            env[k] = v
+    return env
+
+
+def yerel_kimlik_yardimcisi_kur():
+    """Sunucudaki köprü: yardımcıyı ~/.atolye/bin'e koyar (ajanların git/gh'si iletilen kimliği kullanabilsin)."""
+    if TERMUX:  # telefon sunucu olarak kullanılmaz
+        return
+    b = EV / "bin"
+    try:
+        b.mkdir(parents=True, exist_ok=True)
+        for ad, icerik in (("atolye-kimlik", UZAK_KIMLIK_YARDIMCI), ("gh", UZAK_GH_SARMAL)):
+            p = b / ad
+            if not p.exists() or p.read_text() != icerik:
+                p.write_text(icerik)
+                p.chmod(0o755)
+    except OSError:
+        pass
+
+
 # --- sunucuya ajan kurulumu ve girişi
 #
 # Ajanlar SSH'li sunucuda çalışır; orada kurulu ve girişli olmaları gerekir. Kurulum root
@@ -1619,7 +1835,10 @@ exit $hata
 
 # Sunucuda hangi araçlar var, hangi ajanlara giriş yapılmış (kimlik dosyası ya da anahtar).
 SUNUCU_DENE_BETIK = (
-    "echo ATOLYE_OK; PATH=\"$PATH:$HOME/.opencode/bin\"; command -v claude codex agy opencode git lifeos lifeos-folio lifeos_folio; "
+    "echo ATOLYE_OK; PATH=\"$PATH:$HOME/.opencode/bin\"; command -v claude codex agy opencode git gh lifeos lifeos-folio lifeos_folio; "
+    # GitHub: gh girişi ya da (gh yoksa) git'in kimlik deposundaki github.com kaydı
+    '{ gh auth token -h github.com >/dev/null 2>&1 || grep -qs "@github.com" "$HOME/.git-credentials"; } '
+    '&& echo "ATOLYE_GIRIS github"; '
     'for a in "claude:${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" '
     '"codex:${CODEX_HOME:-$HOME/.codex}/auth.json" '
     '"agy:$HOME/.config/antigravity/credential-user-scope" '
@@ -1639,7 +1858,8 @@ async def sunucu_durumu(s: dict, sure: float = 25) -> tuple[int, str, str, dict]
     # OpenCode'un ücretsiz modelleri girişsiz çalışır: kuruluysa kullanılabilir
     ajanlar = [{"ad": a, "kurulu": a in araclar, "giris": a in girisli or (a == "opencode" and a in araclar)}
                for a in SUNUCU_AJANLARI]
-    return kod, out, err, {"araclar": araclar, "ajanlar": ajanlar}
+    github = {"kurulu": "gh" in araclar, "giris": "github" in girisli}
+    return kod, out, err, {"araclar": araclar, "ajanlar": ajanlar, "github": github}
 
 
 async def uzak_giris_var(s: dict, ajan: str) -> bool:
@@ -2034,6 +2254,63 @@ async def uzak_kopru_hazirla(s: dict, port: int = 8765, ev: str = "", ak: str = 
             "durum": alan.get("DURUM", ""), "linger": alan.get("LINGER") == "1", "port": port}
 
 
+# Atölye'yi sunucudan kaldırır: servis, köprü süreçleri, ~/.atolye (köprü, venv, yardımcılar, geçmiş), Atölye'nin
+# git kayıtları (refs/atolye/*, turların bilinen depolarında), /tmp'deki kimlik soketleri ve bu cihazın tünel
+# anahtarının authorized_keys satırı. Sunucunun kendi girişlerine (~/.claude, ~/.codex, gh) ve kullanıcının SSH
+# anahtarına dokunmaz.
+UZAK_KOPRU_KALDIR = r"""
+set -u
+EVD="$HOME/.atolye"; PUB="${1:-}"
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl --user disable --now atolye-kopru.service >/dev/null 2>&1 || true
+fi
+rm -f "$HOME/.config/systemd/user/atolye-kopru.service"
+command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload >/dev/null 2>&1 || true
+for p in $(ps -eo pid=,args= | awk -v k="$EVD/kopru/atolye_kopru.py" '$2 ~ /python/ && index($0, k) {print $1}'); do
+  kill "$p" 2>/dev/null || true
+done
+if [ -d "$EVD/turlar" ] && command -v python3 >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+  python3 - "$EVD/turlar" <<'PY' || true
+import glob, json, os, subprocess, sys
+depolar = set()
+for f in glob.glob(os.path.join(sys.argv[1], "*.json")):
+    try:
+        depolar.update(x["ust"] for x in json.load(open(f)) if isinstance(x, dict) and x.get("ust"))
+    except Exception:
+        pass
+for d in depolar:
+    r = subprocess.run(["git", "-C", d, "for-each-ref", "--format=%(refname)", "refs/atolye/"],
+                       capture_output=True, text=True)
+    for ref in r.stdout.split():
+        subprocess.run(["git", "-C", d, "update-ref", "-d", ref], capture_output=True)
+PY
+fi
+rm -rf "$EVD"
+for d in "$HOME/projeler" "$HOME/Projeler"; do rmdir "$d" 2>/dev/null || true; done  # yalnız boşsa
+find /tmp -maxdepth 1 -name '.atolye-k-*.sock' -user "$(id -u)" -exec rm -f {} + 2>/dev/null || true
+f="$HOME/.ssh/authorized_keys"
+if [ -n "$PUB" ] && [ -f "$f" ] && grep -qF "$PUB" "$f"; then
+  grep -vF "$PUB" "$f" > "$f.atolye" || true
+  cat "$f.atolye" > "$f"; rm -f "$f.atolye"
+fi
+[ -e "$EVD" ] && { echo "ATOLYE_HATA=$EVD silinemedi"; exit 3; }
+echo ATOLYE_TAMAM
+"""
+
+
+async def uzak_kopru_kaldir(s: dict) -> dict:
+    pub = KOPRU_ANAHTAR.with_suffix(".pub")
+    pub_metin = " ".join(pub.read_text().split()[:2]) if pub.exists() else ""
+    kod, out, err = await calistir(ssh_hedef(s) + ["--", shlex.join(["sh", "-c", UZAK_KOPRU_KALDIR, "atolye",
+                                                                         pub_metin])], sure=120)
+    alan = dict(re.findall(r"^ATOLYE_(\w+)=(.*)$", out, re.M))
+    if "ATOLYE_TAMAM" not in out:
+        if alan.get("HATA"):
+            raise RuntimeError(alan["HATA"])
+        raise await ssh_hatasi(s, err or out, "Atölye sunucudan kaldırılamadı")
+    return {}
+
+
 def bos_port() -> int:
     with socket.socket() as k:
         k.bind(("127.0.0.1", 0))
@@ -2063,8 +2340,15 @@ class Tunel:
 
     def _args(self) -> list[str]:
         s = self.s
+        # Kimlik kanalı: sunucudaki köprünün ajanları git/gh ve (girişleri yoksa) Claude anahtarını bu köprüden
+        # alır. Sunucu soket iletimine izin vermezse tünel yine açılır (ExitOnForwardFailure=no; -L'yi ac()
+        # bağlantıyla doğrular).
+        yerel = kimlik_yerel_soket(s.get("ad") or "")
+        kimlik = ([] if s.get("kimlik") is False or not yerel.is_socket() else
+                  ["-R", f"/tmp/.atolye-k-{secrets.token_hex(8)}.sock:{yerel}"])
         return ["ssh", "-N", *_atlama_secenegi(s), "-i", str(KOPRU_ANAHTAR), "-o", "IdentitiesOnly=yes",
-                "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "StrictHostKeyChecking=accept-new",
+                "-o", "BatchMode=yes", "-o", f"ExitOnForwardFailure={'no' if kimlik else 'yes'}", *kimlik,
+                "-o", "StrictHostKeyChecking=accept-new",
                 "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
                 "-L", f"127.0.0.1:{self.yerel_port}:127.0.0.1:{self.uzak_port}",
                 "-p", str(s.get("port") or 22), _ssh_adres(s)]
@@ -2379,7 +2663,10 @@ class Oturum:
             s = self.k.sunucular().get(self.sunucu)
             if not s:
                 raise ValueError(f"sunucu bulunamadı: {self.sunucu}")
-            args = uzak_komut(s, self.uzak_klasor or "~", args)
+            args = kimlikli_komut(s, self.uzak_klasor or "~", args, ajan=True)
+        elif not self.istemci:
+            # Bu makine bir sunucuysa ve bağlı köprü kimlik iletiyorsa (git/gh, Claude anahtarı, API anahtarları).
+            env.update(await asyncio.to_thread(yerel_kimlik_ortami, self.ajan))
         self.surec = await asyncio.create_subprocess_exec(
             *args, cwd=str(self.cwd), env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -5104,7 +5391,7 @@ class Kopru:
         async def is_():
             try:
                 p = await asyncio.create_subprocess_exec(
-                    *uzak_komut(s, klasor, ["bash", "-lc", komut + " 2>&1"]), stdin=asyncio.subprocess.DEVNULL,
+                    *kimlikli_komut(s, klasor, ["bash", "-lc", komut + " 2>&1"]), stdin=asyncio.subprocess.DEVNULL,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, limit=4 * 1024 * 1024)
                 son = 0.0
                 tampon: list[str] = []
@@ -5611,6 +5898,9 @@ class Kopru:
 
     async def giris_baslat(self, ajan: str, sunucu: str | None = None):
         """Ajanın hesap girişi. [sunucu] verilirse giriş komutu SSH ile o sunucuda çalışır."""
+        if ajan == "claude_jeton" and not sunucu:
+            self.giris_iptal()
+            return await self._claude_jeton_al()
         if ajan not in GIRIS_KOMUT:
             raise ValueError("bilinmeyen ajan")
         self.giris_iptal()
@@ -5759,6 +6049,96 @@ class Kopru:
                 self.giris_sorunlari.pop("agy", None)
             self.yayinla({"ev": "giris", "tur": "bitti", "ajan": "agy", "basarili": basarili, "hata": hata})
 
+    async def _claude_jeton_al(self):
+        """Sunucular için Claude'un uzun ömürlü giriş anahtarı (`claude setup-token`): bu cihazın girişini
+        değiştirmez, ayrı bir anahtar üretir; köprü onu kimlik.json'da tutar, sunuculara kimlik kanalıyla verir.
+        Etkileşimli komut geniş bir sanal terminalde açılır (adres ve anahtar tek satırda gelsin)."""
+        yol = shutil.which("claude")
+        if not yol:
+            raise RuntimeError("Claude bu cihazda kurulu değil.")
+        import pty
+        ana, alt = pty.openpty()
+        fcntl.ioctl(ana, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 3000, 0, 0))
+        env = {**os.environ, "BROWSER": "true", "TERM": "xterm-256color"}
+        surec = await asyncio.create_subprocess_exec(yol, "setup-token", stdin=alt, stdout=alt, stderr=alt, env=env,
+                                                     cwd=str(Path.home()), start_new_session=True)
+        os.close(alt)
+        durum = {"surec": surec, "ajan": "claude_jeton", "url": None, "kod": None, "kod_iste": False, "pty": ana,
+                 "bitti": False, "basarili": None, "satirlar": deque(maxlen=60), "sunucu": None}
+        self._giris = durum
+        self.yayinla({"ev": "giris", "tur": "basladi", "ajan": "claude_jeton", "sunucu": None})
+        asyncio.create_task(self._claude_jeton_oku(durum))
+        asyncio.get_running_loop().call_later(GIRIS_SURESI, self._giris_zaman_asimi, durum)
+
+    async def _claude_jeton_oku(self, durum: dict):
+        ana, surec, loop = durum["pty"], durum["surec"], asyncio.get_running_loop()
+        tampon, enter, jeton, hata = "", 0, None, None
+        kuyruk: asyncio.Queue = asyncio.Queue()
+
+        def okunabilir():
+            try:
+                veri = os.read(ana, 65536)
+            except OSError:
+                veri = b""
+            kuyruk.put_nowait(veri)
+            if not veri:
+                loop.remove_reader(ana)
+        loop.add_reader(ana, okunabilir)
+        try:
+            while not durum["bitti"]:
+                try:
+                    veri = await asyncio.wait_for(kuyruk.get(), 1.0)
+                except asyncio.TimeoutError:
+                    veri = None
+                if veri == b"" or surec.returncode is not None:
+                    break
+                if not veri:
+                    continue
+                duz = re.sub(r"\x1b\[[0-9;?<>=]*[a-zA-Z~]|\x1b\][^\x07]*\x07|\x1b[=>78()]", "\n",
+                             veri.decode(errors="replace"))
+                tampon = (tampon + duz)[-30000:]
+                if m := re.search(r"sk-ant-oat\d+-[A-Za-z0-9_\-]{20,}", tampon):
+                    jeton = m.group(0)
+                    break
+                if durum["url"] is None and (m := re.search(r"https://\S*(?:oauth|authorize)\S*", tampon)):
+                    durum["url"] = m.group(0).rstrip(".,)")
+                    self.yayinla({"ev": "giris", "tur": "url", "ajan": "claude_jeton", "url": durum["url"]})
+                    durum["kod_iste"] = True
+                    self.yayinla({"ev": "giris", "tur": "kod_iste", "ajan": "claude_jeton"})
+                elif durum["url"] is None and enter < 5 and re.search(r"(?i)enter to (confirm|continue)", duz):
+                    enter += 1  # ilk açılış ekranları (tema vb.): varsayılanla geç
+                    os.write(ana, b"\r")
+                if m := re.search(r"(?i)(oauth error|error:)\s*([^\n]{0,200})", duz):
+                    hata = m.group(2).strip() or m.group(1)
+        finally:
+            loop.remove_reader(ana)
+            try:
+                os.killpg(surec.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                await asyncio.wait_for(surec.wait(), 5)
+            except asyncio.TimeoutError:
+                try:
+                    os.killpg(surec.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            try:
+                os.close(ana)
+            except OSError:
+                pass
+            if jeton:
+                d = kimlik_oku()
+                d["claude"] = jeton
+                kimlik_yaz(d)
+            basarili = bool(jeton)
+            durum["bitti"], durum["basarili"] = True, basarili
+            if not basarili:
+                hata = ("Süre doldu." if durum.get("zaman_asimi") else "İptal edildi." if durum.get("iptal") else
+                        f"Anahtar alınamadı: {hata}" if hata else "Anahtar alınamadı.")
+            self.yayinla({"ev": "giris", "tur": "bitti", "ajan": "claude_jeton", "basarili": basarili,
+                          "hata": None if basarili else hata})
+
     async def _agy_girisli(self, durum: dict, zorla: bool = False) -> bool:
         s = durum.get("sunucu")
         if not s:
@@ -5859,8 +6239,8 @@ class Kopru:
             s = self.sunucular().get(sunucu)
             if not s:
                 raise ValueError("sunucu bulunamadı")
-            hedef = [("-tt" if x == "-T" else x) for x in ssh_hedef(s)]
-            ic = f"cd {_uzak_hedef(klasor or '~')} 2>/dev/null; exec \"${{SHELL:-bash}}\" -l"
+            hedef, on = kimlik_ssh(s, [("-tt" if x == "-T" else x) for x in ssh_hedef(s)])
+            ic = on + f"cd {_uzak_hedef(klasor or '~')} 2>/dev/null; exec \"${{SHELL:-bash}}\" -l"
             t = Terminal(self, Path.home(), sutun, satir, argv=hedef + ["--", uzak_bash(ic)],
                          baslik=f"{sunucu}:{klasor or '~'}")
         else:
@@ -6189,7 +6569,7 @@ class Kopru:
         cwd = m.get("cwd") or "~"
 
         async def kos(args, sure=120):
-            return await calistir(uzak_komut(s, cwd, args), sure=sure)
+            return await calistir(kimlikli_komut(s, cwd, args), sure=sure)
         if op == "git_durum":
             return await git_durum(cwd, kos)
         if op == "git_fark":
@@ -6218,6 +6598,93 @@ class Kopru:
             return sunuculari_coz(json.loads((EV / "sunucular.json").read_text()))
         except (OSError, ValueError):
             return {}
+
+    # --- kimlik kanalı: her kayıtlı sunucu için bir Unix soketi; SSH (-R) onu sunucuya iletir.
+
+    async def kimlik_dongusu(self):
+        self._kimlik_soketleri: dict[str, asyncio.AbstractServer] = {}
+        self.kimlik_son: dict[str, dict] = {}
+        tur = 0
+        while True:
+            try:
+                await self.kimlik_soketlerini_hazirla()
+                if tur % 12 == 0:  # dakikada bir: bu makine bir sunucuysa bayat iletilmiş soketler
+                    await asyncio.to_thread(kimlik_soketlerini_temizle)
+            except Exception as e:
+                print("kimlik:", e, file=sys.stderr)
+            tur += 1
+            await asyncio.sleep(5)
+
+    async def kimlik_soketlerini_hazirla(self):
+        adlar = set(self.sunucular())
+        for ad in list(self._kimlik_soketleri):
+            if ad not in adlar:
+                self._kimlik_soketleri.pop(ad).close()
+                kimlik_yerel_soket(ad).unlink(missing_ok=True)
+        for ad in adlar:
+            yol = kimlik_yerel_soket(ad)
+            if ad in self._kimlik_soketleri and yol.is_socket():
+                continue
+            if ad in self._kimlik_soketleri:
+                self._kimlik_soketleri.pop(ad).close()
+            yol.parent.mkdir(parents=True, exist_ok=True)
+            os.chmod(yol.parent, 0o700)
+            yol.unlink(missing_ok=True)
+            sunucu = await asyncio.start_unix_server(
+                lambda r, w, ad=ad: self._kimlik_baglantisi(ad, r, w), path=str(yol))
+            os.chmod(yol, 0o600)
+            self._kimlik_soketleri[ad] = sunucu
+
+    async def _kimlik_baglantisi(self, ad: str, r: asyncio.StreamReader, w: asyncio.StreamWriter):
+        try:
+            ilk = (await asyncio.wait_for(r.readline(), 10)).decode(errors="replace").split()
+            while (await asyncio.wait_for(r.readline(), 10)).strip():
+                pass
+            istek = ilk[1].strip("/") if len(ilk) > 1 else ""
+            govde = await self.kimlik_cevabi(ad, istek)
+            if govde is None:
+                w.write(b"HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            else:
+                veri = govde.encode()
+                w.write(b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n" % len(veri)
+                        + veri)
+            await w.drain()
+        except (asyncio.TimeoutError, OSError, IndexError):
+            pass
+        finally:
+            w.close()
+
+    async def kimlik_cevabi(self, ad: str, istek: str) -> str | None:
+        s = self.sunucular().get(ad)
+        if not s or s.get("kimlik") is False:
+            return None
+        d = kimlik_oku()
+        govde = None
+        if istek in ("git", "gh") and d.get("github") is not False and shutil.which("gh"):
+            kod, out, _ = await calistir(["gh", "auth", "token", "-h", "github.com"], sure=20)
+            t = out.strip()
+            if kod == 0 and t:
+                govde = f"username=x-access-token\npassword={t}\n" if istek == "git" else t
+        elif istek == "claude":
+            govde = d.get("claude") or None
+        elif istek in ("env", "env-satir"):
+            anahtar = {k: v for k, v in (d.get("anahtarlar") or {}).items()
+                       if k in KIMLIK_ANAHTARLARI and v and not (k == "ANTHROPIC_API_KEY" and d.get("claude"))}
+            if istek == "env":
+                govde = "".join(f'[ -n "${{{k}:-}}" ] || export {k}={shlex.quote(v)}\n' for k, v in anahtar.items())
+            else:
+                govde = "".join(f"{k}={v}\n" for k, v in anahtar.items())
+        if govde:
+            self.kimlik_son[ad] = {"tur": istek, "zaman": simdi()}
+            self.yayinla({"ev": "kimlik_kullanildi", "sunucu": ad, "tur": istek})
+        return govde
+
+    def kimlik_durumu(self) -> dict:
+        d = kimlik_oku()
+        return {"github": d.get("github") is not False, "claude": bool(d.get("claude")),
+                "anahtarlar": sorted(k for k, v in (d.get("anahtarlar") or {}).items() if v),
+                "bilinen_anahtarlar": list(KIMLIK_ANAHTARLARI),
+                "son": getattr(self, "kimlik_son", {})}
 
     # --- proje başına izinler: {anahtar: {"mod": ..., "hep": {ajan: [araç/tür, ...]}}}
 
@@ -6829,6 +7296,7 @@ class Kopru:
                 raise ValueError("geçersiz kullanıcı adı")
             hepsi = self.sunucular()
             eski_ad = m.get("eski_ad")
+            onceki = dict(hepsi.get(eski_ad or ad) or {})
             if eski_ad and eski_ad != ad and eski_ad in hepsi:
                 if ad in hepsi:
                     raise ValueError(f"{ad} adında bir sunucu zaten var")
@@ -6850,6 +7318,8 @@ class Kopru:
                     x = hepsi.get(x, {}).get("uzerinden")
             hepsi[ad] = {"ad": ad, "host": host, "kullanici": kullanici or None,
                          "port": int(m.get("port") or 22), "klasor": (m.get("klasor") or "~").strip()}
+            if onceki.get("kimlik") is False:
+                hepsi[ad]["kimlik"] = False
             if uzerinden:
                 hepsi[ad]["uzerinden"] = uzerinden
             self.sunuculari_yaz(hepsi)
@@ -6881,7 +7351,56 @@ class Kopru:
             kod, out, err, d = await sunucu_durumu(s)
             if kod != 0 or "ATOLYE_OK" not in out:
                 raise await ssh_hatasi(s, err, "bağlanılamadı")
-            return {"tamam": True, **d}
+            return {"tamam": True, **d, "kimlik": s.get("kimlik") is not False}
+        if op == "uzak_kopru_kaldir":
+            s = self.sunucular().get(m.get("ad"))
+            if not s:
+                raise ValueError("sunucu bulunamadı")
+            # Bu sunucuya açık tüneller kapansın (köprü artık orada yok).
+            for anahtar, t in list(getattr(self, "tuneller", {}).items()):
+                if getattr(t, "s", {}).get("ad") == s["ad"]:
+                    await t.kapat()
+                    self.tuneller.pop(anahtar, None)
+            return await uzak_kopru_kaldir(s)
+        if op == "kimlik_durum":
+            return self.kimlik_durumu()
+        if op == "kimlik_ayarla":
+            d = kimlik_oku()
+            if "github" in m:
+                d["github"] = bool(m["github"])
+            if "claude" in m:
+                t = str(m.get("claude") or "").strip()
+                if t and not re.fullmatch(r"sk-ant-[A-Za-z0-9_\-]{20,}", t):
+                    raise ValueError("Claude anahtarı sk-ant- ile başlamalı (claude setup-token çıktısı).")
+                if t:
+                    d["claude"] = t
+                else:
+                    d.pop("claude", None)
+            if m.get("anahtar"):
+                k = str(m["anahtar"])
+                if k not in KIMLIK_ANAHTARLARI:
+                    raise ValueError("bilinmeyen anahtar")
+                v = str(m.get("deger") or "").strip()
+                if "\n" in v or len(v) > 500:
+                    raise ValueError("geçersiz anahtar")
+                a = d.setdefault("anahtarlar", {})
+                if v:
+                    a[k] = v
+                else:
+                    a.pop(k, None)
+            kimlik_yaz(d)
+            return self.kimlik_durumu()
+        if op == "sunucu_kimlik":
+            hepsi = self.sunucular()
+            s = hepsi.get(m.get("ad"))
+            if not s:
+                raise ValueError("sunucu bulunamadı")
+            if m.get("acik") is False:
+                s["kimlik"] = False
+            else:
+                s.pop("kimlik", None)
+            self.sunuculari_yaz(hepsi)
+            return {"kimlik": s.get("kimlik") is not False}
         if op == "sunucu_kur":
             await self.sunucu_kur(m.get("ad") or "", list(m.get("ajanlar") or []))
             return {}
@@ -7735,6 +8254,8 @@ async def ana(port: int, token: str):
     asyncio.get_running_loop().create_task(mcp_beyanlari())
     zamanlayici = asyncio.create_task(k.zamanlayici())
     asyncio.get_running_loop().create_task(k.kuyruk_dongusu())
+    asyncio.get_running_loop().create_task(k.kimlik_dongusu())
+    yerel_kimlik_yardimcisi_kur()
     dur = asyncio.get_running_loop().create_future()
     for s in (signal.SIGINT, signal.SIGTERM):
         try:
@@ -7786,9 +8307,10 @@ def kabuk_mcp(cihaz: str, ev: Path = EV):
             return "komut boş", True
         sure = max(5, min(int(a.get("sure") or 120), 580))
         klasor = str(a.get("klasor") or "~")
-        ic = f"cd {_uzak_hedef(klasor)} && {komut}"
+        hedef, on = kimlik_ssh(s, ssh_hedef(s), ev)
+        ic = on + f"cd {_uzak_hedef(klasor)} && {komut}"
         try:
-            r = subprocess.run(ssh_hedef(s) + ["--", uzak_bash(ic)], capture_output=True,
+            r = subprocess.run(hedef + ["--", uzak_bash(ic)], capture_output=True,
                                stdin=subprocess.DEVNULL, timeout=sure)
         except subprocess.TimeoutExpired:
             return f"zaman aşımı ({sure} sn); komut uzakta sürüyor olabilir.", True
@@ -8296,9 +8818,10 @@ def makineler_mcp(ev: Path = EV, port: int | None = None, oturum: str | None = N
                                          {"makine": ad, "komut": komut, "klasor": a.get("klasor") or "~"}, "komut")
                 if karar not in ("izin", "hep"):
                     raise RuntimeError(f"Kullanıcı {ad} üzerindeki bu komutu onaylamadı; çalıştırılmadı.")
-            ic = f"cd {_uzak_hedef(str(a.get('klasor') or '~'))} && {komut}"
+            hedef, on = kimlik_ssh(s, ssh_hedef(s), ev)
+            ic = on + f"cd {_uzak_hedef(str(a.get('klasor') or '~'))} && {komut}"
             try:
-                r = subprocess.run(ssh_hedef(s) + ["--", uzak_bash(ic)], capture_output=True,
+                r = subprocess.run(hedef + ["--", uzak_bash(ic)], capture_output=True,
                                    stdin=subprocess.DEVNULL, timeout=sure)
             except subprocess.TimeoutExpired:
                 raise RuntimeError(f"zaman aşımı ({sure} sn); komut uzakta sürüyor olabilir.")

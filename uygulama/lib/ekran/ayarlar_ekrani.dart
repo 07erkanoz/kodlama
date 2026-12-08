@@ -56,6 +56,10 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   final _hatalar = <String, String>{}; // işlem → yüklenemediyse neden
   final _sunucuAjan =
       <String, List<Map<String, dynamic>>>{}; // sunucu → ajanların durumu
+  final _sunucuGh =
+      <String, Map<String, dynamic>>{}; // sunucu → kendi GitHub girişi
+  final _sunucuKimlik = <String, bool>{}; // sunucu → kimlik kanalı açık mı
+  Map<String, dynamic>? _kimlik; // köprüde taşınan kimlikler (değerler değil)
   final _kurIzlenen = <String>{}; // kurulumu süren sunucular (bitince denenir)
   String? _calisan;
 
@@ -214,6 +218,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     await Future.wait([
       if (k == null || k == 'baglanti') yukle('gh_durum', (r) => _gh = r),
       if (k == null || k == 'baglanti') yukle('ssh_durum', (r) => _ssh = r),
+      if ((k == null || k == 'baglanti') && c.yetenek('kimlik_kanali'))
+        yukle('kimlik_durum', (r) => _kimlik = r),
       if (k == null || k == 'termux') yukle('araclar', (r) => _araclar = r),
       c.yenile(),
     ]);
@@ -400,6 +406,20 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                             ),
                     ),
                   if (_k('baglanti')) _KopruProfilleriBolumu(calisma: c),
+                  if (_k('baglanti') &&
+                      c.profil == null &&
+                      c.yetenek('kimlik_kanali'))
+                    _Bolum(
+                      simge: Icons.key_outlined,
+                      baslik: 'Sunuculara taşınan kimlikler',
+                      aciklama:
+                          'Bu cihazın köprüsünde durur, sunuculara yazılmaz. Atölye bir sunucuda '
+                          'komut ya da ajan çalıştırırken SSH bağlantısı üzerinden yalnız o işe '
+                          'verilir; sunucunun kendi girişi varsa önce o kullanılır.',
+                      child: _kimlik == null
+                          ? _bekle('kimlik_durum')
+                          : _kimlikBolumu(t),
+                    ),
                   if (_k('baglanti'))
                     _Bolum(
                       simge: Icons.dns_outlined,
@@ -1249,6 +1269,20 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                         : const Icon(Icons.hub_outlined, size: 18),
                     label: const Text("Atölye'sine bağlan"),
                   ),
+                if (c.yetenek('kimlik_kanali') &&
+                    c.profil == null &&
+                    c.ayarlar.kopruProfilleri.any((p) => p['sunucu'] == ad))
+                  TextButton.icon(
+                    onPressed: mesgul ? null : () => _atolyeyiKaldir(ad),
+                    style: TextButton.styleFrom(foregroundColor: r.error),
+                    icon: _calisan == 'kaldir:$ad'
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.delete_sweep_outlined, size: 18),
+                    label: const Text("Atölye'yi kaldır"),
+                  ),
                 if (c.yetenek('ssh_terminal'))
                   TextButton.icon(
                     onPressed: () => Navigator.of(context).push(
@@ -1399,6 +1433,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (final a in ajanlar) satir(a),
+          if (c.yetenek('kimlik_kanali') && c.profil == null)
+            _sunucuKimlikSatiri(t, ad, _sunucuGh[ad], mesgul),
           if (eksik.length > 1 && !kuruluyor)
             Align(
               alignment: Alignment.centerLeft,
@@ -1412,6 +1448,265 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         ],
       ),
     );
+  }
+
+  /// Sunucuya kimlik kanalı: GitHub, Claude anahtarı ve API anahtarları
+  /// bu cihazın köprüsünden, yalnız Atölye'nin o sunucuda çalıştırdığı işlere
+  /// verilir; sunucuya yazılmaz. Kapatılırsa hiçbiri gitmez.
+  Widget _sunucuKimlikSatiri(
+    ThemeData t,
+    String ad,
+    Map<String, dynamic>? gh,
+    bool mesgul,
+  ) {
+    final r = t.colorScheme;
+    final acik = _sunucuKimlik[ad] != false;
+    final k = _kimlik;
+    final tasinan = [
+      if (k?['github'] == true && _gh?['giris'] == true) 'GitHub',
+      if (k?['claude'] == true) 'Claude',
+      if ((k?['anahtarlar'] as List?)?.isNotEmpty == true)
+        '${(k!['anahtarlar'] as List).length} API anahtarı',
+    ];
+    final kendi = gh?['giris'] == true;
+    final metin = !acik
+        ? 'kapalı: bu sunucuya kimlik gitmez'
+        : [
+            tasinan.isEmpty
+                ? 'köprüde taşınacak kimlik yok'
+                : 'köprüden: ${tasinan.join(', ')}',
+            if (kendi) 'GitHub: sunucunun kendi girişi önce',
+          ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Row(
+        children: [
+          Container(
+            width: 18,
+            height: 18,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: r.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: Icon(Icons.key_outlined, size: 13, color: r.onSurface),
+          ),
+          const SizedBox(width: 10),
+          SizedBox(
+            width: 96,
+            child: Text('Kimlikler', style: t.textTheme.bodyMedium),
+          ),
+          Expanded(
+            child: Text(
+              metin,
+              style: t.textTheme.bodySmall?.copyWith(
+                color: acik ? r.onSurfaceVariant : r.error,
+              ),
+            ),
+          ),
+          Switch(
+            value: acik,
+            onChanged: mesgul
+                ? null
+                : (v) => _yap('kimlik:$ad', () async {
+                    final x = await c.istemci.iste('sunucu_kimlik', {
+                      'ad': ad,
+                      'acik': v,
+                    });
+                    _sunucuKimlik[ad] = x['kimlik'] == true;
+                  }),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Atölye'yi sunucudan kaldırır; bu sunucunun köprü profili de silinir.
+  Future<void> _atolyeyiKaldir(String ad) async {
+    final evet = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Atölye $ad sunucusundan kaldırılsın mı?'),
+        content: const Text(
+          'Silinecekler: Atölye servisi ve köprüsü, ~/.atolye klasörü (köprü, '
+          'Python ortamı, yardımcılar, oturum geçmişi), Atölye\'nin git '
+          'kayıtları (refs/atolye), bu telefonun tünel anahtarı ve /tmp\'deki '
+          'kimlik soketleri.\n\nDokunulmayacaklar: sunucunun kendi Claude, '
+          'Codex ve GitHub girişleri, projelerin ve SSH anahtarın.\n\n'
+          'Bu sunucuda çalışan Atölye oturumları kapanır. Geri alınamaz.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Kaldır'),
+          ),
+        ],
+      ),
+    );
+    if (evet != true || !mounted) return;
+    await _yap('kaldir:$ad', () async {
+      await c.istemci.iste('uzak_kopru_kaldir', {'ad': ad});
+      for (final p in [...c.ayarlar.kopruProfilleri]) {
+        if (p['sunucu'] == ad) await c.profilSil(p['id'] as String);
+      }
+      _bildir('$ad: Atölye kaldırıldı.');
+    });
+  }
+
+  Widget _kimlikBolumu(ThemeData t) {
+    final r = t.colorScheme;
+    final k = _kimlik!;
+    final kayitli = ((k['anahtarlar'] as List?) ?? const []).cast<String>();
+    final bilinen = ((k['bilinen_anahtarlar'] as List?) ?? const [])
+        .cast<String>();
+    final mesgul = _calisan != null;
+    Widget satir(String ad, String durum, bool var_, List<Widget> dugmeler) =>
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 150,
+                child: Text(ad, style: t.textTheme.bodyMedium),
+              ),
+              Expanded(
+                child: Text(
+                  durum,
+                  style: t.textTheme.bodySmall?.copyWith(
+                    color: var_ ? const Color(0xFF22C55E) : r.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              ...dugmeler,
+            ],
+          ),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        satir(
+          'GitHub',
+          _gh?['giris'] == true
+              ? (k['github'] == true
+                    ? '@${_gh?['kullanici']} · sunuculara verilir'
+                    : 'verilmez')
+              : 'bu cihazda GitHub girişi yok',
+          k['github'] == true && _gh?['giris'] == true,
+          [
+            Switch(
+              value: k['github'] == true,
+              onChanged: mesgul ? null : (v) => _kimlikAyarla({'github': v}),
+            ),
+          ],
+        ),
+        satir(
+          'Claude',
+          k['claude'] == true
+              ? 'sunucu anahtarı kayıtlı'
+              : 'yok (sunucuda kendi girişi gerekir)',
+          k['claude'] == true,
+          [
+            TextButton(
+              onPressed: mesgul
+                  ? null
+                  : () async {
+                      await girisPenceresi(context, c, 'claude_jeton');
+                      if (mounted) await _yukle();
+                    },
+              child: Text(k['claude'] == true ? 'Yenile' : 'Anahtar al'),
+            ),
+            PopupMenuButton<String>(
+              enabled: !mesgul,
+              tooltip: 'Diğer',
+              icon: const Icon(Icons.more_vert, size: 18),
+              onSelected: (x) => x == 'sil'
+                  ? _kimlikAyarla({'claude': null})
+                  : _anahtarSor(
+                      'Claude sunucu anahtarı',
+                      'claude setup-token çıktısı (sk-ant-oat01-…)',
+                      (v) => _kimlikAyarla({'claude': v}),
+                    ),
+              itemBuilder: (_) => [
+                const PopupMenuItem(
+                  value: 'yapistir',
+                  child: Text('Anahtarı yapıştır'),
+                ),
+                if (k['claude'] == true)
+                  const PopupMenuItem(value: 'sil', child: Text('Sil')),
+              ],
+            ),
+          ],
+        ),
+        for (final a in bilinen)
+          satir(a, kayitli.contains(a) ? 'kayıtlı' : '—', kayitli.contains(a), [
+            if (kayitli.contains(a))
+              IconButton(
+                tooltip: 'Sil',
+                onPressed: mesgul
+                    ? null
+                    : () => _kimlikAyarla({'anahtar': a, 'deger': null}),
+                icon: const Icon(Icons.delete_outline, size: 18),
+              ),
+            TextButton(
+              onPressed: mesgul
+                  ? null
+                  : () => _anahtarSor(
+                      a,
+                      'Anahtar',
+                      (v) => _kimlikAyarla({'anahtar': a, 'deger': v}),
+                    ),
+              child: Text(kayitli.contains(a) ? 'Değiştir' : 'Ekle'),
+            ),
+          ]),
+      ],
+    );
+  }
+
+  Future<void> _kimlikAyarla(Map<String, dynamic> m) =>
+      _yap('kimlik', () async {
+        _kimlik = await c.istemci.iste('kimlik_ayarla', m);
+      });
+
+  Future<void> _anahtarSor(
+    String baslik,
+    String etiket,
+    Future<void> Function(String) kaydet,
+  ) async {
+    final kutu = TextEditingController();
+    final v = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(baslik),
+        content: TextField(
+          controller: kutu,
+          autofocus: true,
+          obscureText: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(labelText: etiket),
+          onSubmitted: (x) => Navigator.pop(context, x.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, kutu.text.trim()),
+            child: const Text('Kaydet'),
+          ),
+        ],
+      ),
+    );
+    kutu.dispose();
+    if (v != null && v.isNotEmpty) await kaydet(v);
   }
 
   Widget _sunucuKurulumDurumu(ThemeData t, KurulumDurumu k) {
@@ -1496,6 +1791,13 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
             .cast<Map>()
             .map((m) => m.cast<String, dynamic>())
             .toList();
+      }
+      if (r['kimlik'] is bool) _sunucuKimlik[ad] = r['kimlik'] as bool;
+      final gh = r['github'];
+      if (gh is Map) {
+        _sunucuGh[ad] = gh.cast<String, dynamic>();
+      } else {
+        _sunucuGh.remove(ad);
       }
       _sinananSsh.remove(ad);
     } catch (e) {
