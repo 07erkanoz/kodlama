@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.33.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.33.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme"]
@@ -1937,13 +1937,37 @@ if [ "$YENILENDI" = 1 ] || acik; then
   [ "$YENILE" = 1 ] || echo ATOLYE_DURUM=calisiyordu
 else
   chmod 644 "$YENI"; mv -f "$YENI" "$EVD/kopru/atolye_kopru.py"
+  # Köprü websockets 13+ ister (websockets.asyncio); dağıtımın eski paketi yetmez.
+  ws() { "$1" -c 'import websockets.asyncio.server' 2>/dev/null; }
   py=python3
-  if ! python3 -c 'import websockets' 2>/dev/null; then
-    if [ -x "$EVD/venv/bin/python" ] && "$EVD/venv/bin/python" -c 'import websockets' 2>/dev/null; then
-      py="$EVD/venv/bin/python"
-    else
-      python3 -m venv "$EVD/venv" >/dev/null && "$EVD/venv/bin/pip" install -q websockets >/dev/null
-      py="$EVD/venv/bin/python"
+  if ! ws python3; then
+    py="$EVD/venv/bin/python"
+    if ! ws "$py"; then
+      # Yarım kalmış (pip'siz) venv bir sonraki denemeyi de bozar: sıfırdan kurulur.
+      [ -x "$EVD/venv/bin/pip" ] || rm -rf "$EVD/venv"
+      if ! python3 -m venv "$EVD/venv" >/dev/null 2>&1; then
+        rm -rf "$EVD/venv"
+        # Debian/Ubuntu venv modülünü ayrı pakette tutar; root (ya da parolasız sudo) ise kurulur.
+        sd=""; [ "$(id -u)" = 0 ] || sd="sudo -n"
+        if command -v apt-get >/dev/null && { [ -z "$sd" ] || sudo -n true 2>/dev/null; }; then
+          pv="python3-venv"; v="$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])')" && pv="python$v-venv"
+          DEBIAN_FRONTEND=noninteractive $sd apt-get install -y -q "$pv" >/dev/null 2>&1 ||
+            { DEBIAN_FRONTEND=noninteractive $sd apt-get update -q >/dev/null 2>&1 &&
+              DEBIAN_FRONTEND=noninteractive $sd apt-get install -y -q "$pv" >/dev/null 2>&1; } || true
+        fi
+        if ! python3 -m venv "$EVD/venv" >/dev/null 2>&1; then
+          rm -rf "$EVD/venv"
+          echo ATOLYE_HATA=python
+          echo "Sunucuda Python sanal ortam modülü yok. Sunucuda şunu çalıştırıp yeniden dene: sudo apt install python3-venv"
+          exit 3
+        fi
+      fi
+      pipc="$("$EVD/venv/bin/pip" install -q --upgrade websockets 2>&1)" || true
+      if ! ws "$py"; then
+        echo ATOLYE_HATA=python
+        echo "websockets kurulamadı: $(printf '%s' "$pipc" | tail -3)"
+        exit 3
+      fi
     fi
   fi
   kok="$HOME/projeler"; [ -d "$HOME/Projeler" ] && kok="$HOME/Projeler"
@@ -1959,7 +1983,18 @@ else
     echo ATOLYE_DURUM=nohup
   fi
   i=0; while ! acik && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
-  acik || { echo ATOLYE_HATA=baslamadi; tail -5 "$EVD/kopru.log" 2>/dev/null; exit 3; }
+  if ! acik; then
+    echo ATOLYE_HATA=baslamadi
+    if [ -f "$HOME/.config/systemd/user/atolye-kopru.service" ] && systemctl --user is-enabled --quiet atolye-kopru.service 2>/dev/null; then
+      # Servis çöküp durmadan yeniden başlamasın; neden ekrana gelsin (kullanıcı günlüğü çoğu sunucuda tutulmaz).
+      systemctl --user disable --now atolye-kopru.service >/dev/null 2>&1 || true
+      journalctl --user -u atolye-kopru.service -n 5 --no-pager -o cat 2>/dev/null | grep -v '^-- ' || true
+      ATOLYE_EV="$EVD" timeout 10 "$py" "$EVD/kopru/atolye_kopru.py" --port "$PORT" 2>&1 | tail -5 || true
+    else
+      tail -5 "$EVD/kopru.log" 2>/dev/null || true
+    fi
+    exit 3
+  fi
 fi
 umask 077; f="$AK"; mkdir -p "$(dirname "$f")"; touch "$f"
 # restrict tek başına komut çalıştırmayı engellemez: sabit komut (false) her oturumu hemen kapatır, tünel (-N)
@@ -1988,9 +2023,12 @@ async def uzak_kopru_hazirla(s: dict, port: int = 8765, ev: str = "", ak: str = 
     kod, out, err = await calistir(args, sure=240, girdi=betik)
     alan = dict(re.findall(r"^ATOLYE_(\w+)=(.*)$", out, re.M))
     if kod != 0 or not alan.get("TOKEN"):
-        if alan.get("HATA") == "baslamadi":
-            raise RuntimeError("köprü orada başlatılamadı: " + kisa(out.split("ATOLYE_HATA=baslamadi", 1)[-1].strip()
-                                                                     or err.strip(), 400))
+        hata = alan.get("HATA")
+        if hata:
+            ayrinti = out.split(f"ATOLYE_HATA={hata}", 1)[-1].strip() or err.strip()
+            if hata == "python":
+                raise RuntimeError(kisa(ayrinti, 400) or "sunucuda Python ortamı hazırlanamadı")
+            raise RuntimeError("köprü orada başlatılamadı: " + (kisa(ayrinti, 400) or "sebep okunamadı (köprü hemen kapandı)"))
         raise await ssh_hatasi(s, err or out, "köprü orada hazırlanamadı")
     return {"token": alan["TOKEN"].strip(), "ad": alan.get("AD", "").strip() or s.get("ad"),
             "durum": alan.get("DURUM", ""), "linger": alan.get("LINGER") == "1", "port": port}
@@ -2538,13 +2576,16 @@ class ClaudeOturum(Oturum):
         rehber = self.rehber()
         tanim = oturum_mcp_tanimi(self)
         dis = istemci_mcp_tanimi(self)
-        if tanim or dis:
+        mak = makine_mcp_tanimi(self)
+        if tanim or dis or mak:
             a += ["--mcp-config", json.dumps({"mcpServers": {
-                ad: {"type": "stdio", **t} for ad, t in {**tanim, **dis}.items()}}, ensure_ascii=False)]
+                ad: {"type": "stdio", **t} for ad, t in {**tanim, **dis, **mak}.items()}}, ensure_ascii=False)]
             # Atölye'nin kendi araçları Claude'a da sorulmadan açık (değiştiren adımı köprü kendi kartıyla sorar).
-            a += ["--allowedTools", *(f"mcp__{ad}" for ad in {**tanim, **dis})]
+            a += ["--allowedTools", *(f"mcp__{ad}" for ad in {**tanim, **dis, **mak})]
         if tanim:
             rehber = (rehber + "\n\n" if rehber else "") + OTURUMLAR_NOTU
+        if mak:
+            rehber = (rehber + "\n\n" if rehber else "") + makine_notu(self)
         if rehber:
             a += ["--append-system-prompt", rehber]
         if self.sid:
@@ -2956,11 +2997,7 @@ async def cihaz_mcp_bul(s: dict) -> dict[str, list[str]]:
 def cihaz_mcp_tanimlari(o: "Oturum") -> dict[str, dict]:
     """Asistan'ın ve Yankı'nın MCP'leri: kayıtlı bütün makinelere ulaşan "makineler" aracı ve (seçildiyse)
     denetlenen cihazdaki MCP'ler, bu cihazdan SSH ile çalıştırılacak biçimde."""
-    tanim = {}
-    if o.k.sunucular():
-        tanim["makineler"] = {"command": sys.executable,
-                              "args": [str(Path(__file__).resolve()), "--makineler-mcp", str(EV.resolve()),
-                                       *([str(o.k.port), o.id] if o.k.port else [])]}
+    tanim = makine_mcp_tanimi(o)
     if not o.cihaz:
         return tanim
     s = o.k.sunucular().get(o.cihaz)
@@ -3004,6 +3041,28 @@ def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
     return {"oturumlar": {"command": sys.executable,
                           "args": [str(Path(__file__).resolve()), "--oturumlar-mcp", str(EV.resolve()),
                                    str(o.k.port), o.id]}}
+
+
+def makine_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
+    """Bu cihazdaki kodlama oturumları da kayıtlı makinelere (Ayarlar > Sunucular) ulaşsın. Uzak oturum (ajan
+    sunucunun kendisinde), başka uygulamanın oturumu ve Asistan'ın Claude yardımcısı almaz."""
+    if o.sunucu or o.istemci or isinstance(o, ClaudeYardimci) or not o.k.sunucular():
+        return {}
+    return {"makineler": {"command": sys.executable,
+                          "args": [str(Path(__file__).resolve()), "--makineler-mcp", str(EV.resolve()),
+                                   *([str(o.k.port), o.id] if o.k.port else [])]}}
+
+
+def makine_notu(o: "Oturum") -> str:
+    """Kodlama oturumuna kısa not: hangi makineler var, onlara nasıl ulaşılır."""
+    if not makine_mcp_tanimi(o):
+        return ""
+    liste = ", ".join(f"{s['ad']} ({_makine_ozeti(s)['adres']})" for s in o.k.sunucular().values())
+    return ("Kullanıcının Atölye'de kayıtlı makineleri ve sunucuları: " + liste + ". İş başka bir makinede bir şey "
+            "gerektirirse (log, servis durumu, dağıtım, veritabanı, orada komut) makineler MCP aracını kullan: "
+            "komut (SSH ile kabuk komutu), mcp_listesi, mcp_cagir. Atölye'nin SSH anahtarını ve atlama ayarlarını o "
+            "bilir; kendi kabuğundan ssh çalıştırma. Değiştiren komutlar oturumun izin kipine göre kullanıcıya "
+            "onay kartıyla sorulur; reddedilirse yapma ve söyle.")
 
 
 # Çalışma alanının "kod şehri": projenin metin dosyaları ve satır sayıları (en büyük 180 dosya).
@@ -3304,6 +3363,8 @@ class CodexOturum(Oturum):
             prm["developerInstructions"] += " Bu sohbette claude_sor kapalı: işleri kendin yap."
         if self.yanki:
             prm["developerInstructions"] += "\n\n" + self._cihaz_notu()
+        if not self.yanki and makine_notu(self):
+            prm["developerInstructions"] = (prm.get("developerInstructions", "") + "\n\n" + makine_notu(self)).strip()
         alt_notu = OTURUMLAR_NOTU if oturum_mcp_tanimi(self) else ""
         if alt_notu:
             prm["developerInstructions"] = (prm.get("developerInstructions", "") + "\n\n" + alt_notu).strip()
@@ -6267,6 +6328,12 @@ class Kopru:
             o = self.oturumlar.get(m.get("oturum") or "")
             if not o:
                 return {"karar": "red", "neden": "oturum bulunamadı"}
+            if m.get("tur") == "komut":
+                # Başka makinede kabuk komutu: Asistan/Yankı'da sorulmaz (ajan yıkıcıyı önce sorar); kodlama
+                # oturumunda Bash gibi: okuyan komut "sor" kipi dışında serbest, gerisi kartla (serbest kipte sorulmaz).
+                komut = str(m.get("ozet") or "")
+                if o.yanki or (o.mod != "sor" and okuma_komutu(komut)):
+                    return {"karar": "izin"}
             return {"karar": await o.kopru_onayi(str(m.get("arac") or "Araç"), str(m.get("ozet") or ""),
                                                  m.get("girdi") or {})}
         if op == "yan_terminal":
@@ -8100,7 +8167,7 @@ async def mcp_salt_tazele():
                 pass
 
 
-def kopru_onayi_iste(port: int, oturum: str, ev: Path, arac: str, ozet: str, girdi) -> str:
+def kopru_onayi_iste(port: int, oturum: str, ev: Path, arac: str, ozet: str, girdi, tur: str = "") -> str:
     """Köprüden (bu oturumun) onay kartı ister; karar gelene dek bekler. Köprüye ulaşılamazsa reddeder."""
     from websockets.asyncio.client import connect
 
@@ -8109,7 +8176,7 @@ def kopru_onayi_iste(port: int, oturum: str, ev: Path, arac: str, ozet: str, gir
         async with connect(f"ws://127.0.0.1:{port}", max_size=None, open_timeout=10) as w:
             await w.send(json.dumps({"no": 1, "op": "hello", "token": token}))
             await w.send(json.dumps({"no": 2, "op": "kopru_onayi", "oturum": oturum, "arac": arac, "ozet": ozet,
-                                     "girdi": girdi}, ensure_ascii=False))
+                                     "girdi": girdi, **({"tur": tur} if tur else {})}, ensure_ascii=False))
             while True:
                 y = json.loads(await w.recv())
                 if y.get("no") == 2 and "ev" not in y:
@@ -8168,7 +8235,8 @@ def makineler_mcp(ev: Path = EV, port: int | None = None, oturum: str | None = N
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "komut",
          "description": ("Bir makinede SSH ile (bash -lc, kullanıcının hesabıyla) kabuk komutu çalıştırır; "
-                         "çıktıyı, hata çıktısını ve çıkış kodunu döndürür. Etkileşimli komutlar çalışmaz."),
+                         "çıktıyı, hata çıktısını ve çıkış kodunu döndürür. Etkileşimli komutlar çalışmaz. "
+                         "Kodlama oturumunda değiştiren komutlar oturumun izin kipine göre kullanıcıya sorulur."),
          "inputSchema": {"type": "object", "properties": {
              "makine": makine_ozl,
              "komut": {"type": "string", "description": "Çalıştırılacak kabuk komutu."},
@@ -8223,6 +8291,11 @@ def makineler_mcp(ev: Path = EV, port: int | None = None, oturum: str | None = N
             if not komut:
                 raise RuntimeError("komut boş")
             sure = max(5, min(int(a.get("sure") or 120), 580))
+            if port and oturum:
+                karar = kopru_onayi_iste(port, oturum, ev, f"Sunucu komutu · {ad}", komut,
+                                         {"makine": ad, "komut": komut, "klasor": a.get("klasor") or "~"}, "komut")
+                if karar not in ("izin", "hep"):
+                    raise RuntimeError(f"Kullanıcı {ad} üzerindeki bu komutu onaylamadı; çalıştırılmadı.")
             ic = f"cd {_uzak_hedef(str(a.get('klasor') or '~'))} && {komut}"
             try:
                 r = subprocess.run(ssh_hedef(s) + ["--", uzak_bash(ic)], capture_output=True,
