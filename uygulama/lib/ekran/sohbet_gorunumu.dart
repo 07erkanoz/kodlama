@@ -107,6 +107,11 @@ class _TerminalIstekBlok extends _Blok {
   final TerminalIstekOge oge;
 }
 
+class _TurKaydiBlok extends _Blok {
+  _TurKaydiBlok(this.oge);
+  final TurKaydiOge oge;
+}
+
 class _UyariBlok extends _Blok {
   _UyariBlok(this.metin, {this.bilgi = false, this.ssh, this.kur});
   final String metin;
@@ -181,6 +186,8 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
         turMetni.clear();
       case TerminalIstekOge():
         out.add(_TerminalIstekBlok(o));
+      case TurKaydiOge():
+        out.add(_TurKaydiBlok(o));
       case UyariOge():
         out.add(_UyariBlok(o.metin, bilgi: o.bilgi, ssh: o.ssh, kur: o.kur));
     }
@@ -245,19 +252,28 @@ List<_Blok> _katla(List<_Blok> bloklar) {
     tur = [];
   }
 
+  // Tur kaydı ajanın "bitti"sinden hemen önce gelir: bitiş satırının altına.
+  _TurKaydiBlok? kayit;
   for (final b in bloklar) {
     switch (b) {
+      case _TurKaydiBlok():
+        kayit = b;
       case _KullaniciBlok() || _IncelemeIletildiBlok():
         if (tur.isNotEmpty) bitir(); // yarım kalmış tur
+        if (kayit != null) out.add(kayit);
+        kayit = null;
         out.add(b);
       case _BittiBlok():
         bitir();
         out.add(b);
+        if (kayit != null) out.add(kayit);
+        kayit = null;
       default:
         tur.add(b);
     }
   }
   bitir(suruyor: true); // süren (ya da yarım kalmış) son tur
+  if (kayit != null) out.add(kayit);
   return out;
 }
 
@@ -981,6 +997,39 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                   ),
                 ),
               ),
+            // Claude'un önerdiği sonraki mesaj: dokununca kutuya yazılır.
+            if (s.oneri != null && !s.calisiyor)
+              ListenableBuilder(
+                listenable: _yazi,
+                builder: (context, _) => _yazi.text.isNotEmpty
+                    ? const SizedBox.shrink()
+                    : _sar(
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: ActionChip(
+                              avatar: const Icon(
+                                Icons.lightbulb_outline_rounded,
+                                size: 16,
+                              ),
+                              label: Text(
+                                s.oneri!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              onPressed: () {
+                                _yazi.text = s.oneri!;
+                                _yazi.selection = TextSelection.collapsed(
+                                  offset: _yazi.text.length,
+                                );
+                                _yaziOdak.requestFocus();
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
               child: SafeArea(
@@ -1008,6 +1057,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                       // Yankı'da modeller Yankı panelindedir; çipleri kutunun üstünde.
                       cipler: [
                         if (!s.yanki) araclar.model,
+                        if (s.baglam?['yuzde'] is num) _BaglamCipi(s.baglam!),
                         if (_incelemeVar)
                           incelemeCipi(
                             calisma: widget.calisma,
@@ -1198,6 +1248,11 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
           : null,
     ),
     _IncelemeSonucBlok(:final oge) => IncelemeSonucSatiri(oge: oge),
+    _TurKaydiBlok(:final oge) => _TurKaydiSatiri(
+      oge: oge,
+      etkin: !s.calisiyor,
+      geriAl: (ileri) => s.turGeriAl(oge.no, ileri: ileri),
+    ),
     _IncelemeIletildiBlok(:final oge) => IncelemeIletildiSatiri(
       oge: oge,
       yazan: s.ajan,
@@ -3217,5 +3272,171 @@ class _CapaKutusu extends RenderProxyBox {
   void performLayout() {
     super.performLayout();
     yonetici.yerlesti(sira, size.height);
+  }
+}
+
+/// Bağlamın doluluğu: küçük bir halka ve yüzde; dokununca ayrıntı.
+class _BaglamCipi extends StatelessWidget {
+  const _BaglamCipi(this.b);
+  final Map<String, dynamic> b;
+
+  String _bin(num? n) => n == null
+      ? '?'
+      : n >= 1000000
+      ? '${(n / 1000000).toStringAsFixed(n % 1000000 == 0 ? 0 : 1)} M'
+      : '${(n / 1000).round()} bin';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final yuzde = (b['yuzde'] as num).toDouble();
+    final sikistirma = b['sikistirma'] as num?;
+    final ust = b['ust'] as num?;
+    // Otomatik sıkıştırma eşiğine yaklaşınca uyarı rengi
+    final esik = sikistirma != null && ust != null && ust > 0
+        ? sikistirma / ust * 100
+        : 90;
+    final renk = yuzde >= esik - 10
+        ? t.colorScheme.error
+        : yuzde >= 50
+        ? const Color(0xFFF59E0B)
+        : t.colorScheme.onSurfaceVariant;
+    return Tooltip(
+      triggerMode: TooltipTriggerMode.tap,
+      message:
+          'Bağlam: ${_bin(b['kullanilan'] as num?)} / ${_bin(ust)} token'
+          '${sikistirma != null ? '\nOtomatik özetleme ${_bin(sikistirma)} tokende' : ''}',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                value: (yuzde / 100).clamp(0.0, 1.0),
+                strokeWidth: 2.2,
+                color: renk,
+                backgroundColor: t.colorScheme.outlineVariant,
+              ),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              '%${yuzde.round()}',
+              style: t.textTheme.labelSmall?.copyWith(color: renk),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "Bu tur 3 dosyayı değiştirdi · Geri al": turun dosyalarını turun öncesine
+/// döndürür (önce yedek alınır; "Yeniden uygula" ile geri gelir).
+class _TurKaydiSatiri extends StatefulWidget {
+  const _TurKaydiSatiri({
+    required this.oge,
+    required this.etkin,
+    required this.geriAl,
+  });
+  final TurKaydiOge oge;
+  final bool etkin;
+  final Future<void> Function(bool ileri) geriAl;
+
+  @override
+  State<_TurKaydiSatiri> createState() => _TurKaydiSatiriState();
+}
+
+class _TurKaydiSatiriState extends State<_TurKaydiSatiri> {
+  bool _calisiyor = false;
+
+  Future<void> _yap(bool ileri) async {
+    final o = widget.oge;
+    if (!ileri) {
+      final evet = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Bu turun ${o.sayi} dosyası geri alınsın mı?'),
+          content: SingleChildScrollView(
+            child: Text(
+              'Dosyalar ajan bu turda dokunmadan önceki hallerine döner; '
+              'turda eklenenler silinir. Önce şimdiki halin yedeği alınır, '
+              '"Yeniden uygula" ile geri getirebilirsin. Commit\'lerine ve '
+              'git index\'ine dokunulmaz.\n\n'
+              '${o.dosyalar.join('\n')}'
+              '${o.sayi > o.dosyalar.length ? '\n… ve ${o.sayi - o.dosyalar.length} dosya daha' : ''}',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Vazgeç'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Geri al'),
+            ),
+          ],
+        ),
+      );
+      if (evet != true) return;
+    }
+    setState(() => _calisiyor = true);
+    try {
+      await widget.geriAl(ileri);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(ileri ? 'Uygulanamadı: $e' : 'Geri alınamadı: $e'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _calisiyor = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final r = t.colorScheme;
+    final o = widget.oge;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Icon(
+            o.geriAlindi ? Icons.undo_rounded : Icons.history_rounded,
+            size: 15,
+            color: r.onSurfaceVariant,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              o.geriAlindi
+                  ? 'Bu turun ${o.sayi} dosyası geri alındı'
+                  : 'Bu tur ${o.sayi} dosyayı değiştirdi',
+              style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
+            ),
+          ),
+          const SizedBox(width: 4),
+          if (_calisiyor)
+            const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          else
+            TextButton(
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+              onPressed: widget.etkin ? () => _yap(o.geriAlindi) : null,
+              child: Text(o.geriAlindi ? 'Yeniden uygula' : 'Geri al'),
+            ),
+        ],
+      ),
+    );
   }
 }

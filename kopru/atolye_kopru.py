@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.32.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.33.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -767,7 +767,7 @@ def claude_yedek_modeli(model: str | None) -> str:
 
 
 _CLAUDE_BAYRAKLARI: dict[str, set[str]] = {}
-YENI_CLAUDE_BAYRAKLARI = ("--fallback-model", "--json-schema")
+YENI_CLAUDE_BAYRAKLARI = ("--fallback-model", "--json-schema", "--prompt-suggestions", "--fork-session")
 
 
 async def claude_bayraklari(k, sunucu: str | None, komut: str) -> set[str]:
@@ -787,6 +787,88 @@ async def claude_bayraklari(k, sunucu: str | None, komut: str) -> set[str]:
     var = {b for b in YENI_CLAUDE_BAYRAKLARI if b in out + err}
     _CLAUDE_BAYRAKLARI[anahtar] = var
     return var
+
+
+# --- Tur geri alma: her turdan önce ve sonra çalışma klasörünün anlık görüntüsü, kullanıcının dalına, index'ine
+# ve stash'ine dokunmadan ayrı ref'lerde (refs/atolye/tur/<oturum>/<no>-once|sonra). İzlenmeyen dosyalar da
+# girer, .gitignore'a uyulur. Geri alma yalnız o turun değiştirdiği dosyaları turun öncesine döndürür; önce
+# şimdiki halin bir yedeği alınır (geri alma da geri alınabilir).
+
+TUR_SINIRI = 50
+TUR_BUYUK = 200 * 1024 * 1024  # izlenmeyen dosyalar bundan büyükse görüntü alınmaz
+_GIT_KIMLIK = {"GIT_AUTHOR_NAME": "Atölye", "GIT_AUTHOR_EMAIL": "atolye@yerel", "GIT_COMMITTER_NAME": "Atölye",
+               "GIT_COMMITTER_EMAIL": "atolye@yerel"}
+
+
+def _git(ust: str, *args: str, ortam: dict | None = None, girdi: bytes | None = None, sure: float = 30
+         ) -> tuple[int, str]:
+    try:
+        r = subprocess.run(["git", "-C", ust, *args], input=girdi, capture_output=True, timeout=sure,
+                           env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", **(ortam or {})})
+        return r.returncode, r.stdout.decode(errors="replace").strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+
+
+def git_kok(cwd: Path | str) -> str | None:
+    kod, out = _git(str(cwd), "rev-parse", "--show-toplevel", sure=10)
+    return out if kod == 0 and out else None
+
+
+def anlik_goruntu(ust: str, mesaj: str) -> str | None:
+    """Çalışma klasörünün (izlenmeyenler dahil) commit nesnesi; kullanıcının index'ine dokunmaz."""
+    kod, out = _git(ust, "ls-files", "-o", "--exclude-standard", "-z", sure=20)
+    if kod != 0:
+        return None
+    boyut = 0
+    for yol in out.split("\0"):
+        tam = os.path.join(ust, yol)
+        if yol and os.path.isfile(tam):
+            boyut += os.path.getsize(tam)
+            if boyut > TUR_BUYUK:
+                return None
+    with tempfile.TemporaryDirectory(prefix="atolye-tur-") as d:
+        idx = os.path.join(d, "index")
+        kod, gercek = _git(ust, "rev-parse", "--git-path", "index", sure=10)
+        gercek = gercek if os.path.isabs(gercek) else os.path.join(ust, gercek)
+        if kod == 0 and os.path.isfile(gercek):
+            shutil.copyfile(gercek, idx)  # dosya bilgileri hazır: yalnız değişenler okunur
+        ortam = {"GIT_INDEX_FILE": idx}
+        if _git(ust, "add", "-A", ortam=ortam, sure=60)[0] != 0:
+            return None
+        kod, agac = _git(ust, "write-tree", ortam=ortam)
+        if kod != 0:
+            return None
+        kod, bas = _git(ust, "rev-parse", "--verify", "-q", "HEAD")
+        kod, commit = _git(ust, "commit-tree", agac, "-m", mesaj, *(["-p", bas] if bas else []),
+                           ortam=_GIT_KIMLIK)
+        return commit if kod == 0 and commit else None
+
+
+def tur_dosyalari(ust: str, once: str, sonra: str) -> list[str]:
+    kod, out = _git(ust, "diff", "--name-only", "-z", "--no-renames", once, sonra)
+    return [x for x in out.split("\0") if x] if kod == 0 else []
+
+
+def dosyalari_dondur(ust: str, kaynak: str, dosyalar: list[str]) -> list[str]:
+    """[dosyalar]ı [kaynak] commit'teki hallerine döndürür; orada olmayanı siler. Kullanıcının index'i değişmez."""
+    with tempfile.TemporaryDirectory(prefix="atolye-geri-") as d:
+        ortam = {"GIT_INDEX_FILE": os.path.join(d, "index")}
+        if _git(ust, "read-tree", kaynak, ortam=ortam)[0] != 0:
+            raise RuntimeError("anlık görüntü okunamadı")
+        kod, out = _git(ust, "ls-tree", "-r", "--name-only", "-z", kaynak)
+        varlar = set(out.split("\0"))
+        geri = [f for f in dosyalar if f in varlar]
+        if geri and _git(ust, "checkout-index", "-f", "-z", "--stdin", ortam=ortam,
+                         girdi="\0".join(geri).encode())[0] != 0:
+            raise RuntimeError("dosyalar geri yazılamadı")
+        for f in dosyalar:
+            if f not in varlar:
+                try:
+                    os.remove(os.path.join(ust, f))
+                except FileNotFoundError:
+                    pass
+        return dosyalar
 
 
 async def git_durum(cwd: Path | str, kos=None) -> dict:
@@ -2094,6 +2176,8 @@ class Oturum:
         d.pop("son_cevap", None)
         d.pop("raporlar", None)
         d["durum"] = self.durum
+        if getattr(self, "baglam", None):
+            d["baglam"] = self.baglam
         altlar = getattr(self, "altlar", None)
         if altlar:  # çalışan alt ajanlar (Claude'un Agent aracı): listede oturumun altında görünür
             d["alt_ajanlar"] = [dict(v, aid=k) for k, v in altlar.items()]
@@ -2136,7 +2220,28 @@ class Oturum:
         return (i.get("ajan") in SURUCULER and not self.sunucu and not self.yanki and not self.istemci
                 and not self.incelenen and not self.ana_oturum)
 
+    def tur_kaydi_acik(self) -> bool:
+        return not (self.sunucu or self.incelenen or self.istemci or self.asistan)
+
+    def _turlar_yolu(self) -> Path:
+        return EV / "turlar" / f"{self.id}.json"
+
+    def turlar(self) -> list[dict]:
+        try:
+            return json.loads(self._turlar_yolu().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+
+    def _turlari_yaz(self, liste: list[dict]):
+        self._turlar_yolu().parent.mkdir(parents=True, exist_ok=True)
+        self._turlar_yolu().write_text(json.dumps(liste, ensure_ascii=False), encoding="utf-8")
+
     def tur_basi(self):
+        self._tur_once = None
+        if self.tur_kaydi_acik():
+            ust = git_kok(self.cwd)
+            if ust:  # ajan dosyaya dokunmadan önce: mesaj bundan sonra gider
+                self._tur_once = (ust, anlik_goruntu(ust, f"Atölye: {self.baslik} turundan önce"))
         self._tur_bas = time.time()  # turda yapılan commit'ler incelemeye girsin
         self._inc_arac_son = None
         self._inc_durdu = False
@@ -2159,6 +2264,7 @@ class Oturum:
 
     def tur_sonu(self):
         """Bash ya da Python ile üretilen dosyalar araç olaylarında görünmez: farkı bul."""
+        self._turu_kaydet()
         if self.goruntu is None:
             return
         once, sonra = self.goruntu, tara(self.cwd)
@@ -2170,6 +2276,56 @@ class Oturum:
                 self.dosya(yol, "degisti")
         for yol in once.keys() - sonra.keys():
             self.dosya(yol, "silindi")
+
+    def _turu_kaydet(self):
+        """Turun sonrasının görüntüsü; turda dosya değiştiyse kayıt ve "geri al" için olay."""
+        once, self._tur_once = getattr(self, "_tur_once", None), None
+        if not once or not once[1]:
+            return
+        ust, bas = once
+        son = anlik_goruntu(ust, f"Atölye: {self.baslik} turundan sonra")
+        if not son:
+            return
+        dosyalar = tur_dosyalari(ust, bas, son)
+        if not dosyalar:
+            return
+        liste = self.turlar()
+        no = (liste[-1]["no"] + 1) if liste else 1
+        for ek, c in (("once", bas), ("sonra", son)):
+            _git(ust, "update-ref", f"refs/atolye/tur/{self.id}/{no}-{ek}", c)
+        liste.append({"no": no, "ust": ust, "once": bas, "sonra": son, "zaman": simdi(),
+                      "dosyalar": dosyalar[:500], "sayi": len(dosyalar)})
+        for eski in liste[:-TUR_SINIRI]:  # en eskiler budanır
+            for ek in ("once", "sonra"):
+                _git(eski["ust"], "update-ref", "-d", f"refs/atolye/tur/{self.id}/{eski['no']}-{ek}")
+        self._turlari_yaz(liste[-TUR_SINIRI:])
+        self.yay({"ev": "tur_kaydi", "tur_no": no, "sayi": len(dosyalar),
+                  "dosyalar": [goreli(os.path.join(ust, f), self.cwd) for f in dosyalar[:30]]})
+
+    async def tur_geri_al(self, no: int, ileri: bool = False) -> dict:
+        """[no]. turun değiştirdiği dosyaları turun öncesine döndürür; [ileri] ise geri almayı geri alır."""
+        if self.durum == "calisiyor":
+            raise RuntimeError("ajan çalışıyor; tur bitince geri al")
+        liste = self.turlar()
+        k = next((x for x in liste if x["no"] == no), None)
+        if not k:
+            raise ValueError("tur kaydı bulunamadı (en çok son 50 tur saklanır)")
+        ust = k["ust"]
+        if ileri:
+            if not k.get("yedek"):
+                raise ValueError("bu turda geri alınmış bir şey yok")
+            await asyncio.to_thread(dosyalari_dondur, ust, k["yedek"], k["dosyalar"])
+            k.pop("yedek", None)
+        else:
+            yedek = await asyncio.to_thread(anlik_goruntu, ust, f"Atölye: {no}. tur geri alınmadan önce")
+            if not yedek:
+                raise RuntimeError("geri almadan önce yedek alınamadı; hiçbir şey değişmedi")
+            _git(ust, "update-ref", f"refs/atolye/tur/{self.id}/{no}-yedek", yedek)
+            await asyncio.to_thread(dosyalari_dondur, ust, k["once"], k["dosyalar"])
+            k["yedek"] = yedek
+        self._turlari_yaz(liste)
+        self.yay({"ev": "tur_geri_alindi", "tur_no": no, "ileri": ileri, "sayi": k["sayi"]})
+        return {"tur_no": no, "sayi": k["sayi"], "geri_alindi": not ileri}
 
     # --- süreç
 
@@ -2373,6 +2529,9 @@ class ClaudeOturum(Oturum):
         if "--fallback-model" in self._bayrak:
             # Seçilen model meşgulse iş hata vermesin, yedekle sürsün (her turda önce asıl model denenir).
             a += ["--fallback-model", claude_yedek_modeli(self.model)]
+        if (self.mod != "inceleme" and not self.incelenen and "--prompt-suggestions" in self._bayrak
+                and not isinstance(self, ClaudeYardimci)):
+            a += ["--prompt-suggestions", "true"]  # tur sonunda olası sonraki mesaj (uygulamada çip)
         if self.mod == "inceleme" and "--json-schema" in self._bayrak:
             # İnceleme kararı metinden ayıklanmaz: Claude onu şemaya uyan bir nesne olarak verir.
             a += ["--json-schema", json.dumps(INCELEME_SEMASI, ensure_ascii=False)]
@@ -2390,6 +2549,8 @@ class ClaudeOturum(Oturum):
             a += ["--append-system-prompt", rehber]
         if self.sid:
             a += ["--resume", self.sid]
+            if getattr(self, "_catal", False) and "--fork-session" in self._bayrak:
+                a += ["--fork-session"]  # çatal: aynı konuşmadan yeni bir oturum kimliği
         return a
 
     def rehber(self) -> str | None:
@@ -2427,6 +2588,15 @@ class ClaudeOturum(Oturum):
             return None
         finally:
             self._kontroller.pop(rid, None)
+
+    async def _baglam_oku(self):
+        """Tur bitince bağlamın doluluğu (get_context_usage): uygulamada çubuk olarak görünür."""
+        y = await self._kontrol({"subtype": "get_context_usage"})
+        if not y or not y.get("maxTokens"):
+            return
+        self.baglam = {"kullanilan": y.get("totalTokens"), "ust": y.get("maxTokens"),
+                       "yuzde": y.get("percentage"), "sikistirma": y.get("autoCompactThreshold")}
+        self.yay({"ev": "baglam", **self.baglam}, kaydet=False)
 
     async def canli_ayar(self, degisen: set[str]) -> bool:
         """Kip, model ve effort'u Claude'u yeniden başlatmadan değiştirir. Olmayanı tur bitince
@@ -2476,11 +2646,14 @@ class ClaudeOturum(Oturum):
     async def isle(self, ev):
         t = ev.get("type")
         if t == "system" and ev.get("subtype") == "init":
+            self._catal = False  # çatallandıysa yeni kimlik bu
             if ev.get("session_id") and ev["session_id"] != self.sid:
                 self.sid = ev["session_id"]
                 self.k.oturumlari_kaydet()
             self._ana_model = ev.get("model") or self._ana_model
             self.yay({"ev": "bilgi", "model": ev.get("model"), "araclar": len(ev.get("tools") or [])}, kaydet=False)
+        elif t == "prompt_suggestion" and ev.get("suggestion"):
+            self.yay({"ev": "oneri", "metin": kisa(str(ev["suggestion"]), 300)}, kaydet=False)
         elif t == "control_response":
             r = ev.get("response") or {}
             f = self._kontroller.get(r.get("request_id"))
@@ -2652,6 +2825,7 @@ class ClaudeOturum(Oturum):
                       "reddedilen": [d.get("tool_name") for d in ev.get("permission_denials") or []]})
             self.guncelleme = simdi()
             self.durum_ver("bos")
+            asyncio.create_task(self._baglam_oku())
             if self._sonra_kapat:
                 # Canlı değişmeyen ayar (effort ya da eski Claude): oturumu sürdürerek yeni ayarla aç.
                 self._sonra_kapat = False
@@ -4605,6 +4779,302 @@ class Kopru:
         self._zaman_yaz(liste)
         return temiz
 
+    # --- Bildirim (ntfy): uygulama kapalıyken iş bitti, onay bekliyor, hata, kota uyarısı. İsteğe bağlı; yalnız
+    # kısa bir özet gider (kod ve sohbet içeriği gitmez). Konu adı uzun ve rastgele.
+
+    def bildirim_ayari(self) -> dict:
+        try:
+            d = json.loads((EV / "bildirim.json").read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def bildirim_kaydet(self, d: dict):
+        EV.mkdir(parents=True, exist_ok=True)
+        gecici = EV / "bildirim.json.yeni"
+        gecici.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.chmod(gecici, 0o600)
+        os.replace(gecici, EV / "bildirim.json")
+
+    async def bildir(self, baslik: str, metin: str, tur: str = "bitti", zorla: bool = False) -> bool:
+        a = self.bildirim_ayari()
+        if not zorla:
+            if not a.get("acik") or tur not in (a.get("olaylar") or ["bitti", "onay", "hata", "kota"]):
+                return False
+            if a.get("yalniz_kapaliyken", True) and any(ws not in self.dis for ws in self.istemciler):
+                return False  # uygulama açık: kendi bildirimi var
+        sunucu, konu = (a.get("sunucu") or "https://ntfy.sh").rstrip("/"), a.get("konu") or ""
+        if not konu:
+            return False
+        import urllib.request
+        # JSON ile yayın (sunucunun köküne): başlık ve metin UTF-8 kalır (HTTP başlıkları Türkçe taşımaz).
+        govde = {"topic": konu, "title": baslik, "message": metin, "priority": 4 if tur in ("onay", "hata") else 3,
+                 "tags": [{"bitti": "white_check_mark", "onay": "raised_hand", "hata": "x",
+                           "kota": "warning"}.get(tur, "bell")]}
+        istek = urllib.request.Request(sunucu, data=json.dumps(govde, ensure_ascii=False).encode(), method="POST",
+                                       headers={"Content-Type": "application/json"})
+        if a.get("anahtar"):
+            istek.add_header("Authorization", f"Bearer {a['anahtar']}")
+
+        def gonder():
+            try:
+                with urllib.request.urlopen(istek, timeout=15) as y:
+                    return 200 <= y.status < 300
+            except Exception:
+                return False
+        return await asyncio.to_thread(gonder)
+
+    def _olay_bildirimi(self, olay: dict):
+        ev, o = olay.get("ev"), self.oturumlar.get(olay.get("oturum") or "")
+        if o is None or o.incelenen or o.istemci:
+            return
+        if ev == "bitti":
+            hata = olay.get("hata")
+            asyncio.create_task(self.bildir(f"Atölye · {kisa(o.baslik, 50)}",
+                                            f"Hata: {kisa(str(hata), 140)}" if hata else "İş bitti.",
+                                            "hata" if hata else "bitti"))
+        elif ev == "onay":
+            asyncio.create_task(self.bildir(f"Atölye · {kisa(o.baslik, 50)}",
+                                            f"Onay bekliyor: {olay.get('arac') or 'araç'}", "onay"))
+
+    def _kota_bildirimi(self, ajan: str, pencereler: list):
+        """Bir pencere %80'i geçince bir kez uyar (sıfırlanana dek)."""
+        uyarildi = self.__dict__.setdefault("_kota_uyarildi", set())
+        for w in pencereler:
+            anahtar = (ajan, w.get("ad"))
+            k = w.get("kullanim") or 0
+            if k >= 80 and anahtar not in uyarildi:
+                uyarildi.add(anahtar)
+                metin = f"{AJAN_ADLARI.get(ajan, ajan)} {w.get('ad')} kotası %{k}" + (
+                    " (doldu)" if k >= 100 else "")
+                self.yayinla({"ev": "kota_uyari", "ajan": ajan, "pencere": w.get("ad"), "kullanim": k})
+                asyncio.create_task(self.bildir("Atölye · kota", metin, "kota"))
+            elif k < 80:
+                uyarildi.discard(anahtar)
+
+    # --- Görev kuyruğu: görevler sırayla (en çok [paralel] tanesi aynı anda) yeni oturumlarda çalışır; telefon
+    # kapalıyken de sürer (köprü sunucuda çalışıyorsa). Ajanın kotası doluysa yedek ajana geçer ya da bekler.
+
+    def kuyruk(self) -> dict:
+        try:
+            d = json.loads((EV / "kuyruk.json").read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {"gorevler": []}
+        except (OSError, ValueError):
+            return {"gorevler": []}
+
+    def kuyruk_kaydet(self, d: dict, yay: bool = True):
+        EV.mkdir(parents=True, exist_ok=True)
+        gecici = EV / "kuyruk.json.yeni"
+        gecici.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(gecici, EV / "kuyruk.json")
+        if yay:
+            self.yayinla({"ev": "kuyruk", "kuyruk": d})
+
+    def kota_dolu(self, ajan: str) -> int | None:
+        """Ajanın bir kota penceresi dolduysa sıfırlanma zamanı (unix), değilse None."""
+        for w in self.kotalar.get(ajan) or []:
+            if (w.get("kullanim") or 0) >= 100:
+                return int(w.get("sifirlanma") or 0) or 1
+        return None
+
+    async def kuyruk_dongusu(self):
+        d = self.kuyruk()
+        for g in d["gorevler"]:  # köprü yeniden başladı: yarıda kalanlar
+            if g.get("durum") == "calisiyor" and g.get("oturum") not in self.oturumlar:
+                g["durum"], g["sonuc"] = "hata", "köprü yeniden başladı; görev yarıda kaldı"
+        self.kuyruk_kaydet(d, yay=False)
+        while True:
+            await asyncio.sleep(5)
+            try:
+                await self._kuyruk_adim()
+            except Exception as e:
+                print("kuyruk:", e, file=sys.stderr)
+
+    async def _kuyruk_adim(self):
+        d = self.kuyruk()
+        if d.get("duraklat"):
+            return
+        degisti = False
+        for g in d["gorevler"]:  # çalışanlar: oturum bitti mi
+            if g.get("durum") != "calisiyor":
+                continue
+            o = self.oturumlar.get(g.get("oturum") or "")
+            if o is None:
+                g["durum"], g["sonuc"], degisti = "hata", "oturum silindi", True
+            elif o.durum != "calisiyor" and simdi() - g.get("baslama", 0) > 5:
+                g["durum"] = "bitti"
+                g["sonuc"] = kisa((o.son_cevap or o.son_metin or "").strip(), 400)
+                g["bitis"] = simdi()
+                degisti = True
+        calisan = sum(1 for g in d["gorevler"] if g.get("durum") == "calisiyor")
+        for g in d["gorevler"]:
+            if calisan >= max(1, int(d.get("paralel") or 1)):
+                break
+            if g.get("durum") != "bekliyor":
+                continue
+            ajan = g["ajan"]
+            dolu = self.kota_dolu(ajan)
+            if dolu and g.get("yedek_ajan") and not self.kota_dolu(g["yedek_ajan"]):
+                ajan = g["yedek_ajan"]
+                g["devredildi"] = True
+            elif dolu:
+                if g.get("not") != "kota":
+                    g["not"], degisti = "kota", True
+                    g["bekleme"] = dolu
+                continue
+            try:
+                r = await self.istek(None, {"op": "oturum_ac", "ajan": ajan, "cwd": g.get("cwd"),
+                                            "sunucu": g.get("sunucu"), "uzak_klasor": g.get("uzak_klasor"),
+                                            "mod": g.get("mod") or "otomatik",
+                                            "model": g.get("model") if ajan == g["ajan"] else None,
+                                            "effort": g.get("effort") if ajan == g["ajan"] else None,
+                                            "baslik": f"☰ {kisa(g.get('baslik') or g['metin'].splitlines()[0], 50)}"})
+                oid = r["oturum"]["id"]
+                self.yayinla({"ev": "oturum", "oturum": oid, "ozet": r["oturum"], "yeni": True})
+                await self.istek(None, {"op": "gonder", "oturum": oid, "metin": g["metin"]})
+                g.update({"durum": "calisiyor", "oturum": oid, "baslama": simdi(), "calisan_ajan": ajan})
+                g.pop("not", None)
+                calisan += 1
+            except Exception as e:
+                g["durum"], g["sonuc"] = "hata", kisa(str(e), 300)
+            degisti = True
+        if degisti:
+            self.kuyruk_kaydet(d)
+
+    async def kuyruk_islem(self, op: str, m: dict) -> dict:
+        d = self.kuyruk()
+        L = d["gorevler"]
+        if op == "kuyruk_ekle":
+            if m.get("ajan") not in SURUCULER or not (m.get("metin") or "").strip():
+                raise ValueError("ajan ve görev metni gerekli")
+            L.append({"id": uuid.uuid4().hex[:10], "ajan": m["ajan"], "metin": m["metin"].strip(),
+                      "baslik": (m.get("baslik") or "").strip() or None, "cwd": m.get("cwd"),
+                      "sunucu": m.get("sunucu") or None, "uzak_klasor": m.get("uzak_klasor") or None,
+                      "mod": m.get("mod") or "otomatik", "model": m.get("model") or None,
+                      "effort": m.get("effort") or None,
+                      "yedek_ajan": m.get("yedek_ajan") if m.get("yedek_ajan") in SURUCULER else None,
+                      "durum": "bekliyor", "eklenme": simdi()})
+        elif op == "kuyruk_sil":
+            g = next((x for x in L if x["id"] == m.get("id")), None)
+            if g and g.get("durum") == "calisiyor" and (o := self.oturumlar.get(g.get("oturum") or "")):
+                await o.durdur()
+            d["gorevler"] = [x for x in L if x["id"] != m.get("id")]
+        elif op == "kuyruk_tasi":
+            i = next((i for i, x in enumerate(L) if x["id"] == m.get("id")), None)
+            j = None if i is None else i + (-1 if m.get("yon") == "yukari" else 1)
+            if i is not None and 0 <= j < len(L):
+                L[i], L[j] = L[j], L[i]
+        elif op == "kuyruk_ayar":
+            if "duraklat" in m:
+                d["duraklat"] = bool(m["duraklat"])
+            if "paralel" in m:
+                d["paralel"] = max(1, min(3, int(m["paralel"] or 1)))
+        elif op == "kuyruk_temizle":
+            d["gorevler"] = [x for x in L if x.get("durum") in ("bekliyor", "calisiyor")]
+        if op != "kuyruk_listesi":
+            self.kuyruk_kaydet(d)
+        return {"kuyruk": d}
+
+    # --- Sunucudaki geliştirme sunucusunu önizleme (SSH yerel tüneli) ve sunucuda derleme
+
+    async def uzak_portlar(self, sunucu: str) -> list[dict]:
+        s = self._sunucu(sunucu)
+        kod, out, err = await calistir(ssh_hedef(s) + ["--", uzak_bash("ss -ltnH 2>/dev/null || netstat -ltn")],
+                                       sure=25)
+        if kod != 0:
+            raise RuntimeError(kisa((err or out).strip(), 300) or "portlar okunamadı")
+        portlar: dict[int, str] = {}
+        for satir in out.splitlines():
+            for parca in satir.split():
+                m = re.match(r"^(\[?[0-9a-fA-F:.*]+\]?|\*):(\d+)$", parca)
+                if m and ("LISTEN" in satir or satir.startswith("tcp")):
+                    port = int(m.group(2))
+                    if port not in (22,) and port < 65536:
+                        portlar.setdefault(port, m.group(1).strip("[]"))
+                    break
+        return [{"port": p, "adres": a} for p, a in sorted(portlar.items())]
+
+    async def onizleme_tuneli_ac(self, sunucu: str, port: int) -> dict:
+        tuneller = self.__dict__.setdefault("_tuneller", {})
+        var = tuneller.get((sunucu, port))
+        if var and var[0].returncode is None:
+            return {"yerel": var[1]}
+        s = self._sunucu(sunucu)
+        with socket.socket() as k:
+            k.bind(("127.0.0.1", 0))
+            yerel = k.getsockname()[1]
+        args = ssh_hedef(s)
+        args = [args[0], "-N", "-o", "ExitOnForwardFailure=yes", "-L", f"127.0.0.1:{yerel}:127.0.0.1:{port}",
+                *[x for x in args[1:] if x != "-T"]]
+        p = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.DEVNULL,
+                                                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        for _ in range(40):
+            await asyncio.sleep(0.25)
+            if p.returncode is not None:
+                hata = (await p.stderr.read()).decode(errors="replace").strip()
+                raise RuntimeError(kisa(hata, 300) or "tünel açılamadı")
+            try:
+                with socket.create_connection(("127.0.0.1", yerel), timeout=0.5):
+                    break
+            except OSError:
+                continue
+        tuneller[(sunucu, port)] = (p, yerel)
+        return {"yerel": yerel}
+
+    async def onizleme_tuneli_kapat(self, sunucu: str, port: int):
+        var = self.__dict__.setdefault("_tuneller", {}).pop((sunucu, port), None)
+        if var and var[0].returncode is None:
+            var[0].terminate()
+
+    async def uzak_derle(self, sunucu: str, klasor: str, komut: str | None):
+        """Sunucuda derler; günlük "uzak_derleme" olaylarıyla akar, bitince APK bu makineye çekilir."""
+        s = self._sunucu(sunucu)
+        if not komut:
+            kod, out, _ = await calistir(uzak_komut(s, klasor, ["bash", "-lc",
+                                         "test -f pubspec.yaml && echo flutter || { test -x gradlew && echo gradle; }"]),
+                                         sure=25)
+            komut = {"flutter": "flutter build apk --release",
+                     "gradle": "./gradlew assembleRelease"}.get(out.strip().splitlines()[-1] if out.strip() else "")
+            if not komut:
+                raise ValueError("derleme komutu bulunamadı (Flutter ya da Gradle projesi değil); komutu yaz")
+        temel = {"ev": "uzak_derleme", "sunucu": sunucu, "klasor": klasor}
+        self.yayinla({**temel, "tur": "basladi", "komut": komut})
+
+        async def is_():
+            try:
+                p = await asyncio.create_subprocess_exec(
+                    *uzak_komut(s, klasor, ["bash", "-lc", komut + " 2>&1"]), stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, limit=4 * 1024 * 1024)
+                son = 0.0
+                tampon: list[str] = []
+                while (satir := await p.stdout.readline()):
+                    tampon.append(ANSI.sub("", satir.decode(errors="replace")).rstrip())
+                    if simdi() - son > 0.7:
+                        self.yayinla({**temel, "tur": "satir", "satirlar": tampon[-40:]})
+                        tampon, son = [], simdi()
+                if tampon:
+                    self.yayinla({**temel, "tur": "satir", "satirlar": tampon[-40:]})
+                if await p.wait() != 0:
+                    raise RuntimeError(f"derleme başarısız (çıkış {p.returncode})")
+                kod, out, _ = await calistir(uzak_komut(s, klasor, ["bash", "-lc",
+                    "ls -t build/app/outputs/flutter-apk/*.apk app/build/outputs/apk/*/*.apk 2>/dev/null | head -1"]),
+                    sure=25)
+                apk = out.strip().splitlines()[-1] if out.strip() else ""
+                if not apk:
+                    raise RuntimeError("derleme bitti ama APK bulunamadı")
+                hedef = EV / "derleme" / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', sunucu)}-{Path(apk).name}"
+                hedef.parent.mkdir(parents=True, exist_ok=True)
+                with open(hedef, "wb") as f:
+                    c = await asyncio.create_subprocess_exec(*uzak_komut(s, klasor, ["cat", apk]),
+                                                             stdout=f, stderr=asyncio.subprocess.DEVNULL)
+                    if await c.wait() != 0:
+                        raise RuntimeError("APK sunucudan alınamadı")
+                self.yayinla({**temel, "tur": "bitti", "apk": str(hedef), "boyut": hedef.stat().st_size})
+            except Exception as e:
+                self.yayinla({**temel, "tur": "hata", "hata": kisa(str(e), 400)})
+        asyncio.create_task(is_())
+        return {"komut": komut}
+
     async def zaman_calistir(self, is_: dict) -> str:
         """İşi şimdi çalıştır: yeni oturum aç, istemi gönder. Oturum kimliğini döndürür."""
         r = await self.istek(None, {"op": "oturum_ac", "ajan": is_["ajan"], "cwd": is_.get("cwd"),
@@ -4785,7 +5255,9 @@ class Kopru:
             self.acik_onaylar[(oid, olay["rid"])] = olay
         elif ev == "onay_kapandi":
             self.acik_onaylar.pop((oid, olay.get("rid")), None)
-        elif ev == "bitti" and oid:
+        if ev in ("bitti", "onay") and oid:
+            self._olay_bildirimi(olay)
+        if ev == "bitti" and oid:
             # Uygulama da tur bitince oturumun onaylarını düşürür.
             for k in [k for k in self.acik_onaylar if k[0] == oid]:
                 del self.acik_onaylar[k]
@@ -4852,6 +5324,7 @@ class Kopru:
         except OSError:
             pass
         self.yayinla({"ev": "kota", "ajan": ajan, "pencereler": pencereler})
+        self._kota_bildirimi(ajan, pencereler)
 
     def kotalari_tazele(self, zorla: bool = False):
         """Claude ve Codex'in kullanım sınırlarını arka planda okur (token harcamaz).
@@ -5933,6 +6406,13 @@ class Kopru:
                     (EV / "kayit" / f"{o.id}.jsonl").unlink()
                 except OSError:
                     pass
+                for x in o.turlar():  # tur görüntülerinin ref'leri projeden kalkar
+                    for ek in ("once", "sonra", "yedek"):
+                        _git(x["ust"], "update-ref", "-d", f"refs/atolye/tur/{o.id}/{x['no']}-{ek}")
+                try:
+                    o._turlar_yolu().unlink()
+                except OSError:
+                    pass
             return {}
         if op == "gecmis":
             o = self._oturum(m)
@@ -6338,6 +6818,69 @@ class Kopru:
         if op == "sunucu_kur":
             await self.sunucu_kur(m.get("ad") or "", list(m.get("ajanlar") or []))
             return {}
+        if op == "uzak_portlar":
+            return {"portlar": await self.uzak_portlar(m.get("sunucu") or "")}
+        if op == "onizleme_tuneli_ac":
+            return await self.onizleme_tuneli_ac(m.get("sunucu") or "", int(m.get("port") or 0))
+        if op == "onizleme_tuneli_kapat":
+            await self.onizleme_tuneli_kapat(m.get("sunucu") or "", int(m.get("port") or 0))
+            return {}
+        if op == "uzak_derle":
+            return await self.uzak_derle(m.get("sunucu") or "", m.get("klasor") or "~", m.get("komut") or None)
+        if op.startswith("kuyruk_"):
+            return await self.kuyruk_islem(op, m)
+        if op == "bildirim_ayari":
+            a = self.bildirim_ayari()
+            return {"ayar": {k: v for k, v in a.items() if k != "anahtar"} | {"anahtar_var": bool(a.get("anahtar"))}}
+        if op == "bildirim_ayarla":
+            a = self.bildirim_ayari()
+            for k in ("acik", "sunucu", "konu", "olaylar", "yalniz_kapaliyken"):
+                if k in m:
+                    a[k] = m[k]
+            if m.get("anahtar") is not None:
+                a["anahtar"] = m["anahtar"] or None
+            if a.get("acik") and not a.get("konu"):
+                a["konu"] = "atolye-" + secrets.token_urlsafe(18).replace("_", "").replace("-", "")[:24]
+            self.bildirim_kaydet(a)
+            return {"ayar": {k: v for k, v in a.items() if k != "anahtar"} | {"anahtar_var": bool(a.get("anahtar"))}}
+        if op == "bildirim_dene":
+            if not await self.bildir("Atölye", "Deneme bildirimi: bildirimler çalışıyor.", "bitti", zorla=True):
+                raise RuntimeError("bildirim gönderilemedi (sunucu ya da konu ayarını kontrol et)")
+            return {}
+        if op == "tur_geri_al":
+            return await self._oturum(m).tur_geri_al(int(m.get("tur_no") or 0), bool(m.get("ileri")))
+        if op == "tur_listesi":
+            return {"turlar": [{k: v for k, v in x.items() if k not in ("ust", "once", "sonra")} | {
+                "geri_alindi": bool(x.get("yedek"))} for x in self._oturum(m).turlar()]}
+        if op == "oturum_catalla":
+            o = self._oturum(m)
+            if not isinstance(o, ClaudeOturum) or isinstance(o, ClaudeYardimci) or o.incelenen or not o.sid:
+                raise ValueError("yalnız konuşması başlamış Claude oturumları çatallanabilir")
+            if o.durum == "calisiyor":
+                raise RuntimeError("ajan çalışıyor; tur bitince çatalla")
+            v = {k: x for k, x in o.veri().items() if k not in ("inceleyen", "raporlar", "son_cevap")}
+            yeni = ClaudeOturum(self, {**v, "id": uuid.uuid4().hex[:12], "baslik": kisa("Çatal · " + o.baslik, 60),
+                                       "olusturma": simdi(), "guncelleme": simdi()})
+            yeni._catal = True
+            # Sohbet geçmişi de kopyalanır: çatal açılınca konuşma aynı yerden görünür.
+            try:
+                eski = (EV / "kayit" / f"{o.id}.jsonl").read_text(encoding="utf-8").splitlines()
+                with open(EV / "kayit" / f"{yeni.id}.jsonl", "w", encoding="utf-8") as f:
+                    for satir in eski:
+                        try:
+                            j = json.loads(satir)
+                        except ValueError:
+                            continue
+                        if j.get("oturum") == o.id:
+                            j["oturum"] = yeni.id
+                        f.write(json.dumps(j, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
+            self.oturumlar[yeni.id] = yeni
+            self.oturumlari_kaydet()
+            ozet = yeni.ozet()
+            self.yayinla({"ev": "oturum", "oturum": yeni.id, "ozet": ozet, "yeni": True})
+            return {"oturum": ozet}
         if op == "gorev_varsayilanlari":
             return {"varsayilanlar": self.gorev_varsayilanlari()}
         if op == "gorev_varsayilani":
@@ -7124,6 +7667,7 @@ async def ana(port: int, token: str):
             await asyncio.sleep(1800)
     asyncio.get_running_loop().create_task(mcp_beyanlari())
     zamanlayici = asyncio.create_task(k.zamanlayici())
+    asyncio.get_running_loop().create_task(k.kuyruk_dongusu())
     dur = asyncio.get_running_loop().create_future()
     for s in (signal.SIGINT, signal.SIGTERM):
         try:

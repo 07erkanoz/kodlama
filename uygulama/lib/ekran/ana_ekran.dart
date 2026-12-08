@@ -313,6 +313,22 @@ AppBar _ustCubukIci(
                 MaterialPageRoute(builder: (_) => CanliOnizleme(calisma: c)),
               );
             }
+            if (v == 'catal') {
+              try {
+                final r = await c.istemci.iste('oturum_catalla', {
+                  'oturum': s.id,
+                });
+                final o = (r['oturum'] as Map).cast<String, dynamic>();
+                await c.yenile();
+                await c.sec(o);
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text('Çatallanamadı: $e')));
+                }
+              }
+            }
             if (v == 'sil') {
               final evet = await showDialog<bool>(
                 context: context,
@@ -344,6 +360,11 @@ AppBar _ustCubukIci(
               value: 'onizle',
               child: Text('Yerel sunucuyu önizle'),
             ),
+            if (s.ajan == 'claude' && !s.yanki && c.yetenek('catal'))
+              const PopupMenuItem(
+                value: 'catal',
+                child: Text('Buradan çatalla (kopya sohbet)'),
+              ),
             const PopupMenuItem(value: 'sil', child: Text('Oturumu sil')),
           ],
         ),

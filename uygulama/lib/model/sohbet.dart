@@ -182,6 +182,16 @@ class BittiOge extends Oge {
   final double? maliyet;
 }
 
+/// Turun dosya değişiklikleri kaydı: geri alınabilir (köprü turdan önce ve
+/// sonra anlık görüntü alır).
+class TurKaydiOge extends Oge {
+  TurKaydiOge(this.no, this.sayi, this.dosyalar);
+  final int no;
+  final int sayi;
+  final List<String> dosyalar;
+  bool geriAlindi = false;
+}
+
 class UyariOge extends Oge {
   UyariOge(this.metin, {this.bilgi = false, this.ssh, this.kur});
   final String metin;
@@ -218,6 +228,15 @@ class Sohbet extends ChangeNotifier {
   /// API yanıt vermedi, ajan yeniden deniyor: (deneme, üst sınır). Ajandan
   /// yeni bir şey gelince kalkar.
   (int, int?)? yeniden;
+
+  /// Claude'un önerdiği sonraki mesaj (tur sonunda); yazınca ya da yeni tur
+  /// başlayınca kalkar.
+  String? oneri;
+
+  /// Bağlamın doluluğu: kullanılan ve üst sınır (token), yüzde.
+  Map<String, dynamic>? get baglam =>
+      _baglam ?? (_ozet['baglam'] as Map?)?.cast<String, dynamic>();
+  Map<String, dynamic>? _baglam;
   final _araclar = <String, AracOge>{};
   final _onaylar = <String, OnayOge>{};
   bool yukleniyor = false;
@@ -385,7 +404,30 @@ class Sohbet extends ChangeNotifier {
     }.contains(e['ev'])) {
       yeniden = null;
     }
+    if (e['ev'] == 'kullanici' ||
+        (e['ev'] == 'durum' && e['durum'] == 'calisiyor')) {
+      oneri = null;
+    }
     switch (e['ev']) {
+      case 'oneri':
+        oneri = e['metin'] as String?;
+      case 'tur_kaydi':
+        ogeler.add(
+          TurKaydiOge(
+            (e['tur_no'] as num?)?.toInt() ?? 0,
+            (e['sayi'] as num?)?.toInt() ?? 0,
+            ((e['dosyalar'] as List?) ?? const []).cast<String>(),
+          ),
+        );
+      case 'tur_geri_alindi':
+        for (final o in ogeler.whereType<TurKaydiOge>()) {
+          if (o.no == e['tur_no']) o.geriAlindi = e['ileri'] != true;
+        }
+      case 'baglam':
+        _baglam = {
+          for (final k in const ['kullanilan', 'ust', 'yuzde', 'sikistirma'])
+            k: e[k],
+        };
       case 'yeniden':
         yeniden = (
           (e['deneme'] as num?)?.toInt() ?? 1,
@@ -740,6 +782,14 @@ class Sohbet extends ChangeNotifier {
   }
 
   Future<void> durdur() => istemci.iste('durdur', {'oturum': id});
+
+  /// Bir turun dosya değişikliklerini geri alır ([ileri]: geri almayı geri alır).
+  Future<void> turGeriAl(int no, {bool ileri = false}) =>
+      istemci.iste('tur_geri_al', {
+        'oturum': id,
+        'tur_no': no,
+        'ileri': ileri,
+      });
 
   Future<void> onayla(OnayOge o, String karar) async {
     o

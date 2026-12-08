@@ -302,6 +302,26 @@ class _CanliOnizlemeState extends State<CanliOnizleme> {
                   onTap: () => _ac(Uri.parse('http://127.0.0.1:$p/')),
                 ),
               ),
+          // Sunucudaki geliştirme sunucuları: köprü SSH tüneli açar, sayfa
+          // bu cihazın yerel adresinden açılır (köprü bu cihazdaysa).
+          if (widget.calisma.yetenek('onizleme_tuneli') &&
+              widget.calisma.profil == null &&
+              widget.calisma.sunucular.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            Text('Sunuculardaki sunucular', style: t.textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              'Sunucuda çalışan bir geliştirme sunucusunu (npm run dev…) SSH '
+              'tüneliyle burada aç.',
+              style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
+            ),
+            for (final sv in widget.calisma.sunucular)
+              _UzakPortlar(
+                calisma: widget.calisma,
+                sunucu: sv['ad'] as String,
+                ac: _ac,
+              ),
+          ],
         ],
       ),
     );
@@ -329,6 +349,107 @@ class _Ortada extends StatelessWidget {
             if (dugme != null) ...[const SizedBox(height: 16), dugme!],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _UzakPortlar extends StatefulWidget {
+  const _UzakPortlar({
+    required this.calisma,
+    required this.sunucu,
+    required this.ac,
+  });
+  final Calisma calisma;
+  final String sunucu;
+  final void Function(Uri) ac;
+
+  @override
+  State<_UzakPortlar> createState() => _UzakPortlarState();
+}
+
+class _UzakPortlarState extends State<_UzakPortlar> {
+  Future<List<Map>>? _portlar;
+  int? _aciliyor;
+
+  Future<List<Map>> _getir() async {
+    final r = await widget.calisma.istemci.iste('uzak_portlar', {
+      'sunucu': widget.sunucu,
+    });
+    return ((r['portlar'] as List?) ?? const []).cast<Map>();
+  }
+
+  Future<void> _tunel(int port) async {
+    setState(() => _aciliyor = port);
+    try {
+      final r = await widget.calisma.istemci.iste('onizleme_tuneli_ac', {
+        'sunucu': widget.sunucu,
+        'port': port,
+      });
+      widget.ac(Uri.parse('http://127.0.0.1:${r['yerel']}/'));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Tünel açılamadı: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _aciliyor = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: ExpansionTile(
+        leading: const Icon(Icons.dns_outlined),
+        title: Text(widget.sunucu),
+        onExpansionChanged: (a) {
+          if (a && _portlar == null) setState(() => _portlar = _getir());
+        },
+        children: [
+          FutureBuilder<List<Map>>(
+            future: _portlar,
+            builder: (context, s) {
+              if (s.hasError) {
+                return Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text('${s.error}'),
+                );
+              }
+              if (!s.hasData) {
+                return const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: LinearProgressIndicator(),
+                );
+              }
+              if (s.data!.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text('Dinleyen port yok.'),
+                );
+              }
+              return Column(
+                children: [
+                  for (final p in s.data!)
+                    ListTile(
+                      dense: true,
+                      title: Text('${p['adres']}:${p['port']}'),
+                      trailing: _aciliyor == p['port']
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.chevron_right),
+                      onTap: _aciliyor == null
+                          ? () => _tunel(p['port'] as int)
+                          : null,
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
       ),
     );
   }

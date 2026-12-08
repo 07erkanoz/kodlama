@@ -17,6 +17,7 @@ import '../servis/guncelleme.dart';
 import '../servis/masaustu_kopru.dart';
 import '../servis/termux.dart';
 import 'giris_penceresi.dart';
+import 'gorev_kuyrugu.dart';
 import 'kurulum_paneli.dart';
 import 'mcp_ekrani.dart';
 import 'terminal_sayfasi.dart';
@@ -437,6 +438,21 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                           'Belirlenen saatte yeni bir oturum açılır ve istem gönderilir. '
                           'Köprü açık olmalı; telefon uyurken en çok 30 dakika gecikebilir.',
                       child: ZamanlanmisIsler(calisma: c),
+                    ),
+                  if (_k('otomasyon'))
+                    _Bolum(
+                      simge: Icons.playlist_play_rounded,
+                      baslik: 'Görev kuyruğu',
+                      aciklama:
+                          'Görevler sırayla yeni oturumlarda çalışır; telefonu kapatabilirsin '
+                          '(köprü sunucuda çalışıyorsa sürer). Kota dolarsa seçtiğin ajana geçer.',
+                      child: GorevKuyrugu(calisma: c),
+                    ),
+                  if (_k('otomasyon'))
+                    _Bolum(
+                      simge: Icons.notifications_outlined,
+                      baslik: 'Bildirimler',
+                      child: BildirimAyarlari(calisma: c),
                     ),
                   if (_k('gorunum'))
                     _Bolum(
