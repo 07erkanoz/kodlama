@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.35.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.35.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim"]
@@ -5130,6 +5130,43 @@ CLAUDE_EFFORTLARI = ["low", "medium", "high", "xhigh", "max"]
 # ---------------------------------------------------------------- köprü
 
 
+AKIS_SINIRI = 4 * 1024 * 1024
+
+
+class _BosTasima:
+    """Devralınmış bağlantının yerine websockets'e verilen taşıma: yazılanlar ve abort() boşa düşer."""
+
+    def can_write_eof(self):
+        return False
+
+    def is_closing(self):
+        return True
+
+    def get_extra_info(self, ad, varsayilan=None):
+        return varsayilan
+
+    def __getattr__(self, ad):
+        return lambda *a, **k: None
+
+
+async def dosya_akit(tr, p: Path, boyut: int, basliklar: Headers):
+    """Büyük dosyayı HTTP yanıtı olarak parça parça yazar (akış denetimiyle); bitince bağlantıyı düzgün kapatır
+    (close: tampon boşalınca FIN, abort gibi veri atmaz)."""
+    try:
+        bas = "HTTP/1.1 200 OK\r\n" + "".join(f"{k}: {v}\r\n" for k, v in basliklar.raw_items())
+        tr.write((bas + f"Content-Length: {boyut}\r\nConnection: close\r\n\r\n").encode())
+        with open(p, "rb") as f:
+            while (parca := await asyncio.to_thread(f.read, 1 << 20)):
+                if tr.is_closing():
+                    return
+                tr.write(parca)
+                while tr.get_write_buffer_size() > (4 << 20) and not tr.is_closing():
+                    await asyncio.sleep(0.05)
+        tr.close()
+    except Exception:
+        tr.abort()
+
+
 class Kopru:
     def __init__(self, token: str):
         self.token = token
@@ -8381,10 +8418,19 @@ class Kopru:
                 raise PermissionError("bu dosya sunulmaz")
             if p.is_dir():
                 p = p / "index.html"
-            govde = p.read_bytes()
+            boyut = p.stat().st_size
+            govde = p.read_bytes() if boyut <= AKIS_SINIRI else b""
         except (OSError, PermissionError) as e:
             return Response(404, "Not Found", basliklar, str(e).encode())
         basliklar["Content-Type"] = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        if boyut > AKIS_SINIRI:
+            # websockets el sıkışmayı reddedince yanıtı yazar ve bağlantıyı hemen abort eder: tamponda bekleyen
+            # baytlar atılır. Yerelde fark edilmez; tünel ya da internet üzerinden büyük dosya yarım iner. Büyük
+            # dosyayı bağlantıyı devralıp kendimiz akıtırız; websockets'in yazdıkları ve abort'u boşa düşer.
+            gercek = baglanti.transport
+            baglanti.transport = _BosTasima()
+            asyncio.get_running_loop().create_task(dosya_akit(gercek, p, boyut, basliklar))
+            return Response(200, "OK", Headers(), b"")
         # Boyut bilinsin: istemci yarım kalan indirmeyi (ör. tünel koptu) bozuk dosya diye ayırt eder.
         basliklar["Content-Length"] = str(len(govde))
         return Response(200, "OK", basliklar, govde)
