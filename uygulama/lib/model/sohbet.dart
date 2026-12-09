@@ -94,6 +94,38 @@ class TerminalIstekOge extends Oge {
   int? kod;
 }
 
+/// Ajan bir dosyayı (derlediği APK, rapor…) kullanıcıya gönderdi: köprüde
+/// [yol]'da durur (Android'de "Kur", başka yerde "Aç" / "Paylaş"), ya da
+/// kayıtlı bir [makine]'ye kopyalandı.
+class TeslimOge extends Oge {
+  TeslimOge({
+    required this.id,
+    required this.ad,
+    required this.boyut,
+    required this.aciklama,
+    this.yol,
+    this.apk = false,
+    this.makine,
+    this.hedef,
+    this.zaman,
+    this.cikis,
+    this.goreli,
+  });
+  final String id;
+  final String ad;
+  final int boyut;
+  final String aciklama;
+  final String? yol;
+  final bool apk;
+  final String? makine;
+  final String? hedef;
+  final double? zaman; // köprünün saati (sn)
+
+  /// 'derleme': köprü turun sonunda build klasöründe buldu; [goreli] oradaki yolu.
+  final String? cikis;
+  final String? goreli;
+}
+
 /// İnceleme döngüsünün sonucu: "2 incelemede onaylandı · 1 not".
 class IncelemeSonucOge extends Oge {
   IncelemeSonucOge({
@@ -344,6 +376,22 @@ class Sohbet extends ChangeNotifier {
   bool get sesDestekleniyor => ajan == 'codex';
 
   /// Bu oturumda değişen ya da üretilen dosyalar, en yenisi önce.
+  /// Sağ paneldeki Çıktılar: ajanın gönderdiği ve derlediği paketler, ürettiği
+  /// resimler ve belgeler (en yenisi başta).
+  List<Oge> get ciktilar {
+    final gorulen = <String>{};
+    return [
+      for (final o in ogeler.reversed)
+        if (o is TeslimOge)
+          o
+        else if (o is DosyaOge &&
+            o.eylem != 'silindi' &&
+            ciktiDosyasi(o.yol) &&
+            gorulen.add(o.yol))
+          o,
+    ];
+  }
+
   List<DosyaOge> get dosyalar {
     final gorulen = <String>{};
     return [
@@ -447,6 +495,24 @@ class Sohbet extends ChangeNotifier {
         );
       case 'inceleme':
         _incelemeIsle(e);
+      case 'teslim':
+        final id = e['id'] as String? ?? '';
+        if (ogeler.whereType<TeslimOge>().any((x) => x.id == id)) break;
+        ogeler.add(
+          TeslimOge(
+            id: id,
+            ad: e['ad'] as String? ?? 'dosya',
+            boyut: (e['boyut'] as num?)?.toInt() ?? 0,
+            aciklama: e['aciklama'] as String? ?? '',
+            yol: e['yol'] as String?,
+            apk: e['apk'] == true,
+            makine: e['makine'] as String?,
+            hedef: e['hedef'] as String?,
+            zaman: (e['zaman'] as num?)?.toDouble(),
+            cikis: e['cikis'] as String?,
+            goreli: e['goreli'] as String?,
+          ),
+        );
       case 'terminal_istek':
         final tid = e['tid'] as String? ?? '';
         var o = ogeler
@@ -785,11 +851,7 @@ class Sohbet extends ChangeNotifier {
 
   /// Bir turun dosya değişikliklerini geri alır ([ileri]: geri almayı geri alır).
   Future<void> turGeriAl(int no, {bool ileri = false}) =>
-      istemci.iste('tur_geri_al', {
-        'oturum': id,
-        'tur_no': no,
-        'ileri': ileri,
-      });
+      istemci.iste('tur_geri_al', {'oturum': id, 'tur_no': no, 'ileri': ileri});
 
   Future<void> onayla(OnayOge o, String karar) async {
     o
@@ -854,3 +916,17 @@ String aracEylemi(String ad) => switch (ad) {
   'mcpToolCall' || 'dynamicToolCall' => 'Araç kullanıyor',
   _ => '$ad kullanıyor',
 };
+
+/// Kullanıcıya "çıktı" sayılan dosyalar: resim, belge, tablo, ses, video,
+/// arşiv ve paketler (kaynak kod değil).
+bool ciktiDosyasi(String yol) {
+  final i = yol.lastIndexOf('.');
+  if (i < 0) return false;
+  return const {
+    'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'heic', 'avif', //
+    'pdf', 'docx', 'doc', 'odt', 'rtf', 'xlsx', 'xls', 'ods', 'csv',
+    'pptx', 'ppt', 'odp', 'epub', 'mp3', 'wav', 'ogg', 'm4a', 'flac',
+    'mp4', 'webm', 'mov', 'mkv', 'zip', 'apk', 'aab', 'deb', 'rpm',
+    'exe', 'msi', 'dmg', 'ipa', 'appimage', 'whl',
+  }.contains(yol.substring(i + 1).toLowerCase());
+}

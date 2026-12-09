@@ -1,0 +1,227 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../arayuz/ortak.dart';
+import '../model/calisma.dart';
+import '../model/sohbet.dart';
+import '../servis/apk_indir.dart';
+import '../servis/dosya_disari.dart';
+import '../servis/termux.dart';
+
+/// Ajanın gönderdiği dosya: APK ise Android'de "Kur" (sohbet açıkken yeni
+/// gelen APK'nın kurulumu kendiliğinden başlar), değilse "Aç" / "Paylaş".
+/// Başka makineye gittiyse yalnız nereye gittiği yazar.
+class TeslimKarti extends StatefulWidget {
+  const TeslimKarti({
+    super.key,
+    required this.oge,
+    required this.calisma,
+    required this.ajan,
+  });
+  final TeslimOge oge;
+  final Calisma calisma;
+  final String ajan;
+
+  @override
+  State<TeslimKarti> createState() => _TeslimKartiState();
+}
+
+class _TeslimKartiState extends State<TeslimKarti> {
+  /// Kurulumu kendiliğinden başlatılmış teslimler (her biri bir kez).
+  static final _kendiliginden = <String>{};
+
+  bool _calisiyor = false;
+  double? _ilerleme;
+  String? _hata;
+
+  TeslimOge get o => widget.oge;
+  bool get _kurulabilir => o.apk && o.yol != null && Termux.destekleniyor;
+
+  @override
+  void initState() {
+    super.initState();
+    final yeni =
+        o.zaman != null &&
+        DateTime.now().millisecondsSinceEpoch / 1000 - o.zaman! < 120;
+    if (_kurulabilir && yeni && _kendiliginden.add(o.id)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+          unawaited(_kur());
+        }
+      });
+    }
+  }
+
+  Future<void> _kur() async {
+    if (_calisiyor) return;
+    if (!await Termux.kurulumIzniVar()) {
+      setState(
+        () => _hata =
+            'Önce Atölye\'ye "bilinmeyen uygulamaları yükle" izni ver, '
+            'sonra yeniden Kur\'a bas.',
+      );
+      await Termux.kurulumIzniAc();
+      return;
+    }
+    setState(() {
+      _calisiyor = true;
+      _hata = null;
+    });
+    try {
+      final yerel = await apkIndir(
+        widget.calisma.istemci.dosyaAdresi(o.yol!),
+        o.ad,
+        ilerleme: (x) {
+          if (mounted) setState(() => _ilerleme = x);
+        },
+      );
+      await Termux.apkKur(yerel);
+    } catch (e) {
+      if (mounted) setState(() => _hata = 'İndirilemedi: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _calisiyor = false;
+          _ilerleme = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _dene(Future<void> Function() is_) async {
+    setState(() {
+      _calisiyor = true;
+      _hata = null;
+    });
+    try {
+      await is_();
+    } catch (e) {
+      if (mounted) setState(() => _hata = '$e');
+    } finally {
+      if (mounted) setState(() => _calisiyor = false);
+    }
+  }
+
+  String _boyut(int b) => b < 1024
+      ? '$b B'
+      : b < 1024 * 1024
+      ? '${(b / 1024).toStringAsFixed(0)} KB'
+      : '${(b / 1024 / 1024).toStringAsFixed(1)} MB';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final r = t.colorScheme;
+    final adres = o.yol == null
+        ? null
+        : widget.calisma.istemci.dosyaAdresi(o.yol!);
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: r.primary.withValues(alpha: .06),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: r.primary.withValues(alpha: .4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                o.apk
+                    ? Icons.android_rounded
+                    : Icons.insert_drive_file_outlined,
+                size: 20,
+                color: r.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      o.ad,
+                      style: t.textTheme.titleSmall,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      o.makine != null
+                          ? '${ajanKisaAdi(widget.ajan)} ${o.makine} makinesine gönderdi · ${_boyut(o.boyut)}'
+                          : o.cikis == 'derleme'
+                          ? 'Derlendi · ${o.goreli ?? o.ad} · ${_boyut(o.boyut)}'
+                          : '${ajanKisaAdi(widget.ajan)} sana gönderdi · ${_boyut(o.boyut)}',
+                      style: t.textTheme.bodySmall?.copyWith(
+                        color: r.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (o.aciklama.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(o.aciklama, style: t.textTheme.bodySmall),
+            ),
+          if (o.makine != null && o.hedef != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: SelectableText(
+                o.hedef!,
+                style: monospace.copyWith(fontSize: 12),
+              ),
+            ),
+          if (_ilerleme != null || (_calisiyor && o.apk))
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: LinearProgressIndicator(value: _ilerleme),
+            ),
+          if (_hata != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                _hata!,
+                style: t.textTheme.bodySmall?.copyWith(color: r.error),
+              ),
+            ),
+          if (adres != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                alignment: WrapAlignment.end,
+                children: [
+                  if (!_kurulabilir)
+                    TextButton.icon(
+                      onPressed: _calisiyor
+                          ? null
+                          : () => _dene(() => paylas(adres, o.ad)),
+                      icon: const Icon(Icons.share_outlined, size: 16),
+                      label: const Text('Paylaş'),
+                    ),
+                  if (_kurulabilir)
+                    FilledButton.icon(
+                      onPressed: _calisiyor ? null : _kur,
+                      icon: const Icon(Icons.install_mobile_outlined, size: 16),
+                      label: Text(_calisiyor ? 'İndiriliyor…' : 'Kur'),
+                    )
+                  else
+                    FilledButton.icon(
+                      onPressed: _calisiyor
+                          ? null
+                          : () => _dene(() => baskaUygulamadaAc(adres, o.ad)),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                      label: const Text('Aç'),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

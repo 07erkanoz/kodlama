@@ -3,10 +3,13 @@ import 'package:flutter/material.dart';
 import '../model/calisma.dart';
 import '../arayuz/ssh_hatasi.dart';
 import '../model/sohbet.dart';
+import '../servis/dosya_disari.dart';
 import 'git_paneli.dart';
 import 'onizleme.dart';
+import 'teslim_karti.dart';
 
-/// Çalışma klasörü: bu oturumda değişen dosyalar, klasör gezgini ve Git.
+/// Çalışma klasörü: çıktılar (derlenen paketler, üretilen resim ve belgeler),
+/// bu oturumda değişen dosyalar, klasör gezgini ve Git.
 class DosyaPaneli extends StatefulWidget {
   const DosyaPaneli({
     super.key,
@@ -35,9 +38,9 @@ class _DosyaPaneliState extends State<DosyaPaneli>
       _uzak ? (widget.sohbet.uzakKlasor ?? '~') : widget.sohbet.cwd;
   Future<Map<String, dynamic>>? _liste;
   late final TabController _sekme = TabController(
-    length: 3,
+    length: 4,
     vsync: this,
-    initialIndex: widget.sohbet.panelSekmesi.clamp(0, 2),
+    initialIndex: widget.sohbet.panelSekmesi.clamp(0, 3),
   )..addListener(() => widget.sohbet.panelSekmesi = _sekme.index);
 
   @override
@@ -57,7 +60,7 @@ class _DosyaPaneliState extends State<DosyaPaneli>
     super.didUpdateWidget(old);
     if (old.sohbet.id != widget.sohbet.id) {
       _klasor = widget.sohbet.panelKlasoru ?? _kok;
-      _sekme.index = widget.sohbet.panelSekmesi.clamp(0, 2);
+      _sekme.index = widget.sohbet.panelSekmesi.clamp(0, 3);
       _yukle();
     }
   }
@@ -113,7 +116,10 @@ class _DosyaPaneliState extends State<DosyaPaneli>
             if (_aciliyor) const LinearProgressIndicator(minHeight: 2),
             TabBar(
               controller: _sekme,
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
               tabs: const [
+                Tab(text: 'Çıktılar'),
                 Tab(text: 'Bu oturum'),
                 Tab(text: 'Klasör'),
                 Tab(text: 'Git'),
@@ -123,6 +129,7 @@ class _DosyaPaneliState extends State<DosyaPaneli>
               child: TabBarView(
                 controller: _sekme,
                 children: [
+                  _ciktilar(t),
                   _oturumDosyalari(t),
                   _uzak && !_uzakGezilir ? _uzakBilgi(t) : _gezgin(t),
                   GitPaneli(calisma: widget.calisma, sohbet: widget.sohbet),
@@ -146,6 +153,97 @@ class _DosyaPaneliState extends State<DosyaPaneli>
       ),
     ),
   );
+
+  Widget _ciktilar(ThemeData t) {
+    return ListenableBuilder(
+      listenable: widget.sohbet,
+      builder: (context, _) {
+        final liste = widget.sohbet.ciktilar;
+        if (liste.isEmpty) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                'Ajanın derlediği paketler (APK, deb…), ürettiği resimler ve '
+                'belgeler burada görünür; buradan açılır, kurulur ya da '
+                'indirilir.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: t.colorScheme.onSurfaceVariant),
+              ),
+            ),
+          );
+        }
+        return ListView(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          children: [
+            for (final o in liste)
+              if (o is TeslimOge)
+                TeslimKarti(
+                  key: ValueKey('panel-teslim-${o.id}'),
+                  oge: o,
+                  calisma: widget.calisma,
+                  ajan: widget.sohbet.ajan,
+                )
+              else if (o is DosyaOge)
+                _ciktiSatiri(t, o),
+          ],
+        );
+      },
+    );
+  }
+
+  static const _resimler = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
+
+  Widget _ciktiSatiri(ThemeData t, DosyaOge d) {
+    final ad = d.yol.split('/').last;
+    final uzanti = ad.contains('.') ? ad.split('.').last.toLowerCase() : '';
+    final adres = widget.calisma.istemci.dosyaAdresi(d.yol);
+    Future<void> dene(Future<void> Function() is_) async {
+      final m = ScaffoldMessenger.of(context);
+      try {
+        await is_();
+      } catch (e) {
+        m.showSnackBar(SnackBar(content: Text('Olmadı: $e')));
+      }
+    }
+
+    return ListTile(
+      dense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+      leading: _resimler.contains(uzanti)
+          ? ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: Image.network(
+                adres.toString(),
+                width: 44,
+                height: 44,
+                fit: BoxFit.cover,
+                cacheWidth: 132,
+                errorBuilder: (_, _, _) => Icon(dosyaSimgesi(d.yol)),
+              ),
+            )
+          : SizedBox(width: 44, child: Icon(dosyaSimgesi(d.yol))),
+      title: Text(ad, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        d.goreli.contains('/')
+            ? d.goreli.substring(0, d.goreli.lastIndexOf('/'))
+            : (d.eylem == 'yeni' ? 'yeni' : 'değişti'),
+        overflow: TextOverflow.ellipsis,
+      ),
+      onTap: () => _dosyaAc(d.yol),
+      trailing: PopupMenuButton<String>(
+        tooltip: 'Aç, paylaş ya da kaydet',
+        icon: const Icon(Icons.download_rounded),
+        onSelected: (s) => dene(
+          () => s == 'ac' ? baskaUygulamadaAc(adres, ad) : paylas(adres, ad),
+        ),
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: 'ac', child: Text('Başka uygulamada aç')),
+          PopupMenuItem(value: 'paylas', child: Text('Paylaş / kaydet')),
+        ],
+      ),
+    );
+  }
 
   Widget _oturumDosyalari(ThemeData t) {
     return ListenableBuilder(

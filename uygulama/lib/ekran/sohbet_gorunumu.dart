@@ -23,6 +23,7 @@ import '../servis/pano.dart';
 import '../servis/yerel_dosya.dart';
 import 'ayarlar_ekrani.dart';
 import 'canli_onizleme.dart';
+import 'teslim_karti.dart';
 import 'terminal_sayfasi.dart';
 import 'onizleme.dart';
 
@@ -107,6 +108,11 @@ class _TerminalIstekBlok extends _Blok {
   final TerminalIstekOge oge;
 }
 
+class _TeslimBlok extends _Blok {
+  _TeslimBlok(this.oge);
+  final TeslimOge oge;
+}
+
 class _TurKaydiBlok extends _Blok {
   _TurKaydiBlok(this.oge);
   final TurKaydiOge oge;
@@ -186,6 +192,8 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
         turMetni.clear();
       case TerminalIstekOge():
         out.add(_TerminalIstekBlok(o));
+      case TeslimOge():
+        out.add(_TeslimBlok(o));
       case TurKaydiOge():
         out.add(_TurKaydiBlok(o));
       case UyariOge():
@@ -1260,6 +1268,12 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     _UyariBlok(:final metin, :final ssh?) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: SshHataKarti(calisma: widget.calisma, mesaj: metin, ayrinti: ssh),
+    ),
+    _TeslimBlok(:final oge) => TeslimKarti(
+      key: ValueKey('teslim-${oge.id}'),
+      oge: oge,
+      calisma: widget.calisma,
+      ajan: s.ajan,
     ),
     _TerminalIstekBlok(:final oge) => _TerminalIstekKarti(
       oge: oge,

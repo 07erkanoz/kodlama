@@ -237,6 +237,22 @@ class BildirimYoneticisi {
               : 'Durdu · ${_baslik(oturum)}',
           hata ?? 'Ajan işini bitirdi. Sonucu görmek için dokun.',
         );
+      case 'teslim':
+        final makine = e['makine'] as String?;
+        _goster(
+          oturum,
+          makine != null
+              ? 'Dosya $makine makinesine gitti · ${_baslik(oturum)}'
+              : e['apk'] == true
+              ? 'APK hazır · ${_baslik(oturum)}'
+              : 'Dosya hazır · ${_baslik(oturum)}',
+          makine != null
+              ? '${e['ad'] ?? ''} → ${e['hedef'] ?? '~/Atolye-gelen'}'
+              : e['apk'] == true
+              ? '${e['ad'] ?? ''} — kurmak için dokun.'
+              : '${e['ad'] ?? ''} — açmak için dokun.',
+          onemli: makine == null,
+        );
       case 'terminal_istek' when e['durum'] == 'bekliyor':
         _goster(
           oturum,

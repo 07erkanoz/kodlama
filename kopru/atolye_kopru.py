@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.34.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.35.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -208,6 +208,19 @@ def gizli_yol(p: Path) -> bool:
     return p == ev or ev in p.parents or ".ssh" in p.parts
 
 
+def teslim_yolu(yol: str | os.PathLike) -> Path | None:
+    """Köprünün kullanıcıya verdiği dosyalar (sunucuda derlenen ve indirilen APK'lar, ajanın gönderdikleri)
+    köprünün klasöründedir; HTTP ile yalnız bu alt klasörlerdeki dosyalar sunulur."""
+    try:
+        p = Path(yol).resolve()
+    except (OSError, ValueError):
+        return None
+    for ad in ("derleme", "derlemeler", "teslim"):
+        if (EV / ad).resolve() in p.parents and p.is_file():
+            return p
+    return None
+
+
 def goreli(yol: str, cwd: Path) -> str:
     try:
         return str(Path(yol).resolve().relative_to(cwd))
@@ -231,6 +244,45 @@ def tara(cwd: Path) -> dict[str, float]:
                             yigin.append(Path(e.path))
                         elif e.is_file(follow_symlinks=False):
                             out[e.path] = e.stat().st_mtime
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return out
+
+
+# Derleme çıktıları: build/ gibi taramanın atladığı klasörlerde biter. Yalnız kurulabilir ya da dağıtılabilir
+# paketler aranır (ara dosyalar değil); tur sonunda yeni çıkanlar kullanıcıya kendiliğinden gönderilir.
+CIKTI_UZANTILARI = (".apk", ".aab", ".ipa", ".exe", ".msi", ".dmg", ".deb", ".rpm", ".appimage", ".whl",
+                    ".pkg.tar.zst", ".pkg.tar.xz", ".snap", ".flatpak", ".vsix", ".xpi")
+CIKTI_ATLA = {"intermediates", "tmp", "cache", ".cache", "node_modules", ".git", "kotlin", "generated", "deps",
+              "incremental", "obj", ".dart_tool", "unsigned"}
+
+
+def cikti_tara(cwd: Path) -> dict[str, tuple[float, int]]:
+    """Projedeki derleme çıktıları: yol → (değişme zamanı, boyut)."""
+    kokler = [cwd / k for k in ("build", "dist", "out", "release", "target", "bin")]
+    try:
+        kokler += [d / "build" / "outputs" for d in cwd.iterdir() if d.is_dir() and d.name not in ATLA]
+    except OSError:
+        pass
+    out: dict[str, tuple[float, int]] = {}
+    sayac = 0
+    yigin = [(k, 0) for k in kokler if k.is_dir()]
+    while yigin and sayac < 60000:
+        d, derin = yigin.pop()
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    sayac += 1
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            if derin < 7 and e.name.lower() not in CIKTI_ATLA:
+                                yigin.append((Path(e.path), derin + 1))
+                        elif e.name.lower().endswith(CIKTI_UZANTILARI) and e.is_file(follow_symlinks=False):
+                            st = e.stat()
+                            if st.st_size > 0:
+                                out[e.path] = (st.st_mtime, st.st_size)
                     except OSError:
                         pass
         except OSError:
@@ -2572,6 +2624,7 @@ class Oturum:
             self.goruntu = None
             return
         self.goruntu = tara(self.cwd)
+        self.ciktilar = cikti_tara(self.cwd)
         self.bildirilen = set()
 
     def dosya(self, yol: str | None, eylem: str = "degisti"):
@@ -2584,6 +2637,23 @@ class Oturum:
         self.bildirilen.add(tam)
         self.yay({"ev": "dosya", "yol": tam, "goreli": goreli(tam, self.cwd), "eylem": eylem})
 
+    async def ciktilari_gonder(self, yeni: list[tuple[str, int]]):
+        """Turda derlenen paketler (APK, deb…) kullanıcıya: teslim klasörüne kopyalanır (sonraki derleme ezmesin),
+        sohbete ve sağ paneldeki Çıktılar'a düşer."""
+        for yol, boyut in yeni:
+            try:
+                kaynak = Path(yol)
+                tid = uuid.uuid4().hex[:10]
+                klasor = EV / "teslim"
+                klasor.mkdir(parents=True, exist_ok=True)
+                hedef = klasor / f"{tid}-{re.sub(r'[^A-Za-z0-9_.-]', '_', kaynak.name)}"
+                await asyncio.to_thread(shutil.copyfile, kaynak, hedef)
+                self.yay({"ev": "teslim", "id": tid, "ad": kaynak.name, "boyut": boyut, "aciklama": "",
+                          "yol": str(hedef), "apk": kaynak.suffix.lower() == ".apk", "cikis": "derleme",
+                          "goreli": goreli(yol, self.cwd)})
+            except OSError as e:
+                self.yay({"ev": "uyari", "metin": f"Derleme çıktısı alınamadı ({Path(yol).name}): {e}"})
+
     def tur_sonu(self):
         """Bash ya da Python ile üretilen dosyalar araç olaylarında görünmez: farkı bul."""
         self._turu_kaydet()
@@ -2591,6 +2661,11 @@ class Oturum:
             return
         once, sonra = self.goruntu, tara(self.cwd)
         self.goruntu = None
+        c_once, self.ciktilar = getattr(self, "ciktilar", None), None
+        if c_once is not None:
+            yeni = [(y, b) for y, (mt, b) in cikti_tara(self.cwd).items() if c_once.get(y, (None,))[0] != mt]
+            if yeni:
+                asyncio.ensure_future(self.ciktilari_gonder(sorted(yeni)[:5]))
         for yol, mt in sonra.items():
             if yol not in once:
                 self.dosya(yol, "yeni")
@@ -2861,6 +2936,8 @@ class ClaudeOturum(Oturum):
             # İnceleme kararı metinden ayıklanmaz: Claude onu şemaya uyan bir nesne olarak verir.
             a += ["--json-schema", json.dumps(INCELEME_SEMASI, ensure_ascii=False)]
         rehber = self.rehber()
+        if (not_ := atolye_notu(self)):
+            rehber = not_ + (f"\n\n{rehber}" if rehber else "")
         tanim = oturum_mcp_tanimi(self)
         dis = istemci_mcp_tanimi(self)
         mak = makine_mcp_tanimi(self)
@@ -3316,8 +3393,37 @@ OTURUMLAR_NOTU = (
     "sudo, parola, giriş ya da etkileşim isteyen bir komut gerekirse (ör. sudo pacman -S paket) kullanıcıdan "
     "kopyalayıp çalıştırmasını isteme: oturumlar aracının kullaniciya_calistir işleviyle komutu kullanıcının "
     "Atölye terminaline hazırla. Kullanıcı Enter'a basıp parolasını girer, çıkış kodu ve çıktı sana döner; "
-    "sonra işine devam et. Kullanıcı bir komutu kendisinin çalıştırması gerektiğini söylerse de bunu kullan."
+    "sonra işine devam et. Kullanıcı bir komutu kendisinin çalıştırması gerektiğini söylerse de bunu kullan.\n\n"
+    "Kullanıcıya bir dosya vermen gerekirse (derlediğin APK, rapor, çıktı) oturumlar aracının kullaniciya_gonder "
+    "işlevini kullan: dosya kullanıcının Atölye'sine (telefonda APK kurulumu) ya da söylediği kayıtlı makineye "
+    "gider. Kullanıcıdan yeniden derlemesini ya da dosyayı kendisinin çekmesini isteme."
 )
+
+
+ATOLYE_NOTU = (
+    "Atölye'de çalışıyorsun: kullanıcı seni Atölye uygulamasından (çoğu zaman telefondan) yönetiyor. Senin "
+    "terminalini ve bu makinenin ekranını görmez; sohbeti, onay kartlarını ve sağ paneli görür. Bu yüzden:\n"
+    "- Derleme, test, kurulum gibi komutları kendin çalıştır; kullanıcıya \"şu komutu yaz\" ya da \"şu düğmeye "
+    "bas\" deme. Komutu ancak sudo, parola ya da etkileşim gerekiyorsa kullaniciya_calistir ile ona bırak.\n"
+    "- Ürettiğin dosyalar kendiliğinden kullanıcıya ulaşır: oluşturduğun resimler, belgeler (PDF, Word, Excel…) "
+    "sağ paneldeki Çıktılar'da önizlenir; derlediğin paketler (APK, AAB, deb, exe…) build klasöründe oluşunca "
+    "tur sonunda telefona gelir, APK \"Kur\" ile kurulur. Derledikten sonra kullanıcıya yalnız ne derlediğini "
+    "söyle; dosyayı indirmesini, yeniden derlemesini ya da yolunu bulmasını isteme. Build klasörü dışında bir "
+    "dosyayı vermek ya da başka bir makineye göndermek için kullaniciya_gonder aracını kullan.\n"
+    "- Yanıtların telefonda okunur: kısa tut, uzun çıktıları yapıştırma, özetle."
+)
+ATOLYE_UZAK_NOTU = (
+    "Atölye'de çalışıyorsun: kullanıcı seni Atölye uygulamasından (çoğu zaman telefondan) bu sunucuda yönetiyor; "
+    "senin terminalini görmez, sohbeti ve onay kartlarını görür. Derleme, test, kurulum gibi komutları kendin "
+    "çalıştır, kullanıcıya \"şu komutu yaz\" deme. Yanıtların telefonda okunur: kısa tut, özetle."
+)
+
+
+def atolye_notu(o: "Oturum") -> str:
+    """Kodlama oturumunun ajanına Atölye ortamı: kullanıcı neyi görür, çıktılar ona nasıl ulaşır."""
+    if o.asistan or o.yanki or o.incelenen or o.istemci or isinstance(o, ClaudeYardimci) or o.mod == "inceleme":
+        return ""
+    return ATOLYE_UZAK_NOTU if o.sunucu else ATOLYE_NOTU
 
 
 def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
@@ -3650,6 +3756,8 @@ class CodexOturum(Oturum):
             prm["developerInstructions"] += " Bu sohbette claude_sor kapalı: işleri kendin yap."
         if self.yanki:
             prm["developerInstructions"] += "\n\n" + self._cihaz_notu()
+        if atolye_notu(self):
+            prm["developerInstructions"] = (atolye_notu(self) + "\n\n" + prm.get("developerInstructions", "")).strip()
         if not self.yanki and makine_notu(self):
             prm["developerInstructions"] = (prm.get("developerInstructions", "") + "\n\n" + makine_notu(self)).strip()
         alt_notu = OTURUMLAR_NOTU if oturum_mcp_tanimi(self) else ""
@@ -3666,8 +3774,9 @@ class CodexOturum(Oturum):
                 prm["dynamicTools"] = [CLAUDE_SOR_ARACI]
             else:
                 rehber = None if self.sunucu else ajan_rehberi()
-                if rehber or alt_notu:
-                    prm["developerInstructions"] = ((rehber or "") + "\n\n" + alt_notu).strip()
+                parcalar = [atolye_notu(self), rehber or "", makine_notu(self), alt_notu]
+                if any(parcalar):
+                    prm["developerInstructions"] = "\n\n".join(p for p in parcalar if p)
             sonuc = await self._rpc("thread/start", prm)
         self.sid = sonuc["thread"]["id"]
         self.k.oturumlari_kaydet()
@@ -4459,6 +4568,7 @@ class AcpOturum(Oturum):
             r = await self._rpc("session/new", prm)
             self._acp_sonuc = r or {}
             self.sid = r.get("sessionId")
+            self._ilk_not = atolye_notu(self)  # ACP'de sistem istemi yok: ilk mesajın başına eklenir
             self.k.oturumlari_kaydet()
         await self._oturum_ayarla()
 
@@ -4497,6 +4607,9 @@ class AcpOturum(Oturum):
         hata, kullanim, bas = None, {}, simdi()
         try:
             await self._hazirla()
+            if (not_ := getattr(self, "_ilk_not", "")):
+                self._ilk_not = ""
+                metin = f"[Atölye'nin notu, kullanıcı görmez]\n{not_}\n\n[Kullanıcının mesajı]\n{metin}"
             r = await self._rpc("session/prompt", {"sessionId": self.sid, "prompt": [{"type": "text", "text": metin}]})
             kullanim = r.get("usage") or {}
             if r.get("stopReason") not in (None, "end_turn", "cancelled"):
@@ -6308,6 +6421,60 @@ class Kopru:
         return {"durum": "bitti", "kod": kod,
                 "metin": f"Kullanıcı komutu çalıştırdı; çıkış kodu {kod}.\nÇıktı (son kısım):\n{kisa(cikti[-4000:], 4000)}"}
 
+    async def kullaniciya_gonder(self, o: "Oturum", yol: str, aciklama: str, makine: str) -> dict:
+        """Ajanın "kullaniciya_gonder" aracı: oturumun ürettiği bir dosyayı (APK, rapor, arşiv) kullanıcıya verir.
+        Makine yoksa dosya köprünün teslim klasörüne kopyalanır, sohbete kart düşer: Android'de APK kurulur,
+        başka dosya açılır ya da paylaşılır. Makine verilirse dosya o makinenin ~/Atolye-gelen klasörüne gider."""
+        kaynak = Path(os.path.expanduser(str(yol or "").strip()))
+        if not str(kaynak) or str(kaynak) == ".":
+            raise ValueError("gönderilecek dosyanın yolunu ver")
+        if not kaynak.is_absolute():
+            kaynak = Path(o.cwd) / kaynak
+        kaynak = kaynak.resolve()
+        if not kaynak.is_file():
+            raise ValueError(f"dosya yok: {yol}")
+        if gizli_yol(kaynak):
+            raise PermissionError("bu dosya gönderilmez (köprünün klasörü ya da SSH anahtarı)")
+        boyut = kaynak.stat().st_size
+        makine = (makine or "").strip()
+        if makine:
+            s = self._sunucu(makine)
+            karar = await o.kopru_onayi("Dosya gönder", f"{kaynak.name} → {makine}:~/Atolye-gelen/",
+                                        {"dosya": str(kaynak), "makine": makine, "boyut": boyut})
+            if karar not in ("izin", "hep"):
+                return {"metin": "Kullanıcı göndermeyi reddetti."}
+            ad = shlex.quote(kaynak.name)
+            betik = (f"mkdir -p ~/Atolye-gelen && cat > ~/Atolye-gelen/{ad}.part && "
+                     f"mv -f ~/Atolye-gelen/{ad}.part ~/Atolye-gelen/{ad} && echo ~/Atolye-gelen/{ad}")
+            with open(kaynak, "rb") as f:
+                c = await asyncio.create_subprocess_exec(*uzak_komut(s, "~", ["sh", "-c", betik]), stdin=f,
+                                                         stdout=asyncio.subprocess.PIPE,
+                                                         stderr=asyncio.subprocess.PIPE)
+                out, err = await asyncio.wait_for(c.communicate(), 1800)
+            if c.returncode != 0:
+                raise RuntimeError(f"{makine} makinesine gönderilemedi: {kisa(err.decode(errors='replace').strip(), 400)}")
+            hedef = out.decode(errors="replace").strip().splitlines()[-1] if out.strip() else "~/Atolye-gelen"
+            o.yay({"ev": "teslim", "id": uuid.uuid4().hex[:10], "ad": kaynak.name, "boyut": boyut,
+                   "aciklama": aciklama, "makine": makine, "hedef": hedef})
+            return {"metin": f"{kaynak.name} ({boyut} bayt) {makine} makinesine gönderildi: {hedef}"}
+        klasor = EV / "teslim"
+        klasor.mkdir(parents=True, exist_ok=True)
+        for eski in klasor.iterdir():  # bir haftadan eskiler silinir
+            try:
+                if eski.is_file() and time.time() - eski.stat().st_mtime > 7 * 86400:
+                    eski.unlink()
+            except OSError:
+                pass
+        tid = uuid.uuid4().hex[:10]
+        hedef = klasor / f"{tid}-{re.sub(r'[^A-Za-z0-9_.-]', '_', kaynak.name)}"
+        await asyncio.to_thread(shutil.copyfile, kaynak, hedef)
+        apk = kaynak.suffix.lower() == ".apk"
+        o.yay({"ev": "teslim", "id": tid, "ad": kaynak.name, "boyut": boyut, "aciklama": aciklama,
+               "yol": str(hedef), "apk": apk})
+        return {"metin": (f"{kaynak.name} ({boyut} bayt) kullanıcının Atölye'sine gönderildi; sohbette "
+                          + ("\"Kur\" düğmesiyle telefona kurulur." if apk else "açma ve paylaşma düğmeleriyle durur.")
+                          + " Kullanıcıya ayrıca derle ya da indir demene gerek yok.")}
+
     async def terminal_islem(self, op: str, m: dict) -> dict:
         if op == "terminal_ac":
             t = self.terminal_ac(m.get("cwd"), int(m.get("sutun") or 80), int(m.get("satir") or 24),
@@ -6816,6 +6983,12 @@ class Kopru:
             if not ana:
                 raise ValueError("ana oturum bulunamadı")
             return await self.kullaniciya_calistir(ana, str(m.get("komut") or ""), str(m.get("neden") or ""))
+        if op == "yan_teslim":
+            ana = self.oturumlar.get(m.get("ana") or "")
+            if not ana:
+                raise ValueError("ana oturum bulunamadı")
+            return await self.kullaniciya_gonder(ana, str(m.get("yol") or ""), str(m.get("aciklama") or ""),
+                                                 str(m.get("makine") or ""))
         if op == "yan_incele":
             ana = self.oturumlar.get(m.get("ana") or "")
             if not ana:
@@ -8203,8 +8376,8 @@ class Kopru:
         if not t or not (secrets.compare_digest(t, self.onizleme) or secrets.compare_digest(t, self.token)):
             return Response(403, "Forbidden", basliklar, b"yetkisiz")
         try:
-            p = guvenli_yol(yol)
-            if gizli_yol(p):
+            p = teslim_yolu(yol) or guvenli_yol(yol)
+            if gizli_yol(p) and not teslim_yolu(p):
                 raise PermissionError("bu dosya sunulmaz")
             if p.is_dir():
                 p = p / "index.html"
@@ -9006,7 +9179,7 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 
     async def iste(m: dict) -> dict:
         token = (ev / "token").read_text().strip()
-        sure = 600 if m.get("op") in ("yan_incele", "yan_terminal") else 120  # dakikalar sürebilir
+        sure = 1900 if m.get("op") == "yan_teslim" else 600 if m.get("op") in ("yan_incele", "yan_terminal") else 120  # dakikalar sürebilir
         async with connect(f"ws://127.0.0.1:{port}", max_size=None, open_timeout=10,
                            ping_interval=20, ping_timeout=60) as w:
             await w.send(json.dumps({"no": 1, "op": "hello", "token": token}))
@@ -9067,6 +9240,19 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
              "komut": {"type": "string", "description": "Tek satırlık komut, ör. sudo pacman -S --needed restic"},
              "neden": {"type": "string", "description": "Kullanıcıya bir cümleyle neden gerektiği."}},
              "required": ["komut", "neden"]}},
+        {"name": "kullaniciya_gonder",
+         "description": ("Ürettiğin bir dosyayı (derlediğin APK, rapor, arşiv, görsel) kullanıcıya teslim eder. "
+                         "Makine vermezsen dosya kullanıcının Atölye uygulamasına gider: sohbette kart çıkar, "
+                         "telefonda APK \"Kur\" ile kurulur, başka dosya açılır ya da paylaşılır. makine verirsen "
+                         "(Atölye'de kayıtlı bir makine adı) dosya o makinenin ~/Atolye-gelen klasörüne kopyalanır. "
+                         "Derlediğin APK'yı kullanıcıya vermek için bunu kullan; kullanıcıdan yeniden derlemesini, "
+                         "dosyayı kendisinin çekmesini isteme."),
+         "inputSchema": {"type": "object", "properties": {
+             "yol": {"type": "string", "description": "Dosyanın yolu (oturum klasörüne göre ya da mutlak), ör. "
+                                                      "build/app/outputs/flutter-apk/app-release.apk"},
+             "aciklama": {"type": "string", "description": "Kullanıcıya bir cümle: bu dosya ne."},
+             "makine": {"type": "string", "description": "İsteğe bağlı: dosyanın gideceği kayıtlı makine adı."}},
+             "required": ["yol"]}},
         {"name": "incelet",
          "description": ("Çapraz inceleme açıksa: bu turdaki değişikliklerini inceleyen ajana (Claude, Codex ya da "
                          "Antigravity) verir ve raporu bekler (birkaç dakika sürebilir). Rapor bu aracın sonucu "
@@ -9081,7 +9267,7 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
     ]
     islem = {"oturum_baslat": "yan_ac", "ajan_modelleri": "yan_modeller", "oturumlar": "yan_liste", "oturum_durumu": "yan_durum",
              "oturuma_yaz": "yan_yaz", "oturumu_durdur": "yan_durdur", "incelet": "yan_incele",
-             "kullaniciya_calistir": "yan_terminal"}
+             "kullaniciya_calistir": "yan_terminal", "kullaniciya_gonder": "yan_teslim"}
 
     def yaz(o):
         sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
@@ -9107,7 +9293,7 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
                 if prm.get("name") not in islem:
                     raise RuntimeError("bilinmeyen araç")
                 sonuc = asyncio.run(iste({"op": islem[prm["name"]], **(prm.get("arguments") or {})}))
-                if prm["name"] in ("incelet", "kullaniciya_calistir") and isinstance(sonuc, dict) and sonuc.get("metin"):
+                if prm["name"] in ("incelet", "kullaniciya_calistir", "kullaniciya_gonder") and isinstance(sonuc, dict) and sonuc.get("metin"):
                     metin, hata = sonuc["metin"], False  # rapor düz metin: ajan doğrudan okusun
                 else:
                     metin, hata = json.dumps(sonuc, ensure_ascii=False, indent=1) if sonuc else "tamam", False
