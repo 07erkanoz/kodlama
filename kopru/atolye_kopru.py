@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.35.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.35.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim"]
@@ -8385,6 +8385,8 @@ class Kopru:
         except (OSError, PermissionError) as e:
             return Response(404, "Not Found", basliklar, str(e).encode())
         basliklar["Content-Type"] = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        # Boyut bilinsin: istemci yarım kalan indirmeyi (ör. tünel koptu) bozuk dosya diye ayırt eder.
+        basliklar["Content-Length"] = str(len(govde))
         return Response(200, "OK", basliklar, govde)
 
 

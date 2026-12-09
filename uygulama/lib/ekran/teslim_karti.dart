@@ -53,6 +53,48 @@ class _TeslimKartiState extends State<TeslimKarti> {
     }
   }
 
+  /// Süren indirmeler (köprüdeki yola göre): aynı APK için ikinci bir
+  /// indirme başlamaz, sohbetteki ve paneldeki kart aynı indirmeyi izler.
+  static final _surenler = <String, (Future<String>, ValueNotifier<double?>)>{};
+
+  /// İnmiş APK'lar: yükleyici kapatılıp yeniden Kur'a basılırsa tekrar inmez.
+  static final _inenler = <String, (String, DateTime)>{};
+
+  Future<String> _indir() async {
+    final yol = o.yol!;
+    // apkIndir bir saatten eskileri siler: daha yenisi yeniden kullanılır.
+    final var_ = _inenler[yol];
+    if (var_ != null && DateTime.now().difference(var_.$2).inMinutes < 50) {
+      return var_.$1;
+    }
+    final suren = _surenler[yol];
+    final (is_, oran) =
+        suren ??
+        (() {
+          final oran = ValueNotifier<double?>(null);
+          final is_ = apkIndir(
+            widget.calisma.istemci.dosyaAdresi(yol),
+            o.ad,
+            ilerleme: (x) => oran.value = x,
+          );
+          return (is_, oran);
+        })();
+    _surenler[yol] = (is_, oran);
+    void dinle() {
+      if (mounted) setState(() => _ilerleme = oran.value);
+    }
+
+    oran.addListener(dinle);
+    try {
+      final yerel = await is_;
+      _inenler[yol] = (yerel, DateTime.now());
+      return yerel;
+    } finally {
+      oran.removeListener(dinle);
+      if (identical(_surenler[yol]?.$1, is_)) _surenler.remove(yol);
+    }
+  }
+
   Future<void> _kur() async {
     if (_calisiyor) return;
     if (!await Termux.kurulumIzniVar()) {
@@ -69,14 +111,7 @@ class _TeslimKartiState extends State<TeslimKarti> {
       _hata = null;
     });
     try {
-      final yerel = await apkIndir(
-        widget.calisma.istemci.dosyaAdresi(o.yol!),
-        o.ad,
-        ilerleme: (x) {
-          if (mounted) setState(() => _ilerleme = x);
-        },
-      );
-      await Termux.apkKur(yerel);
+      await Termux.apkKur(await _indir());
     } catch (e) {
       if (mounted) setState(() => _hata = 'İndirilemedi: $e');
     } finally {
@@ -149,6 +184,8 @@ class _TeslimKartiState extends State<TeslimKarti> {
                     Text(
                       o.makine != null
                           ? '${ajanKisaAdi(widget.ajan)} ${o.makine} makinesine gönderdi · ${_boyut(o.boyut)}'
+                          : o.cikis == 'dosya'
+                          ? 'APK · telefona indirilip kurulur'
                           : o.cikis == 'derleme'
                           ? 'Derlendi · ${o.goreli ?? o.ad} · ${_boyut(o.boyut)}'
                           : '${ajanKisaAdi(widget.ajan)} sana gönderdi · ${_boyut(o.boyut)}',
@@ -195,14 +232,13 @@ class _TeslimKartiState extends State<TeslimKarti> {
                 runSpacing: 4,
                 alignment: WrapAlignment.end,
                 children: [
-                  if (!_kurulabilir)
-                    TextButton.icon(
-                      onPressed: _calisiyor
-                          ? null
-                          : () => _dene(() => paylas(adres, o.ad)),
-                      icon: const Icon(Icons.share_outlined, size: 16),
-                      label: const Text('Paylaş'),
-                    ),
+                  TextButton.icon(
+                    onPressed: _calisiyor
+                        ? null
+                        : () => _dene(() => paylas(adres, o.ad)),
+                    icon: const Icon(Icons.share_outlined, size: 16),
+                    label: Text(_kurulabilir ? 'Kaydet / paylaş' : 'Paylaş'),
+                  ),
                   if (_kurulabilir)
                     FilledButton.icon(
                       onPressed: _calisiyor ? null : _kur,

@@ -11,6 +11,8 @@ import 'duzenleyici.dart';
 import '../arayuz/markdown.dart';
 import '../arayuz/ortak.dart';
 import '../model/calisma.dart';
+import '../model/sohbet.dart';
+import 'teslim_karti.dart';
 import '../servis/dosya_disari.dart';
 
 const _resim = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
@@ -95,6 +97,31 @@ class Onizleme extends StatelessWidget {
   Widget build(BuildContext context) {
     final u = uzanti(yol);
     final adres = calisma.istemci.dosyaAdresi(yol);
+    if (u == 'apk') {
+      // Önizlenemez: telefona indirilip kurulur (başka yerde açılır/paylaşılır).
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: TeslimKarti(
+              oge: TeslimOge(
+                id: 'dosya-$yol',
+                ad: yol.split('/').last,
+                boyut: 0,
+                aciklama: '',
+                yol: yol,
+                apk: true,
+                cikis: 'dosya',
+                goreli: yol,
+              ),
+              calisma: calisma,
+              ajan: '',
+            ),
+          ),
+        ),
+      );
+    }
     if (_resim.contains(u)) {
       return InteractiveViewer(
         maxScale: 8,
