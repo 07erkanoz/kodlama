@@ -77,10 +77,7 @@ void main() {
       ),
     );
     await t.pump(const Duration(milliseconds: 300));
-    expect(find.text('1 adım'), findsNothing); // tur özeti kapalı
-    // tur özeti: "Alt görev" satırı (durum satırı da "Alt ajan…" yazar)
-    await t.tap(find.text('Alt görev', findRichText: true));
-    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('1 adım'), findsNothing); // araç satırı kapalı
     // turun araç satırı: "Alt görev  Katman haritası"
     await t.tap(find.text('Alt görev  Katman haritası', findRichText: true));
     await t.pump(const Duration(milliseconds: 300));

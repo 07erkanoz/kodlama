@@ -85,7 +85,9 @@ void main() {
     s.dispose();
   });
 
-  testWidgets('bitmiş turun ara çalışması tek satıra katlanır', (t) async {
+  testWidgets('ara notlar akışta, araç adımları aralarında tek satır', (
+    t,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     final c = Calisma(await Ayarlar.yukle());
     final s = Sohbet(c.istemci, {
@@ -135,34 +137,21 @@ void main() {
       ),
     );
     await t.pump();
-    // Tur sürerken de iş tek satırda: ara not gizli, son not görünür.
-    expect(find.textContaining('3 komut çalıştırdı'), findsOneWidget);
-    expect(find.textContaining('Ara not'), findsNothing);
+    // Claude masaüstü düzeni: notlar sırasıyla görünür, araçlar arada özet.
+    expect(find.textContaining('Önce bakıyorum.'), findsOneWidget);
+    expect(find.textContaining('Ara not: test sürüyor.'), findsOneWidget);
     expect(find.textContaining('Bitti: hepsi geçti.'), findsOneWidget);
-    s.isle({
-      'ev': 'arac',
-      'aid': 'k9',
-      'ad': 'Bash',
-      'ozet': 'make son',
-      'girdi': '{}',
-    });
-    await t.pump();
-    expect(find.textContaining('4 komut çalıştırdı'), findsOneWidget);
-    s.isle({'ev': 'arac_sonuc', 'aid': 'k9'});
+    final ozet = find.textContaining('3 komut çalıştırdı');
+    expect(ozet, findsOneWidget);
+    expect(find.textContaining('1 dosya yazdı'), findsOneWidget);
     s.isle({'ev': 'bitti'});
     s.isle({'ev': 'durum', 'durum': 'bekliyor'});
     await t.pump();
-    final ozet = find.textContaining('4 komut çalıştırdı');
-    expect(ozet, findsOneWidget);
-    expect(find.textContaining('1 dosya yazdı'), findsOneWidget);
-    expect(find.textContaining('Bitti: hepsi geçti.'), findsOneWidget);
-    expect(find.textContaining('Ara not'), findsNothing);
-
+    expect(find.textContaining('Ara not: test sürüyor.'), findsOneWidget);
     await t.tap(ozet);
     await t.pump();
-    expect(find.textContaining('Ara not'), findsOneWidget);
     // yollar proje klasörüne göre kısalır
-    expect(find.textContaining('· src/a.html'), findsWidgets);
+    expect(find.textContaining('src/a.html'), findsWidgets);
     expect(find.textContaining('/home/u/proje'), findsNothing);
     s.dispose();
   });

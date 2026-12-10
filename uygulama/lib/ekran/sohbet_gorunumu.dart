@@ -57,19 +57,6 @@ class _EtkinlikBlok extends _Blok {
   final List<AracOge> araclar;
 }
 
-/// Bitmiş bir turun ara çalışması (araç adımları, ara notlar, düşünceler):
-/// tek satıra katlanır, dokununca açılır. Son yanıt dışarıda kalır.
-class _CalismaBlok extends _Blok {
-  _CalismaBlok(this.icerik, this.kimlik, {this.suruyor = false});
-  final List<_Blok> icerik;
-
-  /// Tur sürüyor: satır canlı güncellenir.
-  final bool suruyor;
-
-  /// Açık/kapalı durumunun yeniden çizimlerde korunması için ilk öğe.
-  final Object kimlik;
-}
-
 class _OnayBlok extends _Blok {
   _OnayBlok(this.oge);
   final OnayOge oge;
@@ -167,14 +154,8 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
       case DusunceOge():
         out.add(_DusunceBlok(o));
       case AracOge():
-        final n = out.length;
         if (out.lastOrNull case _EtkinlikBlok(:final araclar)) {
           araclar.add(o);
-        } else if (n >= 2 &&
-            out[n - 1] is _DusunceBlok &&
-            !(out[n - 1] as _DusunceBlok).oge.akiyor &&
-            out[n - 2] is _EtkinlikBlok) {
-          (out[n - 2] as _EtkinlikBlok).araclar.add(o);
         } else {
           out.add(_EtkinlikBlok([o]));
         }
@@ -203,84 +184,32 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
   return _katla(out);
 }
 
-/// Underlying öğe: katlanan bölümün kimliği için.
-Object _blokKimligi(_Blok b) => switch (b) {
-  _MetinBlok(:final oge) => oge,
-  _DusunceBlok(:final oge) => oge,
-  _EtkinlikBlok(:final araclar) => araclar.first,
-  _OnayBlok(:final oge) => oge,
-  _ => b,
-};
-
-/// Her turun ara çalışmasını (araç adımları, ara notlar, düşünceler) tek bir
-/// [_CalismaBlok]'a katlar; dışarıda yalnız ajanın son notu (tur bitince son
-/// yanıtı) kalır. Tur sürerken de aynı yapı: satır yerinde güncellenir, iş
-/// için arka arkaya kart dizilmez. Dosyalar, uyarılar, inceleme kartları ve
-/// süren düşünce dışarıda kalır.
+/// Claude masaüstündeki düzen: ajanın ara notları ve düşünceleri akışta
+/// sırasıyla görünür (düşünce bitince "Düşündü" satırına katlanır), araç
+/// adımları aralarında tek satırlık özet olarak durur. Yalnız tur kaydı
+/// bitiş satırının altına taşınır; boş metinler atılır.
 List<_Blok> _katla(List<_Blok> bloklar) {
   final out = <_Blok>[];
-  var tur = <_Blok>[];
-  void bitir({bool suruyor = false}) {
-    var son = -1;
-    for (var i = tur.length - 1; i >= 0; i--) {
-      if (tur[i] case _MetinBlok(:final oge) when oge.metin.trim().isNotEmpty) {
-        son = i;
-        break;
-      }
-    }
-    bool araMi(_Blok b) =>
-        b is _MetinBlok ||
-        b is _DusunceBlok ||
-        b is _EtkinlikBlok ||
-        b is _OnayBlok;
-    // Son nottan sonra gelen adımlar da satıra katılır: tur sürerken ve
-    // bitince yapı aynı kalır (bitişte ekran yerinden oynamaz).
-    final ara = [
-      for (var i = 0; i < tur.length; i++)
-        if (i != son &&
-            araMi(tur[i]) &&
-            !(suruyor && tur[i] is _DusunceBlok && i == tur.length - 1))
-          tur[i],
-    ];
-    final adimVar = ara.any((b) => b is _EtkinlikBlok);
-    if (!adimVar && ara.length < 2) {
-      out.addAll(tur);
-    } else {
-      final grup = _CalismaBlok(ara, _blokKimligi(ara.first), suruyor: suruyor);
-      var kondu = false;
-      for (final b in tur) {
-        if (ara.contains(b)) {
-          if (!kondu) out.add(grup);
-          kondu = true;
-        } else {
-          out.add(b);
-        }
-      }
-    }
-    tur = [];
-  }
-
   // Tur kaydı ajanın "bitti"sinden hemen önce gelir: bitiş satırının altına.
   _TurKaydiBlok? kayit;
   for (final b in bloklar) {
     switch (b) {
       case _TurKaydiBlok():
         kayit = b;
+      case _MetinBlok(:final oge) when oge.metin.trim().isEmpty:
+        break;
       case _KullaniciBlok() || _IncelemeIletildiBlok():
-        if (tur.isNotEmpty) bitir(); // yarım kalmış tur
         if (kayit != null) out.add(kayit);
         kayit = null;
         out.add(b);
       case _BittiBlok():
-        bitir();
         out.add(b);
         if (kayit != null) out.add(kayit);
         kayit = null;
       default:
-        tur.add(b);
+        out.add(b);
     }
   }
-  bitir(suruyor: true); // süren (ya da yarım kalmış) son tur
   if (kayit != null) out.add(kayit);
   return out;
 }
@@ -1216,12 +1145,6 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     ),
     _DusunceBlok(:final oge) => _Dusunce(oge: oge),
     _EtkinlikBlok(:final araclar) => _Etkinlik(araclar: araclar, kok: _kok),
-    _CalismaBlok(:final icerik, :final kimlik, :final suruyor) => _CalismaOzeti(
-      key: ObjectKey(kimlik),
-      icerik: icerik,
-      suruyor: suruyor && s.calisiyor,
-      cizici: _blok,
-    ),
     _OnayBlok(:final oge) => _OnayKarti(
       oge: oge,
       ajan: oge.kaynak ?? s.ajan,
@@ -1867,109 +1790,6 @@ class _EtkinlikState extends State<_Etkinlik> {
                 children: [
                   for (final x in a) _AracSatiri(oge: x, kok: widget.kok),
                 ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Bitmiş turun katlanmış ara çalışması: "12 komut çalıştırdı, 3 dosya
-/// yazdı"; açılınca adımlar, ara notlar ve düşünceler sırasıyla görünür.
-class _CalismaOzeti extends StatefulWidget {
-  const _CalismaOzeti({
-    super.key,
-    required this.icerik,
-    required this.cizici,
-    this.suruyor = false,
-  });
-  final List<_Blok> icerik;
-  final bool suruyor;
-  final Widget Function(_Blok) cizici;
-
-  @override
-  State<_CalismaOzeti> createState() => _CalismaOzetiState();
-}
-
-class _CalismaOzetiState extends State<_CalismaOzeti> {
-  bool _acik = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    final araclar = [
-      for (final b in widget.icerik)
-        if (b case _EtkinlikBlok(:final araclar)) ...araclar,
-    ];
-    final notlar = widget.icerik.whereType<_MetinBlok>().length;
-    final hata = araclar.where((x) => x.hata).length;
-    final parcalar = [
-      if (araclar.isNotEmpty) aracOzeti(araclar),
-      if (notlar > 0) '$notlar ara not',
-    ];
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => setState(() => _acik = !_acik),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 15,
-                    height: 15,
-                    child: widget.suruyor
-                        ? CircularProgressIndicator(
-                            strokeWidth: 1.6,
-                            color: r.onSurfaceVariant,
-                          )
-                        : Icon(
-                            hata > 0
-                                ? Icons.error_outline
-                                : Icons.layers_outlined,
-                            size: 15,
-                            color: hata > 0 ? r.error : r.onSurfaceVariant,
-                          ),
-                  ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      parcalar.isEmpty ? 'Ara çalışma' : parcalar.join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: t.textTheme.bodySmall?.copyWith(
-                        color: r.onSurfaceVariant,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    _acik ? Icons.expand_more : Icons.chevron_right,
-                    size: 16,
-                    color: r.outline,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (_acik)
-            Container(
-              margin: const EdgeInsets.only(left: 7, bottom: 6),
-              padding: const EdgeInsets.only(left: 10),
-              decoration: BoxDecoration(
-                border: Border(
-                  left: BorderSide(color: r.outlineVariant, width: 1.5),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [for (final b in widget.icerik) widget.cizici(b)],
               ),
             ),
         ],
