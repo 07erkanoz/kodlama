@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.35.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.35.3"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim"]
@@ -2640,7 +2640,10 @@ class Oturum:
     async def ciktilari_gonder(self, yeni: list[tuple[str, int]]):
         """Turda derlenen paketler (APK, deb…) kullanıcıya: teslim klasörüne kopyalanır (sonraki derleme ezmesin),
         sohbete ve sağ paneldeki Çıktılar'a düşer."""
+        gonderilen = getattr(self, "gonderilen", set())
         for yol, boyut in yeni:
+            if str(Path(yol).resolve()) in gonderilen:
+                continue  # ajan kullaniciya_gonder ile zaten verdi: ikinci kart olmasın
             try:
                 kaynak = Path(yol)
                 tid = uuid.uuid4().hex[:10]
@@ -6505,6 +6508,9 @@ class Kopru:
         tid = uuid.uuid4().hex[:10]
         hedef = klasor / f"{tid}-{re.sub(r'[^A-Za-z0-9_.-]', '_', kaynak.name)}"
         await asyncio.to_thread(shutil.copyfile, kaynak, hedef)
+        if not hasattr(o, "gonderilen"):
+            o.gonderilen = set()
+        o.gonderilen.add(str(kaynak))
         apk = kaynak.suffix.lower() == ".apk"
         o.yay({"ev": "teslim", "id": tid, "ad": kaynak.name, "boyut": boyut, "aciklama": aciklama,
                "yol": str(hedef), "apk": apk})

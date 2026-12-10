@@ -66,6 +66,15 @@ class Ayarlar {
       (_p.getStringList('acikGruplar') ?? const []).toSet();
   set acikGruplar(Set<String> v) => _p.setStringList('acikGruplar', v.toList());
 
+  /// Kurulumu kendiliğinden başlatılmış teslimler: uygulama yeniden açılınca
+  /// (ör. Atölye'nin kendi güncellemesinden sonra) aynı APK yeniden inmez.
+  Set<String> get kendiligindenKurulanlar =>
+      (_p.getStringList('kendiligindenKurulanlar') ?? const []).toSet();
+  set kendiligindenKurulanlar(Set<String> v) => _p.setStringList(
+    'kendiligindenKurulanlar',
+    v.toList().sublist(v.length > 50 ? v.length - 50 : 0),
+  );
+
   /// Proje gruplarına kullanıcının verdiği adlar: proje anahtarı → ad.
   Map<String, String> get grupAdlari {
     try {

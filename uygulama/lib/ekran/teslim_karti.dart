@@ -28,9 +28,6 @@ class TeslimKarti extends StatefulWidget {
 }
 
 class _TeslimKartiState extends State<TeslimKarti> {
-  /// Kurulumu kendiliğinden başlatılmış teslimler (her biri bir kez).
-  static final _kendiliginden = <String>{};
-
   bool _calisiyor = false;
   double? _ilerleme;
   String? _hata;
@@ -44,7 +41,12 @@ class _TeslimKartiState extends State<TeslimKarti> {
     final yeni =
         o.zaman != null &&
         DateTime.now().millisecondsSinceEpoch / 1000 - o.zaman! < 120;
-    if (_kurulabilir && yeni && _kendiliginden.add(o.id)) {
+    // Her teslim için bir kez (kalıcı): uygulama yeniden açılınca ya da
+    // sohbete yeniden girilince indirme yeniden başlamaz.
+    final ayar = widget.calisma.ayarlar;
+    final kurulanlar = ayar.kendiligindenKurulanlar;
+    if (_kurulabilir && yeni && !kurulanlar.contains(o.id)) {
+      ayar.kendiligindenKurulanlar = {...kurulanlar, o.id};
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
           unawaited(_kur());
@@ -55,40 +57,38 @@ class _TeslimKartiState extends State<TeslimKarti> {
 
   /// Süren indirmeler (köprüdeki yola göre): aynı APK için ikinci bir
   /// indirme başlamaz, sohbetteki ve paneldeki kart aynı indirmeyi izler.
-  static final _surenler = <String, (Future<String>, ValueNotifier<double?>)>{};
+  static final _surenler =
+      <String, (Future<String>, ValueNotifier<double?>, IndirmeIptali)>{};
 
-  /// İnmiş APK'lar: yükleyici kapatılıp yeniden Kur'a basılırsa tekrar inmez.
-  static final _inenler = <String, (String, DateTime)>{};
+  void _iptal() => _surenler[o.yol]?.$3.iptalEt();
 
   Future<String> _indir() async {
     final yol = o.yol!;
-    // apkIndir bir saatten eskileri siler: daha yenisi yeniden kullanılır.
-    final var_ = _inenler[yol];
-    if (var_ != null && DateTime.now().difference(var_.$2).inMinutes < 50) {
-      return var_.$1;
-    }
     final suren = _surenler[yol];
-    final (is_, oran) =
+    final (is_, oran, iptal) =
         suren ??
         (() {
           final oran = ValueNotifier<double?>(null);
+          final iptal = IndirmeIptali();
+          // Dosya adında teslim kimliği: inmiş olan yeniden inmez, aynı adlı
+          // başka derlemeyle karışmaz.
           final is_ = apkIndir(
             widget.calisma.istemci.dosyaAdresi(yol),
-            o.ad,
+            '${o.id}-${o.ad}',
+            boyut: o.boyut,
+            iptal: iptal,
             ilerleme: (x) => oran.value = x,
           );
-          return (is_, oran);
+          return (is_, oran, iptal);
         })();
-    _surenler[yol] = (is_, oran);
+    _surenler[yol] = (is_, oran, iptal);
     void dinle() {
       if (mounted) setState(() => _ilerleme = oran.value);
     }
 
     oran.addListener(dinle);
     try {
-      final yerel = await is_;
-      _inenler[yol] = (yerel, DateTime.now());
-      return yerel;
+      return await is_;
     } finally {
       oran.removeListener(dinle);
       if (identical(_surenler[yol]?.$1, is_)) _surenler.remove(yol);
@@ -112,6 +112,8 @@ class _TeslimKartiState extends State<TeslimKarti> {
     });
     try {
       await Termux.apkKur(await _indir());
+    } on IndirmeIptal {
+      // kullanıcı durdurdu: hata yazılmaz
     } catch (e) {
       if (mounted) setState(() => _hata = 'İndirilemedi: $e');
     } finally {
@@ -239,11 +241,21 @@ class _TeslimKartiState extends State<TeslimKarti> {
                     icon: const Icon(Icons.share_outlined, size: 16),
                     label: Text(_kurulabilir ? 'Kaydet / paylaş' : 'Paylaş'),
                   ),
-                  if (_kurulabilir)
+                  if (_kurulabilir && _calisiyor)
+                    OutlinedButton.icon(
+                      onPressed: _iptal,
+                      icon: const Icon(Icons.close, size: 16),
+                      label: Text(
+                        _ilerleme == null
+                            ? 'İptal'
+                            : 'İptal · %${(_ilerleme! * 100).round()}',
+                      ),
+                    )
+                  else if (_kurulabilir)
                     FilledButton.icon(
                       onPressed: _calisiyor ? null : _kur,
                       icon: const Icon(Icons.install_mobile_outlined, size: 16),
-                      label: Text(_calisiyor ? 'İndiriliyor…' : 'Kur'),
+                      label: const Text('Kur'),
                     )
                   else
                     FilledButton.icon(

@@ -498,11 +498,24 @@ class Sohbet extends ChangeNotifier {
       case 'teslim':
         final id = e['id'] as String? ?? '';
         if (ogeler.whereType<TeslimOge>().any((x) => x.id == id)) break;
+        // Aynı turda aynı dosya iki kez gelmesin: ajanın gönderdiği APK tur
+        // sonunda derleme çıktısı olarak da yakalanır (eski köprüler).
+        final ad = e['ad'] as String? ?? 'dosya';
+        final boyut = (e['boyut'] as num?)?.toInt() ?? 0;
+        if (e['makine'] == null &&
+            ogeler.reversed
+                .takeWhile((x) => x is! KullaniciOge)
+                .whereType<TeslimOge>()
+                .any(
+                  (x) => x.makine == null && x.ad == ad && x.boyut == boyut,
+                )) {
+          break;
+        }
         ogeler.add(
           TeslimOge(
             id: id,
-            ad: e['ad'] as String? ?? 'dosya',
-            boyut: (e['boyut'] as num?)?.toInt() ?? 0,
+            ad: ad,
+            boyut: boyut,
             aciklama: e['aciklama'] as String? ?? '',
             yol: e['yol'] as String?,
             apk: e['apk'] == true,

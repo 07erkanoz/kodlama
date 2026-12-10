@@ -668,7 +668,12 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     ),
   );
 
+  /// Süren ek yüklemesi: gönder'e yükleme bitmeden basılırsa mesaj, ek
+  /// köprüye inene kadar bekler (ek yarım ya da eksik gitmez).
+  Future<void>? _yuklemeIsi;
+
   Future<void> _gonder() async {
+    if (_yuklemeIsi case final is_?) await is_;
     final metin = _yazi.text.trim();
     if (metin.isEmpty && _ekler.isEmpty) return;
     final ekler = List<String>.of(_ekler);
@@ -693,7 +698,19 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     List<({String ad, Future<Uint8List> Function() oku})> dosyalar,
   ) async {
     if (dosyalar.isEmpty) return;
-    setState(() => _ekYukleniyor = true);
+    final once = _yuklemeIsi;
+    final is_ = _yukleIs(dosyalar, once);
+    _yuklemeIsi = is_;
+    await is_;
+    if (identical(_yuklemeIsi, is_)) _yuklemeIsi = null;
+  }
+
+  Future<void> _yukleIs(
+    List<({String ad, Future<Uint8List> Function() oku})> dosyalar,
+    Future<void>? once,
+  ) async {
+    if (once != null) await once;
+    if (mounted) setState(() => _ekYukleniyor = true);
     try {
       for (final f in dosyalar) {
         final yol = await s.ekYukle(f.ad, base64Encode(await f.oku()));
