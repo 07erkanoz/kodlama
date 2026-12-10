@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../arayuz/ortak.dart';
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 
 /// Ajanların MCP sunucuları: listele, ekle, sil. Her CLI'ın kendi
@@ -36,19 +37,22 @@ class _McpEkraniState extends State<McpEkrani> {
     final evet = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('${s['ad']} silinsin mi?'),
+        title: Text(tx('{ad} silinsin mi?', {'ad': s['ad']})),
         content: Text(
-          '${ajanAdi(ajan)} ayarlarından kaldırılır. Sunucunun kendisi ve '
-          'dosyaları silinmez; istersen yeniden ekleyebilirsin.',
+          tx(
+            '{ajan} ayarlarından kaldırılır. Sunucunun kendisi ve '
+            'dosyaları silinmez; istersen yeniden ekleyebilirsin.',
+            {'ajan': ajanAdi(ajan)},
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Sil'),
+            child: Text(tx('Sil')),
           ),
         ],
       ),
@@ -60,9 +64,9 @@ class _McpEkraniState extends State<McpEkrani> {
         'ad': s['ad'],
         if (ajan == 'claude') 'kapsam': s['kapsam'],
       });
-      _bildir('${s['ad']} silindi.');
+      _bildir(tx('{ad} silindi.', {'ad': s['ad']}));
     } catch (e) {
-      _bildir('Silinemedi: $e');
+      _bildir(tx('Silinemedi: {e}', {'e': e}));
     }
     _yenile(ajan);
   }
@@ -80,8 +84,8 @@ class _McpEkraniState extends State<McpEkrani> {
     final ajanlar = _ajanlar;
     if (ajanlar.isEmpty) {
       return Scaffold(
-        appBar: AppBar(title: const Text('MCP sunucuları')),
-        body: const Center(child: Text('Kurulu ajan yok.')),
+        appBar: AppBar(title: Text(tx('MCP sunucuları'))),
+        body: Center(child: Text(tx('Kurulu ajan yok.'))),
       );
     }
     return DefaultTabController(
@@ -89,7 +93,7 @@ class _McpEkraniState extends State<McpEkrani> {
       child: Builder(
         builder: (context) => Scaffold(
           appBar: AppBar(
-            title: const Text('MCP sunucuları'),
+            title: Text(tx('MCP sunucuları')),
             bottom: TabBar(
               tabs: [for (final a in ajanlar) Tab(text: ajanAdi(a))],
             ),
@@ -98,7 +102,7 @@ class _McpEkraniState extends State<McpEkrani> {
             onPressed: () =>
                 _ekle(ajanlar[DefaultTabController.of(context).index]),
             icon: const Icon(Icons.add),
-            label: const Text('Sunucu ekle'),
+            label: Text(tx('Sunucu ekle')),
           ),
           body: TabBarView(
             children: [for (final a in ajanlar) _ajanListesi(a)],
@@ -118,7 +122,7 @@ class _McpEkraniState extends State<McpEkrani> {
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
-              child: Text('Liste alınamadı: ${snap.error}'),
+              child: Text(tx('Liste alınamadı: {e}', {'e': snap.error})),
             ),
           );
         }
@@ -132,18 +136,20 @@ class _McpEkraniState extends State<McpEkrani> {
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
             children: [
               Text(
-                'MCP sunucuları ajana yeni araçlar verir (dosya sistemi, '
-                'veritabanı, tarayıcı, kendi servislerin…). Değişiklik ajanın '
-                'bir sonraki oturumunda geçerli olur.',
+                tx(
+                  'MCP sunucuları ajana yeni araçlar verir (dosya sistemi, '
+                  'veritabanı, tarayıcı, kendi servislerin…). Değişiklik ajanın '
+                  'bir sonraki oturumunda geçerli olur.',
+                ),
                 style: t.textTheme.bodySmall?.copyWith(
                   color: r.onSurfaceVariant,
                 ),
               ),
               const SizedBox(height: 12),
               if (liste.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Center(child: Text('Henüz MCP sunucusu yok.')),
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Center(child: Text(tx('Henüz MCP sunucusu yok.'))),
                 ),
               for (final s in liste)
                 Card(
@@ -162,16 +168,20 @@ class _McpEkraniState extends State<McpEkrani> {
                             ...(s['argumanlar'] as List? ?? const []),
                           ].join(' '),
                         if ((s['ortam'] as List? ?? const []).isNotEmpty)
-                          'ortam: ${(s['ortam'] as List).join(', ')}',
+                          tx('ortam: {x}', {
+                            'x': (s['ortam'] as List).join(', '),
+                          }),
                         if ((s['basliklar'] as List? ?? const []).isNotEmpty)
-                          'başlık: ${(s['basliklar'] as List).join(', ')}',
+                          tx('başlık: {x}', {
+                            'x': (s['basliklar'] as List).join(', '),
+                          }),
                         [
                           switch (s['kapsam']) {
-                            'local' => 'bu proje (yerel)',
-                            'project' => 'proje (.mcp.json)',
-                            _ => 'tüm projeler',
+                            'local' => tx('bu proje (yerel)'),
+                            'project' => tx('proje (.mcp.json)'),
+                            _ => tx('tüm projeler'),
                           },
-                          if (s['etkin'] == false) 'kapalı',
+                          if (s['etkin'] == false) tx('kapalı'),
                         ].join(' · '),
                       ].join('\n'),
                       maxLines: 4,
@@ -181,7 +191,7 @@ class _McpEkraniState extends State<McpEkrani> {
                     trailing: s['kapsam'] == 'project'
                         ? null
                         : IconButton(
-                            tooltip: 'Sil',
+                            tooltip: tx('Sil'),
                             onPressed: () => _sil(ajan, s),
                             icon: const Icon(Icons.delete_outline),
                           ),
@@ -284,7 +294,9 @@ class _EklePenceresiState extends State<_EklePenceresi> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text('${ajanAdi(widget.ajan)} için MCP sunucusu'),
+      title: Text(
+        tx('{ajan} için MCP sunucusu', {'ajan': ajanAdi(widget.ajan)}),
+      ),
       content: SizedBox(
         width: 480,
         child: SingleChildScrollView(
@@ -294,23 +306,23 @@ class _EklePenceresiState extends State<_EklePenceresi> {
             children: [
               TextField(
                 controller: _ad,
-                decoration: const InputDecoration(
-                  labelText: 'Ad',
-                  hintText: 'ör. dosyalar',
+                decoration: InputDecoration(
+                  labelText: tx('Ad'),
+                  hintText: tx('ör. dosyalar'),
                 ),
               ),
               const SizedBox(height: 12),
               SegmentedButton<bool>(
-                segments: const [
+                segments: [
                   ButtonSegment(
                     value: false,
-                    icon: Icon(Icons.terminal),
-                    label: Text('Komut'),
+                    icon: const Icon(Icons.terminal),
+                    label: Text(tx('Komut')),
                   ),
                   ButtonSegment(
                     value: true,
-                    icon: Icon(Icons.public),
-                    label: Text('Adres (HTTP)'),
+                    icon: const Icon(Icons.public),
+                    label: Text(tx('Adres (HTTP)')),
                   ),
                 ],
                 selected: {_uzak},
@@ -321,9 +333,11 @@ class _EklePenceresiState extends State<_EklePenceresi> {
                 TextField(
                   controller: _komut,
                   style: monospace,
-                  decoration: const InputDecoration(
-                    labelText: 'Komut',
-                    hintText: 'npx -y @modelcontextprotocol/server-filesystem ~/projeler',
+                  decoration: InputDecoration(
+                    labelText: tx('Komut'),
+                    hintText: tx(
+                      'npx -y @modelcontextprotocol/server-filesystem ~/projeler',
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -332,19 +346,19 @@ class _EklePenceresiState extends State<_EklePenceresi> {
                   style: monospace,
                   minLines: 1,
                   maxLines: 4,
-                  decoration: const InputDecoration(
-                    labelText: 'Ortam değişkenleri (isteğe bağlı)',
+                  decoration: InputDecoration(
+                    labelText: tx('Ortam değişkenleri (isteğe bağlı)'),
                     hintText: 'API_KEY=...',
-                    helperText: 'Her satıra bir ANAHTAR=değer',
+                    helperText: tx('Her satıra bir ANAHTAR=değer'),
                   ),
                 ),
               ] else ...[
                 TextField(
                   controller: _url,
                   keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
-                    labelText: 'Adres',
-                    hintText: 'https://ornek.com/mcp',
+                  decoration: InputDecoration(
+                    labelText: tx('Adres'),
+                    hintText: tx('https://ornek.com/mcp'),
                   ),
                 ),
                 if (widget.ajan == 'claude') ...[
@@ -354,18 +368,20 @@ class _EklePenceresiState extends State<_EklePenceresi> {
                     style: monospace,
                     minLines: 1,
                     maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'Başlıklar (isteğe bağlı)',
+                    decoration: InputDecoration(
+                      labelText: tx('Başlıklar (isteğe bağlı)'),
                       hintText: 'Authorization: Bearer ...',
-                      helperText: 'Her satıra bir Ad: değer',
+                      helperText: tx('Her satıra bir Ad: değer'),
                     ),
                   ),
                 ] else
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(
-                      'Giriş isteyen sunucularda sonra Terminal\'de '
-                      '"codex mcp login <ad>" çalıştır.',
+                      tx(
+                        'Giriş isteyen sunucularda sonra Terminal\'de '
+                        '"codex mcp login <ad>" çalıştır.',
+                      ),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
@@ -387,7 +403,7 @@ class _EklePenceresiState extends State<_EklePenceresi> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
-          child: const Text('Vazgeç'),
+          child: Text(tx('Vazgeç')),
         ),
         FilledButton(
           onPressed: _gonderiliyor ? null : _kaydet,
@@ -396,7 +412,7 @@ class _EklePenceresiState extends State<_EklePenceresi> {
                   dimension: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Ekle'),
+              : Text(tx('Ekle')),
         ),
       ],
     );

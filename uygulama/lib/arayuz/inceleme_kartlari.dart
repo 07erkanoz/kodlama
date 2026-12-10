@@ -3,15 +3,18 @@ import 'package:flutter/material.dart';
 import '../model/sohbet.dart';
 import 'markdown.dart';
 import 'ortak.dart';
+import '../dil/dil.dart';
 
-/// "Claude'a", "Codex'e", "Antigravity'ye".
-String ajanaYonelme(String ajan) => switch (ajan) {
-  'claude' => "Claude'a",
-  'codex' => "Codex'e",
-  'agy' => "Antigravity'ye",
-  'opencode' => "OpenCode'a",
-  _ => ajan,
-};
+/// "Claude'a", "Codex'e", "Antigravity'ye". İngilizcede ek yok: yalnız ad.
+String ajanaYonelme(String ajan) => Dil.ingilizce
+    ? ajanKisaAdi(ajan)
+    : switch (ajan) {
+        'claude' => "Claude'a",
+        'codex' => "Codex'e",
+        'agy' => "Antigravity'ye",
+        'opencode' => "OpenCode'a",
+        _ => ajan,
+      };
 
 String _modelli(String ajan, String? model) =>
     ajanKisaAdi(ajan) +
@@ -58,10 +61,10 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
     final onemli = o.bulgular.where((b) => b.onem == 'onemli').length;
     final notlar = o.bulgular.length - onemli;
     final (renk, etiket) = switch ((o.durum, o.karar)) {
-      ('basladi', _) => (r.primary, 'İnceliyor'),
-      ('hata', _) => (r.error, 'İncelenemedi'),
-      (_, 'onay') => (_yesil, 'Onay'),
-      _ => (r.error, 'Düzelt'),
+      ('basladi', _) => (r.primary, tx('İnceliyor')),
+      ('hata', _) => (r.error, tx('İncelenemedi')),
+      (_, 'onay') => (_yesil, tx('Onay')),
+      _ => (r.error, tx('Düzelt')),
     };
     final sayac = o.sayi != null && o.ust != null && !o.elle
         ? '  ${o.sayi}/${o.ust}'
@@ -91,7 +94,9 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
                   TextSpan(
                     children: [
                       TextSpan(
-                        text: '${_modelli(o.ajan, o.model)} incelemesi',
+                        text: tx('{ajan} incelemesi', {
+                          'ajan': _modelli(o.ajan, o.model),
+                        }),
                         style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
                       TextSpan(
@@ -118,7 +123,7 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
-                'Değişiklikleri okuyor…',
+                tx('Değişiklikleri okuyor…'),
                 style: t.textTheme.bodySmall?.copyWith(
                   color: r.onSurfaceVariant,
                 ),
@@ -147,8 +152,13 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
               child: Wrap(
                 spacing: 6,
                 children: [
-                  if (onemli > 0) _Hap('$onemli önemli', r.error),
-                  if (notlar > 0) _Hap('$notlar not', const Color(0xFFD97706)),
+                  if (onemli > 0)
+                    _Hap(tx('{n} önemli', {'n': onemli}), r.error),
+                  if (notlar > 0)
+                    _Hap(
+                      notlar == 1 ? tx('1 not') : tx('{n} not', {'n': notlar}),
+                      const Color(0xFFD97706),
+                    ),
                 ],
               ),
             ),
@@ -172,7 +182,7 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        dosya.isEmpty ? 'Genel' : _kisaYol(dosya),
+                        dosya.isEmpty ? tx('Genel') : _kisaYol(dosya),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: monospace.copyWith(
@@ -194,7 +204,7 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
-                'Sorun bulunmadı.',
+                tx('Sorun bulunmadı.'),
                 style: t.textTheme.bodySmall?.copyWith(
                   color: r.onSurfaceVariant,
                 ),
@@ -225,7 +235,9 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
                           )
                         : const Icon(Icons.build_circle_outlined, size: 18),
                     label: Text(
-                      '${ajanaYonelme(widget.yazan ?? 'claude')} düzelttir',
+                      tx('{ajan} düzelttir', {
+                        'ajan': ajanaYonelme(widget.yazan ?? 'claude'),
+                      }),
                     ),
                   ),
                 if (o.iletildi)
@@ -235,7 +247,9 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
                       const Icon(Icons.check_rounded, size: 16, color: _yesil),
                       const SizedBox(width: 4),
                       Text(
-                        '${ajanaYonelme(widget.yazan ?? 'claude')} iletildi',
+                        tx('{ajan} iletildi', {
+                          'ajan': ajanaYonelme(widget.yazan ?? 'claude'),
+                        }),
                         style: t.textTheme.labelMedium?.copyWith(color: _yesil),
                       ),
                     ],
@@ -248,7 +262,9 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
                       foregroundColor: r.onSurfaceVariant,
                       textStyle: t.textTheme.labelMedium,
                     ),
-                    child: Text(_acik ? 'Ham raporu gizle' : 'Ham rapor'),
+                    child: Text(
+                      _acik ? tx('Ham raporu gizle') : tx('Ham rapor'),
+                    ),
                   ),
               ],
             ),
@@ -284,7 +300,9 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      '$yazan önceki bulgulara yanıt verdi',
+                      tx('{ajan} önceki bulgulara yanıt verdi', {
+                        'ajan': yazan,
+                      }),
                       style: t.textTheme.labelMedium?.copyWith(
                         color: r.onSurfaceVariant,
                       ),
@@ -321,7 +339,7 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
       await widget.ilet!();
       widget.oge.iletildi = true;
     } catch (e) {
-      m.showSnackBar(SnackBar(content: Text('İletilemedi: $e')));
+      m.showSnackBar(SnackBar(content: Text(tx('İletilemedi: {e}', {'e': e}))));
     } finally {
       if (mounted) setState(() => _gonderiliyor = false);
     }
@@ -456,8 +474,10 @@ class IncelemeIletildiSatiri extends StatelessWidget {
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              '${ajanKisaAdi(ajan)} bulguları ${ajanaYonelme(yazan)} '
-              'iletildi; düzeltiyor',
+              tx('{ajan} bulguları {yazan} iletildi; düzeltiyor', {
+                'ajan': ajanKisaAdi(ajan),
+                'yazan': ajanaYonelme(yazan),
+              }),
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             ),
           ),
@@ -477,28 +497,44 @@ class IncelemeSonucSatiri extends StatelessWidget {
     final t = Theme.of(context);
     final r = t.colorScheme;
     final o = oge;
-    final kac = o.sayi == null ? '' : '${o.sayi} incelemede ';
+    final n = o.acik;
     final (simge, renk, metin) = switch (o.karar) {
-      'onay' => (Icons.check_circle_rounded, _yesil, '${kac}onaylandı'),
+      'onay' => (
+        Icons.check_circle_rounded,
+        _yesil,
+        o.sayi == null
+            ? tx('onaylandı')
+            : o.sayi == 1
+            ? tx('1 incelemede onaylandı')
+            : tx('{n} incelemede onaylandı', {'n': o.sayi}),
+      ),
       'itiraz' => (
         Icons.forum_outlined,
         r.tertiary,
-        'Yazan ajan ${o.acik} bulguya katılmadı; kararı sen ver',
+        n == 1
+            ? tx('Yazan ajan 1 bulguya katılmadı; kararı sen ver')
+            : tx('Yazan ajan {n} bulguya katılmadı; kararı sen ver', {'n': n}),
       ),
       'durdu' => (
         Icons.stop_circle_outlined,
         r.onSurfaceVariant,
-        'Düzeltme durduruldu; ${o.acik} bulgu açık',
+        n == 1
+            ? tx('Düzeltme durduruldu; 1 bulgu açık')
+            : tx('Düzeltme durduruldu; {n} bulgu açık', {'n': n}),
       ),
       'kapandi' => (
         Icons.visibility_off_outlined,
         r.onSurfaceVariant,
-        'İnceleme kapatıldı; ${o.acik} bulgu açık',
+        n == 1
+            ? tx('İnceleme kapatıldı; 1 bulgu açık')
+            : tx('İnceleme kapatıldı; {n} bulgu açık', {'n': n}),
       ),
       _ => (
         Icons.warning_amber_rounded,
         const Color(0xFFF59E0B),
-        'İnceleme sınırına gelindi; ${o.acik} önemli bulgu açık',
+        n == 1
+            ? tx('İnceleme sınırına gelindi; 1 önemli bulgu açık')
+            : tx('İnceleme sınırına gelindi; {n} önemli bulgu açık', {'n': n}),
       ),
     };
     return Padding(
@@ -509,7 +545,12 @@ class IncelemeSonucSatiri extends StatelessWidget {
           const SizedBox(width: 8),
           Flexible(
             child: Text(
-              metin + (o.notlar > 0 ? ' · ${o.notlar} not' : ''),
+              metin +
+                  (o.notlar == 1
+                      ? ' · ${tx('1 not')}'
+                      : o.notlar > 0
+                      ? ' · ${tx('{n} not', {'n': o.notlar})}'
+                      : ''),
               style: t.textTheme.bodySmall?.copyWith(
                 fontWeight: FontWeight.w600,
               ),

@@ -4,6 +4,8 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../dil/dil.dart';
+
 /// Dosya Termux'un klasöründedir; başka uygulamalar oraya erişemez. Bu yüzden
 /// önce köprüden uygulamanın geçici klasörüne indirilir, sonra sistemin
 /// "birlikte aç" ya da paylaş penceresiyle verilir.
@@ -15,7 +17,9 @@ Future<File> _indir(Uri adres, String ad) async {
   try {
     final yanit = await (await istemci.getUrl(adres)).close();
     if (yanit.statusCode != 200) {
-      throw HttpException('dosya alınamadı (${yanit.statusCode})');
+      throw HttpException(
+        tx('dosya alınamadı ({kod})', {'kod': yanit.statusCode}),
+      );
     }
     await yanit.pipe(hedef.openWrite());
   } finally {
@@ -29,7 +33,7 @@ Future<void> baskaUygulamadaAc(Uri adres, String ad) async {
   final r = await OpenFilex.open(f.path);
   if (r.type != ResultType.done) {
     throw Exception(
-      r.message.isEmpty ? 'açacak uygulama bulunamadı' : r.message,
+      r.message.isEmpty ? tx('açacak uygulama bulunamadı') : r.message,
     );
   }
 }

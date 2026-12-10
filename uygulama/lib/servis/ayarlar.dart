@@ -95,6 +95,14 @@ class Ayarlar {
   set port(int v) => _p.setInt('port', v);
 
   /// 'sistem', 'acik' ya da 'koyu'.
+  /// Kenar çubuğundaki kullanım sınırları paneli açık mı.
+  bool get kotaAcik => _p.getBool('kotaAcik') ?? false;
+  set kotaAcik(bool v) => _p.setBool('kotaAcik', v);
+
+  /// Uygulama dili: 'sistem' (cihazın dili), 'tr' ya da 'en'.
+  String get dil => _p.getString('dil') ?? 'sistem';
+  set dil(String v) => _p.setString('dil', v);
+
   String get tema => _p.getString('tema') ?? 'sistem';
   set tema(String v) => _p.setString('tema', v);
 

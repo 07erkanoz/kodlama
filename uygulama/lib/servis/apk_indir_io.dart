@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
 import 'indirme_iptali.dart';
+import '../dil/dil.dart';
 
 /// Köprünün sunduğu APK'yı uygulamanın önbelleğine alır; yükleyiciye buradan
 /// verilir (FileProvider "derleme/" yolu). Önce geçici dosyaya iner, boyutu
@@ -44,7 +45,9 @@ Future<String> apkIndir(
     if (iptal?.iptal ?? false) throw IndirmeIptal();
     final yanit = await (await h.getUrl(adres)).close();
     if (yanit.statusCode != 200) {
-      throw HttpException('APK alınamadı (${yanit.statusCode})');
+      throw HttpException(
+        tx('APK alınamadı ({kod})', {'kod': yanit.statusCode}),
+      );
     }
     final toplam = yanit.contentLength;
     final yazici = gecici.openWrite();
@@ -62,8 +65,11 @@ Future<String> apkIndir(
     if (iptal?.iptal ?? false) throw IndirmeIptal();
     if (toplam > 0 && gelen != toplam) {
       throw HttpException(
-        'indirme yarım kaldı (${gelen ~/ 1048576} / ${toplam ~/ 1048576} MB); '
-        'bağlantı koptu, yeniden dene',
+        tx(
+          'indirme yarım kaldı ({gelen} / {toplam} MB); '
+          'bağlantı koptu, yeniden dene',
+          {'gelen': gelen ~/ 1048576, 'toplam': toplam ~/ 1048576},
+        ),
       );
     }
     await gecici.rename(hedef.path);

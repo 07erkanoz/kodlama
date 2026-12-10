@@ -6,6 +6,7 @@ import 'package:re_highlight/styles/atom-one-light.dart';
 
 import '../arayuz/kod_blogu.dart';
 import '../model/calisma.dart';
+import '../dil/dil.dart';
 
 /// Uzantıya göre sözdizimi renklendirme kuralı (yoksa düz metin).
 Mode? _dil(String yol) {
@@ -80,9 +81,9 @@ class _DosyaDuzenleyiciState extends State<DosyaDuzenleyici> {
       _sonDurum = _degisti;
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Kaydedildi.'),
-            duration: Duration(seconds: 1),
+          SnackBar(
+            content: Text(tx('Kaydedildi.')),
+            duration: const Duration(seconds: 1),
           ),
         );
       }
@@ -93,19 +94,21 @@ class _DosyaDuzenleyiciState extends State<DosyaDuzenleyici> {
         final ustune = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
-            title: const Text('Dosya değişti'),
-            content: const Text(
-              'Sen düzenlerken dosya başka biri (muhtemelen ajan) tarafından '
-              'değiştirildi. Kendi halini üstüne yazarsan o değişiklikler kaybolur.',
+            title: Text(tx('Dosya değişti')),
+            content: Text(
+              tx(
+                'Sen düzenlerken dosya başka biri (muhtemelen ajan) tarafından '
+                'değiştirildi. Kendi halini üstüne yazarsan o değişiklikler kaybolur.',
+              ),
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
-                child: const Text('Vazgeç'),
+                child: Text(tx('Vazgeç')),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(context, true),
-                child: const Text('Üstüne yaz'),
+                child: Text(tx('Üstüne yaz')),
               ),
             ],
           ),
@@ -116,8 +119,9 @@ class _DosyaDuzenleyiciState extends State<DosyaDuzenleyici> {
         }
         return false;
       }
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Kaydedilemedi: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tx('Kaydedilemedi: {e}', {'e': e}))),
+      );
       return false;
     } finally {
       if (mounted) setState(() => _kaydediliyor = false);
@@ -128,20 +132,20 @@ class _DosyaDuzenleyiciState extends State<DosyaDuzenleyici> {
     final secim = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Kaydedilmemiş değişiklikler'),
-        content: const Text('Çıkmadan önce kaydedilsin mi?'),
+        title: Text(tx('Kaydedilmemiş değişiklikler')),
+        content: Text(tx('Çıkmadan önce kaydedilsin mi?')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, 'at'),
-            child: const Text('Kaydetme'),
+            child: Text(tx('Kaydetme')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, 'kaydet'),
-            child: const Text('Kaydet'),
+            child: Text(tx('Kaydet')),
           ),
         ],
       ),
@@ -175,12 +179,12 @@ class _DosyaDuzenleyiciState extends State<DosyaDuzenleyici> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
-                    tooltip: 'Geri al',
+                    tooltip: tx('Geri al'),
                     onPressed: _d.canUndo ? _d.undo : null,
                     icon: const Icon(Icons.undo),
                   ),
                   IconButton(
-                    tooltip: 'Yinele',
+                    tooltip: tx('Yinele'),
                     onPressed: _d.canRedo ? _d.redo : null,
                     icon: const Icon(Icons.redo),
                   ),
@@ -188,13 +192,15 @@ class _DosyaDuzenleyiciState extends State<DosyaDuzenleyici> {
               ),
             ),
             IconButton(
-              tooltip: _kaydirma ? 'Satırları kaydırma' : 'Satırları kaydır',
+              tooltip: _kaydirma
+                  ? tx('Satırları kaydırma')
+                  : tx('Satırları kaydır'),
               isSelected: _kaydirma,
               onPressed: () => setState(() => _kaydirma = !_kaydirma),
               icon: const Icon(Icons.wrap_text),
             ),
             IconButton(
-              tooltip: 'Kaydet (Ctrl+S)',
+              tooltip: tx('Kaydet (Ctrl+S)'),
               onPressed: _degisti && !_kaydediliyor ? () => _kaydet() : null,
               icon: _kaydediliyor
                   ? const SizedBox.square(

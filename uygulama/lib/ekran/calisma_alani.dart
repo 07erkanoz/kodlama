@@ -11,6 +11,7 @@ import '../arayuz/kod_sehri/is_karti.dart';
 import '../arayuz/kod_sehri/ressam.dart';
 import '../arayuz/kod_sehri/sehir.dart';
 import '../arayuz/ortak.dart';
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../model/sohbet.dart';
 
@@ -235,7 +236,9 @@ class _CalismaAlaniState extends State<CalismaAlani>
       oyun.onay = null;
     if (oyun.simdiki == null && oyun.kuyruk.isEmpty && calisan.isNotEmpty) {
       final b = calisan[(oyun.zaman ~/ 300) % calisan.length];
-      oyun.kuyruk.add(Eylem('izle', '${b.yol} · çalışıyor', yol: b.yol));
+      oyun.kuyruk.add(
+        Eylem('izle', tx('{yol} · çalışıyor', {'yol': b.yol}), yol: b.yol),
+      );
     }
   }
 
@@ -276,7 +279,7 @@ class _CalismaAlaniState extends State<CalismaAlani>
               child: _oyun == null
                   ? Center(
                       child: Text(
-                        _hata ?? 'Şehir kuruluyor…',
+                        _hata ?? tx('Şehir kuruluyor…'),
                         style: _veri.copyWith(color: _soluk),
                       ),
                     )
@@ -316,19 +319,19 @@ class _CalismaAlaniState extends State<CalismaAlani>
     final adim = oyun == null
         ? ''
         : _us
-        ? '${_usDurum.values.where((d) => d.$1).length} projede ajan çalışıyor'
+        ? _projedeCalisan(_usDurum.values.where((d) => d.$1).length)
         : oyun.onay != null
-        ? 'Onay bekliyor · ${oyun.onay!.arac}'
+        ? '${tx('Onay bekliyor')} · ${oyun.onay!.arac}'
               '${oyun.onaylar.length > 1 ? ' (+${oyun.onaylar.length - 1})' : ''}'
         : oyun.yeniden != null
-        ? 'Yanıt alınamadı, yeniden deniyor · ${oyun.yeniden!.$1}'
+        ? '${tx('Yanıt alınamadı, yeniden deniyor')} · ${oyun.yeniden!.$1}'
               '${oyun.yeniden!.$2 != null ? '/${oyun.yeniden!.$2}' : ''}'
         : oyun.simdiki?.metin ??
               (oyun.dusunuyor
-                  ? 'Düşünüyor…'
+                  ? tx('Düşünüyor…')
                   : oyun.calisiyor
-                  ? 'Çalışıyor…'
-                  : 'Yeni görev bekleniyor');
+                  ? tx('Çalışıyor…')
+                  : tx('Yeni görev bekleniyor'));
     return Stack(
       children: [
         // üst: başlık ve görünüm seçimi
@@ -340,7 +343,7 @@ class _CalismaAlaniState extends State<CalismaAlani>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               IconButton(
-                tooltip: 'Kapat',
+                tooltip: tx('Kapat'),
                 onPressed: () => Navigator.of(context).maybePop(),
                 icon: const Icon(Icons.close_rounded, color: Colors.white70),
               ),
@@ -350,7 +353,7 @@ class _CalismaAlaniState extends State<CalismaAlani>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      (_us ? 'Atölye üssü' : s?.baslik ?? '').toUpperCase(),
+                      (_us ? tx('Atölye üssü') : s?.baslik ?? '').toUpperCase(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -363,7 +366,8 @@ class _CalismaAlaniState extends State<CalismaAlani>
                     const SizedBox(height: 3),
                     Text(
                       _us
-                          ? '${c.makineListesi.length} makine · ${_usDurum.length} proje'
+                          ? '${_sayili(c.makineListesi.length, tx('1 makine'), tx('{n} makine', {'n': c.makineListesi.length}))} · '
+                                '${_sayili(_usDurum.length, tx('1 proje'), tx('{n} proje', {'n': _usDurum.length}))}'
                           : [
                               c.makineAdi(c.etkinMakine),
                               ajanAdi(s?.ajan ?? ''),
@@ -390,9 +394,9 @@ class _CalismaAlaniState extends State<CalismaAlani>
                     selectedForegroundColor: _zemin,
                     side: const BorderSide(color: _cizgi),
                   ),
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('Proje')),
-                    ButtonSegment(value: true, label: Text('Üs')),
+                  segments: [
+                    ButtonSegment(value: false, label: Text(tx('Proje'))),
+                    ButtonSegment(value: true, label: Text(tx('Üs'))),
                   ],
                   selected: {_us},
                   onSelectionChanged: (v) => setState(() => _us = v.first),
@@ -477,9 +481,9 @@ class _CalismaAlaniState extends State<CalismaAlani>
             right: math.max(16, pad.right),
             top: pad.top + 110,
             width: 230,
-            child: _kutu('Değişen dosyalar', [
+            child: _kutu(tx('Değişen dosyalar'), [
               if (oyun.degisen.isEmpty)
-                Text('henüz yok', style: _veri.copyWith(color: _soluk)),
+                Text(tx('henüz yok'), style: _veri.copyWith(color: _soluk)),
               for (final d in oyun.degisen.entries.take(10))
                 Row(
                   children: [
@@ -589,14 +593,12 @@ class _CalismaAlaniState extends State<CalismaAlani>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    oyun.bittiMetni?.startsWith('Durdu') == true
-                        ? 'DURDU'
-                        : 'TAMAMLANDI',
+                    oyun.bittiHata ? tx('DURDU') : tx('TAMAMLANDI'),
                     style: TextStyle(
                       fontSize: 30,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 4,
-                      color: oyun.bittiMetni?.startsWith('Durdu') == true
+                      color: oyun.bittiHata
                           ? const Color(0xFFFF5A6A)
                           : const Color(0xFF4ADE80),
                       shadows: const [
@@ -656,9 +658,9 @@ class _CalismaAlaniState extends State<CalismaAlani>
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(
-            '▲ ONAY BEKLİYOR',
-            style: TextStyle(
+          Text(
+            '▲ ${tx('ONAY BEKLİYOR')}',
+            style: const TextStyle(
               color: _onayRenk,
               fontWeight: FontWeight.w700,
               letterSpacing: 1.2,
@@ -691,17 +693,17 @@ class _CalismaAlaniState extends State<CalismaAlani>
                   foregroundColor: const Color(0xFF231400),
                 ),
                 onPressed: () => _karar(o.rid, 'izin'),
-                child: const Text('İzin ver'),
+                child: Text(tx('İzin ver')),
               ),
               OutlinedButton(
                 onPressed: () => _karar(o.rid, 'hep'),
-                child: const Text('Bu oturumda hep'),
+                child: Text(tx('Bu oturumda hep')),
               ),
               TextButton(
                 onPressed: () => _karar(o.rid, 'red'),
-                child: const Text(
-                  'Reddet',
-                  style: TextStyle(color: Color(0xFFFF5A6A)),
+                child: Text(
+                  tx('Reddet'),
+                  style: const TextStyle(color: Color(0xFFFF5A6A)),
                 ),
               ),
             ],
@@ -718,11 +720,18 @@ class _CalismaAlaniState extends State<CalismaAlani>
       await c.onayVer(s.id, rid, karar);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Onay iletilemedi: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Onay iletilemedi: {e}', {'e': e}))),
+        );
       }
     }
   }
+
+  static String _sayili(int n, String bir, String cok) => n == 1 ? bir : cok;
+
+  static String _projedeCalisan(int n) => n == 1
+      ? tx('1 projede ajan çalışıyor')
+      : tx('{n} projede ajan çalışıyor', {'n': n});
 
   Widget _usListesi() {
     final satirlar = <(String, Map<String, dynamic>, bool)>[];
@@ -738,7 +747,7 @@ class _CalismaAlaniState extends State<CalismaAlani>
     if (satirlar.isEmpty) {
       return Center(
         child: Text(
-          'Şu an çalışan ajan yok',
+          tx('Şu an çalışan ajan yok'),
           style: _veri.copyWith(color: _soluk),
         ),
       );

@@ -79,6 +79,7 @@ open class AtolyeWidget : AppWidgetProvider() {
         }
 
         private fun ciz(baglam: Context, yonetici: AppWidgetManager, kimlik: Int) {
+            Dil.ingilizce(baglam) // Dil.s için seçimi tazele
             val v = Veri.oku(baglam)
             val sec = yonetici.getAppWidgetOptions(kimlik)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -226,15 +227,15 @@ open class AtolyeWidget : AppWidgetProvider() {
 
         private fun serit(g: RemoteViews, r: Renk, v: Veri) {
             val parca = mutableListOf<String>()
-            if (v.calisan > 0) parca += "${v.calisan} çalışıyor"
-            if (v.onaySayisi > 0) parca += "${v.onaySayisi} onay"
+            if (v.calisan > 0) parca += Dil.s("${v.calisan} çalışıyor", "${v.calisan} running")
+            if (v.onaySayisi > 0) parca += Dil.s("${v.onaySayisi} onay", if (v.onaySayisi == 1) "1 approval" else "${v.onaySayisi} approvals")
             g.setTextViewText(
                 R.id.ozet,
                 when {
-                    !v.canli -> "Atölye kapalı"
+                    !v.canli -> Dil.s("Atölye kapalı", "Atölye is closed")
                     parca.isNotEmpty() -> parca.joinToString(" · ")
-                    v.bagli -> "Boşta · köprü bağlı"
-                    else -> "Köprüye bağlanıyor…"
+                    v.bagli -> Dil.s("Boşta · köprü bağlı", "Idle · bridge connected")
+                    else -> Dil.s("Köprüye bağlanıyor…", "Connecting to bridge…")
                 },
             )
             g.setTextColor(R.id.ozet, r.yazi)
@@ -247,15 +248,15 @@ open class AtolyeWidget : AppWidgetProvider() {
             g.setTextViewText(
                 R.id.sayi_yazi,
                 when {
-                    !v.canli -> "Atölye kapalı"
-                    v.calisan > 0 -> "ajan çalışıyor"
-                    v.bagli -> "boşta"
-                    else -> "bağlanıyor…"
+                    !v.canli -> Dil.s("Atölye kapalı", "Atölye is closed")
+                    v.calisan > 0 -> Dil.s("ajan çalışıyor", if (v.calisan == 1) "agent running" else "agents running")
+                    v.bagli -> Dil.s("boşta", "idle")
+                    else -> Dil.s("bağlanıyor…", "connecting…")
                 },
             )
             g.setTextColor(R.id.sayi_yazi, r.yazi2)
             g.setViewVisibility(R.id.hap, if (v.onaySayisi > 0) View.VISIBLE else View.GONE)
-            g.setTextViewText(R.id.hap, "${v.onaySayisi} onay bekliyor")
+            g.setTextViewText(R.id.hap, Dil.s("${v.onaySayisi} onay bekliyor", if (v.onaySayisi == 1) "1 approval waiting" else "${v.onaySayisi} approvals waiting"))
             g.setTextColor(R.id.hap, r.onayYazi)
             yenile(baglam, g, r)
         }
@@ -286,10 +287,10 @@ open class AtolyeWidget : AppWidgetProvider() {
             g.setTextViewText(
                 R.id.alt_baslik,
                 when {
-                    !v.canli -> "· kapalı, açmak için dokun"
-                    !v.bagli -> "· köprüye bağlanıyor…"
-                    v.calisan > 0 -> "· ${v.calisan} çalışıyor"
-                    else -> "· köprü bağlı"
+                    !v.canli -> Dil.s("· kapalı, açmak için dokun", "· closed, tap to open")
+                    !v.bagli -> Dil.s("· köprüye bağlanıyor…", "· connecting to bridge…")
+                    v.calisan > 0 -> Dil.s("· ${v.calisan} çalışıyor", "· ${v.calisan} running")
+                    else -> Dil.s("· köprü bağlı", "· bridge connected")
                 },
             )
             yenile(baglam, g, r)
@@ -343,7 +344,7 @@ open class AtolyeWidget : AppWidgetProvider() {
             val bos = v.oturumlar.length() == 0 && satirSayisi == 0 && kalan >= 34
             g.setViewVisibility(R.id.bos, if (bos) View.VISIBLE else View.GONE)
             g.setTextColor(R.id.bos, r.yazi2)
-            g.setTextViewText(R.id.bos, if (v.canli) "Henüz oturum yok · + ile başlat" else "Atölye kapalı")
+            g.setTextViewText(R.id.bos, if (v.canli) Dil.s("Henüz oturum yok · + ile başlat", "No sessions yet · tap + to start") else Dil.s("Atölye kapalı", "Atölye is closed"))
 
             g.setViewVisibility(R.id.kota, if (kotaGoster) View.VISIBLE else View.GONE)
             if (kotaGoster && kota != null) {
@@ -367,6 +368,14 @@ open class AtolyeWidget : AppWidgetProvider() {
                 Triple(R.id.red, R.id.red_yazi, "red"),
             )) {
                 g.setOnClickPendingIntent(kap, Bildirimler.kararNiyeti(baglam, kimlik, oturum, rid, karar))
+                g.setTextViewText(
+                    yazi,
+                    when (karar) {
+                        "izin" -> Dil.s("İzin ver", "Allow")
+                        "hep" -> Dil.s("Bu oturumda hep", "Always in this session")
+                        else -> Dil.s("Reddet", "Deny")
+                    },
+                )
                 if (karar == "izin") {
                     g.setInt(kap, "setBackgroundResource", R.drawable.widget_dugme_vurgu)
                     var yaziRengi = 0xFF14141C.toInt()
@@ -396,22 +405,22 @@ open class AtolyeWidget : AppWidgetProvider() {
             val kalan = (sifir - System.currentTimeMillis() / 1000.0).toLong()
             val sure = when {
                 sifir <= 0 || kalan <= 0 -> ""
-                kalan >= 86400 -> " · ${kalan / 86400} g"
-                kalan >= 3600 -> " · ${kalan / 3600} sa"
-                else -> " · ${max(1, kalan / 60)} dk"
+                kalan >= 86400 -> Dil.s(" · ${kalan / 86400} g", " · ${kalan / 86400} d")
+                kalan >= 3600 -> Dil.s(" · ${kalan / 3600} sa", " · ${kalan / 3600} h")
+                else -> Dil.s(" · ${max(1, kalan / 60)} dk", " · ${max(1, kalan / 60)} min")
             }
-            g.setTextViewText(yazi, "%$yuzde$sure")
+            g.setTextViewText(yazi, Dil.s("%$yuzde$sure", "$yuzde%$sure"))
         }
 
         private fun once(zaman: Double): String {
             if (zaman <= 0) return ""
             val d = (System.currentTimeMillis() / 1000.0 - zaman).toLong()
             return when {
-                d < 60 -> "az önce"
-                d < 3600 -> "${d / 60} dk önce"
-                d < 86400 -> "${d / 3600} sa önce"
-                d < 172800 -> "dün"
-                else -> "${d / 86400} g önce"
+                d < 60 -> Dil.s("az önce", "just now")
+                d < 3600 -> Dil.s("${d / 60} dk önce", "${d / 60} min ago")
+                d < 86400 -> Dil.s("${d / 3600} sa önce", "${d / 3600} h ago")
+                d < 172800 -> Dil.s("dün", "yesterday")
+                else -> Dil.s("${d / 86400} g önce", "${d / 86400} d ago")
             }
         }
     }

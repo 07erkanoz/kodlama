@@ -14,9 +14,11 @@ import '../servis/termux.dart';
 import '../servis/yerel_dosya.dart';
 import 'kurulum.dart';
 import 'makine.dart';
+import '../arayuz/pencere.dart' show tepsiDiliniAyarla;
 import 'sesli_konusma.dart';
 import 'sohbet.dart';
 import 'terminal_oturumu.dart';
+import '../dil/dil.dart';
 
 enum ThemeModeSecimi { sistem, acik, koyu }
 
@@ -44,7 +46,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.35.3';
+  static const gerekenKopruSurumu = '0.36.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -136,17 +138,17 @@ class Calisma extends ChangeNotifier {
     return ayarlar.kopruProfilleri.where((p) => p['id'] == id).firstOrNull;
   }
 
-  String get profilAdi => profil?['ad'] as String? ?? 'Bu cihaz';
+  String get profilAdi => profil?['ad'] as String? ?? tx('Bu cihaz');
 
   /// Ayarlarda ve giriş penceresinde: işlemin hangi makinede yapılacağı.
   /// "ofis köprüsü · erkan-ofis" ya da "Bu cihaz".
   String get kopruEtiketi {
     final p = profil;
-    if (p == null) return 'Bu cihaz';
+    if (p == null) return tx('Bu cihaz');
     final makine = p['makine'] as String?;
     return makine == null || makine == p['ad']
-        ? '${p['ad']} köprüsü'
-        : '${p['ad']} köprüsü · $makine';
+        ? tx('{ad} köprüsü', {'ad': p['ad']})
+        : tx('{ad} köprüsü · {makine}', {'ad': p['ad'], 'makine': makine});
   }
 
   /// Profile bağlanılamadıysa nedeni (tünel açılamadı gibi).
@@ -184,7 +186,7 @@ class Calisma extends ChangeNotifier {
     try {
       await y.baglan();
       if (y.durum.value != BaglantiDurumu.bagli) {
-        throw KopruHatasi('bu cihazın köprüsüne ulaşılamadı');
+        throw KopruHatasi(tx('bu cihazın köprüsüne ulaşılamadı'));
       }
       return await islem(y);
     } finally {
@@ -251,7 +253,7 @@ class Calisma extends ChangeNotifier {
   /// etkinken yapılır.
   Future<Map<String, dynamic>> profilOlustur(String sunucu) async {
     if (profil != null) {
-      throw KopruHatasi('Profil yalnız "Bu cihaz" seçiliyken eklenir');
+      throw KopruHatasi(tx('Profil yalnız "Bu cihaz" seçiliyken eklenir'));
     }
     final r = await istemci.iste('uzak_kopru_hazirla', {'sunucu': sunucu});
     // Başka bir profille aynı köprü: sunucu kaydının adresi o makineye çıkıyor.
@@ -260,9 +262,16 @@ class Calisma extends ChangeNotifier {
         .firstOrNull;
     if (ayni != null) {
       throw KopruHatasi(
-        '"$sunucu" kaydı aslında ${ayni['ad']} makinesine (${r['ad'] ?? ayni['makine'] ?? '?'}) '
-        'bağlanıyor; ayrı bir makine değil. Sunucunun adresini ve "üzerinden" '
-        'seçimini kontrol et.',
+        tx(
+          '"{sunucu}" kaydı aslında {ad} makinesine ({makine}) '
+          'bağlanıyor; ayrı bir makine değil. Sunucunun adresini ve "üzerinden" '
+          'seçimini kontrol et.',
+          {
+            'sunucu': sunucu,
+            'ad': ayni['ad'],
+            'makine': r['ad'] ?? ayni['makine'] ?? '?',
+          },
+        ),
       );
     }
     final liste = ayarlar.kopruProfilleri
@@ -581,12 +590,20 @@ class Calisma extends ChangeNotifier {
       uzakKlasor: s.uzakKlasor,
     );
     await secili?.gonder(
-      'Bu projede $kim az önce bir iş yaptı. Yaptığı değişiklikleri bağımsız '
-      'olarak incele: önce `git status` ve `git diff` ile neyin değiştiğine bak, '
-      'gerekirse dosyaları oku. Hataları, eksik kalan yerleri, güvenlik '
-      'sorunlarını ve test edilmemiş durumları önem sırasıyla, dosya ve satır '
-      'vererek listele. Kod değiştirme; yalnız bulguları yaz.'
-      '${kisa.trim().isEmpty ? '' : '\n\n$kim yaptığını şöyle özetledi:\n$kisa'}',
+      tx(
+            'Bu projede {kim} az önce bir iş yaptı. Yaptığı değişiklikleri bağımsız '
+            'olarak incele: önce `git status` ve `git diff` ile neyin değiştiğine bak, '
+            'gerekirse dosyaları oku. Hataları, eksik kalan yerleri, güvenlik '
+            'sorunlarını ve test edilmemiş durumları önem sırasıyla, dosya ve satır '
+            'vererek listele. Kod değiştirme; yalnız bulguları yaz.',
+            {'kim': kim},
+          ) +
+          (kisa.trim().isEmpty
+              ? ''
+              : tx('\n\n{kim} yaptığını şöyle özetledi:\n{ozet}', {
+                  'kim': kim,
+                  'ozet': kisa,
+                })),
     );
   }
 
@@ -892,6 +909,25 @@ class Calisma extends ChangeNotifier {
     orElse: () => ThemeModeSecimi.sistem,
   );
 
+  /// Dil seçimi ('sistem', 'tr', 'en'): ekranlar yeniden çizilir, köprüler
+  /// ajan notlarını ve iletilerini yeni dilde yazar.
+  void dilDegistir(String secim) {
+    ayarlar.dil = secim;
+    if (Dil.ayarla(secim)) dilKopruyeBildir();
+    tepsiDiliniAyarla();
+    notifyListeners();
+    Dil.hepsiniYenile();
+  }
+
+  void dilKopruyeBildir() {
+    for (final i in [
+      istemci,
+      for (final m in arkaMakineler.values) m.istemci,
+    ]) {
+      i?.iste('dil', {'dil': Dil.kod}).catchError((_) => <String, dynamic>{});
+    }
+  }
+
   void temaDegistir(ThemeModeSecimi t) {
     ayarlar.tema = t.name;
     notifyListeners();
@@ -1017,7 +1053,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bütün makineler: bu cihaz ve köprü profilleri, (kimlik, ad).
   List<(String, String)> get makineListesi => [
-    ('yerel', 'Bu cihaz'),
+    ('yerel', tx('Bu cihaz')),
     for (final p in ayarlar.kopruProfilleri)
       // aynı köprüye çıkan ikinci profil ayrı makine gibi listelenmez
       if (ayniMakine(p) == null)
@@ -1056,7 +1092,7 @@ class Calisma extends ChangeNotifier {
   }
 
   String makineAdi(String id) {
-    if (id == 'yerel') return 'Bu cihaz';
+    if (id == 'yerel') return tx('Bu cihaz');
     final p = ayarlar.kopruProfilleri.where((x) => x['id'] == id).firstOrNull;
     return p?['ad'] as String? ?? p?['sunucu'] as String? ?? id;
   }

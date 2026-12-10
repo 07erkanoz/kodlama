@@ -7,6 +7,7 @@ import '../servis/dosya_disari.dart';
 import 'git_paneli.dart';
 import 'onizleme.dart';
 import 'teslim_karti.dart';
+import '../dil/dil.dart';
 
 /// Çalışma klasörü: çıktılar (derlenen paketler, üretilen resim ve belgeler),
 /// bu oturumda değişen dosyalar, klasör gezgini ve Git.
@@ -98,7 +99,7 @@ class _DosyaPaneliState extends State<DosyaPaneli>
       final yerel = await widget.calisma.uzakYerel(widget.sohbet, yol);
       if (mounted) widget.ac(yerel);
     } catch (e) {
-      m.showSnackBar(SnackBar(content: Text('Açılamadı: $e')));
+      m.showSnackBar(SnackBar(content: Text(tx('Açılamadı: {e}', {'e': e}))));
     } finally {
       if (mounted) setState(() => _aciliyor = false);
     }
@@ -118,11 +119,11 @@ class _DosyaPaneliState extends State<DosyaPaneli>
               controller: _sekme,
               isScrollable: true,
               tabAlignment: TabAlignment.start,
-              tabs: const [
-                Tab(text: 'Çıktılar'),
-                Tab(text: 'Bu oturum'),
-                Tab(text: 'Klasör'),
-                Tab(text: 'Git'),
+              tabs: [
+                Tab(text: tx('Çıktılar')),
+                Tab(text: tx('Bu oturum')),
+                Tab(text: tx('Klasör')),
+                const Tab(text: 'Git'),
               ],
             ),
             Expanded(
@@ -146,8 +147,11 @@ class _DosyaPaneliState extends State<DosyaPaneli>
     child: Padding(
       padding: const EdgeInsets.all(24),
       child: Text(
-        '${widget.sohbet.sunucu} sunucusundaki klasör (${widget.sohbet.uzakKlasor}) buradan gezilemiyor; '
-        'köprüyü güncelleyince (Ayarlar › Köprü) gezilebilir.',
+        tx(
+          '{sunucu} sunucusundaki klasör ({klasor}) buradan gezilemiyor; '
+          'köprüyü güncelleyince (Ayarlar › Köprü) gezilebilir.',
+          {'sunucu': widget.sohbet.sunucu, 'klasor': widget.sohbet.uzakKlasor},
+        ),
         textAlign: TextAlign.center,
         style: TextStyle(color: t.colorScheme.onSurfaceVariant),
       ),
@@ -164,9 +168,11 @@ class _DosyaPaneliState extends State<DosyaPaneli>
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                'Ajanın derlediği paketler (APK, deb…), ürettiği resimler ve '
-                'belgeler burada görünür; buradan açılır, kurulur ya da '
-                'indirilir.',
+                tx(
+                  'Ajanın derlediği paketler (APK, deb…), ürettiği resimler ve '
+                  'belgeler burada görünür; buradan açılır, kurulur ya da '
+                  'indirilir.',
+                ),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: t.colorScheme.onSurfaceVariant),
               ),
@@ -203,7 +209,7 @@ class _DosyaPaneliState extends State<DosyaPaneli>
       try {
         await is_();
       } catch (e) {
-        m.showSnackBar(SnackBar(content: Text('Olmadı: $e')));
+        m.showSnackBar(SnackBar(content: Text(tx('Olmadı: {e}', {'e': e}))));
       }
     }
 
@@ -227,19 +233,19 @@ class _DosyaPaneliState extends State<DosyaPaneli>
       subtitle: Text(
         d.goreli.contains('/')
             ? d.goreli.substring(0, d.goreli.lastIndexOf('/'))
-            : (d.eylem == 'yeni' ? 'yeni' : 'değişti'),
+            : (d.eylem == 'yeni' ? tx('yeni') : tx('değişti')),
         overflow: TextOverflow.ellipsis,
       ),
       onTap: () => _dosyaAc(d.yol),
       trailing: PopupMenuButton<String>(
-        tooltip: 'Aç, paylaş ya da kaydet',
+        tooltip: tx('Aç, paylaş ya da kaydet'),
         icon: const Icon(Icons.download_rounded),
         onSelected: (s) => dene(
           () => s == 'ac' ? baskaUygulamadaAc(adres, ad) : paylas(adres, ad),
         ),
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: 'ac', child: Text('Başka uygulamada aç')),
-          PopupMenuItem(value: 'paylas', child: Text('Paylaş / kaydet')),
+        itemBuilder: (_) => [
+          PopupMenuItem(value: 'ac', child: Text(tx('Başka uygulamada aç'))),
+          PopupMenuItem(value: 'paylas', child: Text(tx('Paylaş / kaydet'))),
         ],
       ),
     );
@@ -255,7 +261,9 @@ class _DosyaPaneliState extends State<DosyaPaneli>
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                'Ajanın oluşturduğu ya da değiştirdiği dosyalar burada görünür.',
+                tx(
+                  'Ajanın oluşturduğu ya da değiştirdiği dosyalar burada görünür.',
+                ),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: t.colorScheme.onSurfaceVariant),
               ),
@@ -269,7 +277,7 @@ class _DosyaPaneliState extends State<DosyaPaneli>
                 dense: true,
                 leading: Icon(dosyaSimgesi(d.yol)),
                 title: Text(d.goreli, overflow: TextOverflow.ellipsis),
-                subtitle: Text(d.eylem == 'yeni' ? 'yeni' : 'değişti'),
+                subtitle: Text(d.eylem == 'yeni' ? tx('yeni') : tx('değişti')),
                 onTap: () => _dosyaAc(d.yol),
               ),
           ],
@@ -314,7 +322,7 @@ class _DosyaPaneliState extends State<DosyaPaneli>
                   style: t.textTheme.titleSmall,
                 ),
                 trailing: IconButton(
-                  tooltip: 'Yenile',
+                  tooltip: tx('Yenile'),
                   onPressed: _yukle,
                   icon: const Icon(Icons.refresh),
                 ),

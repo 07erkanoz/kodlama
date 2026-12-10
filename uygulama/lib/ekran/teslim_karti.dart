@@ -8,6 +8,7 @@ import '../model/sohbet.dart';
 import '../servis/apk_indir.dart';
 import '../servis/dosya_disari.dart';
 import '../servis/termux.dart';
+import '../dil/dil.dart';
 
 /// Ajanın gönderdiği dosya: APK ise Android'de "Kur" (sohbet açıkken yeni
 /// gelen APK'nın kurulumu kendiliğinden başlar), değilse "Aç" / "Paylaş".
@@ -99,9 +100,10 @@ class _TeslimKartiState extends State<TeslimKarti> {
     if (_calisiyor) return;
     if (!await Termux.kurulumIzniVar()) {
       setState(
-        () => _hata =
-            'Önce Atölye\'ye "bilinmeyen uygulamaları yükle" izni ver, '
-            'sonra yeniden Kur\'a bas.',
+        () => _hata = tx(
+          'Önce Atölye\'ye "bilinmeyen uygulamaları yükle" izni ver, '
+          'sonra yeniden Kur\'a bas.',
+        ),
       );
       await Termux.kurulumIzniAc();
       return;
@@ -115,7 +117,7 @@ class _TeslimKartiState extends State<TeslimKarti> {
     } on IndirmeIptal {
       // kullanıcı durdurdu: hata yazılmaz
     } catch (e) {
-      if (mounted) setState(() => _hata = 'İndirilemedi: $e');
+      if (mounted) setState(() => _hata = tx('İndirilemedi: {e}', {'e': e}));
     } finally {
       if (mounted) {
         setState(() {
@@ -185,12 +187,25 @@ class _TeslimKartiState extends State<TeslimKarti> {
                     ),
                     Text(
                       o.makine != null
-                          ? '${ajanKisaAdi(widget.ajan)} ${o.makine} makinesine gönderdi · ${_boyut(o.boyut)}'
+                          ? tx(
+                              '{ajan} {makine} makinesine gönderdi · {boyut}',
+                              {
+                                'ajan': ajanKisaAdi(widget.ajan),
+                                'makine': o.makine,
+                                'boyut': _boyut(o.boyut),
+                              },
+                            )
                           : o.cikis == 'dosya'
-                          ? 'APK · telefona indirilip kurulur'
+                          ? tx('APK · telefona indirilip kurulur')
                           : o.cikis == 'derleme'
-                          ? 'Derlendi · ${o.goreli ?? o.ad} · ${_boyut(o.boyut)}'
-                          : '${ajanKisaAdi(widget.ajan)} sana gönderdi · ${_boyut(o.boyut)}',
+                          ? tx('Derlendi · {yol} · {boyut}', {
+                              'yol': o.goreli ?? o.ad,
+                              'boyut': _boyut(o.boyut),
+                            })
+                          : tx('{ajan} sana gönderdi · {boyut}', {
+                              'ajan': ajanKisaAdi(widget.ajan),
+                              'boyut': _boyut(o.boyut),
+                            }),
                       style: t.textTheme.bodySmall?.copyWith(
                         color: r.onSurfaceVariant,
                       ),
@@ -239,7 +254,9 @@ class _TeslimKartiState extends State<TeslimKarti> {
                         ? null
                         : () => _dene(() => paylas(adres, o.ad)),
                     icon: const Icon(Icons.share_outlined, size: 16),
-                    label: Text(_kurulabilir ? 'Kaydet / paylaş' : 'Paylaş'),
+                    label: Text(
+                      _kurulabilir ? tx('Kaydet / paylaş') : tx('Paylaş'),
+                    ),
                   ),
                   if (_kurulabilir && _calisiyor)
                     OutlinedButton.icon(
@@ -247,15 +264,17 @@ class _TeslimKartiState extends State<TeslimKarti> {
                       icon: const Icon(Icons.close, size: 16),
                       label: Text(
                         _ilerleme == null
-                            ? 'İptal'
-                            : 'İptal · %${(_ilerleme! * 100).round()}',
+                            ? tx('İptal')
+                            : tx('İptal · %{n}', {
+                                'n': (_ilerleme! * 100).round(),
+                              }),
                       ),
                     )
                   else if (_kurulabilir)
                     FilledButton.icon(
                       onPressed: _calisiyor ? null : _kur,
                       icon: const Icon(Icons.install_mobile_outlined, size: 16),
-                      label: const Text('Kur'),
+                      label: Text(tx('Kur')),
                     )
                   else
                     FilledButton.icon(
@@ -263,7 +282,7 @@ class _TeslimKartiState extends State<TeslimKarti> {
                           ? null
                           : () => _dene(() => baskaUygulamadaAc(adres, o.ad)),
                       icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                      label: const Text('Aç'),
+                      label: Text(tx('Aç')),
                     ),
                 ],
               ),

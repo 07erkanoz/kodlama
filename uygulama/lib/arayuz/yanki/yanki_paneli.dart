@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../dil/dil.dart';
 import '../../model/calisma.dart';
 import '../../model/sesli_konusma.dart';
 import '../../model/yanki_secimi.dart';
@@ -16,10 +17,10 @@ Widget yankiCipi({
   required Future<void> Function(YankiSecimi yeni) degisti,
   Listenable? dinle,
   bool etkin = true,
-  String altBaslik = 'Bu sohbetin seçimleri; yeni oturumlar için de hatırlanır',
+  String? altBaslik,
 }) => Builder(
   builder: (context) => AracDugmesi(
-    ipucu: 'Yankı: ses, ses ajanı, işi yapan, yazılı mesajlar',
+    ipucu: tx('Yankı: ses, ses ajanı, işi yapan, yazılı mesajlar'),
     onTap: etkin
         ? () => yankiPaneliAc(
             context,
@@ -27,7 +28,9 @@ Widget yankiCipi({
             secim: secim,
             degisti: degisti,
             dinle: dinle,
-            altBaslik: altBaslik,
+            altBaslik:
+                altBaslik ??
+                tx('Bu sohbetin seçimleri; yeni oturumlar için de hatırlanır'),
           )
         : null,
     cocuklar: [
@@ -120,8 +123,9 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
       await widget.degisti(yeni);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Değiştirilemedi: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Değiştirilemedi: {e}', {'e': e}))),
+        );
       }
     } finally {
       if (mounted) setState(() => _yaziyor = false);
@@ -245,10 +249,14 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
         );
 
     final akis = switch (duzen) {
-      'codex' => 'Sen konuşursun → Codex dinler, işi yapar, söyler.',
-      'claude' => 'Sen konuşursun → Codex dinler → Claude yapar → Codex söyler. Yazdıkların doğrudan Claude\'a gider.',
-      _ =>
-        'Sesle istenen işi ${s.isci == 'claude' ? 'Claude' : 'Codex'}, yazdıklarını ${s.yazili == 'claude' ? 'Claude' : 'Codex'} yapar.',
+      'codex' => tx('Sen konuşursun → Codex dinler, işi yapar, söyler.'),
+      'claude' => tx(
+        'Sen konuşursun → Codex dinler → Claude yapar → Codex söyler. Yazdıkların doğrudan Claude\'a gider.',
+      ),
+      _ => tx('Sesle istenen işi {a}, yazdıklarını {b} yapar.', {
+        'a': s.isci == 'claude' ? 'Claude' : 'Codex',
+        'b': s.yazili == 'claude' ? 'Claude' : 'Codex',
+      }),
     };
 
     return Column(
@@ -280,12 +288,12 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
               child: Text(widget.altBaslik!, style: kucuk),
             ),
         ],
-        baslik('Kim ne yapsın'),
+        baslik(tx('Kim ne yapsın')),
         kart(
           'codex',
           Icons.record_voice_over_outlined,
-          'Hepsi Codex',
-          'Codex hem konuşur hem işi yapar. En az kota.',
+          tx('Hepsi Codex'),
+          tx('Codex hem konuşur hem işi yapar. En az kota.'),
           () => _degis(
             s.kopya(
               isci: 'codex',
@@ -298,8 +306,8 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
         kart(
           'claude',
           Icons.engineering_outlined,
-          'Codex konuşur, Claude çalışır',
-          'Sesle ve yazıyla istediğin işi Claude yapar.',
+          tx('Codex konuşur, Claude çalışır'),
+          tx('Sesle ve yazıyla istediğin işi Claude yapar.'),
           () => _degis(
             s.kopya(
               isci: 'claude',
@@ -313,17 +321,17 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
           kart(
             'karisik',
             Icons.tune_rounded,
-            'Karışık',
-            'Ayrıntısı Gelişmiş\'te.',
+            tx('Karışık'),
+            tx('Ayrıntısı Gelişmiş\'te.'),
             () => setState(() => _gelismis = true),
           ),
         Text(akis, style: kucuk),
-        baslik('Modeller'),
+        baslik(tx('Modeller')),
         modelSatiri(
           'Codex',
           duzen == 'codex'
-              ? 'Dinler, konuşur ve işi yapar'
-              : 'Dinler ve işi Claude\'a anlatır; düşük güç yeter',
+              ? tx('Dinler, konuşur ve işi yapar')
+              : tx('Dinler ve işi Claude\'a anlatır; düşük güç yeter'),
           modelCipi(
             calisma: c,
             ajan: 'codex',
@@ -338,7 +346,7 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
         if (claudeVar)
           modelSatiri(
             'Claude',
-            'İşi yapar: düzenler, üretir, araştırır',
+            tx('İşi yapar: düzenler, üretir, araştırır'),
             modelCipi(
               calisma: c,
               ajan: 'claude',
@@ -350,20 +358,20 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
                   _degis(s.kopya(claudeModel: () => m, claudeEffort: () => e)),
             ),
           ),
-        baslik('Ses ve görünüm'),
+        baslik(tx('Ses ve görünüm')),
         DropdownButtonFormField<String>(
           initialValue: gecerliSes(a.sesSesi) ?? '',
           isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Ses'),
+          decoration: InputDecoration(labelText: tx('Ses')),
           items: [
-            const DropdownMenuItem(
+            DropdownMenuItem(
               value: '',
-              child: Text('Codex\'in varsayılanı'),
+              child: Text(tx('Codex\'in varsayılanı')),
             ),
             for (final v in codexSesleri)
               DropdownMenuItem(
                 value: v.$1,
-                child: Text(v.$2.isEmpty ? v.$1 : '${v.$1} · ${v.$2}'),
+                child: Text(v.$2.isEmpty ? v.$1 : '${v.$1} · ${tx(v.$2)}'),
               ),
           ],
           onChanged: (v) => setState(() => a.sesSesi = v ?? ''),
@@ -372,11 +380,14 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
         DropdownButtonFormField<String>(
           initialValue: a.sesDili,
           isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Konuşma dili'),
-          items: const [
-            DropdownMenuItem(value: 'tr', child: Text('Türkçe')),
-            DropdownMenuItem(value: 'en', child: Text('English')),
-            DropdownMenuItem(value: '', child: Text('Benim konuştuğum dil')),
+          decoration: InputDecoration(labelText: tx('Konuşma dili')),
+          items: [
+            DropdownMenuItem(value: 'tr', child: Text(tx('Türkçe'))),
+            const DropdownMenuItem(value: 'en', child: Text('English')),
+            DropdownMenuItem(
+              value: '',
+              child: Text(tx('Benim konuştuğum dil')),
+            ),
           ],
           onChanged: (v) => setState(() => a.sesDili = v ?? 'tr'),
         ),
@@ -384,7 +395,7 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
         DropdownButtonFormField<String>(
           initialValue: a.sesGorunumu,
           isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Görünüm'),
+          decoration: InputDecoration(labelText: tx('Görünüm')),
           items: [
             for (final (d, ad, aciklama) in sesGorunumleri)
               DropdownMenuItem(value: d, child: Text('$ad · $aciklama')),
@@ -393,19 +404,23 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Sesle onay'),
-          subtitle: const Text(
-            'Onay bekleyen adımı "onayla", "hep onayla" ya da "reddet" diyerek '
-            'ver. Kısa bir "evet" / "hayır" da sayılır.',
+          title: Text(tx('Sesle onay')),
+          subtitle: Text(
+            tx(
+              'Onay bekleyen adımı "onayla", "hep onayla" ya da "reddet" diyerek '
+              'ver. Kısa bir "evet" / "hayır" da sayılır.',
+            ),
           ),
           value: a.sesleOnay,
           onChanged: (v) => setState(() => a.sesleOnay = v),
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Konuşmada tam ekran'),
-          subtitle: const Text(
-            'Mikrofona basınca Yankı ekranı açılır; saat ve gezinme çubukları gizlenir.',
+          title: Text(tx('Konuşmada tam ekran')),
+          subtitle: Text(
+            tx(
+              'Mikrofona basınca Yankı ekranı açılır; saat ve gezinme çubukları gizlenir.',
+            ),
           ),
           value: a.sesTamEkran,
           onChanged: a.sesGorunumu == 'sade'
@@ -421,22 +436,22 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
             tilePadding: EdgeInsets.zero,
             childrenPadding: const EdgeInsets.only(bottom: 8),
             expandedCrossAxisAlignment: CrossAxisAlignment.start,
-            title: const Text('Gelişmiş'),
+            title: Text(tx('Gelişmiş')),
             subtitle: Text(
-              'Rolleri ayrı ayrı seç, sese durum bildirimi, ses modeli',
+              tx('Rolleri ayrı ayrı seç, sese durum bildirimi, ses modeli'),
               style: kucuk,
             ),
             children: [
               const SizedBox(height: 4),
               Text(
-                'Sesle istediğin işi kim yapsın',
+                tx('Sesle istediğin işi kim yapsın'),
                 style: t.textTheme.bodyMedium,
               ),
               const SizedBox(height: 6),
               ikili(s.isci, (v) => _degis(s.kopya(isci: v))),
               const SizedBox(height: 16),
               Text(
-                'Yazdıklarını kim yanıtlasın',
+                tx('Yazdıklarını kim yanıtlasın'),
                 style: t.textTheme.bodyMedium,
               ),
               const SizedBox(height: 6),
@@ -452,14 +467,16 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
               ),
               const SizedBox(height: 8),
               modelSatiri(
-                'Yazılı mesaj modeli',
-                'Boş bırakırsan yukarıdaki ${s.yazili == 'claude' ? 'Claude' : 'Codex'} modeli',
+                tx('Yazılı mesaj modeli'),
+                tx('Boş bırakırsan yukarıdaki {a} modeli', {
+                  'a': s.yazili == 'claude' ? 'Claude' : 'Codex',
+                }),
                 modelCipi(
                   calisma: c,
                   ajan: s.yazili,
                   model: s.yaziliModel,
                   effort: s.yaziliEffort,
-                  altBaslik: 'Yankı · yazılı mesajlar',
+                  altBaslik: tx('Yankı · yazılı mesajlar'),
                   etkin: etkin,
                   sec: (m, e) => _degis(
                     s.kopya(yaziliModel: () => m, yaziliEffort: () => e),
@@ -468,16 +485,19 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Ses açıkken Claude\'un durumunu söylesin',
+                tx('Ses açıkken Claude\'un durumunu söylesin'),
                 style: t.textTheme.bodyMedium,
               ),
               const SizedBox(height: 6),
               SegmentedButton<String>(
                 showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: 'kapali', label: Text('Hayır')),
-                  ButtonSegment(value: 'onemli', label: Text('Önemli anlar')),
-                  ButtonSegment(value: 'hepsi', label: Text('Her adım')),
+                segments: [
+                  ButtonSegment(value: 'kapali', label: Text(tx('Hayır'))),
+                  ButtonSegment(
+                    value: 'onemli',
+                    label: Text(tx('Önemli anlar')),
+                  ),
+                  ButtonSegment(value: 'hepsi', label: Text(tx('Her adım'))),
                 ],
                 selected: {s.durumNotu},
                 onSelectionChanged: etkin
@@ -486,16 +506,18 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
               ),
               const SizedBox(height: 4),
               Text(
-                'Önemli anlar: onay beklerken ve yazılı iş bitince. Her adım konuşmayı bölebilir.',
+                tx(
+                  'Önemli anlar: onay beklerken ve yazılı iş bitince. Her adım konuşmayı bölebilir.',
+                ),
                 style: kucuk,
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: _sesModeli,
-                decoration: const InputDecoration(
-                  labelText: 'Ses modeli',
-                  hintText: 'Boş: Codex\'in ayarı',
-                  helperText: 'Yalnız ses için, ör. gpt-realtime.',
+                decoration: InputDecoration(
+                  labelText: tx('Ses modeli'),
+                  hintText: tx('Boş: Codex\'in ayarı'),
+                  helperText: tx('Yalnız ses için, ör. gpt-realtime.'),
                 ),
                 onChanged: (v) => a.sesModeli = v.trim(),
               ),

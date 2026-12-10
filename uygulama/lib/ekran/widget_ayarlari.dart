@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../model/widget_yoneticisi.dart';
 import '../servis/bildirim.dart';
@@ -53,10 +54,12 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
     final ok = await Bildirim.widgetEkle(buyuk: buyuk);
     if (!ok && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'Başlatıcın bunu desteklemiyor. Ana ekranda boş bir yere uzun bas › '
-            'Widget\'lar › Atölye.',
+            tx(
+              'Başlatıcın bunu desteklemiyor. Ana ekranda boş bir yere uzun bas › '
+              'Widget\'lar › Atölye.',
+            ),
           ),
         ),
       );
@@ -69,7 +72,7 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
     final r = t.colorScheme;
     final a = c.ayarlar;
     return Scaffold(
-      appBar: AppBar(title: const Text('Ana ekran widget\'ı')),
+      appBar: AppBar(title: Text(tx('Ana ekran widget\'ı'))),
       body: ListenableBuilder(
         listenable: Listenable.merge([
           c,
@@ -87,33 +90,37 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
               _Onizleme(veri: veri),
               const SizedBox(height: 8),
               Text(
-                'Widget\'ı kenarlarından çekerek istediğin boya getirebilirsin; '
-                'içerik sığdığı kadar genişler. Ayarlar bütün Atölye widget\'larına uygulanır.',
+                tx(
+                  'Widget\'ı kenarlarından çekerek istediğin boya getirebilirsin; '
+                  'içerik sığdığı kadar genişler. Ayarlar bütün Atölye widget\'larına uygulanır.',
+                ),
                 style: t.textTheme.bodySmall?.copyWith(
                   color: r.onSurfaceVariant,
                 ),
               ),
               const SizedBox(height: 16),
-              _baslik(t, 'Saydamlık', '%${a.widgetSaydamlik}'),
+              _baslik(t, tx('Saydamlık'), tx('%{n}', {'n': a.widgetSaydamlik})),
               Slider(
                 value: a.widgetSaydamlik.toDouble(),
                 max: 100,
                 divisions: 20,
-                label: '%${a.widgetSaydamlik}',
+                label: tx('%{n}', {'n': a.widgetSaydamlik}),
                 onChanged: (v) => _degisti(() => a.widgetSaydamlik = v.round()),
               ),
               if (a.widgetSaydamlik > 50)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Text(
-                    'Saydamlık yüksekken yazılar duvar kâğıdına göre zor okunabilir; '
-                    'koyu duvar kâğıdında koyu, açıkta açık tema daha iyi durur.',
+                    tx(
+                      'Saydamlık yüksekken yazılar duvar kâğıdına göre zor okunabilir; '
+                      'koyu duvar kâğıdında koyu, açıkta açık tema daha iyi durur.',
+                    ),
                     style: t.textTheme.bodySmall?.copyWith(
                       color: r.onSurfaceVariant,
                     ),
                   ),
                 ),
-              _baslik(t, 'Köşe yuvarlaklığı', '${a.widgetKose}'),
+              _baslik(t, tx('Köşe yuvarlaklığı'), '${a.widgetKose}'),
               Slider(
                 value: a.widgetKose.toDouble(),
                 max: 32,
@@ -122,15 +129,18 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
                 onChanged: (v) => _degisti(() => a.widgetKose = v.round()),
               ),
               const SizedBox(height: 8),
-              _baslik(t, 'Tema', null),
+              _baslik(t, tx('Tema'), null),
               const SizedBox(height: 8),
               SegmentedButton<String>(
                 showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: 'koyu', label: Text('Koyu')),
-                  ButtonSegment(value: 'acik', label: Text('Açık')),
-                  ButtonSegment(value: 'sistem', label: Text('Sistem')),
-                  ButtonSegment(value: 'duvar', label: Text('Duvar kâğıdı')),
+                segments: [
+                  ButtonSegment(value: 'koyu', label: Text(tx('Koyu'))),
+                  ButtonSegment(value: 'acik', label: Text(tx('Açık'))),
+                  ButtonSegment(value: 'sistem', label: Text(tx('Sistem'))),
+                  ButtonSegment(
+                    value: 'duvar',
+                    label: Text(tx('Duvar kâğıdı')),
+                  ),
                 ],
                 selected: {a.widgetTema},
                 onSelectionChanged: (s) =>
@@ -140,23 +150,25 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Text(
-                    'Android 12 ve üstünde renkler duvar kâğıdından gelir; '
-                    'önizleme yaklaşıktır. Daha eski sürümlerde sistem teması kullanılır.',
+                    tx(
+                      'Android 12 ve üstünde renkler duvar kâğıdından gelir; '
+                      'önizleme yaklaşıktır. Daha eski sürümlerde sistem teması kullanılır.',
+                    ),
                     style: t.textTheme.bodySmall?.copyWith(
                       color: r.onSurfaceVariant,
                     ),
                   ),
                 ),
               const SizedBox(height: 16),
-              _baslik(t, 'Gösterilen oturum', null),
+              _baslik(t, tx('Gösterilen oturum'), null),
               const SizedBox(height: 8),
               SegmentedButton<int>(
                 showSelectedIcon: false,
-                segments: const [
-                  ButtonSegment(value: 0, label: Text('Sığdığı kadar')),
-                  ButtonSegment(value: 2, label: Text('2')),
-                  ButtonSegment(value: 3, label: Text('3')),
-                  ButtonSegment(value: 5, label: Text('5')),
+                segments: [
+                  ButtonSegment(value: 0, label: Text(tx('Sığdığı kadar'))),
+                  const ButtonSegment(value: 2, label: Text('2')),
+                  const ButtonSegment(value: 3, label: Text('3')),
+                  const ButtonSegment(value: 5, label: Text('5')),
                 ],
                 selected: {a.widgetOturum},
                 onSelectionChanged: (s) =>
@@ -165,17 +177,19 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
               const SizedBox(height: 8),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Onay kartı'),
-                subtitle: const Text(
-                  'Bekleyen onay widget\'ta düğmeleriyle görünür; uygulamayı açmadan karar verirsin.',
+                title: Text(tx('Onay kartı')),
+                subtitle: Text(
+                  tx(
+                    'Bekleyen onay widget\'ta düğmeleriyle görünür; uygulamayı açmadan karar verirsin.',
+                  ),
                 ),
                 value: a.widgetOnay,
                 onChanged: (v) => _degisti(() => a.widgetOnay = v),
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Kullanım sınırları'),
-                subtitle: const Text('Claude ve Codex kota çubukları.'),
+                title: Text(tx('Kullanım sınırları')),
+                subtitle: Text(tx('Claude ve Codex kota çubukları.')),
                 value: a.widgetKota,
                 onChanged: (v) => _degisti(() => a.widgetKota = v),
               ),
@@ -195,8 +209,8 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
                       _ekli == null
                           ? '…'
                           : _ekli!
-                          ? 'Ana ekranda Atölye widget\'ı var.'
-                          : 'Ana ekranda henüz Atölye widget\'ı yok.',
+                          ? tx('Ana ekranda Atölye widget\'ı var.')
+                          : tx('Ana ekranda henüz Atölye widget\'ı yok.'),
                     ),
                   ),
                 ],
@@ -209,12 +223,12 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
                   FilledButton.tonalIcon(
                     onPressed: () => _ekle(false),
                     icon: const Icon(Icons.add),
-                    label: const Text('Küçüğü ekle'),
+                    label: Text(tx('Küçüğü ekle')),
                   ),
                   FilledButton.tonalIcon(
                     onPressed: () => _ekle(true),
                     icon: const Icon(Icons.add),
-                    label: const Text('Ayrıntılıyı ekle'),
+                    label: Text(tx('Ayrıntılıyı ekle')),
                   ),
                 ],
               ),
@@ -436,7 +450,10 @@ class _Kucuk extends StatelessWidget {
         _ust(veri, r),
         const SizedBox(height: 4),
         Text('$n', style: _s(r.yazi, 24)),
-        Text(n > 0 ? 'ajan çalışıyor' : 'boşta', style: _s(r.yazi2, 11)),
+        Text(
+          n > 0 ? tx('ajan çalışıyor') : tx('boşta'),
+          style: _s(r.yazi2, 11),
+        ),
         if (onay > 0)
           Container(
             margin: const EdgeInsets.only(top: 4),
@@ -445,7 +462,10 @@ class _Kucuk extends StatelessWidget {
               color: const Color(0x38EF9F27),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Text('$onay onay bekliyor', style: _s(r.onay, 11)),
+            child: Text(
+              tx('{n} onay bekliyor', {'n': onay}),
+              style: _s(r.onay, 11),
+            ),
           ),
         const Spacer(),
         Row(
@@ -469,7 +489,10 @@ class _Serit extends StatelessWidget {
   Widget build(BuildContext context) {
     final n = veri['calisan'] as int;
     final onay = veri['onaySayisi'] as int;
-    final parca = [if (n > 0) '$n çalışıyor', if (onay > 0) '$onay onay'];
+    final parca = [
+      if (n > 0) tx('{n} çalışıyor', {'n': n}),
+      if (onay > 0) onay == 1 ? tx('1 onay') : tx('{n} onay', {'n': onay}),
+    ];
     return Row(
       children: [
         Icon(Icons.terminal_rounded, size: 16, color: r.vurgu),
@@ -485,7 +508,7 @@ class _Serit extends StatelessWidget {
         const SizedBox(width: 8),
         Expanded(
           child: Text(
-            parca.isEmpty ? 'Boşta · köprü bağlı' : parca.join(' · '),
+            parca.isEmpty ? tx('Boşta · köprü bağlı') : parca.join(' · '),
             style: _s(r.yazi, 13),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -526,7 +549,11 @@ class _Buyuk extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _ust(veri, r, alt: n > 0 ? '· $n çalışıyor' : '· köprü bağlı'),
+        _ust(
+          veri,
+          r,
+          alt: n > 0 ? tx('· {n} çalışıyor', {'n': n}) : tx('· köprü bağlı'),
+        ),
         if (onay != null)
           Container(
             margin: const EdgeInsets.only(top: 10),
@@ -563,7 +590,7 @@ class _Buyuk extends StatelessWidget {
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
-                          'İzin ver',
+                          tx('İzin ver'),
                           style: _s(
                             r.koyu ? const Color(0xFF14141C) : Colors.white,
                             12,
@@ -572,9 +599,9 @@ class _Buyuk extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    Expanded(child: _dugmeYazi(r, 'Bu oturumda hep')),
+                    Expanded(child: _dugmeYazi(r, tx('Bu oturumda hep'))),
                     const SizedBox(width: 6),
-                    Expanded(child: _dugmeYazi(r, 'Reddet')),
+                    Expanded(child: _dugmeYazi(r, tx('Reddet'))),
                   ],
                 ),
               ],
@@ -585,7 +612,7 @@ class _Buyuk extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(
-              'Henüz oturum yok · + ile başlat',
+              tx('Henüz oturum yok · + ile başlat'),
               style: _s(r.yazi2, 12),
             ),
           ),
@@ -605,7 +632,7 @@ class _Buyuk extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '${o['ajanAdi']} · ${(o['baslik'] as String?)?.isNotEmpty == true ? o['baslik'] : 'Yeni oturum'}',
+                    '${o['ajanAdi']} · ${(o['baslik'] as String?)?.isNotEmpty == true ? o['baslik'] : tx('Yeni oturum')}',
                     style: _s(r.yazi, 13),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -614,9 +641,9 @@ class _Buyuk extends StatelessWidget {
                 const SizedBox(width: 8),
                 Text(
                   o['onay'] == true
-                      ? 'onay bekliyor'
+                      ? tx('onay bekliyor')
                       : o['durum'] == 'calisiyor'
-                      ? 'çalışıyor'
+                      ? tx('çalışıyor')
                       : _once(o['zaman'] as num?),
                   style: _s(
                     o['onay'] == true
@@ -657,18 +684,21 @@ class _Buyuk extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text('%${kota[a]['yuzde']}', style: _s(r.yazi2, 11)),
+                    Text(
+                      tx('%{n}', {'n': kota[a]['yuzde']}),
+                      style: _s(r.yazi2, 11),
+                    ),
                   ],
                 ),
               ),
         const SizedBox(height: 8),
         Row(
           children: [
-            Expanded(child: _dugme(r, Icons.mic_none, 'Konuş')),
+            Expanded(child: _dugme(r, Icons.mic_none, tx('Konuş'))),
             const SizedBox(width: 6),
-            Expanded(child: _dugme(r, Icons.add, 'Yeni')),
+            Expanded(child: _dugme(r, Icons.add, tx('Yeni'))),
             const SizedBox(width: 6),
-            Expanded(child: _dugme(r, Icons.search, 'Ara')),
+            Expanded(child: _dugme(r, Icons.search, tx('Ara'))),
           ],
         ),
       ],
@@ -694,9 +724,9 @@ Widget _dugmeYazi(_Renk r, String yazi) => Container(
 String _once(num? zaman) {
   if (zaman == null || zaman <= 0) return '';
   final d = DateTime.now().millisecondsSinceEpoch ~/ 1000 - zaman.toInt();
-  if (d < 60) return 'az önce';
-  if (d < 3600) return '${d ~/ 60} dk önce';
-  if (d < 86400) return '${d ~/ 3600} sa önce';
-  if (d < 172800) return 'dün';
-  return '${d ~/ 86400} g önce';
+  if (d < 60) return tx('az önce');
+  if (d < 3600) return tx('{n} dk önce', {'n': d ~/ 60});
+  if (d < 86400) return tx('{n} sa önce', {'n': d ~/ 3600});
+  if (d < 172800) return tx('dün');
+  return tx('{n} g önce', {'n': d ~/ 86400});
 }

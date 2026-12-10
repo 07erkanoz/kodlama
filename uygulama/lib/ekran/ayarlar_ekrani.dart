@@ -23,6 +23,7 @@ import 'mcp_ekrani.dart';
 import 'terminal_sayfasi.dart';
 import 'widget_ayarlari.dart';
 import 'zamanlanmis_isler.dart';
+import '../dil/dil.dart';
 
 /// Ayarlar: GitHub hesabı, SSH anahtarı, uzak sunucular, görünüm ve bağlantı.
 /// Giriş işlemleri her aracın kendi akışıyla Termux'ta yapılır.
@@ -87,21 +88,23 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
           for (final a in c.ajanlar)
             if (a['kurulu'] == true) ajanAdi(a['ad'] as String),
         ];
-        return kurulu.isEmpty ? 'Ajan kurulu değil' : kurulu.join(', ');
+        return kurulu.isEmpty ? tx('Ajan kurulu değil') : kurulu.join(', ');
       case 'baglanti':
         final gh = _gh?['giris'] == true
-            ? 'GitHub bağlı'
-            : 'GitHub bağlı değil';
-        return '$gh · $sunucular sunucu';
+            ? tx('GitHub bağlı')
+            : tx('GitHub bağlı değil');
+        return sunucular == 1
+            ? tx('{gh} · 1 sunucu', {'gh': gh})
+            : tx('{gh} · {n} sunucu', {'gh': gh, 'n': sunucular});
       case 'termux':
         final l = ((_araclar?['araclar'] as List?) ?? const []).cast<Map>();
-        if (l.isEmpty) return 'Paketler, depolama, Ubuntu';
+        if (l.isEmpty) return tx('Paketler, depolama, Ubuntu');
         final n = l.where((a) => a['surum'] != null).length;
-        return '$n / ${l.length} araç kurulu';
+        return tx('{n} / {m} araç kurulu', {'n': n, 'm': l.length});
       case 'uygulama':
-        if (c.kopruEski) return 'Köprü güncel değil';
-        if (yeniSurum.value != null) return 'Yeni sürüm var';
-        return 'Köprü ${c.kopruSurumu ?? '?'}';
+        if (c.kopruEski) return tx('Köprü güncel değil');
+        if (yeniSurum.value != null) return tx('Yeni sürüm var');
+        return tx('Köprü {s}', {'s': c.kopruSurumu ?? '?'});
     }
     return ayarKategorileri.firstWhere((k) => k.kimlik == kimlik).aciklama;
   }
@@ -109,7 +112,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   Widget _kategoriListesi(ThemeData t) {
     final r = t.colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Ayarlar')),
+      appBar: AppBar(title: Text(tx('Ayarlar'))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
         children: [
@@ -195,9 +198,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         return r;
       } catch (e) {
         final m = '$e';
-        _hatalar[op] = m.contains('bilinmeyen işlem')
-            ? 'Telefondaki köprü bu özelliği bilmiyor; aşağıdaki Köprü bölümünden güncelle.'
-            : m;
+        // Metin gösterilirken çevrilir (dil değişebilir).
+        _hatalar[op] = m.contains('bilinmeyen işlem') ? _eskiKopru : m;
         return null;
       }
     }
@@ -225,12 +227,18 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     ]);
   }
 
+  static const _eskiKopru = '__eski_kopru';
+
   /// Yüklenirken ilerleme, yüklenemediyse nedeni.
   Widget _bekle(String op) {
     final hata = _hatalar[op];
     if (hata == null) return const LinearProgressIndicator();
     return Text(
-      hata,
+      hata == _eskiKopru
+          ? tx(
+              'Telefondaki köprü bu özelliği bilmiyor; aşağıdaki Köprü bölümünden güncelle.',
+            )
+          : hata,
       style: TextStyle(color: Theme.of(context).colorScheme.error),
     );
   }
@@ -264,9 +272,16 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     }
     _bildir(
       acildi
-          ? '$aciklama Termux\'ta açılıyor. Açılmadıysa komut panoda: uzun bas → Paste → Enter.'
-          : '$aciklama komutu kopyalandı: $komut'
-                '${Termux.destekleniyor ? ' · Termux\'ta uzun bas → Paste → Enter.' : ''}',
+          ? tx(
+              '{x} Termux\'ta açılıyor. Açılmadıysa komut panoda: uzun bas → Paste → Enter.',
+              {'x': aciklama},
+            )
+          : Termux.destekleniyor
+          ? tx(
+              '{x} komutu kopyalandı: {k} · Termux\'ta uzun bas → Paste → Enter.',
+              {'x': aciklama, 'k': komut},
+            )
+          : tx('{x} komutu kopyalandı: {k}', {'x': aciklama, 'k': komut}),
     );
   }
 
@@ -302,27 +317,31 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                     _Bolum(
                       simge: Icons.hub_outlined,
                       baslik: 'GitHub',
-                      aciklama: 'Depoları klonlamak, push etmek ve PR açmak için GitHub CLI (gh).',
+                      aciklama: tx(
+                        'Depoları klonlamak, push etmek ve PR açmak için GitHub CLI (gh).',
+                      ),
                       child: gh == null
                           ? _bekle('gh_durum')
                           : gh['kurulu'] != true
                           ? _Satir(
-                              metin: 'gh kurulu değil.',
+                              metin: tx('gh kurulu değil.'),
                               dugme: FilledButton.tonal(
-                                onPressed: () =>
-                                    _terminalde('pkg install -y gh', 'Kurulum'),
-                                child: const Text('Kur'),
+                                onPressed: () => _terminalde(
+                                  'pkg install -y gh',
+                                  tx('Kurulum'),
+                                ),
+                                child: Text(tx('Kur')),
                               ),
                             )
                           : gh['giris'] != true
                           ? _Satir(
-                              metin: 'GitHub hesabına giriş yapılmamış.',
+                              metin: tx('GitHub hesabına giriş yapılmamış.'),
                               dugme: FilledButton(
                                 onPressed: () async {
                                   await girisPenceresi(context, c, 'gh');
                                   if (mounted) await _yukle();
                                 },
-                                child: const Text('Giriş yap'),
+                                child: Text(tx('Giriş yap')),
                               ),
                             )
                           : Column(
@@ -334,7 +353,9 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                                     color: const Color(0xFF22C55E),
                                     size: 18,
                                   ),
-                                  metin: '@${gh['kullanici']} olarak bağlı',
+                                  metin: tx('@{k} olarak bağlı', {
+                                    'k': gh['kullanici'],
+                                  }),
                                 ),
                                 const SizedBox(height: 8),
                                 Align(
@@ -348,12 +369,14 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                                               'gh_anahtar_ekle',
                                             );
                                             _bildir(
-                                              'SSH anahtarı GitHub hesabına eklendi.',
+                                              tx(
+                                                'SSH anahtarı GitHub hesabına eklendi.',
+                                              ),
                                             );
                                           }),
                                     icon: const Icon(Icons.key, size: 16),
-                                    label: const Text(
-                                      'SSH anahtarını GitHub\'a ekle',
+                                    label: Text(
+                                      tx('SSH anahtarını GitHub\'a ekle'),
                                     ),
                                   ),
                                 ),
@@ -363,13 +386,15 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                   if (_k('baglanti'))
                     _Bolum(
                       simge: Icons.key_outlined,
-                      baslik: 'SSH anahtarı',
-                      aciklama: 'Sunuculara ve GitHub\'a şifresiz bağlanmak için. Gizli anahtar telefondan çıkmaz.',
+                      baslik: tx('SSH anahtarı'),
+                      aciklama: tx(
+                        'Sunuculara ve GitHub\'a şifresiz bağlanmak için. Gizli anahtar telefondan çıkmaz.',
+                      ),
                       child: ssh == null
                           ? _bekle('ssh_durum')
                           : anahtar == null
                           ? _Satir(
-                              metin: 'Henüz anahtar yok.',
+                              metin: tx('Henüz anahtar yok.'),
                               dugme: FilledButton(
                                 onPressed: _calisan != null
                                     ? null
@@ -379,7 +404,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                                           'ssh_anahtar_olustur',
                                         ),
                                       ),
-                                child: const Text('Anahtar oluştur'),
+                                child: Text(tx('Anahtar oluştur')),
                               ),
                             )
                           : Column(
@@ -395,11 +420,13 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                                         ClipboardData(text: anahtar),
                                       );
                                       _bildir(
-                                        'Açık anahtar kopyalandı. Sunucunun ~/.ssh/authorized_keys dosyasına ekle.',
+                                        tx(
+                                          'Açık anahtar kopyalandı. Sunucunun ~/.ssh/authorized_keys dosyasına ekle.',
+                                        ),
                                       );
                                     },
                                     icon: const Icon(Icons.copy, size: 16),
-                                    label: const Text('Açık anahtarı kopyala'),
+                                    label: Text(tx('Açık anahtarı kopyala')),
                                   ),
                                 ),
                               ],
@@ -411,11 +438,12 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                       c.yetenek('kimlik_kanali'))
                     _Bolum(
                       simge: Icons.key_outlined,
-                      baslik: 'Sunuculara taşınan kimlikler',
-                      aciklama:
-                          'Bu cihazın köprüsünde durur, sunuculara yazılmaz. Atölye bir sunucuda '
-                          'komut ya da ajan çalıştırırken SSH bağlantısı üzerinden yalnız o işe '
-                          'verilir; sunucunun kendi girişi varsa önce o kullanılır.',
+                      baslik: tx('Sunuculara taşınan kimlikler'),
+                      aciklama: tx(
+                        'Bu cihazın köprüsünde durur, sunuculara yazılmaz. Atölye bir sunucuda '
+                        'komut ya da ajan çalıştırırken SSH bağlantısı üzerinden yalnız o işe '
+                        'verilir; sunucunun kendi girişi varsa önce o kullanılır.',
+                      ),
                       child: _kimlik == null
                           ? _bekle('kimlik_durum')
                           : _kimlikBolumu(t),
@@ -423,19 +451,24 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                   if (_k('baglanti'))
                     _Bolum(
                       simge: Icons.dns_outlined,
-                      baslik: 'Sunucular',
+                      baslik: tx('Sunucular'),
                       aciklama: c.profil == null
-                          ? 'Ajanı SSH ile uzak bir makinede çalıştır. Kurulu değilse ajan buradan kurulur, girişi buradan yapılır.'
-                          : 'Bunlar ${c.profilAdi} köprüsünün sunucuları (oturumları ${c.profilAdi} çalıştırır). '
-                                'Bu cihaza kayıtlı sunucular için yukarıda "Bu cihaz"ı seç.',
+                          ? tx(
+                              'Ajanı SSH ile uzak bir makinede çalıştır. Kurulu değilse ajan buradan kurulur, girişi buradan yapılır.',
+                            )
+                          : tx(
+                              'Bunlar {ad} köprüsünün sunucuları (oturumları {ad} çalıştırır). '
+                              'Bu cihaza kayıtlı sunucular için yukarıda "Bu cihaz"ı seç.',
+                              {'ad': c.profilAdi},
+                            ),
                       sag: TextButton.icon(
                         onPressed: () => _sunucuDuzenle(),
                         icon: const Icon(Icons.add, size: 16),
-                        label: const Text('Ekle'),
+                        label: Text(tx('Ekle')),
                       ),
                       child: sunucular.isEmpty
                           ? Text(
-                              'Kayıtlı sunucu yok.',
+                              tx('Kayıtlı sunucu yok.'),
                               style: TextStyle(color: r.onSurfaceVariant),
                             )
                           : Column(
@@ -453,31 +486,33 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                   if (_k('otomasyon'))
                     _Bolum(
                       simge: Icons.schedule_outlined,
-                      baslik: 'Zamanlanmış işler',
-                      aciklama:
-                          'Belirlenen saatte yeni bir oturum açılır ve istem gönderilir. '
-                          'Köprü açık olmalı; telefon uyurken en çok 30 dakika gecikebilir.',
+                      baslik: tx('Zamanlanmış işler'),
+                      aciklama: tx(
+                        'Belirlenen saatte yeni bir oturum açılır ve istem gönderilir. '
+                        'Köprü açık olmalı; telefon uyurken en çok 30 dakika gecikebilir.',
+                      ),
                       child: ZamanlanmisIsler(calisma: c),
                     ),
                   if (_k('otomasyon'))
                     _Bolum(
                       simge: Icons.playlist_play_rounded,
-                      baslik: 'Görev kuyruğu',
-                      aciklama:
-                          'Görevler sırayla yeni oturumlarda çalışır; telefonu kapatabilirsin '
-                          '(köprü sunucuda çalışıyorsa sürer). Kota dolarsa seçtiğin ajana geçer.',
+                      baslik: tx('Görev kuyruğu'),
+                      aciklama: tx(
+                        'Görevler sırayla yeni oturumlarda çalışır; telefonu kapatabilirsin '
+                        '(köprü sunucuda çalışıyorsa sürer). Kota dolarsa seçtiğin ajana geçer.',
+                      ),
                       child: GorevKuyrugu(calisma: c),
                     ),
                   if (_k('otomasyon'))
                     _Bolum(
                       simge: Icons.notifications_outlined,
-                      baslik: 'Bildirimler',
+                      baslik: tx('Bildirimler'),
                       child: BildirimAyarlari(calisma: c),
                     ),
                   if (_k('gorunum'))
                     _Bolum(
                       simge: Icons.palette_outlined,
-                      baslik: 'Görünüm',
+                      baslik: tx('Görünüm'),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -485,23 +520,27 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                             listenable: c,
                             builder: (context, _) =>
                                 SegmentedButton<ThemeModeSecimi>(
-                                  segments: const [
+                                  segments: [
                                     ButtonSegment(
                                       value: ThemeModeSecimi.acik,
-                                      label: Text('Açık'),
-                                      icon: Icon(Icons.light_mode_outlined),
+                                      label: Text(tx('Açık')),
+                                      icon: const Icon(
+                                        Icons.light_mode_outlined,
+                                      ),
                                     ),
                                     ButtonSegment(
                                       value: ThemeModeSecimi.sistem,
-                                      label: Text('Sistem'),
-                                      icon: Icon(
+                                      label: Text(tx('Sistem')),
+                                      icon: const Icon(
                                         Icons.brightness_auto_outlined,
                                       ),
                                     ),
                                     ButtonSegment(
                                       value: ThemeModeSecimi.koyu,
-                                      label: Text('Koyu'),
-                                      icon: Icon(Icons.dark_mode_outlined),
+                                      label: Text(tx('Koyu')),
+                                      icon: const Icon(
+                                        Icons.dark_mode_outlined,
+                                      ),
                                     ),
                                   ],
                                   selected: {c.tema},
@@ -509,14 +548,54 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                                       c.temaDegistir(s.first),
                                 ),
                           ),
+                          const SizedBox(height: 12),
+                          ListenableBuilder(
+                            listenable: c,
+                            builder: (context, _) =>
+                                DropdownButtonFormField<String>(
+                                  initialValue: c.ayarlar.dil,
+                                  decoration: InputDecoration(
+                                    labelText: tx('Dil'),
+                                    prefixIcon: const Icon(Icons.translate),
+                                    helperText: tx(
+                                      'Arayüz ve ajanlara giden Atölye notları bu dilde olur.',
+                                    ),
+                                  ),
+                                  items: [
+                                    DropdownMenuItem(
+                                      value: 'sistem',
+                                      child: Text(
+                                        tx('Sistem dili ({dil})', {
+                                          'dil': Dil.sistemDili == 'tr'
+                                              ? 'Türkçe'
+                                              : 'English',
+                                        }),
+                                      ),
+                                    ),
+                                    const DropdownMenuItem(
+                                      value: 'tr',
+                                      child: Text('Türkçe'),
+                                    ),
+                                    const DropdownMenuItem(
+                                      value: 'en',
+                                      child: Text('English'),
+                                    ),
+                                  ],
+                                  onChanged: (v) {
+                                    if (v != null) c.dilDegistir(v);
+                                  },
+                                ),
+                          ),
                           if (ozelPencereCubugu)
                             StatefulBuilder(
                               builder: (context, yenile) => SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
-                                title: const Text('Sistem tepsisinde kal'),
-                                subtitle: const Text(
-                                  'Pencereyi kapatınca Atölye tepside çalışmaya devam eder: ajanlar, '
-                                  'onay ve bitiş bildirimleri sürer. Tepsiden "Çık" ile kapanır.',
+                                title: Text(tx('Sistem tepsisinde kal')),
+                                subtitle: Text(
+                                  tx(
+                                    'Pencereyi kapatınca Atölye tepside çalışmaya devam eder: ajanlar, '
+                                    'onay ve bitiş bildirimleri sürer. Tepsiden "Çık" ile kapanır.',
+                                  ),
                                 ),
                                 value: c.ayarlar.tepsideKal,
                                 onChanged: (v) {
@@ -531,10 +610,12 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                               valueListenable: tamEkran,
                               builder: (context, acik, _) => SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
-                                title: const Text('Tam ekran'),
-                                subtitle: const Text(
-                                  'Saat, bildirim ve gezinme çubukları gizlenir; '
-                                  'kenardan kaydırınca bir an görünür.',
+                                title: Text(tx('Tam ekran')),
+                                subtitle: Text(
+                                  tx(
+                                    'Saat, bildirim ve gezinme çubukları gizlenir; '
+                                    'kenardan kaydırınca bir an görünür.',
+                                  ),
                                 ),
                                 value: acik,
                                 onChanged: (v) {
@@ -550,10 +631,11 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                   if (_k('gorunum') && Bildirim.destekleniyor)
                     _Bolum(
                       simge: Icons.widgets_outlined,
-                      baslik: 'Ana ekran widget\'ı',
-                      aciklama:
-                          'Çalışan ajanlar, bekleyen onaylar ve son oturumlar ana ekranda. '
-                          'Boyutu serbest; saydamlık, tema ve köşe ayarlanır.',
+                      baslik: tx('Ana ekran widget\'ı'),
+                      aciklama: tx(
+                        'Çalışan ajanlar, bekleyen onaylar ve son oturumlar ana ekranda. '
+                        'Boyutu serbest; saydamlık, tema ve köşe ayarlanır.',
+                      ),
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: FilledButton.tonalIcon(
@@ -563,7 +645,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                             ),
                           ),
                           icon: const Icon(Icons.tune),
-                          label: const Text('Widget\'ı ayarla'),
+                          label: Text(tx('Widget\'ı ayarla')),
                         ),
                       ),
                     ),
@@ -592,11 +674,16 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final uzak = c.profil != null;
     return _Bolum(
       simge: Icons.smart_toy_outlined,
-      baslik: 'Ajanlar',
+      baslik: tx('Ajanlar'),
       aciklama: uzak
-          ? 'Bu ajanlar ${c.profilAdi} makinesinde çalışır; kurulum ve giriş orada yapılır. '
-                'Bu cihazın ajanları için yukarıda "Bu cihaz"ı seç.'
-          : 'Bu cihazdaki ajanlar: kurulu olmayanı buradan kurabilir, kurulu olanı güncelleyebilir ya da hesabına giriş yapabilirsin.',
+          ? tx(
+              'Bu ajanlar {ad} makinesinde çalışır; kurulum ve giriş orada yapılır. '
+              'Bu cihazın ajanları için yukarıda "Bu cihaz"ı seç.',
+              {'ad': c.profilAdi},
+            )
+          : tx(
+              'Bu cihazdaki ajanlar: kurulu olmayanı buradan kurabilir, kurulu olanı güncelleyebilir ya da hesabına giriş yapabilirsin.',
+            ),
       child: Column(
         children: [
           // hangi makine: girişin nerede yapılacağı belli olsun
@@ -643,8 +730,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                         ),
                         Text(
                           a['kurulu'] == true
-                              ? (a['surum'] as String? ?? 'kurulu')
-                              : 'kurulu değil',
+                              ? (a['surum'] as String? ?? tx('kurulu'))
+                              : tx('kurulu değil'),
                           style: t.textTheme.bodySmall?.copyWith(
                             color: a['kurulu'] == true
                                 ? r.onSurfaceVariant
@@ -666,8 +753,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                       },
                       child: Text(
                         a['giris'] == true && a['giris_sorunu'] == null
-                            ? 'Yeniden giriş'
-                            : 'Giriş yap',
+                            ? tx('Yeniden giriş')
+                            : tx('Giriş yap'),
                       ),
                     ),
                   if (termux) ...[
@@ -676,7 +763,9 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                         ? OutlinedButton.new
                         : FilledButton.new)(
                       onPressed: () => ajanKur(context, c, a['ad'] as String),
-                      child: Text(a['kurulu'] == true ? 'Güncelle' : 'Kur'),
+                      child: Text(
+                        a['kurulu'] == true ? tx('Güncelle') : tx('Kur'),
+                      ),
                     ),
                   ],
                   // Termux dışında (masaüstü, başka makinenin köprüsü) OpenCode
@@ -687,7 +776,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                     const SizedBox(width: 4),
                     FilledButton(
                       onPressed: () => opencodeKur(context, c),
-                      child: const Text('Kur'),
+                      child: Text(tx('Kur')),
                     ),
                   ],
                 ],
@@ -708,7 +797,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                     MaterialPageRoute(builder: (_) => McpEkrani(calisma: c)),
                   ),
                   icon: const Icon(Icons.extension_outlined, size: 18),
-                  label: const Text('MCP sunucuları'),
+                  label: Text(tx('MCP sunucuları')),
                 ),
               ),
             ),
@@ -726,7 +815,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       child: Row(
         children: [
           Text(
-            'İş verilince',
+            tx('İş verilince'),
             style: t.textTheme.bodySmall?.copyWith(
               color: t.colorScheme.onSurfaceVariant,
             ),
@@ -739,14 +828,19 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
               model: v?['model'] as String?,
               effort: v?['effort'] as String?,
               rozet: false,
-              altBaslik: 'Başka bir ajan ${ajanaYonelme(ajan)} iş verdiğinde',
+              altBaslik: tx('Başka bir ajan {x} iş verdiğinde', {
+                'x': ajanaYonelme(ajan),
+                'ajan': ajanAdi(ajan),
+              }),
               sec: (m, e) async {
                 try {
                   await c.gorevVarsayilaniSec(ajan, m, e);
                 } catch (h) {
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Kaydedilemedi: $h')),
+                      SnackBar(
+                        content: Text(tx('Kaydedilemedi: {e}', {'e': h})),
+                      ),
                     );
                   }
                 }
@@ -767,22 +861,28 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final sorun = ham == null
         ? null
         : k.contains('refresh token') || k.contains('revoked')
-        ? 'giriş anahtarı iptal edilmiş; yeniden giriş yap'
+        ? tx('giriş anahtarı iptal edilmiş; yeniden giriş yap')
         : k.contains('expired') || k.contains('süresi')
-        ? 'girişin süresi dolmuş; yeniden giriş yap'
+        ? tx('girişin süresi dolmuş; yeniden giriş yap')
         : k.contains('401') || k.contains('unauthori')
-        ? 'hesap yetkisi reddedildi; yeniden giriş yap'
-        : 'son oturum giriş hatasıyla düştü; yeniden giriş yap';
+        ? tx('hesap yetkisi reddedildi; yeniden giriş yap')
+        : tx('son oturum giriş hatasıyla düştü; yeniden giriş yap');
     final hesap = a['hesap'] as String?;
     final (simge, renk, metin) = sorun != null
-        ? (Icons.error_outline_rounded, r.error, 'Giriş geçersiz: $sorun')
+        ? (
+            Icons.error_outline_rounded,
+            r.error,
+            tx('Giriş geçersiz: {x}', {'x': sorun}),
+          )
         : a['giris'] == true
         ? (
             Icons.check_circle_outline_rounded,
             const Color(0xFF16A34A),
-            hesap == null ? 'Giriş var' : 'Giriş var · $hesap',
+            hesap == null
+                ? tx('Giriş var')
+                : tx('Giriş var · {h}', {'h': hesap}),
           )
-        : (Icons.cancel_outlined, r.error, 'Giriş yok');
+        : (Icons.cancel_outlined, r.error, tx('Giriş yok'));
     return Padding(
       padding: const EdgeInsets.only(top: 2),
       child: Row(
@@ -808,10 +908,11 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
 
   Widget _sesBolumu(ThemeData t) => _Bolum(
     simge: Icons.graphic_eq_rounded,
-    baslik: 'Yankı ve sesli konuşma',
-    aciklama:
-        'Yeni Yankı ve Asistan oturumlarının seçimleri. Bir sohbette '
-        'değiştirdiğin seçim de buraya kaydedilir.',
+    baslik: tx('Yankı ve sesli konuşma'),
+    aciklama: tx(
+      'Yeni Yankı ve Asistan oturumlarının seçimleri. Bir sohbette '
+      'değiştirdiğin seçim de buraya kaydedilir.',
+    ),
     child: YankiAyarlari(
       calisma: c,
       secim: () => YankiSecimi.varsayilan(c.ayarlar),
@@ -825,15 +926,25 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final eski = c.kopruEski;
     return _Bolum(
       simge: Icons.cable_outlined,
-      baslik: 'Köprü',
-      aciklama: 'Termux\'ta çalışan ve ajanları süren küçük servis.',
+      baslik: tx('Köprü'),
+      aciklama: tx('Termux\'ta çalışan ve ajanları süren küçük servis.'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Sürüm ${surum ?? '?'}'
-            '${eski ? ' · güncel değil (en az ${Calisma.gerekenKopruSurumu} gerekiyor)' : ''}'
-            ' · 127.0.0.1:${c.ayarlar.port}',
+            eski
+                ? tx(
+                    'Sürüm {s} · güncel değil (en az {g} gerekiyor) · 127.0.0.1:{p}',
+                    {
+                      's': surum ?? '?',
+                      'g': Calisma.gerekenKopruSurumu,
+                      'p': c.ayarlar.port,
+                    },
+                  )
+                : tx('Sürüm {s} · 127.0.0.1:{p}', {
+                    's': surum ?? '?',
+                    'p': c.ayarlar.port,
+                  }),
             style: t.textTheme.bodyMedium?.copyWith(
               color: eski ? r.error : null,
             ),
@@ -855,7 +966,11 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                       : () async {
                           final tamam = await c.kopruyuGuncelle();
                           _bildir(
-                            tamam ? 'Köprü güncellendi.' : 'Köprü güncellenemedi; "Araçları yeniden kur"u dene.',
+                            tamam
+                                ? tx('Köprü güncellendi.')
+                                : tx(
+                                    'Köprü güncellenemedi; "Araçları yeniden kur"u dene.',
+                                  ),
                           );
                           await _yukle();
                         },
@@ -866,17 +981,17 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.system_update, size: 18),
-                  label: const Text('Köprüyü güncelle'),
+                  label: Text(tx('Köprüyü güncelle')),
                 ),
                 OutlinedButton.icon(
                   onPressed: () =>
                       kurulumuCalistir(context, c, c.ayarlar.ajanlar),
                   icon: const Icon(Icons.restart_alt, size: 18),
-                  label: const Text('Araçları yeniden kur'),
+                  label: Text(tx('Araçları yeniden kur')),
                 ),
                 TextButton(
                   onPressed: Termux.kopruyuBaslat,
-                  child: const Text('Yeniden başlat'),
+                  child: Text(tx('Yeniden başlat')),
                 ),
               ],
             ),
@@ -894,12 +1009,13 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     String gb(num? b) => b == null ? '?' : '${(b / 1e9).toStringAsFixed(1)} GB';
     return _Bolum(
       simge: Icons.terminal,
-      baslik: 'Termux ve geliştirme araçları',
-      aciklama:
-          'Kurulu olmayanlara dokunup işaretle, "Seçilenleri kur" ile topluca kur. '
-          'Yıldızlılar projelerine göre önerilir. Ajanlar eksik araçları kendileri de kurabilir.',
+      baslik: tx('Termux ve geliştirme araçları'),
+      aciklama: tx(
+        'Kurulu olmayanlara dokunup işaretle, "Seçilenleri kur" ile topluca kur. '
+        'Yıldızlılar projelerine göre önerilir. Ajanlar eksik araçları kendileri de kurabilir.',
+      ),
       sag: IconButton(
-        tooltip: 'Yenile',
+        tooltip: tx('Yenile'),
         onPressed: _yukle,
         icon: const Icon(Icons.refresh, size: 18),
       ),
@@ -911,8 +1027,15 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 ..._paketGruplari(t, araclar, termux),
                 const SizedBox(height: 10),
                 Text(
-                  'Boş alan: ${gb(d['disk_bos'] as num?)} / ${gb(d['disk_toplam'] as num?)}'
-                  '${termux ? (d['depolama'] == true ? ' · paylaşılan depolama bağlı' : ' · paylaşılan depolama bağlı değil') : ''}',
+                  tx('Boş alan: {b} / {t}', {
+                        'b': gb(d['disk_bos'] as num?),
+                        't': gb(d['disk_toplam'] as num?),
+                      }) +
+                      (termux
+                          ? (d['depolama'] == true
+                                ? tx(' · paylaşılan depolama bağlı')
+                                : tx(' · paylaşılan depolama bağlı değil'))
+                          : ''),
                   style: t.textTheme.bodySmall?.copyWith(
                     color: r.onSurfaceVariant,
                   ),
@@ -931,43 +1054,45 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                                 setState(_secilenPaketler.clear);
                                 await _terminalde(
                                   'pkg install -y $p',
-                                  'Kurulum',
+                                  tx('Kurulum'),
                                 );
                               },
                         icon: const Icon(Icons.download_outlined, size: 18),
                         label: Text(
                           _secilenPaketler.isEmpty
-                              ? 'Seçilenleri kur'
-                              : 'Seçilenleri kur (${_secilenPaketler.length})',
+                              ? tx('Seçilenleri kur')
+                              : tx('Seçilenleri kur ({n})', {
+                                  'n': _secilenPaketler.length,
+                                }),
                         ),
                       ),
                       FilledButton.tonalIcon(
                         onPressed: _paketKur,
                         icon: const Icon(Icons.add_box_outlined, size: 18),
-                        label: const Text('Adla kur'),
+                        label: Text(tx('Adla kur')),
                       ),
                       OutlinedButton.icon(
                         onPressed: () =>
-                            _terminalde('pkg upgrade -y', 'Güncelleme'),
+                            _terminalde('pkg upgrade -y', tx('Güncelleme')),
                         icon: const Icon(Icons.system_update_alt, size: 18),
-                        label: const Text('Tümünü güncelle'),
+                        label: Text(tx('Tümünü güncelle')),
                       ),
                       if (d['depolama'] != true)
                         OutlinedButton.icon(
                           onPressed: () => _terminalde(
                             'termux-setup-storage',
-                            'Depolama izni',
+                            tx('Depolama izni'),
                           ),
                           icon: const Icon(Icons.sd_storage_outlined, size: 18),
-                          label: const Text('Depolama erişimi ver'),
+                          label: Text(tx('Depolama erişimi ver')),
                         ),
                       OutlinedButton.icon(
                         onPressed: () => _terminalde(
                           'pkg install -y proot-distro && proot-distro install ubuntu',
-                          'Ubuntu kurulumu',
+                          tx('Ubuntu kurulumu'),
                         ),
                         icon: const Icon(Icons.layers_outlined, size: 18),
-                        label: const Text('Ubuntu (proot) kur'),
+                        label: Text(tx('Ubuntu (proot) kur')),
                       ),
                     ],
                   ),
@@ -983,13 +1108,17 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     setState(() => _calisan = 'profil:$ad');
     try {
       final r = await c.profilOlustur(ad);
+      final durum = r['durum'] == 'servis'
+          ? tx(
+              'Köprü orada servis olarak kuruldu; bilgisayar açılınca kendiliğinden başlar.',
+            )
+          : r['durum'] == 'nohup'
+          ? tx(
+              'Köprü orada başlatıldı (servis kurulamadı; makine yeniden başlayınca yeniden bağlanman gerekebilir).',
+            )
+          : tx('Oradaki köprü zaten çalışıyordu.');
       _bildir(
-        '$ad bağlandı (${r['ad']}). '
-        '${r['durum'] == 'servis'
-            ? 'Köprü orada servis olarak kuruldu; bilgisayar açılınca kendiliğinden başlar.'
-            : r['durum'] == 'nohup'
-            ? 'Köprü orada başlatıldı (servis kurulamadı; makine yeniden başlayınca yeniden bağlanman gerekebilir).'
-            : 'Oradaki köprü zaten çalışıyordu.'}',
+        tx('{ad} bağlandı ({m}). {d}', {'ad': ad, 'm': r['ad'], 'd': durum}),
       );
       if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
     } catch (e) {
@@ -1008,7 +1137,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final r = t.colorScheme;
     final gruplar = <String, List<Map>>{};
     for (final a in araclar) {
-      (gruplar[a['grup'] as String? ?? 'Araçlar'] ??= []).add(a);
+      (gruplar[a['grup'] as String? ?? tx('Araçlar')] ??= []).add(a);
     }
     final oneriler = [
       for (final a in araclar)
@@ -1024,14 +1153,21 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  '${oneriler.length} paket öneriliyor (projelerine ve temel ihtiyaca göre).',
+                  oneriler.length == 1
+                      ? tx(
+                          '1 paket öneriliyor (projelerine ve temel ihtiyaca göre).',
+                        )
+                      : tx(
+                          '{n} paket öneriliyor (projelerine ve temel ihtiyaca göre).',
+                          {'n': oneriler.length},
+                        ),
                   style: t.textTheme.bodySmall,
                 ),
               ),
               TextButton(
                 onPressed: () =>
                     setState(() => _secilenPaketler.addAll(oneriler)),
-                child: const Text('Önerilenleri seç'),
+                child: Text(tx('Önerilenleri seç')),
               ),
             ],
           ),
@@ -1062,8 +1198,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final aciklama = [
       a['aciklama'] as String? ?? '',
       if (kurulu) a['surum'] as String,
-      if (!kurulu && paket != null) 'paket: $paket',
-      if (oneri != null) 'önerilme nedeni: $oneri',
+      if (!kurulu && paket != null) tx('paket: {p}', {'p': paket}),
+      if (oneri != null) tx('önerilme nedeni: {x}', {'x': oneri}),
     ].where((x) => x.isNotEmpty).join('\n');
     if (kurulu || paket == null || !termux) {
       return Tooltip(
@@ -1104,7 +1240,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final paket = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Termux paketi kur'),
+        title: Text(tx('Termux paketi kur')),
         content: SizedBox(
           width: 400,
           child: Column(
@@ -1114,8 +1250,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
               TextField(
                 controller: ad,
                 autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: 'ör. rust golang openjdk-21 dart',
+                decoration: InputDecoration(
+                  hintText: tx('ör. rust golang openjdk-21 dart'),
                 ),
                 onSubmitted: (v) => Navigator.pop(context, v),
               ),
@@ -1146,11 +1282,11 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, ad.text),
-            child: const Text('Kur'),
+            child: Text(tx('Kur')),
           ),
         ],
       ),
@@ -1161,7 +1297,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         .where((p) => RegExp(r'^[a-z0-9][a-z0-9+.\-]*$').hasMatch(p))
         .join(' ');
     if (temiz.isEmpty) return;
-    await _terminalde('pkg install -y $temiz', 'Kurulum');
+    await _terminalde('pkg install -y $temiz', tx('Kurulum'));
   }
 
   /// Bir sunucu: adı, adresi, son denemenin sonucu (tam genişlikte) ve
@@ -1193,7 +1329,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                     Text(ad, style: t.textTheme.titleMedium),
                     Text(
                       '${s['kullanici'] != null ? '${s['kullanici']}@' : ''}${s['host']}:${s['port']}'
-                      '${s['uzerinden'] != null ? '  ·  ${s['uzerinden']} üzerinden' : ''}',
+                      '${s['uzerinden'] != null ? tx('  ·  {x} üzerinden', {'x': s['uzerinden']}) : ''}',
                       style: t.textTheme.bodySmall?.copyWith(
                         color: r.onSurfaceVariant,
                       ),
@@ -1202,28 +1338,30 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 ),
               ),
               IconButton(
-                tooltip: 'Düzenle',
+                tooltip: tx('Düzenle'),
                 onPressed: () => _sunucuDuzenle(s),
                 icon: const Icon(Icons.edit_outlined),
               ),
               IconButton(
-                tooltip: 'Sil',
+                tooltip: tx('Sil'),
                 onPressed: () async {
                   final evet = await showDialog<bool>(
                     context: context,
                     builder: (context) => AlertDialog(
-                      title: Text('$ad silinsin mi?'),
-                      content: const Text(
-                        "Yalnız Atölye'deki kayıt silinir; sunucuya dokunulmaz.",
+                      title: Text(tx('{ad} silinsin mi?', {'ad': ad})),
+                      content: Text(
+                        tx(
+                          'Yalnız Atölye\'deki kayıt silinir; sunucuya dokunulmaz.',
+                        ),
                       ),
                       actions: [
                         TextButton(
                           onPressed: () => Navigator.pop(context, false),
-                          child: const Text('Vazgeç'),
+                          child: Text(tx('Vazgeç')),
                         ),
                         FilledButton(
                           onPressed: () => Navigator.pop(context, true),
-                          child: const Text('Sil'),
+                          child: Text(tx('Sil')),
                         ),
                       ],
                     ),
@@ -1244,8 +1382,10 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
               padding: const EdgeInsets.fromLTRB(36, 4, 0, 0),
               child: Text(
                 anahtarSorunu
-                    ? '✗ Sunucu bu telefonun anahtarını tanımıyor. "Anahtarı gönder" ile bir kez parolanı girip ekleyebilirsin.'
-                    : sonuc,
+                    ? tx(
+                        '✗ Sunucu bu telefonun anahtarını tanımıyor. "Anahtarı gönder" ile bir kez parolanı girip ekleyebilirsin.',
+                      )
+                    : _sonucMetni(sonuc),
                 style: t.textTheme.bodySmall?.copyWith(
                   color: sonuc.startsWith('✓') ? null : r.error,
                 ),
@@ -1267,7 +1407,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.hub_outlined, size: 18),
-                    label: const Text("Atölye'sine bağlan"),
+                    label: Text(tx('Atölye\'sine bağlan')),
                   ),
                 if (c.yetenek('kimlik_kanali') &&
                     c.profil == null &&
@@ -1281,7 +1421,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.delete_sweep_outlined, size: 18),
-                    label: const Text("Atölye'yi kaldır"),
+                    label: Text(tx('Atölye\'yi kaldır')),
                   ),
                 if (c.yetenek('ssh_terminal'))
                   TextButton.icon(
@@ -1306,7 +1446,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.network_check, size: 18),
-                  label: const Text('Dene'),
+                  label: Text(tx('Dene')),
                 ),
                 (anahtarSorunu ? FilledButton.tonalIcon : TextButton.icon)(
                   onPressed: mesgul ? null : () => _anahtarGonder(s),
@@ -1316,7 +1456,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.key_outlined, size: 18),
-                  label: const Text('Anahtarı gönder'),
+                  label: Text(tx('Anahtarı gönder')),
                 ),
                 if (anahtarDegisti)
                   FilledButton.tonalIcon(
@@ -1332,7 +1472,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                             }
                           },
                     icon: const Icon(Icons.fingerprint, size: 18),
-                    label: const Text('Anahtarı incele'),
+                    label: Text(tx('Anahtarı incele')),
                   ),
               ],
             ),
@@ -1362,10 +1502,10 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       final kurulu = a['kurulu'] == true;
       final giris = a['giris'] == true;
       final (durum, renk) = !kurulu
-          ? ('kurulu değil', r.onSurfaceVariant)
+          ? (tx('kurulu değil'), r.onSurfaceVariant)
           : giris
-          ? ('giriş var', const Color(0xFF22C55E))
-          : ('giriş yok', r.error);
+          ? (tx('giriş var'), const Color(0xFF22C55E))
+          : (tx('giriş yok'), r.error);
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(
@@ -1385,7 +1525,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
             if (!kurulu)
               TextButton(
                 onPressed: mesgul ? null : () => _sunucuyaKur(ad, [ajan]),
-                child: const Text('Kur'),
+                child: Text(tx('Kur')),
               )
             else if (!giris)
               FilledButton.tonal(
@@ -1393,12 +1533,12 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 style: FilledButton.styleFrom(
                   visualDensity: VisualDensity.compact,
                 ),
-                child: const Text('Giriş yap'),
+                child: Text(tx('Giriş yap')),
               ),
             if (kurulu)
               PopupMenuButton<String>(
                 enabled: !mesgul,
-                tooltip: 'Diğer',
+                tooltip: tx('Diğer'),
                 icon: const Icon(Icons.more_vert, size: 18),
                 onSelected: (s) => switch (s) {
                   'giris' => _sunucuGiris(ad, ajan),
@@ -1408,10 +1548,12 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                   PopupMenuItem(
                     value: 'giris',
                     child: Text(
-                      giris ? 'Yeniden giriş yap' : 'Sunucuda giriş yap',
+                      giris
+                          ? tx('Yeniden giriş yap')
+                          : tx('Sunucuda giriş yap'),
                     ),
                   ),
-                  const PopupMenuItem(value: 'kur', child: Text('Güncelle')),
+                  PopupMenuItem(value: 'kur', child: Text(tx('Güncelle'))),
                 ],
               )
             else
@@ -1441,7 +1583,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
               child: TextButton.icon(
                 onPressed: mesgul ? null : () => _sunucuyaKur(ad, eksik),
                 icon: const Icon(Icons.download_outlined, size: 18),
-                label: const Text('Eksikleri kur'),
+                label: Text(tx('Eksikleri kur')),
               ),
             ),
           if (kur != null && kur.basladi) _sunucuKurulumDurumu(t, kur),
@@ -1466,16 +1608,18 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       if (k?['github'] == true && _gh?['giris'] == true) 'GitHub',
       if (k?['claude'] == true) 'Claude',
       if ((k?['anahtarlar'] as List?)?.isNotEmpty == true)
-        '${(k!['anahtarlar'] as List).length} API anahtarı',
+        (k!['anahtarlar'] as List).length == 1
+            ? tx('1 API anahtarı')
+            : tx('{n} API anahtarı', {'n': (k['anahtarlar'] as List).length}),
     ];
     final kendi = gh?['giris'] == true;
     final metin = !acik
-        ? 'kapalı: bu sunucuya kimlik gitmez'
+        ? tx('kapalı: bu sunucuya kimlik gitmez')
         : [
             tasinan.isEmpty
-                ? 'köprüde taşınacak kimlik yok'
-                : 'köprüden: ${tasinan.join(', ')}',
-            if (kendi) 'GitHub: sunucunun kendi girişi önce',
+                ? tx('köprüde taşınacak kimlik yok')
+                : tx('köprüden: {x}', {'x': tasinan.join(', ')}),
+            if (kendi) tx('GitHub: sunucunun kendi girişi önce'),
           ].join(' · ');
     return Padding(
       padding: const EdgeInsets.only(top: 2),
@@ -1494,7 +1638,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
           const SizedBox(width: 10),
           SizedBox(
             width: 96,
-            child: Text('Kimlikler', style: t.textTheme.bodyMedium),
+            child: Text(tx('Kimlikler'), style: t.textTheme.bodyMedium),
           ),
           Expanded(
             child: Text(
@@ -1526,26 +1670,28 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final evet = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Atölye $ad sunucusundan kaldırılsın mı?'),
-        content: const Text(
-          'Silinecekler: Atölye servisi ve köprüsü, ~/.atolye klasörü (köprü, '
-          'Python ortamı, yardımcılar, oturum geçmişi), Atölye\'nin git '
-          'kayıtları (refs/atolye), bu telefonun tünel anahtarı ve /tmp\'deki '
-          'kimlik soketleri.\n\nDokunulmayacaklar: sunucunun kendi Claude, '
-          'Codex ve GitHub girişleri, projelerin ve SSH anahtarın.\n\n'
-          'Bu sunucuda çalışan Atölye oturumları kapanır. Geri alınamaz.',
+        title: Text(tx('Atölye {ad} sunucusundan kaldırılsın mı?', {'ad': ad})),
+        content: Text(
+          tx(
+            'Silinecekler: Atölye servisi ve köprüsü, ~/.atolye klasörü (köprü, '
+            'Python ortamı, yardımcılar, oturum geçmişi), Atölye\'nin git '
+            'kayıtları (refs/atolye), bu telefonun tünel anahtarı ve /tmp\'deki '
+            'kimlik soketleri.\n\nDokunulmayacaklar: sunucunun kendi Claude, '
+            'Codex ve GitHub girişleri, projelerin ve SSH anahtarın.\n\n'
+            'Bu sunucuda çalışan Atölye oturumları kapanır. Geri alınamaz.',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(context).colorScheme.error,
             ),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Kaldır'),
+            child: Text(tx('Kaldır')),
           ),
         ],
       ),
@@ -1556,7 +1702,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       for (final p in [...c.ayarlar.kopruProfilleri]) {
         if (p['sunucu'] == ad) await c.profilSil(p['id'] as String);
       }
-      _bildir('$ad: Atölye kaldırıldı.');
+      _bildir(tx('{ad}: Atölye kaldırıldı.', {'ad': ad}));
     });
   }
 
@@ -1595,9 +1741,9 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
           'GitHub',
           _gh?['giris'] == true
               ? (k['github'] == true
-                    ? '@${_gh?['kullanici']} · sunuculara verilir'
-                    : 'verilmez')
-              : 'bu cihazda GitHub girişi yok',
+                    ? tx('@{k} · sunuculara verilir', {'k': _gh?['kullanici']})
+                    : tx('verilmez'))
+              : tx('bu cihazda GitHub girişi yok'),
           k['github'] == true && _gh?['giris'] == true,
           [
             Switch(
@@ -1609,8 +1755,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         satir(
           'Claude',
           k['claude'] == true
-              ? 'sunucu anahtarı kayıtlı'
-              : 'yok (sunucuda kendi girişi gerekir)',
+              ? tx('sunucu anahtarı kayıtlı')
+              : tx('yok (sunucuda kendi girişi gerekir)'),
           k['claude'] == true,
           [
             TextButton(
@@ -1620,51 +1766,58 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                       await girisPenceresi(context, c, 'claude_jeton');
                       if (mounted) await _yukle();
                     },
-              child: Text(k['claude'] == true ? 'Yenile' : 'Anahtar al'),
+              child: Text(
+                k['claude'] == true ? tx('Yenile') : tx('Anahtar al'),
+              ),
             ),
             PopupMenuButton<String>(
               enabled: !mesgul,
-              tooltip: 'Diğer',
+              tooltip: tx('Diğer'),
               icon: const Icon(Icons.more_vert, size: 18),
               onSelected: (x) => x == 'sil'
                   ? _kimlikAyarla({'claude': null})
                   : _anahtarSor(
-                      'Claude sunucu anahtarı',
-                      'claude setup-token çıktısı (sk-ant-oat01-…)',
+                      tx('Claude sunucu anahtarı'),
+                      tx('claude setup-token çıktısı (sk-ant-oat01-…)'),
                       (v) => _kimlikAyarla({'claude': v}),
                     ),
               itemBuilder: (_) => [
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'yapistir',
-                  child: Text('Anahtarı yapıştır'),
+                  child: Text(tx('Anahtarı yapıştır')),
                 ),
                 if (k['claude'] == true)
-                  const PopupMenuItem(value: 'sil', child: Text('Sil')),
+                  PopupMenuItem(value: 'sil', child: Text(tx('Sil'))),
               ],
             ),
           ],
         ),
         for (final a in bilinen)
-          satir(a, kayitli.contains(a) ? 'kayıtlı' : '—', kayitli.contains(a), [
-            if (kayitli.contains(a))
-              IconButton(
-                tooltip: 'Sil',
+          satir(
+            a,
+            kayitli.contains(a) ? tx('kayıtlı') : '—',
+            kayitli.contains(a),
+            [
+              if (kayitli.contains(a))
+                IconButton(
+                  tooltip: tx('Sil'),
+                  onPressed: mesgul
+                      ? null
+                      : () => _kimlikAyarla({'anahtar': a, 'deger': null}),
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                ),
+              TextButton(
                 onPressed: mesgul
                     ? null
-                    : () => _kimlikAyarla({'anahtar': a, 'deger': null}),
-                icon: const Icon(Icons.delete_outline, size: 18),
+                    : () => _anahtarSor(
+                        a,
+                        tx('Anahtar'),
+                        (v) => _kimlikAyarla({'anahtar': a, 'deger': v}),
+                      ),
+                child: Text(kayitli.contains(a) ? tx('Değiştir') : tx('Ekle')),
               ),
-            TextButton(
-              onPressed: mesgul
-                  ? null
-                  : () => _anahtarSor(
-                      a,
-                      'Anahtar',
-                      (v) => _kimlikAyarla({'anahtar': a, 'deger': v}),
-                    ),
-              child: Text(kayitli.contains(a) ? 'Değiştir' : 'Ekle'),
-            ),
-          ]),
+            ],
+          ),
       ],
     );
   }
@@ -1696,11 +1849,11 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, kutu.text.trim()),
-            child: const Text('Kaydet'),
+            child: Text(tx('Kaydet')),
           ),
         ],
       ),
@@ -1717,12 +1870,20 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final (simge, metin, renk) = k.calisiyor
         ? (
             null,
-            k.adim.isEmpty ? 'Sunucuya bağlanılıyor…' : k.adim,
+            k.adim.isEmpty ? tx('Sunucuya bağlanılıyor…') : k.adim,
             r.onSurface,
           )
         : k.basarili
-        ? (Icons.check_circle, 'Kurulum tamamlandı', const Color(0xFF22C55E))
-        : (Icons.error_outline, k.hata ?? 'Kurulum tamamlanamadı.', r.error);
+        ? (
+            Icons.check_circle,
+            tx('Kurulum tamamlandı'),
+            const Color(0xFF22C55E),
+          )
+        : (
+            Icons.error_outline,
+            k.hata ?? tx('Kurulum tamamlanamadı.'),
+            r.error,
+          );
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 8, 8, 0),
       child: Column(
@@ -1783,8 +1944,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     try {
       final r = await c.istemci.iste('sunucu_dene', {'ad': ad});
       final araclar = (r['araclar'] as List).join(', ');
-      _sinanan[ad] =
-          '✓ bağlandı · ${araclar.isEmpty ? 'ajan bulunamadı' : araclar}';
+      // Metin gösterilirken çevrilir: bkz. [_sonucMetni].
+      _sinanan[ad] = '✓$araclar';
       final ajanlar = r['ajanlar'];
       if (ajanlar is List) {
         _sunucuAjan[ad] = ajanlar
@@ -1811,6 +1972,24 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     }
   });
 
+  /// [_sinanan]'daki ham sonucun ekranda görünen metni (seçili dilde).
+  String _sonucMetni(String s) {
+    if (s.startsWith('✓')) {
+      final araclar = s.substring(1);
+      return tx('✓ bağlandı · {x}', {
+        'x': araclar.isEmpty ? tx('ajan bulunamadı') : araclar,
+      });
+    }
+    if (s.startsWith(_anahtarHatasi)) {
+      return tx('✗ Anahtar gönderilemedi: {e}', {
+        'e': s.substring(_anahtarHatasi.length),
+      });
+    }
+    return s;
+  }
+
+  static const _anahtarHatasi = '✗anahtar:';
+
   /// Bu telefonun SSH anahtarını sunucuya ekler (ssh-copy-id gibi): parola
   /// bir kez sorulur, köprü onu yalnız bu bağlantı için kullanır, saklamaz.
   Future<void> _anahtarGonder(Map<String, dynamic> s) async {
@@ -1823,7 +2002,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, yenile) => AlertDialog(
-          title: const Text('Anahtarı sunucuya gönder'),
+          title: Text(tx('Anahtarı sunucuya gönder')),
           content: SizedBox(
             width: 420,
             child: Column(
@@ -1831,10 +2010,13 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '$hedef hesabının parolasını bir kez gir. Bu telefonun SSH '
-                  'anahtarı (yoksa şimdi oluşturulur) sunucudaki '
-                  '~/.ssh/authorized_keys dosyasına eklenir; sonra Atölye '
-                  'parolasız bağlanır. Parola kaydedilmez.',
+                  tx(
+                    '{h} hesabının parolasını bir kez gir. Bu telefonun SSH '
+                    'anahtarı (yoksa şimdi oluşturulur) sunucudaki '
+                    '~/.ssh/authorized_keys dosyasına eklenir; sonra Atölye '
+                    'parolasız bağlanır. Parola kaydedilmez.',
+                    {'h': hedef},
+                  ),
                 ),
                 const SizedBox(height: 14),
                 TextField(
@@ -1844,9 +2026,9 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                   autocorrect: false,
                   enableSuggestions: false,
                   decoration: InputDecoration(
-                    labelText: 'Parola',
+                    labelText: tx('Parola'),
                     suffixIcon: IconButton(
-                      tooltip: gizli ? 'Göster' : 'Gizle',
+                      tooltip: gizli ? tx('Göster') : tx('Gizle'),
                       onPressed: () => yenile(() => gizli = !gizli),
                       icon: Icon(
                         gizli ? Icons.visibility : Icons.visibility_off,
@@ -1861,11 +2043,11 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Vazgeç'),
+              child: Text(tx('Vazgeç')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Gönder'),
+              child: Text(tx('Gönder')),
             ),
           ],
         ),
@@ -1882,15 +2064,15 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         });
         _bildir(
           r['vardi'] == true
-              ? 'Anahtar zaten sunucudaydı.'
-              : 'Anahtar eklendi. Bağlantı deneniyor…',
+              ? tx('Anahtar zaten sunucudaydı.')
+              : tx('Anahtar eklendi. Bağlantı deneniyor…'),
         );
       } catch (e) {
-        _sinanan[ad] = '✗ Anahtar gönderilemedi: $e';
+        _sinanan[ad] = '$_anahtarHatasi$e';
         return;
       }
     });
-    if (_sinanan[ad]?.startsWith('✗ Anahtar gönderilemedi') != true) {
+    if (_sinanan[ad]?.startsWith(_anahtarHatasi) != true) {
       await _sunucuDene(ad);
     }
   }
@@ -1915,7 +2097,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, yenile) => AlertDialog(
-          title: Text(s == null ? 'Sunucu ekle' : 'Sunucuyu düzenle'),
+          title: Text(s == null ? tx('Sunucu ekle') : tx('Sunucuyu düzenle')),
           content: SizedBox(
             width: 420,
             child: SingleChildScrollView(
@@ -1924,17 +2106,17 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 children: [
                   TextField(
                     controller: ad,
-                    decoration: const InputDecoration(
-                      labelText: 'Ad',
-                      hintText: 'ev-sunucusu',
+                    decoration: InputDecoration(
+                      labelText: tx('Ad'),
+                      hintText: tx('ev-sunucusu'),
                     ),
                   ),
                   const SizedBox(height: 10),
                   TextField(
                     controller: host,
-                    decoration: const InputDecoration(
-                      labelText: 'Adres',
-                      hintText: 'Sabit IP, alan adı ya da Tailscale adı',
+                    decoration: InputDecoration(
+                      labelText: tx('Adres'),
+                      hintText: tx('Sabit IP, alan adı ya da Tailscale adı'),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -1943,8 +2125,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                       Expanded(
                         child: TextField(
                           controller: kullanici,
-                          decoration: const InputDecoration(
-                            labelText: 'Kullanıcı',
+                          decoration: InputDecoration(
+                            labelText: tx('Kullanıcı'),
                           ),
                         ),
                       ),
@@ -1962,9 +2144,9 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                   const SizedBox(height: 10),
                   TextField(
                     controller: klasor,
-                    decoration: const InputDecoration(
-                      labelText: 'Varsayılan klasör',
-                      hintText: '/home/kullanici/projeler',
+                    decoration: InputDecoration(
+                      labelText: tx('Varsayılan klasör'),
+                      hintText: tx('/home/kullanici/projeler'),
                     ),
                   ),
                   if (digerleri.isNotEmpty) ...[
@@ -1972,22 +2154,23 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                     DropdownButtonFormField<String?>(
                       initialValue: uzerinden,
                       isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Bağlantı',
-                        helperText:
-                            'Sunucu yalnız başka bir makinenin ağından görünüyorsa '
-                            '(ör. ofisteki yerel IP) o makineyi seç.',
+                      decoration: InputDecoration(
+                        labelText: tx('Bağlantı'),
+                        helperText: tx(
+                          'Sunucu yalnız başka bir makinenin ağından görünüyorsa '
+                          '(ör. ofisteki yerel IP) o makineyi seç.',
+                        ),
                         helperMaxLines: 3,
                       ),
                       items: [
-                        const DropdownMenuItem(
+                        DropdownMenuItem(
                           value: null,
-                          child: Text('Doğrudan'),
+                          child: Text(tx('Doğrudan')),
                         ),
                         for (final d in digerleri)
                           DropdownMenuItem(
                             value: d,
-                            child: Text('$d üzerinden'),
+                            child: Text(tx('{x} üzerinden', {'x': d})),
                           ),
                       ],
                       onChanged: (v) => yenile(() => uzerinden = v),
@@ -2002,11 +2185,11 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Vazgeç'),
+              child: Text(tx('Vazgeç')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Kaydet'),
+              child: Text(tx('Kaydet')),
             ),
           ],
         ),
@@ -2134,7 +2317,7 @@ class _BaglantiRehberi extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: 'Kopyala',
+            tooltip: tx('Kopyala'),
             visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.copy_rounded, size: 16),
             onPressed: () => Clipboard.setData(ClipboardData(text: k)),
@@ -2146,49 +2329,61 @@ class _BaglantiRehberi extends StatelessWidget {
       tilePadding: EdgeInsets.zero,
       childrenPadding: const EdgeInsets.only(bottom: 8),
       expandedCrossAxisAlignment: CrossAxisAlignment.start,
-      title: const Text('Nasıl bağlanır?'),
-      subtitle: Text('SSH ya da Tailscale', style: kucuk),
+      title: Text(tx('Nasıl bağlanır?')),
+      subtitle: Text(tx('SSH ya da Tailscale'), style: kucuk),
       children: [
         Text(
-          '1. Makinede SSH sunucusu açık olmalı (LifeOS\'ta: '
-          'sudo systemctl enable --now sshd).',
+          tx(
+            '1. Makinede SSH sunucusu açık olmalı (LifeOS\'ta: '
+            'sudo systemctl enable --now sshd).',
+          ),
           style: kucuk,
         ),
         const SizedBox(height: 6),
         Text(
           ekle == null
-              ? '2. Önce yukarıdan bu telefonun SSH anahtarını oluştur; sonra '
-                    'makinede onu ~/.ssh/authorized_keys dosyasına ekle.'
-              : '2. Makinede bu telefonun anahtarını ekle:',
+              ? tx(
+                  '2. Önce yukarıdan bu telefonun SSH anahtarını oluştur; sonra '
+                  'makinede onu ~/.ssh/authorized_keys dosyasına ekle.',
+                )
+              : tx('2. Makinede bu telefonun anahtarını ekle:'),
           style: kucuk,
         ),
         if (ekle != null) komut(ekle),
         const SizedBox(height: 6),
         Text(
-          '3. Adres: makinenin sabit IP\'si ya da alan adı. Evin dışından '
-          'ulaşılamıyorsa Tailscale kullan:',
+          tx(
+            '3. Adres: makinenin sabit IP\'si ya da alan adı. Evin dışından '
+            'ulaşılamıyorsa Tailscale kullan:',
+          ),
           style: kucuk,
         ),
         const SizedBox(height: 4),
-        Text('• Makinede Tailscale\'i kur ve aç:', style: kucuk),
+        Text(tx('• Makinede Tailscale\'i kur ve aç:'), style: kucuk),
         komut('curl -fsSL https://tailscale.com/install.sh | sh'),
         komut('sudo tailscale up'),
         Text(
-          '• Telefona Play Store\'dan Tailscale uygulamasını kur, aynı hesapla '
-          'gir. Termux\'a ayrıca bir şey kurmak gerekmez: Tailscale Android\'de '
-          'VPN olarak çalışır, Termux\'un bağlantıları da onun üzerinden gider.',
+          tx(
+            '• Telefona Play Store\'dan Tailscale uygulamasını kur, aynı hesapla '
+            'gir. Termux\'a ayrıca bir şey kurmak gerekmez: Tailscale Android\'de '
+            'VPN olarak çalışır, Termux\'un bağlantıları da onun üzerinden gider.',
+          ),
           style: kucuk,
         ),
         const SizedBox(height: 4),
         Text(
-          '• Adres olarak makinenin Tailscale adını (tailscale status) ya da '
-          '100.x.y.z adresini yaz.',
+          tx(
+            '• Adres olarak makinenin Tailscale adını (tailscale status) ya da '
+            '100.x.y.z adresini yaz.',
+          ),
           style: kucuk,
         ),
         const SizedBox(height: 6),
         Text(
-          '4. Kaydettikten sonra "Dene" ile bağlantıyı sına. Asistan\'da bu '
-          'makineyi seçince LifeOS (ve kuruluysa LifeOS Folio) araçları bağlanır.',
+          tx(
+            '4. Kaydettikten sonra "Dene" ile bağlantıyı sına. Asistan\'da bu '
+            'makineyi seçince LifeOS (ve kuruluysa LifeOS Folio) araçları bağlanır.',
+          ),
           style: kucuk,
         ),
       ],
@@ -2242,21 +2437,24 @@ class _ArkaPlanBolumuState extends State<_ArkaPlanBolumu>
     final c = widget.calisma;
     return _Bolum(
       simge: Icons.notifications_active_outlined,
-      baslik: 'Arka planda çalışma',
-      aciklama:
-          'Telefon kilitlense ya da başka uygulamaya geçsen de Atölye ve '
-          'ajanlar çalışmayı sürdürsün.',
+      baslik: tx('Arka planda çalışma'),
+      aciklama: tx(
+        'Telefon kilitlense ya da başka uygulamaya geçsen de Atölye ve '
+        'ajanlar çalışmayı sürdürsün.',
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Bildirim alanında açık kal'),
-            subtitle: const Text(
-              'Küçük, sessiz bir "Atölye açık" bildirimi durur; Android '
-              'uygulamayı arka planda kapatmaz. Ajan çalışırken ve sesli '
-              'konuşmada her zaman açıktır. Bildirimdeki "Atölye\'den çık" '
-              'ile kapatabilirsin.',
+            title: Text(tx('Bildirim alanında açık kal')),
+            subtitle: Text(
+              tx(
+                'Küçük, sessiz bir "Atölye açık" bildirimi durur; Android '
+                'uygulamayı arka planda kapatmaz. Ajan çalışırken ve sesli '
+                'konuşmada her zaman açıktır. Bildirimdeki "Atölye\'den çık" '
+                'ile kapatabilirsin.',
+              ),
             ),
             value: c.ayarlar.arkaPlandaAcik,
             onChanged: (v) => setState(() => c.arkaPlandaAcikDegistir(v)),
@@ -2270,33 +2468,35 @@ class _ArkaPlanBolumuState extends State<_ArkaPlanBolumu>
                   : Icons.battery_alert_rounded,
               color: _muaf == true ? r.primary : r.error,
             ),
-            title: const Text('Atölye için pil kısıtlaması'),
+            title: Text(tx('Atölye için pil kısıtlaması')),
             subtitle: Text(
               _muaf == null
                   ? '…'
                   : _muaf!
-                  ? 'Kısıtlama yok: arka planda kapatılmaz.'
-                  : 'Kısıtlı: Android arka planda uygulamayı durdurabilir.',
+                  ? tx('Kısıtlama yok: arka planda kapatılmaz.')
+                  : tx('Kısıtlı: Android arka planda uygulamayı durdurabilir.'),
             ),
             trailing: _muaf == false
                 ? FilledButton.tonal(
                     onPressed: Bildirim.pilIzniIste,
-                    child: const Text('Kaldır'),
+                    child: Text(tx('Kaldır')),
                   )
                 : null,
           ),
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.terminal_rounded),
-            title: const Text('Termux için pil kısıtlaması'),
-            subtitle: const Text(
-              'Köprü ve ajanlar Termux\'ta çalışır. Termux\'un ayarında '
-              'Pil > "Kısıtlamasız" seç. Kurulum betiği Termux\'ta uyanık '
-              'kalma kilidini (termux-wake-lock) de açar.',
+            title: Text(tx('Termux için pil kısıtlaması')),
+            subtitle: Text(
+              tx(
+                'Köprü ve ajanlar Termux\'ta çalışır. Termux\'un ayarında '
+                'Pil > "Kısıtlamasız" seç. Kurulum betiği Termux\'ta uyanık '
+                'kalma kilidini (termux-wake-lock) de açar.',
+              ),
             ),
             trailing: TextButton(
               onPressed: Bildirim.termuxPilAyari,
-              child: const Text('Aç'),
+              child: Text(tx('Aç')),
             ),
           ),
         ],
@@ -2340,7 +2540,7 @@ class _GuncellemeBolumuState extends State<_GuncellemeBolumu> {
           DateTime.now().millisecondsSinceEpoch;
       _denetlendi = true;
     } catch (e) {
-      _hata = 'Denetlenemedi: $e';
+      _hata = '$e';
     } finally {
       if (mounted) setState(() => _denetleniyor = false);
     }
@@ -2354,23 +2554,29 @@ class _GuncellemeBolumuState extends State<_GuncellemeBolumu> {
     final k = _kurulu;
     return _Bolum(
       simge: Icons.system_update_alt_rounded,
-      baslik: 'Uygulama güncellemesi',
-      aciklama:
-          'Yeni sürümler GitHub\'daki $guncellemeDeposu deposundan gelir.',
+      baslik: tx('Uygulama güncellemesi'),
+      aciklama: tx('Yeni sürümler GitHub\'daki {d} deposundan gelir.', {
+        'd': guncellemeDeposu,
+      }),
       child: ListenableBuilder(
         listenable: Listenable.merge([yeniSurum, guncellemeIndirmesi]),
         builder: (context, _) {
           final yeni = yeniSurum.value;
           final ind = guncellemeIndirmesi.value;
           final kuruluyor = ind.calisiyor;
-          final hata = _hata ?? ind.hata;
+          final hata = _hata != null
+              ? tx('Denetlenemedi: {e}', {'e': _hata})
+              : ind.hata;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
                 k == null
-                    ? 'Kurulu sürüm okunuyor…'
-                    : 'Kurulu: ${k.ad} (yapı ${k.kod})',
+                    ? tx('Kurulu sürüm okunuyor…')
+                    : tx('Kurulu: {ad} (yapı {kod})', {
+                        'ad': k.ad,
+                        'kod': k.kod,
+                      }),
                 style: t.textTheme.bodyMedium,
               ),
               if (yeni != null) ...[
@@ -2385,18 +2591,19 @@ class _GuncellemeBolumuState extends State<_GuncellemeBolumu> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Yeni sürüm: ${yeni.ad}',
+                        tx('Yeni sürüm: {ad}', {'ad': yeni.ad}),
                         style: t.textTheme.titleSmall?.copyWith(
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                       Text(
                         [
-                          'yapı ${yeni.kod}',
+                          tx('yapı {kod}', {'kod': yeni.kod}),
                           if (yeni.tarih != null) _tarih(yeni.tarih!.toLocal()),
                           if (yeni.boyut > 0)
                             '${(yeni.boyut / 1e6).toStringAsFixed(0)} MB',
-                          if (yeni.sha256 == null) 'özet yok, doğrulanmayacak',
+                          if (yeni.sha256 == null)
+                            tx('özet yok, doğrulanmayacak'),
                         ].join(' · '),
                         style: t.textTheme.bodySmall?.copyWith(
                           color: r.onSurfaceVariant,
@@ -2409,7 +2616,9 @@ class _GuncellemeBolumuState extends State<_GuncellemeBolumu> {
                           Padding(
                             padding: const EdgeInsets.only(top: 4),
                             child: Text(
-                              '%${(ind.oran! * 100).toStringAsFixed(0)} indirildi',
+                              tx('%{n} indirildi', {
+                                'n': (ind.oran! * 100).toStringAsFixed(0),
+                              }),
                               style: t.textTheme.bodySmall,
                             ),
                           ),
@@ -2420,7 +2629,7 @@ class _GuncellemeBolumuState extends State<_GuncellemeBolumu> {
               ] else if (_denetlendi) ...[
                 const SizedBox(height: 6),
                 Text(
-                  'Güncelsin.',
+                  tx('Güncelsin.'),
                   style: t.textTheme.bodySmall?.copyWith(
                     color: r.onSurfaceVariant,
                   ),
@@ -2447,7 +2656,9 @@ class _GuncellemeBolumuState extends State<_GuncellemeBolumu> {
                               guncellemeyiBaslat(yeni);
                             },
                       icon: const Icon(Icons.download_rounded, size: 18),
-                      label: Text(kuruluyor ? 'İndiriliyor…' : 'İndir ve kur'),
+                      label: Text(
+                        kuruluyor ? tx('İndiriliyor…') : tx('İndir ve kur'),
+                      ),
                     ),
                   OutlinedButton.icon(
                     onPressed: _denetleniyor || kuruluyor ? null : _denetle,
@@ -2458,14 +2669,14 @@ class _GuncellemeBolumuState extends State<_GuncellemeBolumu> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.refresh_rounded, size: 18),
-                    label: const Text('Güncellemeleri denetle'),
+                    label: Text(tx('Güncellemeleri denetle')),
                   ),
                 ],
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Açılışta denetle'),
-                subtitle: const Text('Günde en çok bir kez'),
+                title: Text(tx('Açılışta denetle')),
+                subtitle: Text(tx('Günde en çok bir kez')),
                 value: a.guncellemeDenetle,
                 onChanged: (v) => setState(() => a.guncellemeDenetle = v),
               ),
@@ -2506,16 +2717,16 @@ class _IstemlerBolumuState extends State<_IstemlerBolumu> {
     final tamam = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(eski == null ? 'Yeni istem' : 'İstemi düzenle'),
+        title: Text(eski == null ? tx('Yeni istem') : tx('İstemi düzenle')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: ad,
-              decoration: const InputDecoration(
-                labelText: 'Kısa ad',
+              decoration: InputDecoration(
+                labelText: tx('Kısa ad'),
                 prefixText: '/',
-                helperText: 'Boşluksuz, ör. test',
+                helperText: tx('Boşluksuz, ör. test'),
               ),
             ),
             const SizedBox(height: 12),
@@ -2523,20 +2734,18 @@ class _IstemlerBolumuState extends State<_IstemlerBolumu> {
               controller: metin,
               minLines: 3,
               maxLines: 8,
-              decoration: const InputDecoration(
-                labelText: 'Ajana gidecek metin',
-              ),
+              decoration: InputDecoration(labelText: tx('Ajana gidecek metin')),
             ),
           ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Kaydet'),
+            child: Text(tx('Kaydet')),
           ),
         ],
       ),
@@ -2560,14 +2769,15 @@ class _IstemlerBolumuState extends State<_IstemlerBolumu> {
     final r = Theme.of(context).colorScheme;
     return _Bolum(
       simge: Icons.bolt_outlined,
-      baslik: 'Hazır istemler',
-      aciklama:
-          'Yazma kutusunda "/" yazınca çıkar; seçince metni kutuya gelir, '
-          'göndermeden önce düzenleyebilirsin.',
+      baslik: tx('Hazır istemler'),
+      aciklama: tx(
+        'Yazma kutusunda "/" yazınca çıkar; seçince metni kutuya gelir, '
+        'göndermeden önce düzenleyebilirsin.',
+      ),
       sag: TextButton.icon(
         onPressed: _duzenle,
         icon: const Icon(Icons.add, size: 16),
-        label: const Text('Ekle'),
+        label: Text(tx('Ekle')),
       ),
       child: Column(
         children: [
@@ -2583,18 +2793,18 @@ class _IstemlerBolumuState extends State<_IstemlerBolumu> {
               ),
               onTap: () => _duzenle(i),
               trailing: IconButton(
-                tooltip: 'Sil',
+                tooltip: tx('Sil'),
                 icon: const Icon(Icons.delete_outline),
                 onPressed: () => _kaydet([..._liste]..removeAt(i)),
               ),
             ),
           if (_liste.isEmpty)
-            Text('İstem yok.', style: TextStyle(color: r.onSurfaceVariant)),
+            Text(tx('İstem yok.'), style: TextStyle(color: r.onSurfaceVariant)),
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton(
               onPressed: () => _kaydet(varsayilanIstemler),
-              child: const Text('Varsayılanlara dön'),
+              child: Text(tx('Varsayılanlara dön')),
             ),
           ),
         ],
@@ -2648,19 +2858,22 @@ class _BagliUygulamalarBolumuState extends State<_BagliUygulamalarBolumu> {
     final evet = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('$ad bağlantısı kaldırılsın mı?'),
+        title: Text(tx('{ad} bağlantısı kaldırılsın mı?', {'ad': ad})),
         content: Text(
-          '$ad köprüye bir daha bağlanamaz, açık sohbetleri silinir. '
-          'Yeniden bağlanmak isterse izin yine sorulur.',
+          tx(
+            '{ad} köprüye bir daha bağlanamaz, açık sohbetleri silinir. '
+            'Yeniden bağlanmak isterse izin yine sorulur.',
+            {'ad': ad},
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Kaldır'),
+            child: Text(tx('Kaldır')),
           ),
         ],
       ),
@@ -2672,8 +2885,9 @@ class _BagliUygulamalarBolumuState extends State<_BagliUygulamalarBolumu> {
       });
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Kaldırılamadı: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Kaldırılamadı: {e}', {'e': e}))),
+        );
       }
     }
     await _yukle();
@@ -2686,13 +2900,14 @@ class _BagliUygulamalarBolumuState extends State<_BagliUygulamalarBolumu> {
     final liste = _liste;
     return _Bolum(
       simge: Icons.apps_outlined,
-      baslik: 'Bağlı uygulamalar',
-      aciklama:
-          'İzin verdiğin uygulamalar (ör. Folio) telefondaki Claude Code ve '
-          'Codex\'e Atölye üzerinden soru sorar. Yalnız kendi sohbetlerini '
-          'görürler; projelerin ve sunucuların onlara kapalıdır.',
+      baslik: tx('Bağlı uygulamalar'),
+      aciklama: tx(
+        'İzin verdiğin uygulamalar (ör. Folio) telefondaki Claude Code ve '
+        'Codex\'e Atölye üzerinden soru sorar. Yalnız kendi sohbetlerini '
+        'görürler; projelerin ve sunucuların onlara kapalıdır.',
+      ),
       sag: IconButton(
-        tooltip: 'Yenile',
+        tooltip: tx('Yenile'),
         onPressed: _yukle,
         icon: const Icon(Icons.refresh, size: 20),
       ),
@@ -2702,8 +2917,10 @@ class _BagliUygulamalarBolumuState extends State<_BagliUygulamalarBolumu> {
           ? const Center(child: CircularProgressIndicator())
           : liste.isEmpty
           ? Text(
-              'Bağlı uygulama yok. Bir uygulama bağlanmak istediğinde Atölye '
-              'izin sorar.',
+              tx(
+                'Bağlı uygulama yok. Bir uygulama bağlanmak istediğinde Atölye '
+                'izin sorar.',
+              ),
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             )
           : Column(
@@ -2718,14 +2935,19 @@ class _BagliUygulamalarBolumuState extends State<_BagliUygulamalarBolumu> {
                     ),
                     title: Text(x['etiket'] as String? ?? x['paket'] as String),
                     subtitle: Text(
-                      '${x['paket']} · '
-                      '${x['bagli'] == true ? 'bağlı' : 'bağlı değil'}'
-                      '${(x['oturum'] as int? ?? 0) > 0 ? ' · ${x['oturum']} sohbet' : ''}',
+                      [
+                        '${x['paket']}',
+                        x['bagli'] == true ? tx('bağlı') : tx('bağlı değil'),
+                        if ((x['oturum'] as int? ?? 0) == 1)
+                          tx('1 sohbet')
+                        else if ((x['oturum'] as int? ?? 0) > 1)
+                          tx('{n} sohbet', {'n': x['oturum']}),
+                      ].join(' · '),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                     trailing: IconButton(
-                      tooltip: 'Bağlantıyı kaldır',
+                      tooltip: tx('Bağlantıyı kaldır'),
                       icon: const Icon(Icons.link_off_rounded),
                       onPressed: () => _kaldir(x),
                     ),
@@ -2775,8 +2997,9 @@ class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
       await widget.calisma.istemci.iste('proje_izni_sil', alanlar);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Silinemedi: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Silinemedi: {e}', {'e': e}))),
+        );
       }
     }
     await _yukle();
@@ -2794,13 +3017,14 @@ class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
     final projeler = _projeler;
     return _Bolum(
       simge: Icons.verified_user_outlined,
-      baslik: 'Proje izinleri',
-      aciklama:
-          'Bir oturumda seçtiğin izin kipi o projenin yeni oturumlarında da '
-          'kullanılır. Onaylarda "Bu projede hep" dediğin araçlar o projede '
-          'bir daha sorulmaz.',
+      baslik: tx('Proje izinleri'),
+      aciklama: tx(
+        'Bir oturumda seçtiğin izin kipi o projenin yeni oturumlarında da '
+        'kullanılır. Onaylarda "Bu projede hep" dediğin araçlar o projede '
+        'bir daha sorulmaz.',
+      ),
       sag: IconButton(
-        tooltip: 'Yenile',
+        tooltip: tx('Yenile'),
         onPressed: _yukle,
         icon: const Icon(Icons.refresh, size: 20),
       ),
@@ -2810,7 +3034,7 @@ class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
           ? const Center(child: CircularProgressIndicator())
           : projeler.isEmpty
           ? Text(
-              'Henüz kayıtlı proje izni yok.',
+              tx('Henüz kayıtlı proje izni yok.'),
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             )
           : Column(
@@ -2843,7 +3067,7 @@ class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
                 ),
               ),
               IconButton(
-                tooltip: 'Bu projenin izinlerini unut',
+                tooltip: tx('Bu projenin izinlerini unut'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _sil({'anahtar': anahtar}),
                 icon: const Icon(Icons.delete_outline, size: 20),
@@ -2857,7 +3081,7 @@ class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
               if (mod != null)
                 InputChip(
                   avatar: Icon(bicim(mod).$4, size: 16),
-                  label: Text('Kip: ${bicim(mod).$2}'),
+                  label: Text(tx('Kip: {x}', {'x': bicim(mod).$2})),
                   onDeleted: () => _sil({'anahtar': anahtar, 'mod_sil': true}),
                 ),
               for (final e in hep.entries)
@@ -2872,7 +3096,7 @@ class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
           ),
           if (mod == null && hep.isEmpty)
             Text(
-              'Kayıt yok',
+              tx('Kayıt yok'),
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             ),
         ],
@@ -2889,47 +3113,48 @@ typedef AyarKategorisi = ({
   IconData simge,
 });
 
-const List<AyarKategorisi> ayarKategorileri = [
+/// Getter: adlar her çağrıda seçili dilde gelir.
+List<AyarKategorisi> get ayarKategorileri => [
   (
     kimlik: 'ajanlar',
-    ad: 'Ajanlar ve izinler',
-    aciklama: 'Kurulum, giriş, proje izinleri',
+    ad: tx('Ajanlar ve izinler'),
+    aciklama: tx('Kurulum, giriş, proje izinleri'),
     simge: Icons.smart_toy_outlined,
   ),
   (
     kimlik: 'ses',
-    ad: 'Yankı ve sesli konuşma',
-    aciklama: 'Ses, dil, sesle onay',
+    ad: tx('Yankı ve sesli konuşma'),
+    aciklama: tx('Ses, dil, sesle onay'),
     simge: Icons.graphic_eq_rounded,
   ),
   (
     kimlik: 'baglanti',
-    ad: 'GitHub, SSH ve sunucular',
-    aciklama: 'Hesap, anahtar, uzak makineler',
+    ad: tx('GitHub, SSH ve sunucular'),
+    aciklama: tx('Hesap, anahtar, uzak makineler'),
     simge: Icons.dns_outlined,
   ),
   (
     kimlik: 'termux',
-    ad: 'Termux ve paketler',
-    aciklama: 'Geliştirme araçları, depolama, Ubuntu',
+    ad: tx('Termux ve paketler'),
+    aciklama: tx('Geliştirme araçları, depolama, Ubuntu'),
     simge: Icons.terminal,
   ),
   (
     kimlik: 'otomasyon',
-    ad: 'Hazır istemler ve zamanlanmış işler',
-    aciklama: 'Kısayol istemleri, saatli görevler',
+    ad: tx('Hazır istemler ve zamanlanmış işler'),
+    aciklama: tx('Kısayol istemleri, saatli görevler'),
     simge: Icons.schedule_outlined,
   ),
   (
     kimlik: 'gorunum',
-    ad: 'Görünüm, bildirim ve widget',
-    aciklama: 'Tema, tam ekran, arka planda çalışma, widget',
+    ad: tx('Görünüm, bildirim ve widget'),
+    aciklama: tx('Tema, tam ekran, arka planda çalışma, widget'),
     simge: Icons.palette_outlined,
   ),
   (
     kimlik: 'uygulama',
-    ad: 'Güncelleme ve köprü',
-    aciklama: 'Uygulama sürümü, köprü',
+    ad: tx('Güncelleme ve köprü'),
+    aciklama: tx('Uygulama sürümü, köprü'),
     simge: Icons.system_update_outlined,
   ),
 ];
@@ -2976,19 +3201,21 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
     final evet = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('${x['ad']} kaldırılsın mı?'),
-        content: const Text(
-          'Bu cihazın tünel anahtarı silinir; o cihaz bu köprüye bir daha bağlanamaz '
-          '(yeniden eklemek için o cihazda profili yeniden oluşturmak gerekir).',
+        title: Text(tx('{ad} kaldırılsın mı?', {'ad': x['ad']})),
+        content: Text(
+          tx(
+            'Bu cihazın tünel anahtarı silinir; o cihaz bu köprüye bir daha bağlanamaz '
+            '(yeniden eklemek için o cihazda profili yeniden oluşturmak gerekir).',
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Kaldır'),
+            child: Text(tx('Kaldır')),
           ),
         ],
       ),
@@ -2998,8 +3225,9 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
       await c.istemci.iste('kopru_cihazi_kaldir', {'anahtar': x['anahtar']});
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Kaldırılamadı: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Kaldırılamadı: {e}', {'e': e}))),
+        );
       }
     }
     await _cihazlariYukle();
@@ -3016,12 +3244,13 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
         final etkin = c.profil?['id'];
         return _Bolum(
           simge: Icons.hub_outlined,
-          baslik: 'Köprü profilleri',
-          aciklama:
-              'Başka bir makinedeki Atölye\'ye bağlan: oradaki oturumlar, onaylar ve bildirimler '
-              'burada görünür. Aşağıdaki sunuculardan birinde "Atölye\'sine bağlan"a dokun; '
-              'köprü orada yoksa kurulur. Bağlantı SSH tüneliyle kurulur; bu cihazın oraya '
-              'eklenen anahtarı yalnız köprüye tünel açabilir, komut çalıştıramaz.',
+          baslik: tx('Köprü profilleri'),
+          aciklama: tx(
+            'Başka bir makinedeki Atölye\'ye bağlan: oradaki oturumlar, onaylar ve bildirimler '
+            'burada görünür. Aşağıdaki sunuculardan birinde "Atölye\'sine bağlan"a dokun; '
+            'köprü orada yoksa kurulur. Bağlantı SSH tüneliyle kurulur; bu cihazın oraya '
+            'eklenen anahtarı yalnız köprüye tünel açabilir, komut çalıştıramaz.',
+          ),
           // Profiller bu cihazın köprüsünün işi: başka makinenin profiline geçilmişken ya da
           // profil değişirken (köprü sürümü henüz okunmadı) "eski" denmez.
           child:
@@ -3032,9 +3261,15 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      'Bu özellik köprünün ${Calisma.gerekenKopruSurumu} sürümünü istiyor; '
-                      'bağlı köprü ${c.kopruSurumu ?? 'eski'}. Köprüyü güncelleyince '
-                      'profiller ve sunucuların yanındaki "Atölye\'sine bağlan" düğmesi görünür.',
+                      tx(
+                        'Bu özellik köprünün {g} sürümünü istiyor; '
+                        'bağlı köprü {s}. Köprüyü güncelleyince '
+                        'profiller ve sunucuların yanındaki "Atölye\'sine bağlan" düğmesi görünür.',
+                        {
+                          'g': Calisma.gerekenKopruSurumu,
+                          's': c.kopruSurumu ?? tx('eski'),
+                        },
+                      ),
                       style: t.textTheme.bodySmall?.copyWith(color: r.error),
                     ),
                     const SizedBox(height: 8),
@@ -3052,14 +3287,18 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
                                     content: Text(
-                                      tamam ? 'Köprü güncellendi.' : 'Köprü güncellenemedi; Güncelleme ve köprü › "Araçları yeniden kur"u dene.',
+                                      tamam
+                                          ? tx('Köprü güncellendi.')
+                                          : tx(
+                                              'Köprü güncellenemedi; Güncelleme ve köprü › "Araçları yeniden kur"u dene.',
+                                            ),
                                     ),
                                   ),
                                 );
                                 await _cihazlariYukle();
                               },
                         icon: const Icon(Icons.system_update, size: 18),
-                        label: const Text('Köprüyü güncelle'),
+                        label: Text(tx('Köprüyü güncelle')),
                       ),
                     ),
                   ],
@@ -3076,8 +3315,10 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                           ListTile(
                             contentPadding: EdgeInsets.zero,
                             leading: const Radio<String>(value: '__yerel'),
-                            title: const Text('Bu cihaz'),
-                            subtitle: Text(_buCihaz ?? 'Bu cihazın köprüsü'),
+                            title: Text(tx('Bu cihaz')),
+                            subtitle: Text(
+                              _buCihaz ?? tx('Bu cihazın köprüsü'),
+                            ),
                             onTap: () => c.profilSec(null),
                           ),
                           for (final p in profiller)
@@ -3091,15 +3332,18 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                                   Text(
                                     [
                                       if (p['makine'] != null) p['makine'],
-                                      'sunucu: ${p['sunucu']}',
-                                      'port ${p['port']}',
+                                      tx('sunucu: {s}', {'s': p['sunucu']}),
+                                      tx('port {p}', {'p': p['port']}),
                                     ].join('  ·  '),
                                   ),
                                   if (c.ayniMakine(p) case final x?)
                                     Text(
-                                      'Bu, ${x['ad']} ile aynı makine: "${p['sunucu']}" '
-                                      'kaydının adresi o makineye çıkıyor. Sunucunun '
-                                      'adresini kontrol et ya da bu profili sil.',
+                                      tx(
+                                        'Bu, {ad} ile aynı makine: "{s}" '
+                                        'kaydının adresi o makineye çıkıyor. Sunucunun '
+                                        'adresini kontrol et ya da bu profili sil.',
+                                        {'ad': x['ad'], 's': p['sunucu']},
+                                      ),
                                       style: TextStyle(
                                         color: Theme.of(context)
                                             .colorScheme
@@ -3110,7 +3354,7 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                               ),
                               onTap: () => c.profilSec(p['id'] as String),
                               trailing: IconButton(
-                                tooltip: 'Profili sil',
+                                tooltip: tx('Profili sil'),
                                 icon: const Icon(Icons.delete_outline),
                                 onPressed: () => c.profilSil(p['id'] as String),
                               ),
@@ -3120,14 +3364,14 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                     ),
                     if (profiller.isEmpty)
                       Text(
-                        'Henüz profil yok.',
+                        tx('Henüz profil yok.'),
                         style: t.textTheme.bodySmall?.copyWith(
                           color: r.onSurfaceVariant,
                         ),
                       ),
                     const Divider(height: 24),
                     Text(
-                      'Bu köprüye bağlanabilen cihazlar',
+                      tx('Bu köprüye bağlanabilen cihazlar'),
                       style: t.textTheme.titleSmall,
                     ),
                     const SizedBox(height: 4),
@@ -3135,7 +3379,7 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                       const LinearProgressIndicator()
                     else if (_cihazlar!.isEmpty)
                       Text(
-                        'Başka cihaz eklenmemiş.',
+                        tx('Başka cihaz eklenmemiş.'),
                         style: t.textTheme.bodySmall?.copyWith(
                           color: r.onSurfaceVariant,
                         ),
@@ -3146,9 +3390,11 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                           contentPadding: EdgeInsets.zero,
                           leading: const Icon(Icons.devices_other_outlined),
                           title: Text(x['ad'] as String? ?? '?'),
-                          subtitle: Text('anahtar …${x['anahtar']}'),
+                          subtitle: Text(
+                            tx('anahtar …{a}', {'a': x['anahtar']}),
+                          ),
                           trailing: IconButton(
-                            tooltip: 'Kaldır',
+                            tooltip: tx('Kaldır'),
                             icon: const Icon(Icons.link_off),
                             onPressed: () => _cihaziKaldir(x),
                           ),

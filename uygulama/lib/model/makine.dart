@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../servis/kopru_istemci.dart';
+import '../dil/dil.dart';
 
 /// Etkin olmayan bir makinenin köprüsüne arka planda açık tutulan bağlantı:
 /// "Bu cihaz" (başka bir profil etkinken) ya da bir köprü profili (Ofis PC,
@@ -158,7 +159,7 @@ class Makine extends ChangeNotifier {
   String baslik(String? oturum) {
     final o = oturumlar.where((x) => x['id'] == oturum).firstOrNull;
     final b = (o?['baslik'] as String?)?.trim();
-    return b == null || b.isEmpty ? 'Oturum' : b;
+    return b == null || b.isEmpty ? tx('Oturum') : b;
   }
 
   @override

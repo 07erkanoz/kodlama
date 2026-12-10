@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ekran/ayarlar_ekrani.dart';
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../servis/kopru_istemci.dart';
 
@@ -61,8 +62,8 @@ class SshHataKarti extends StatelessWidget {
                   children: [
                     Text(
                       sunucu == null
-                          ? 'SSH bağlantısı kurulamadı'
-                          : '$sunucu: bağlantı kurulamadı',
+                          ? tx('SSH bağlantısı kurulamadı')
+                          : tx('{s}: bağlantı kurulamadı', {'s': sunucu}),
                       style: t.textTheme.titleSmall,
                     ),
                     const SizedBox(height: 2),
@@ -79,7 +80,7 @@ class SshHataKarti extends StatelessWidget {
             children: [
               TextButton(
                 onPressed: () => _ham(context),
-                child: const Text('Ayrıntı'),
+                child: Text(tx('Ayrıntı')),
               ),
               if (tur == 'anahtar_degisti')
                 FilledButton.tonalIcon(
@@ -93,7 +94,7 @@ class SshHataKarti extends StatelessWidget {
                     }
                   },
                   icon: const Icon(Icons.fingerprint, size: 18),
-                  label: const Text('Anahtarı incele'),
+                  label: Text(tx('Anahtarı incele')),
                 ),
               if (tur == 'yetki')
                 FilledButton.tonalIcon(
@@ -104,13 +105,13 @@ class SshHataKarti extends StatelessWidget {
                     ),
                   ),
                   icon: const Icon(Icons.key_outlined, size: 18),
-                  label: const Text('Anahtarı gönder'),
+                  label: Text(tx('Anahtarı gönder')),
                 ),
               if (tur != 'anahtar_degisti' && tur != 'yetki' && cozuldu != null)
                 FilledButton.tonalIcon(
                   onPressed: cozuldu,
                   icon: const Icon(Icons.refresh, size: 18),
-                  label: const Text('Yeniden dene'),
+                  label: Text(tx('Yeniden dene')),
                 ),
             ],
           ),
@@ -124,17 +125,17 @@ class SshHataKarti extends StatelessWidget {
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('SSH çıktısı'),
+        title: Text(tx('SSH çıktısı')),
         content: SingleChildScrollView(
           child: SelectableText(
-            ham.isEmpty ? '(çıktı yok)' : ham,
+            ham.isEmpty ? tx('(çıktı yok)') : ham,
             style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Kapat'),
+            child: Text(tx('Kapat')),
           ),
         ],
       ),
@@ -193,7 +194,7 @@ Future<bool> anahtarDegistiDiyalogu(
         );
         return AlertDialog(
           icon: Icon(Icons.gpp_maybe_outlined, color: r.error),
-          title: const Text('Sunucunun anahtarı değişmiş'),
+          title: Text(tx('Sunucunun anahtarı değişmiş')),
           content: SizedBox(
             width: 460,
             child: SingleChildScrollView(
@@ -202,27 +203,30 @@ Future<bool> anahtarDegistiDiyalogu(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${ayrinti['sunucu'] ?? ayrinti['host']} daha önce farklı bir '
-                    'kimlik anahtarıyla bağlanıyordu. Sunucuyu yeniden kurduysan '
-                    'ya da SSH anahtarlarını yenilediysen bu normal. Öyle bir şey '
-                    'yapmadıysan güvenme: araya biri girmiş olabilir.',
+                    tx(
+                      '{s} daha önce farklı bir kimlik anahtarıyla bağlanıyordu. Sunucuyu yeniden kurduysan ya da SSH anahtarlarını yenilediysen bu normal. Öyle bir şey yapmadıysan güvenme: araya biri girmiş olabilir.',
+                      {'s': ayrinti['sunucu'] ?? ayrinti['host']},
+                    ),
                   ),
                   if (yeni == null)
                     Padding(
                       padding: const EdgeInsets.only(top: 12),
                       child: Text(
-                        'Sunucuya şu an ulaşılamadığı için yeni anahtar okunamadı. '
-                        'Biraz sonra yeniden dene.',
+                        tx(
+                          'Sunucuya şu an ulaşılamadığı için yeni anahtar okunamadı. Biraz sonra yeniden dene.',
+                        ),
                         style: TextStyle(color: r.error),
                       ),
                     )
                   else ...[
-                    parmak('Sunucunun şimdiki anahtarı', yeni, vurgu: true),
-                    for (final e in eskiler) parmak('Kayıtlı eski anahtar', e),
+                    parmak(tx('Sunucunun şimdiki anahtarı'), yeni, vurgu: true),
+                    for (final e in eskiler)
+                      parmak(tx('Kayıtlı eski anahtar'), e),
                     const SizedBox(height: 14),
-                    const Text(
-                      'Emin olmak için sunucuda şunu çalıştır; çıkan SHA256 '
-                      'yukarıdakiyle aynı olmalı:',
+                    Text(
+                      tx(
+                        'Emin olmak için sunucuda şunu çalıştır; çıkan SHA256 yukarıdakiyle aynı olmalı:',
+                      ),
                     ),
                     const SizedBox(height: 6),
                     Container(
@@ -243,7 +247,7 @@ Future<bool> anahtarDegistiDiyalogu(
                             ),
                           ),
                           IconButton(
-                            tooltip: 'Kopyala',
+                            tooltip: tx('Kopyala'),
                             iconSize: 18,
                             onPressed: () =>
                                 Clipboard.setData(ClipboardData(text: denetim)),
@@ -265,7 +269,7 @@ Future<bool> anahtarDegistiDiyalogu(
           actions: [
             TextButton(
               onPressed: calisiyor ? null : () => Navigator.pop(context, false),
-              child: const Text('Vazgeç'),
+              child: Text(tx('Vazgeç')),
             ),
             if (yeni != null)
               FilledButton(
@@ -294,7 +298,7 @@ Future<bool> anahtarDegistiDiyalogu(
                         dimension: 16,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text('Yeni anahtara güven'),
+                    : Text(tx('Yeni anahtara güven')),
               ),
           ],
         );
@@ -302,9 +306,8 @@ Future<bool> anahtarDegistiDiyalogu(
     ),
   );
   if (sonuc == true && context.mounted) {
-    ScaffoldMessenger.maybeOf(
-      context,
-    )?.showSnackBar(const SnackBar(content: Text('Yeni anahtar kaydedildi.')));
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(tx('Yeni anahtar kaydedildi.'))));
   }
   return sonuc == true;
 }

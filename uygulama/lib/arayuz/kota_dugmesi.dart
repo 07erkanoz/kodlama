@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../ekran/oturum_listesi.dart';
 import '../model/calisma.dart';
+import '../dil/dil.dart';
 
 /// Telefonun üst çubuğunda kullanım: en dolu sınırın yüzdesini gösteren küçük
 /// bir halka. Dokununca bütün sınırlar (Claude, Codex; birden çok makine varsa
@@ -31,7 +32,7 @@ class KotaDugmesi extends StatelessWidget {
         ? const Color(0xFFF59E0B)
         : r.primary;
     return IconButton(
-      tooltip: 'Kullanım sınırları · en çok %$en',
+      tooltip: tx('Kullanım sınırları · en çok %{n}', {'n': en}),
       onPressed: () => _ac(context),
       icon: SizedBox.square(
         dimension: 26,

@@ -9,6 +9,7 @@ import '../servis/bildirim.dart';
 import '../servis/kopru_istemci.dart';
 import 'bildirim_yoneticisi.dart';
 import 'calisma.dart';
+import '../dil/dil.dart';
 
 /// Ana ekran widget'ını besler: çalışan ajanlar, bekleyen onaylar, son
 /// oturumlar ve kota. Durum değiştikçe (kısa bir bekleyişle) özet JSON'u
@@ -54,7 +55,10 @@ class WidgetYoneticisi {
     'codex' => 'Codex',
     'agy' => 'Antigravity',
     'opencode' => 'OpenCode',
-    _ => ajan.isEmpty ? 'Ajan' : '${ajan[0].toUpperCase()}${ajan.substring(1)}',
+    _ =>
+      ajan.isEmpty
+          ? tx('Ajan')
+          : '${ajan[0].toUpperCase()}${ajan.substring(1)}',
   };
 
   static String _baslik(Map o) {
@@ -107,7 +111,7 @@ class WidgetYoneticisi {
         'rid': e['rid'],
         'kimlik': BildirimYoneticisi.kimlik(ilkId),
         'ajanAdi': _kisaAd((o?['ajan'] as String?) ?? ''),
-        'baslik': o == null ? 'Oturum' : _baslik(o),
+        'baslik': o == null ? tx('Oturum') : _baslik(o),
         'metin': [
           if ((e['arac'] as String?)?.isNotEmpty == true) e['arac'],
           if ((e['ozet'] as String?)?.isNotEmpty == true) e['ozet'],

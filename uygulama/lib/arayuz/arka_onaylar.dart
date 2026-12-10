@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../model/calisma.dart';
+import '../dil/dil.dart';
 
 /// Etkin olmayan makinelerden (Ofis PC, sunucu…) gelen bekleyen onaylar: sohbet
 /// alanının üstünde kart olarak. Düğmeler kararı doğrudan o makinenin köprüsüne
@@ -70,10 +71,10 @@ class ArkaOnaylar extends StatelessWidget {
                         spacing: 6,
                         runSpacing: 4,
                         children: [
-                          for (final (karar, ad) in const [
-                            ('izin', 'İzin ver'),
-                            ('hep', 'Hep'),
-                            ('red', 'Reddet'),
+                          for (final (karar, ad) in [
+                            ('izin', tx('İzin ver')),
+                            ('hep', tx('Hep')),
+                            ('red', tx('Reddet')),
                           ])
                             OutlinedButton(
                               style: OutlinedButton.styleFrom(
@@ -94,7 +95,7 @@ class ArkaOnaylar extends StatelessWidget {
                                   .firstOrNull;
                               if (ozet != null) calisma.makinedeAc(m.id, ozet);
                             },
-                            child: const Text('Aç'),
+                            child: Text(tx('Aç')),
                           ),
                         ],
                       ),
@@ -118,8 +119,9 @@ class ArkaOnaylar extends StatelessWidget {
       await calisma.onayVer(oturum, rid, karar);
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Onay iletilemedi: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Onay iletilemedi: {e}', {'e': e}))),
+        );
       }
     }
   }

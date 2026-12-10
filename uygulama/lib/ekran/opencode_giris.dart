@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 
 /// OpenCode'a sağlayıcı girişi, terminalsiz: köprü OpenCode'un kendi giriş
@@ -62,7 +63,7 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                     child: Text(
-                      '${e['ad']} · giriş yöntemi',
+                      tx('{ad} · giriş yöntemi', {'ad': e['ad']}),
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
@@ -76,8 +77,8 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
                       title: Text(y['etiket'] as String? ?? ''),
                       subtitle: Text(
                         y['tur'] == 'anahtar'
-                            ? 'Sağlayıcının verdiği anahtarı yapıştır'
-                            : 'Tarayıcıda hesabınla giriş yap',
+                            ? tx('Sağlayıcının verdiği anahtarı yapıştır')
+                            : tx('Tarayıcıda hesabınla giriş yap'),
                       ),
                       onTap: () => Navigator.pop(context, y),
                     ),
@@ -158,7 +159,7 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
           decoration: InputDecoration(
             hintText: ipucu,
             suffixIcon: IconButton(
-              tooltip: 'Yapıştır',
+              tooltip: tx('Yapıştır'),
               icon: const Icon(Icons.content_paste_rounded),
               onPressed: () async {
                 final p = await Clipboard.getData(Clipboard.kTextPlain);
@@ -170,11 +171,11 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, kutu.text.trim()),
-            child: const Text('Tamam'),
+            child: Text(tx('Tamam')),
           ),
         ],
       ),
@@ -186,8 +187,8 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
     Map<String, dynamic> cevap,
   ) async {
     final anahtar = await _metinSor(
-      '${e['ad']} anahtarı',
-      ipucu: 'Anahtarı yapıştır',
+      tx('{ad} anahtarı', {'ad': e['ad']}),
+      ipucu: tx('Anahtarı yapıştır'),
       gizli: true,
     );
     if (anahtar == null || anahtar.isEmpty || !mounted) return;
@@ -197,10 +198,10 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
         'anahtar': anahtar,
         if (cevap.isNotEmpty) 'cevap': cevap,
       });
-      _mesaj('${e['ad']} bağlandı');
+      _mesaj(tx('{ad} bağlandı', {'ad': e['ad']}));
       _yenile();
     } catch (h) {
-      _mesaj('Kaydedilemedi: $h');
+      _mesaj(tx('Kaydedilemedi: {h}', {'h': h}));
     }
   }
 
@@ -217,7 +218,7 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
         if (cevap.isNotEmpty) 'cevap': cevap,
       });
     } catch (h) {
-      _mesaj('Giriş başlatılamadı: $h');
+      _mesaj(tx('Giriş başlatılamadı: {h}', {'h': h}));
       return;
     }
     if (!mounted) return;
@@ -227,7 +228,7 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
       builder: (_) => _CihazGirisi(calisma: c, entegrasyon: e, deneme: d),
     );
     if (tamam == true) {
-      _mesaj('${e['ad']} bağlandı');
+      _mesaj(tx('{ad} bağlandı', {'ad': e['ad']}));
       _yenile();
     }
   }
@@ -238,10 +239,10 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
     final r = t.colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: Text('OpenCode girişi · ${c.kopruEtiketi}'),
+        title: Text(tx('OpenCode girişi · {yer}', {'yer': c.kopruEtiketi})),
         actions: [
           IconButton(
-            tooltip: 'Yenile',
+            tooltip: tx('Yenile'),
             onPressed: _yenile,
             icon: const Icon(Icons.refresh),
           ),
@@ -255,20 +256,20 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  'Sağlayıcılar alınamadı: ${s.error}',
+                  tx('Sağlayıcılar alınamadı: {h}', {'h': s.error}),
                   textAlign: TextAlign.center,
                 ),
               ),
             );
           }
           if (!s.hasData) {
-            return const Center(
+            return Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  CircularProgressIndicator(),
-                  SizedBox(height: 14),
-                  Text('OpenCode açılıyor…'),
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 14),
+                  Text(tx('OpenCode açılıyor…')),
                 ],
               ),
             );
@@ -286,8 +287,9 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
                 child: Text(
-                  'Ücretsiz modeller girişsiz çalışır. Başka sağlayıcıların '
-                  'modelleri için hesabınla gir ya da anahtarını yapıştır.',
+                  tx(
+                    'Ücretsiz modeller girişsiz çalışır. Başka sağlayıcıların modelleri için hesabınla gir ya da anahtarını yapıştır.',
+                  ),
                   style: t.textTheme.bodySmall?.copyWith(
                     color: r.onSurfaceVariant,
                   ),
@@ -296,9 +298,9 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                 child: TextField(
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText: 'Sağlayıcı ara',
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    hintText: tx('Sağlayıcı ara'),
                     isDense: true,
                   ),
                   onChanged: (v) => setState(() => _ara = v),
@@ -317,9 +319,9 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
                       subtitle: Text(
                         cihaz
                             ? (yontemler.any((y) => y['tur'] == 'anahtar')
-                                  ? 'Hesapla giriş ya da anahtar'
-                                  : 'Hesapla giriş')
-                            : 'Anahtar',
+                                  ? tx('Hesapla giriş ya da anahtar')
+                                  : tx('Hesapla giriş'))
+                            : tx('Anahtar'),
                       ),
                       trailing: e['bagli'] == true
                           ? const Icon(
@@ -395,10 +397,12 @@ class _CihazGirisiState extends State<_CihazGirisi> {
           Navigator.pop(context, true);
         case 'failed':
           _saat?.cancel();
-          setState(() => _hata = r['mesaj'] as String? ?? 'Giriş başarısız');
+          setState(
+            () => _hata = r['mesaj'] as String? ?? tx('Giriş başarısız'),
+          );
         case 'expired':
           _saat?.cancel();
-          setState(() => _hata = 'Sürenin dolması: girişi yeniden başlat.');
+          setState(() => _hata = tx('Sürenin dolması: girişi yeniden başlat.'));
       }
     } catch (_) {}
   }
@@ -438,20 +442,20 @@ class _CihazGirisiState extends State<_CihazGirisi> {
     final kod = d['kod'] as String?;
     final url = d['url'] as String?;
     return AlertDialog(
-      title: Text('${widget.entegrasyon['ad']} girişi'),
+      title: Text(tx('{ad} girişi', {'ad': widget.entegrasyon['ad']})),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (kod != null) ...[
-            const Text('1. Bu kodu kopyaladım; tarayıcıda istenince yapıştır:'),
+            Text(tx('1. Bu kodu kopyaladım; tarayıcıda istenince yapıştır:')),
             const SizedBox(height: 8),
             InkWell(
               onTap: () {
                 Clipboard.setData(ClipboardData(text: kod));
                 ScaffoldMessenger.of(
                   context,
-                ).showSnackBar(const SnackBar(content: Text('Kod kopyalandı')));
+                ).showSnackBar(SnackBar(content: Text(tx('Kod kopyalandı'))));
               },
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 12),
@@ -481,40 +485,42 @@ class _CihazGirisiState extends State<_CihazGirisi> {
                 mode: LaunchMode.externalApplication,
               ),
               icon: const Icon(Icons.open_in_browser),
-              label: Text(kod != null ? '2. Tarayıcıda aç' : 'Tarayıcıda aç'),
+              label: Text(
+                kod != null ? tx('2. Tarayıcıda aç') : tx('Tarayıcıda aç'),
+              ),
             ),
           if (_yapistir) ...[
             const SizedBox(height: 14),
             TextField(
               controller: _kod,
-              decoration: const InputDecoration(
-                labelText: 'Tarayıcının verdiği kod',
+              decoration: InputDecoration(
+                labelText: tx('Tarayıcının verdiği kod'),
               ),
             ),
             const SizedBox(height: 8),
             FilledButton.tonal(
               onPressed: _gonderiyor ? null : _tamamla,
-              child: const Text('Tamamla'),
+              child: Text(tx('Tamamla')),
             ),
           ],
           const SizedBox(height: 14),
           if (_hata != null)
             Text(_hata!, style: TextStyle(color: t.colorScheme.error))
           else
-            const Row(
+            Row(
               children: [
-                SizedBox(
+                const SizedBox(
                   width: 14,
                   height: 14,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 ),
-                SizedBox(width: 10),
-                Expanded(child: Text('Girişin bekleniyor…')),
+                const SizedBox(width: 10),
+                Expanded(child: Text(tx('Girişin bekleniyor…'))),
               ],
             ),
         ],
       ),
-      actions: [TextButton(onPressed: _iptal, child: const Text('Kapat'))],
+      actions: [TextButton(onPressed: _iptal, child: Text(tx('Kapat')))],
     );
   }
 }

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../dil/dil.dart';
 import '../../model/sohbet.dart';
 import 'sehir.dart';
 
@@ -274,11 +275,11 @@ class _Icerik {
         : DateTime.now().difference(d.baslangic).inSeconds;
     return _Icerik(
       anahtar: d ?? 'dusunce',
-      baslik: 'DÜŞÜNÜYOR',
-      alt: son.isEmpty ? 'Plan kuruyor$nokta' : '',
+      baslik: tx('DÜŞÜNÜYOR'),
+      alt: son.isEmpty ? '${tx('Plan kuruyor')}$nokta' : '',
       renk: _pembe,
       simge: Icons.psychology_alt_rounded,
-      rozet: sure == null ? null : ('$sure sn', _pembe),
+      rozet: sure == null ? null : (tx('{n} sn', {'n': sure}), _pembe),
       satirlar: [for (final s in son) _Satir(s, tur: '~')],
     );
   }
@@ -299,7 +300,7 @@ class _Icerik {
       final nokta = '.' * (1 + (zaman ~/ 20) % 3);
       return _Icerik(
         anahtar: i,
-        baslik: 'İNCELİYOR',
+        baslik: tx('İNCELİYOR'),
         alt: '$ad$model',
         renk: _mor,
         simge: Icons.rate_review_rounded,
@@ -307,7 +308,12 @@ class _Icerik {
         satirlar: [
           if (i.adimlar.isEmpty)
             _Satir(
-              '${i.dosyalar.length} dosyanın değişikliklerini okuyor$nokta',
+              (i.dosyalar.length == 1
+                      ? tx('1 dosyanın değişikliklerini okuyor')
+                      : tx('{n} dosyanın değişikliklerini okuyor', {
+                          'n': i.dosyalar.length,
+                        })) +
+                  nokta,
               tur: '~',
             )
           else
@@ -318,7 +324,7 @@ class _Icerik {
     if (i.durum == 'hata') {
       return _Icerik(
         anahtar: (i, 'hata'),
-        baslik: 'İNCELENEMEDİ',
+        baslik: tx('İNCELENEMEDİ'),
         alt: '$ad$model',
         renk: _kirmizi,
         simge: Icons.rate_review_rounded,
@@ -329,21 +335,21 @@ class _Icerik {
     return _Icerik(
       anahtar: (i, 'rapor'),
       baslik: onay
-          ? 'İNCELEME: ONAY'
+          ? tx('İNCELEME: ONAY')
           : onemli > 0
-          ? 'İNCELEME: DÜZELT'
-          : 'İNCELEME RAPORU',
+          ? tx('İNCELEME: DÜZELT')
+          : tx('İNCELEME RAPORU'),
       alt: '$ad$model',
       renk: onay ? _yesil : (onemli > 0 ? _kirmizi : _mor),
       simge: onay ? Icons.verified_rounded : Icons.rate_review_rounded,
       ilerleme: 1,
       rozet: onay
-          ? ('ONAY', _yesil)
+          ? (tx('ONAY'), _yesil)
           : onemli > 0
-          ? ('$onemli önemli', _kirmizi)
+          ? (tx('{n} önemli', {'n': onemli}), _kirmizi)
           : sayac,
       satirlar: [
-        if (i.bulgular.isEmpty) const _Satir('Sorun bulunmadı.', tur: '~'),
+        if (i.bulgular.isEmpty) _Satir(tx('Sorun bulunmadı.'), tur: '~'),
         for (final (onem, metin) in i.bulgular.take(5))
           _Satir(metin, tur: onem == 'onemli' ? '!' : '•'),
       ],
@@ -377,8 +383,8 @@ class _Icerik {
     final sonuc = !bitti
         ? null
         : hata
-        ? ('HATA', _kirmizi)
-        : ('TAMAM', _yesil);
+        ? (tx('HATA'), _kirmizi)
+        : (tx('TAMAM'), _yesil);
     switch (e.tur) {
       case 'oku':
         final satirlar = <_Satir>[];
@@ -394,12 +400,14 @@ class _Icerik {
         final gorunen = satirlar.take(acik(satirlar.length, hiz: 5)).toList();
         return _Icerik(
           anahtar: e,
-          baslik: 'OKUYOR',
+          baslik: tx('OKUYOR'),
           alt: yol,
           renk: _mavi,
           simge: Icons.visibility_rounded,
           ilerleme: b?.okunan ?? (bitti ? 1 : null),
-          rozet: satirlar.isEmpty ? null : ('${satirlar.length}+ satır', _mavi),
+          rozet: satirlar.isEmpty
+              ? null
+              : (tx('{n}+ satır', {'n': satirlar.length}), _mavi),
           satirlar: gorunen.length > 7
               ? gorunen.sublist(gorunen.length - 7)
               : gorunen,
@@ -409,16 +417,27 @@ class _Icerik {
         final desen = g['pattern'] as String? ?? a?.ozet ?? '';
         return _Icerik(
           anahtar: e,
-          baslik: 'ARIYOR',
+          baslik: tx('ARIYOR'),
           alt: desen,
           renk: _mor,
           simge: Icons.manage_search_rounded,
-          rozet: bitti ? ('${eslesme.length} sonuç', _mor) : null,
+          rozet: bitti
+              ? (
+                  eslesme.length == 1
+                      ? tx('1 sonuç')
+                      : tx('{n} sonuç', {'n': eslesme.length}),
+                  _mor,
+                )
+              : null,
           satirlar: [
             for (final s in eslesme.take(acik(math.min(6, eslesme.length))))
               _Satir(oyun.goreli(s.split(':').first)),
             if (eslesme.length > 6 && acik(7) >= 7)
-              _Satir('… ${eslesme.length - 6} dosya daha'),
+              _Satir(
+                eslesme.length - 6 == 1
+                    ? tx('… 1 dosya daha')
+                    : tx('… {n} dosya daha', {'n': eslesme.length - 6}),
+              ),
           ],
         );
       case 'yaz' || 'yeni':
@@ -455,7 +474,7 @@ class _Icerik {
         final gorunen = satirlar.take(acik(satirlar.length, hiz: 6)).toList();
         return _Icerik(
           anahtar: e,
-          baslik: e.tur == 'yeni' ? 'YENİ DOSYA' : 'YAZIYOR',
+          baslik: e.tur == 'yeni' ? tx('YENİ DOSYA') : tx('YAZIYOR'),
           alt: yol,
           renk: _sari,
           simge: e.tur == 'yeni'
@@ -474,12 +493,12 @@ class _Icerik {
         return _Icerik(
           anahtar: e,
           baslik: e.tur != 'test'
-              ? 'KOMUT'
+              ? tx('KOMUT')
               : !bitti
-              ? 'TEST ÇALIŞIYOR'
+              ? tx('TEST ÇALIŞIYOR')
               : hata
-              ? 'TEST KALDI'
-              : 'TEST GEÇTİ',
+              ? tx('TEST KALDI')
+              : tx('TEST GEÇTİ'),
           alt: '',
           renk: e.tur == 'test' ? _yesil : _mavi,
           simge: e.tur == 'test'
@@ -511,7 +530,7 @@ class _Icerik {
       case 'yan':
         return _Icerik(
           anahtar: e,
-          baslik: 'YAN AJAN',
+          baslik: tx('YAN AJAN'),
           alt: a?.ozet ?? e.metin,
           renk: const Color(0xFFDCEFFF),
           simge: Icons.account_tree_rounded,
@@ -520,7 +539,7 @@ class _Icerik {
       default:
         return _Icerik(
           anahtar: e,
-          baslik: (a?.ad ?? 'ARAÇ').toUpperCase(),
+          baslik: a?.ad.toUpperCase() ?? tx('ARAÇ'),
           alt: a?.ozet ?? e.metin,
           renk: _mavi,
           simge: Icons.extension_rounded,
@@ -591,15 +610,15 @@ class TurSayaclari extends StatelessWidget {
   const TurSayaclari({super.key, required this.oyun});
   final SehirOyunu oyun;
 
-  static const _turler = [
-    ('oku', Icons.visibility_rounded, Color(0xFF62D0FF), 'okundu'),
-    ('ara', Icons.manage_search_rounded, Color(0xFFA78BFA), 'arama'),
-    ('yaz', Icons.edit_note_rounded, Color(0xFFFFD38A), 'düzenleme'),
-    ('yeni', Icons.note_add_rounded, Color(0xFFFFD38A), 'yeni'),
-    ('komut', Icons.terminal_rounded, Color(0xFF62D0FF), 'komut'),
-    ('test', Icons.fact_check_rounded, Color(0xFF4ADE80), 'test'),
-    ('web', Icons.travel_explore_rounded, Color(0xFF93C5FD), 'web'),
-    ('arac', Icons.extension_rounded, Color(0xFF94A3B8), 'araç'),
+  static List<(String, IconData, Color, String)> get _turler => [
+    ('oku', Icons.visibility_rounded, const Color(0xFF62D0FF), tx('okundu')),
+    ('ara', Icons.manage_search_rounded, const Color(0xFFA78BFA), tx('arama')),
+    ('yaz', Icons.edit_note_rounded, const Color(0xFFFFD38A), tx('düzenleme')),
+    ('yeni', Icons.note_add_rounded, const Color(0xFFFFD38A), tx('yeni')),
+    ('komut', Icons.terminal_rounded, const Color(0xFF62D0FF), tx('komut')),
+    ('test', Icons.fact_check_rounded, const Color(0xFF4ADE80), tx('test')),
+    ('web', Icons.travel_explore_rounded, const Color(0xFF93C5FD), tx('web')),
+    ('arac', Icons.extension_rounded, const Color(0xFF94A3B8), tx('araç')),
   ];
 
   @override

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../dil/dil.dart';
 import 'guncelleme_stub.dart' if (dart.library.io) 'guncelleme_io.dart' as ag;
 import 'termux.dart';
 
@@ -134,10 +135,13 @@ Future<void> guncellemeyiBaslat(Surum s) async {
     guncellemeIndirmesi.value = IndirmeDurumu(
       hata: tamam
           ? null
-          : 'Atölye\'ye "bilinmeyen uygulamaları yükle" izni ver, '
-                'sonra yeniden dene.',
+          : tx(
+              'Atölye\'ye "bilinmeyen uygulamaları yükle" izni ver, sonra yeniden dene.',
+            ),
     );
   } catch (e) {
-    guncellemeIndirmesi.value = IndirmeDurumu(hata: 'Kurulamadı: $e');
+    guncellemeIndirmesi.value = IndirmeDurumu(
+      hata: tx('Kurulamadı: {e}', {'e': e}),
+    );
   }
 }

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../model/istemler.dart';
+import '../dil/dil.dart';
 
 /// Mesaj yazma kutusu: üstte ekler, ortada geniş metin alanı, altta tek
 /// satırda ekle, seçim çipleri ve gönder/durdur. Çipler alt satıra taşmaz,
@@ -21,7 +22,7 @@ class MesajKutusu extends StatefulWidget {
     this.ekYukleniyor = false,
     this.cipler = const [],
     this.sagda = const [],
-    this.ipucu = 'Mesaj yaz',
+    this.ipucu,
     this.gonderilebilir = true,
     this.odak,
     this.otomatikOdak = false,
@@ -50,7 +51,7 @@ class MesajKutusu extends StatefulWidget {
 
   /// Gönder düğmesinin hemen solundaki düğmeler (onay biçimi gibi).
   final List<Widget> sagda;
-  final String ipucu;
+  final String? ipucu;
   final bool gonderilebilir;
   final FocusNode? odak;
   final bool otomatikOdak;
@@ -183,7 +184,7 @@ class _MesajKutusuState extends State<MesajKutusu> {
                 height: 1.45,
               ),
               decoration: InputDecoration(
-                hintText: widget.ipucu,
+                hintText: widget.ipucu ?? tx('Mesaj yaz'),
                 filled: false,
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
@@ -197,7 +198,7 @@ class _MesajKutusuState extends State<MesajKutusu> {
                 children: [
                   if (widget.ekle != null)
                     _Yuvarlak(
-                      ipucu: 'Dosya ekle',
+                      ipucu: tx('Dosya ekle'),
                       onTap: widget.ekle,
                       child: Icon(
                         Icons.add,
@@ -220,7 +221,7 @@ class _MesajKutusuState extends State<MesajKutusu> {
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: _Yuvarlak(
-                        ipucu: 'Durdur',
+                        ipucu: tx('Durdur'),
                         onTap: widget.durdur,
                         cerceve: r.outline.withValues(alpha: .5),
                         zemin: r.surface,
@@ -232,7 +233,7 @@ class _MesajKutusuState extends State<MesajKutusu> {
                       ),
                     ),
                   _Yuvarlak(
-                    ipucu: _enterGonderir ? 'Gönder (Enter)' : 'Gönder',
+                    ipucu: _enterGonderir ? tx('Gönder (Enter)') : tx('Gönder'),
                     onTap: dolu && widget.gonderilebilir ? widget.gonder : null,
                     zemin: dolu && widget.gonderilebilir
                         ? r.onSurface
@@ -429,27 +430,32 @@ class SecimCipi<T> extends StatelessWidget {
 }
 
 /// Çalışma biçimleri: CLI'ların onay ayarlarına karşılık gelir.
-const calismaBicimleri = <(String, String, String, IconData)>[
+List<(String, String, String, IconData)> get calismaBicimleri => [
   (
     'otomatik',
-    'Otomatik',
-    'Güvenli işleri kendisi onaylar, yalnız riskli olanları sorar',
+    tx('Otomatik'),
+    tx('Güvenli işleri kendisi onaylar, yalnız riskli olanları sorar'),
     Icons.verified_user_outlined,
   ),
   (
     'sor',
-    'Sor',
-    'Her değişiklik ve komut için onay',
+    tx('Sor'),
+    tx('Her değişiklik ve komut için onay'),
     Icons.help_outline_rounded,
   ),
   (
     'duzenle',
-    'Düzenle',
-    'Dosya düzenlemeleri serbest, komutlarda sor',
+    tx('Düzenle'),
+    tx('Dosya düzenlemeleri serbest, komutlarda sor'),
     Icons.edit_note,
   ),
-  ('plan', 'Plan', 'Yalnız okur ve plan yapar', Icons.checklist_rounded),
-  ('serbest', 'Serbest', 'Sormadan çalışır', Icons.lock_open_rounded),
+  (
+    'plan',
+    tx('Plan'),
+    tx('Yalnız okur ve plan yapar'),
+    Icons.checklist_rounded,
+  ),
+  ('serbest', tx('Serbest'), tx('Sormadan çalışır'), Icons.lock_open_rounded),
 ];
 
 (String, String, String, IconData) bicim(String kod) => calismaBicimleri

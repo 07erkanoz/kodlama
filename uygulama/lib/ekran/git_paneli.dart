@@ -8,6 +8,7 @@ import '../model/calisma.dart';
 import '../model/sohbet.dart';
 import 'derleme_bolumu.dart';
 import 'sunucuda_derle.dart';
+import '../dil/dil.dart';
 
 /// Oturumun klasöründeki Git deposu: dal, değişiklikler (diff), commit,
 /// push/pull ve GitHub'da PR. Ajanın bir turu bitince kendiliğinden yenilenir.
@@ -144,7 +145,7 @@ class _GitPaneliState extends State<GitPaneli> {
     final evet = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Pull request aç'),
+        title: Text(tx('Pull request aç')),
         content: SizedBox(
           width: 460,
           child: Column(
@@ -152,14 +153,14 @@ class _GitPaneliState extends State<GitPaneli> {
             children: [
               TextField(
                 controller: baslik,
-                decoration: const InputDecoration(labelText: 'Başlık'),
+                decoration: InputDecoration(labelText: tx('Başlık')),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: govde,
                 minLines: 3,
                 maxLines: 8,
-                decoration: const InputDecoration(labelText: 'Açıklama'),
+                decoration: InputDecoration(labelText: tx('Açıklama')),
               ),
             ],
           ),
@@ -167,11 +168,11 @@ class _GitPaneliState extends State<GitPaneli> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Aç'),
+            child: Text(tx('Aç')),
           ),
         ],
       ),
@@ -188,7 +189,7 @@ class _GitPaneliState extends State<GitPaneli> {
       if (url.startsWith('http')) {
         await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
       }
-      return 'PR açıldı';
+      return tx('PR açıldı');
     });
   }
 
@@ -199,8 +200,10 @@ class _GitPaneliState extends State<GitPaneli> {
     if (_gezilemez) {
       return _Bos(
         simge: Icons.dns_outlined,
-        metin:
-            'Bu oturum ${widget.sohbet.sunucu} sunucusunda. Uzak Git paneli için köprüyü güncelle (Ayarlar › Köprü).',
+        metin: tx(
+          'Bu oturum {sunucu} sunucusunda. Uzak Git paneli için köprüyü güncelle (Ayarlar › Köprü).',
+          {'sunucu': widget.sohbet.sunucu},
+        ),
       );
     }
     if (_hata != null) return _Bos(simge: Icons.error_outline, metin: _hata!);
@@ -209,13 +212,13 @@ class _GitPaneliState extends State<GitPaneli> {
     if (d['repo'] != true) {
       return _Bos(
         simge: Icons.account_tree_outlined,
-        metin: 'Bu klasör bir Git deposu değil.',
+        metin: tx('Bu klasör bir Git deposu değil.'),
         dugme: FilledButton.icon(
           onPressed: _calisan != null
               ? null
               : () => _yap('init', () => _istek('git_init')),
           icon: const Icon(Icons.add, size: 18),
-          label: const Text('Git deposu başlat'),
+          label: Text(tx('Git deposu başlat')),
         ),
       );
     }
@@ -248,7 +251,7 @@ class _GitPaneliState extends State<GitPaneli> {
               if ((d['geri'] as int? ?? 0) > 0)
                 _Rozet('↓${d['geri']}', const Color(0xFFF59E0B)),
               IconButton(
-                tooltip: 'Yenile',
+                tooltip: tx('Yenile'),
                 onPressed: _yenile,
                 icon: const Icon(Icons.refresh, size: 18),
               ),
@@ -289,7 +292,7 @@ class _GitPaneliState extends State<GitPaneli> {
               if (github && ghGiris)
                 _IsDugmesi(
                   simge: Icons.merge_type,
-                  ad: 'PR aç',
+                  ad: tx('PR aç'),
                   calisiyor: _calisan == 'pr',
                   etkin:
                       !mesgul && (d['dal'] != 'main' && d['dal'] != 'master'),
@@ -308,8 +311,10 @@ class _GitPaneliState extends State<GitPaneli> {
           const SizedBox(height: 16),
           Text(
             dosyalar.isEmpty
-                ? 'Değişiklik yok'
-                : '${dosyalar.length} değişiklik',
+                ? tx('Değişiklik yok')
+                : dosyalar.length == 1
+                ? tx('1 değişiklik')
+                : tx('{n} değişiklik', {'n': dosyalar.length}),
             style: t.textTheme.labelLarge?.copyWith(
               fontWeight: FontWeight.w600,
             ),
@@ -347,7 +352,7 @@ class _GitPaneliState extends State<GitPaneli> {
               onChanged: (_) => setState(() {}),
               minLines: 1,
               maxLines: 4,
-              decoration: const InputDecoration(hintText: 'Commit mesajı'),
+              decoration: InputDecoration(hintText: tx('Commit mesajı')),
             ),
             const SizedBox(height: 8),
             Row(
@@ -375,16 +380,18 @@ class _GitPaneliState extends State<GitPaneli> {
                 ),
                 const SizedBox(width: 8),
                 Tooltip(
-                  message: 'Değişiklikleri ajana inceletip commit ettir',
+                  message: tx('Değişiklikleri ajana inceletip commit ettir'),
                   child: OutlinedButton.icon(
                     onPressed: widget.sohbet.calisiyor
                         ? null
                         : () => widget.sohbet.gonder(
-                            'Çalışma klasöründeki git değişikliklerini incele, mantıklı gruplar halinde '
-                            'açıklayıcı mesajlarla commit et. Push yapma.',
+                            tx(
+                              'Çalışma klasöründeki git değişikliklerini incele, mantıklı gruplar halinde '
+                              'açıklayıcı mesajlarla commit et. Push yapma.',
+                            ),
                           ),
                     icon: const Icon(Icons.auto_awesome, size: 18),
-                    label: const Text('Ajana yaptır'),
+                    label: Text(tx('Ajana yaptır')),
                   ),
                 ),
               ],
@@ -393,7 +400,7 @@ class _GitPaneliState extends State<GitPaneli> {
           if (commitler.isNotEmpty) ...[
             const SizedBox(height: 20),
             Text(
-              'Son commitler',
+              tx('Son commitler'),
               style: t.textTheme.labelLarge?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -436,7 +443,9 @@ class _GitPaneliState extends State<GitPaneli> {
           if (uzak == null) ...[
             const SizedBox(height: 20),
             Text(
-              'Uzak depo bağlı değil. Ajandan "GitHub\'da depo oluştur ve bağla" diyebilirsin.',
+              tx(
+                'Uzak depo bağlı değil. Ajandan "GitHub\'da depo oluştur ve bağla" diyebilirsin.',
+              ),
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             ),
           ],
@@ -490,8 +499,8 @@ class _FarkGorunumu extends StatelessWidget {
               }
               final fark = snap.data!['fark'] as String? ?? '';
               if (fark.trim().isEmpty) {
-                return const Center(
-                  child: Text('Fark yok (ikili dosya olabilir).'),
+                return Center(
+                  child: Text(tx('Fark yok (ikili dosya olabilir).')),
                 );
               }
               final satirlar = birlesikFark(fark)

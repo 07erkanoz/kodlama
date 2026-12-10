@@ -6,6 +6,7 @@ import '../arayuz/ortak.dart';
 import '../model/calisma.dart';
 import '../servis/kopru_istemci.dart';
 import '../servis/paylasim.dart';
+import '../dil/dil.dart';
 
 /// Paylaş menüsünden Atölye'ye gelen metin ya da dosyalar için hedef sorar:
 /// açık oturum, son oturumlardan biri ya da yeni oturum. Seçilen yerin yazma
@@ -71,7 +72,7 @@ class _HedefSecici extends StatelessWidget {
       if (p.dosyalar.isNotEmpty)
         p.dosyalar.length == 1
             ? p.dosyalar.single.ad
-            : '${p.dosyalar.length} dosya',
+            : tx('{n} dosya', {'n': p.dosyalar.length}),
     ].join(' · ');
     return SafeArea(
       child: ConstrainedBox(
@@ -82,21 +83,19 @@ class _HedefSecici extends StatelessWidget {
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           children: [
-            Text('Atölye\'ye gönder', style: t.textTheme.titleMedium),
+            Text(tx('Atölye\'ye gönder'), style: t.textTheme.titleMedium),
             const SizedBox(height: 4),
             Text(
               ozet,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: t.textTheme.bodySmall?.copyWith(
-                color: r.onSurfaceVariant,
-              ),
+              style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             ),
             const SizedBox(height: 12),
             ListTile(
               leading: const Icon(Icons.add_circle_outline),
-              title: const Text('Yeni oturum'),
-              subtitle: const Text('Proje ve ajanı seçip başlat'),
+              title: Text(tx('Yeni oturum')),
+              subtitle: Text(tx('Proje ve ajanı seçip başlat')),
               onTap: () => Navigator.pop(context, ''),
             ),
             if (oturumlar.isNotEmpty) const Divider(),
@@ -108,7 +107,7 @@ class _HedefSecici extends StatelessWidget {
                       : Icons.chat_bubble_outline,
                 ),
                 title: Text(
-                  (o['baslik'] as String?) ?? 'Oturum',
+                  (o['baslik'] as String?) ?? tx('Oturum'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -116,7 +115,7 @@ class _HedefSecici extends StatelessWidget {
                   [
                     ajanAdi(o['ajan'] as String? ?? ''),
                     (o['goreli'] as String?) ?? '',
-                    if (o['id'] == secili) 'açık',
+                    if (o['id'] == secili) tx('açık'),
                   ].where((x) => x.isNotEmpty).join(' · '),
                 ),
                 onTap: () => Navigator.pop(context, o['id'] as String),

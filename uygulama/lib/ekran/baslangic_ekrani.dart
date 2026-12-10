@@ -5,6 +5,7 @@ import '../arayuz/ajan_ayarlari.dart';
 import '../arayuz/mesaj_kutusu.dart';
 import '../arayuz/ortak.dart';
 import '../arayuz/yanki/yanki_paneli.dart';
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../servis/kopru_istemci.dart';
 import '../servis/masaustu_kopru.dart';
@@ -142,8 +143,9 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
       _paylasilan.clear();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Başlatılamadı: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Başlatılamadı: {e}', {'e': e}))),
+        );
       }
     } finally {
       if (mounted) setState(() => _gonderiliyor = false);
@@ -161,7 +163,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
       FilterChip(
         avatar: const Icon(Icons.graphic_eq_rounded, size: 16),
         label: const Text('Yankı'),
-        tooltip: 'Codex sesle konuşur; rolleri sen seçersin',
+        tooltip: tx('Codex sesle konuşur; rolleri sen seçersin'),
         selected: a.yanki,
         visualDensity: VisualDensity.compact,
         onSelected: (v) => setState(() => a.yanki = v),
@@ -169,7 +171,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
       if (a.yanki)
         yankiCipi(
           calisma: c,
-          altBaslik: 'Yeni Yankı ve Asistan oturumlarının seçimleri',
+          altBaslik: tx('Yeni Yankı ve Asistan oturumlarının seçimleri'),
           secim: () => YankiSecimi.varsayilan(a),
           degisti: (yeni) async => setState(() => yeni.kaydet(a)),
         ),
@@ -228,21 +230,21 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
     final sonuc = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Yeni proje'),
+        title: Text(tx('Yeni proje')),
         content: TextField(
           controller: ad,
           autofocus: true,
-          decoration: const InputDecoration(hintText: 'proje-adi'),
+          decoration: InputDecoration(hintText: tx('proje-adi')),
           onSubmitted: (v) => Navigator.pop(context, v),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, ad.text),
-            child: const Text('Oluştur'),
+            child: Text(tx('Oluştur')),
           ),
         ],
       ),
@@ -253,8 +255,9 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
       if (mounted) setState(() => _proje = yol);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Oluşturulamadı: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Oluşturulamadı: {e}', {'e': e}))),
+        );
       }
     }
   }
@@ -277,7 +280,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
         }
         final proje = _seciliProje;
         final ajan = _seciliAjan;
-        final projeAdi = proje?.split('/').last ?? 'Proje seç';
+        final projeAdi = proje?.split('/').last ?? tx('Proje seç');
         final sunucu = _seciliSunucu;
         if (bagli) _projeKipiniYukle();
         return LayoutBuilder(
@@ -302,7 +305,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                         const SizedBox(height: 20),
                       ],
                       Text(
-                        'Ne üzerinde çalışalım?',
+                        tx('Ne üzerinde çalışalım?'),
                         textAlign: dar ? TextAlign.start : TextAlign.center,
                         style:
                             (dar
@@ -316,8 +319,12 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                       const SizedBox(height: 6),
                       Text(
                         bagli
-                            ? 'Bir proje seç, ne istediğini yaz. Ajan telefonundaki dosyalarda çalışır; Otomatik biçimde yalnız riskli işler için onayın istenir.'
-                            : 'Köprüye bağlanılıyor… Termux\'ta "atolye-kopru" çalışıyor olmalı.',
+                            ? tx(
+                                'Bir proje seç, ne istediğini yaz. Ajan telefonundaki dosyalarda çalışır; Otomatik biçimde yalnız riskli işler için onayın istenir.',
+                              )
+                            : tx(
+                                'Köprüye bağlanılıyor… Termux\'ta "atolye-kopru" çalışıyor olmalı.',
+                              ),
                         textAlign: dar ? TextAlign.start : TextAlign.center,
                         style: t.textTheme.bodyMedium?.copyWith(
                           color: r.onSurfaceVariant,
@@ -341,7 +348,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                       : Icons.hub_outlined,
                                 ),
                                 etiket: c.makineAdi(c.etkinMakine),
-                                ipucu: 'Hangi makinede',
+                                ipucu: tx('Hangi makinede'),
                                 secili: c.etkinMakine,
                                 secenekler: [
                                   for (final (id, ad) in c.makineListesi)
@@ -349,8 +356,8 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                       id,
                                       ad,
                                       id == 'yerel'
-                                          ? 'Bu cihazın köprüsü'
-                                          : 'Atölye köprüsü (SSH tüneli)',
+                                          ? tx('Bu cihazın köprüsü')
+                                          : tx('Atölye köprüsü (SSH tüneli)'),
                                       true,
                                     ),
                                 ],
@@ -376,18 +383,18 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                 ),
                                 etiket: sunucu == null
                                     ? (c.makineListesi.length > 1
-                                          ? 'Köprünün makinesi'
-                                          : 'Bu cihaz')
+                                          ? tx('Köprünün makinesi')
+                                          : tx('Bu cihaz'))
                                     : sunucu['ad'] as String,
-                                ipucu: 'Nerede çalışsın',
+                                ipucu: tx('Nerede çalışsın'),
                                 secili: _sunucu ?? '',
                                 secenekler: [
                                   (
                                     '',
                                     c.makineListesi.length > 1
-                                        ? 'Köprünün makinesi'
-                                        : 'Bu cihaz',
-                                    'Termux içinde',
+                                        ? tx('Köprünün makinesi')
+                                        : tx('Bu cihaz'),
+                                    tx('Termux içinde'),
                                     true,
                                   ),
                                   for (final s in c.sunucular)
@@ -425,7 +432,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                   : SecimCipi<String>(
                                       simge: const Icon(Icons.folder_outlined),
                                       etiket: projeAdi,
-                                      ipucu: 'Proje',
+                                      ipucu: tx('Proje'),
                                       secili: proje,
                                       secenekler: [
                                         for (final p in c.projeler)
@@ -435,10 +442,10 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                             goreliZaman(p['degisme'] as num?),
                                             true,
                                           ),
-                                        ('+', '+ Yeni proje…', null, true),
+                                        ('+', tx('+ Yeni proje…'), null, true),
                                         (
                                           'klon',
-                                          '⇣ GitHub\'dan klonla…',
+                                          tx('⇣ GitHub\'dan klonla…'),
                                           null,
                                           true,
                                         ),
@@ -472,7 +479,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                               ? null
                               : ajanAraclari(
                                   calisma: c,
-                                  altBaslik: 'Yeni oturumun ayarları',
+                                  altBaslik: tx('Yeni oturumun ayarları'),
                                   ayar: () => (
                                     ajan: _seciliAjan ?? ajan,
                                     model: _model,
@@ -508,8 +515,10 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                 ajan != null &&
                                 !_gonderiliyor,
                             ipucu: ajan == null
-                                ? 'Kurulu ajan bulunamadı'
-                                : '${ajanAdi(ajan)} için bir görev yaz…',
+                                ? tx('Kurulu ajan bulunamadı')
+                                : tx('{ajan} için bir görev yaz…', {
+                                    'ajan': ajanAdi(ajan),
+                                  }),
                             cipler: [
                               ..._yankiCipleri(ajan),
                               if (!_yankiAcik(ajan)) ?araclar?.model,
@@ -521,7 +530,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                       if (c.projeler.isNotEmpty) ...[
                         const SizedBox(height: 36),
                         _BolumBasligi(
-                          'Projeler',
+                          tx('Projeler'),
                           sag: Wrap(
                             spacing: 4,
                             children: [
@@ -531,12 +540,12 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                   Icons.download_outlined,
                                   size: 16,
                                 ),
-                                label: const Text('Klonla'),
+                                label: Text(tx('Klonla')),
                               ),
                               TextButton.icon(
                                 onPressed: bagli ? _yeniProje : null,
                                 icon: const Icon(Icons.add, size: 16),
-                                label: const Text('Yeni'),
+                                label: Text(tx('Yeni')),
                               ),
                             ],
                           ),
@@ -566,7 +575,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                       ],
                       if (c.oturumlar.any((o) => o['asistan'] != true)) ...[
                         const SizedBox(height: 32),
-                        const _BolumBasligi('Son oturumlar'),
+                        _BolumBasligi(tx('Son oturumlar')),
                         const SizedBox(height: 8),
                         Card(
                           child: Column(
@@ -701,7 +710,11 @@ class _ProjeKarti extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      oturum > 0 ? '$zaman · $oturum oturum' : zaman,
+                      oturum == 0
+                          ? zaman
+                          : oturum == 1
+                          ? tx('{z} · 1 oturum', {'z': zaman})
+                          : tx('{z} · {n} oturum', {'z': zaman, 'n': oturum}),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: t.textTheme.bodySmall?.copyWith(
@@ -744,12 +757,19 @@ class _KopruUyarisi extends StatelessWidget {
           Expanded(
             child: Text(
               calisma.profil != null
-                  ? '${calisma.profilAdi} makinesindeki köprü eski (${calisma.kopruSurumu}). Bu cihazdaki sürümle güncelle.'
+                  ? tx(
+                      '{makine} makinesindeki köprü eski ({v}). Bu cihazdaki sürümle güncelle.',
+                      {'makine': calisma.profilAdi, 'v': calisma.kopruSurumu},
+                    )
                   : MasaustuKopru.destekleniyor
-                  ? 'Bu bilgisayardaki köprü eski (${calisma.kopruSurumu}); uygulama güncellendi ama eski köprü '
-                        'hâlâ çalışıyor. Güncelle deyince yeni sürümle yeniden başlar, oturumlar kaldığı yerden sürer.'
-                  : 'Termux\'taki köprü eski (${calisma.kopruSurumu}). Model ve düşünme seçimi, '
-                        'araç listesi gibi yeni özellikler için güncelle.',
+                  ? tx(
+                      'Bu bilgisayardaki köprü eski ({v}); uygulama güncellendi ama eski köprü hâlâ çalışıyor. Güncelle deyince yeni sürümle yeniden başlar, oturumlar kaldığı yerden sürer.',
+                      {'v': calisma.kopruSurumu},
+                    )
+                  : tx(
+                      'Termux\'taki köprü eski ({v}). Model ve düşünme seçimi, araç listesi gibi yeni özellikler için güncelle.',
+                      {'v': calisma.kopruSurumu},
+                    ),
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurface),
             ),
           ),
@@ -768,7 +788,11 @@ class _KopruUyarisi extends StatelessWidget {
                       } catch (e) {
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Güncellenemedi: $e')),
+                            SnackBar(
+                              content: Text(
+                                tx('Güncellenemedi: {e}', {'e': e}),
+                              ),
+                            ),
                           );
                         }
                       }
@@ -779,7 +803,11 @@ class _KopruUyarisi extends StatelessWidget {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           content: Text(
-                            tamam ? 'Köprü güncellendi.' : 'Güncellenemedi; Ayarlar → Köprü → "Kurulumu yeniden çalıştır".',
+                            tamam
+                                ? tx('Köprü güncellendi.')
+                                : tx(
+                                    'Güncellenemedi; Ayarlar → Köprü → "Kurulumu yeniden çalıştır".',
+                                  ),
                           ),
                         ),
                       );
@@ -791,7 +819,7 @@ class _KopruUyarisi extends StatelessWidget {
                     height: 16,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Text('Güncelle'),
+                : Text(tx('Güncelle')),
           ),
         ],
       ),
@@ -838,7 +866,7 @@ class _AjanSecici extends StatelessWidget {
                 return Tooltip(
                   message: kurulu
                       ? '${ajanAdi(ad)} ${a['surum'] ?? ''}'.trim()
-                      : '${ajanAdi(ad)} kurulu değil',
+                      : tx('{ajan} kurulu değil', {'ajan': ajanAdi(ad)}),
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: kurulu
@@ -894,16 +922,16 @@ class _AjanSecici extends StatelessWidget {
     final evet = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('${ajanAdi(ad)} kurulu değil'),
-        content: const Text('Termux\'ta kurulumu başlatayım mı?'),
+        title: Text(tx('{ajan} kurulu değil', {'ajan': ajanAdi(ad)})),
+        content: Text(tx('Termux\'ta kurulumu başlatayım mı?')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Kur'),
+            child: Text(tx('Kur')),
           ),
         ],
       ),
@@ -932,8 +960,9 @@ class _AsistanKartiState extends State<_AsistanKarti> {
       await widget.calisma.asistanAc();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Asistan açılamadı: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Asistan açılamadı: {e}', {'e': e}))),
+        );
       }
     } finally {
       if (mounted) setState(() => _aciliyor = false);
@@ -953,7 +982,7 @@ class _AsistanKartiState extends State<_AsistanKarti> {
     }
     final dun = simdi.subtract(const Duration(days: 1));
     if (d.year == dun.year && d.month == dun.month && d.day == dun.day) {
-      return 'Dün $saat';
+      return tx('Dün {saat}', {'saat': saat});
     }
     return '${iki(d.day)}.${iki(d.month)} $saat';
   }
@@ -985,14 +1014,15 @@ class _AsistanKartiState extends State<_AsistanKarti> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Asistan · yeni sohbet',
+                          tx('Asistan · yeni sohbet'),
                           style: t.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                         Text(
-                          'Projeden bağımsız. Codex konuşur, ağır işleri '
-                          'Claude yapar; seçtiğin cihazın LifeOS araçlarını kullanır.',
+                          tx(
+                            'Projeden bağımsız. Codex konuşur, ağır işleri Claude yapar; seçtiğin cihazın LifeOS araçlarını kullanır.',
+                          ),
                           style: t.textTheme.bodySmall?.copyWith(
                             color: r.onSurfaceVariant,
                           ),
@@ -1018,7 +1048,7 @@ class _AsistanKartiState extends State<_AsistanKarti> {
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 8, 14, 2),
               child: Text(
-                'Asistan geçmişi',
+                tx('Asistan geçmişi'),
                 style: t.textTheme.labelSmall?.copyWith(
                   color: r.onSurfaceVariant,
                   fontWeight: FontWeight.w600,
@@ -1040,7 +1070,7 @@ class _AsistanKartiState extends State<_AsistanKarti> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          o['baslik'] as String? ?? 'Asistan',
+                          o['baslik'] as String? ?? tx('Asistan'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: t.textTheme.bodyMedium,
@@ -1061,7 +1091,9 @@ class _AsistanKartiState extends State<_AsistanKarti> {
               TextButton(
                 onPressed: () => setState(() => _hepsi = !_hepsi),
                 child: Text(
-                  _hepsi ? 'Daha az göster' : 'Tümü (${gecmis.length})',
+                  _hepsi
+                      ? tx('Daha az göster')
+                      : tx('Tümü ({n})', {'n': gecmis.length}),
                 ),
               )
             else

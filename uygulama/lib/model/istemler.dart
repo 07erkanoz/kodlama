@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../dil/dil.dart';
+
 /// Yazma kutusunda "/" ile çağrılan hazır istem: `/ad` yazınca [metin] gelir.
 class Istem {
   const Istem(this.ad, this.metin);
@@ -9,36 +11,43 @@ class Istem {
   Map<String, String> toJson() => {'ad': ad, 'metin': metin};
 }
 
-/// Kullanıcı hiç düzenlemediyse gelen istemler.
-const varsayilanIstemler = [
+/// Kullanıcı hiç düzenlemediyse gelen istemler (seçili dilde).
+List<Istem> get varsayilanIstemler => [
   Istem(
     'test',
-    'Projenin testlerini çalıştır. Başarısız olanları düzelt, yeniden çalıştır '
-        've sonucu kısaca özetle.',
+    tx(
+      'Projenin testlerini çalıştır. Başarısız olanları düzelt, yeniden çalıştır ve sonucu kısaca özetle.',
+    ),
   ),
   Istem(
-    'incele',
-    'Son değişiklikleri hata, güvenlik ve okunabilirlik açısından incele. '
-        'Bulguları önem sırasıyla, dosya ve satır vererek listele; henüz düzeltme.',
+    tx('incele'),
+    tx(
+      'Son değişiklikleri hata, güvenlik ve okunabilirlik açısından incele. Bulguları önem sırasıyla, dosya ve satır vererek listele; henüz düzeltme.',
+    ),
   ),
   Istem(
     'commit',
-    'Değişiklikleri gözden geçir, anlamlı bir commit mesajıyla commit et ve '
-        'gönder. Gizli bilgi içeren dosyaları ekleme.',
+    tx(
+      'Değişiklikleri gözden geçir, anlamlı bir commit mesajıyla commit et ve gönder. Gizli bilgi içeren dosyaları ekleme.',
+    ),
   ),
   Istem(
-    'durum',
-    'Projenin şu anki durumunu özetle: dal, bekleyen değişiklikler, son '
-        'commitler ve yarım kalmış işler.',
+    tx('durum'),
+    tx(
+      'Projenin şu anki durumunu özetle: dal, bekleyen değişiklikler, son commitler ve yarım kalmış işler.',
+    ),
   ),
   Istem(
-    'acikla',
-    'Bu projenin yapısını, ana bileşenlerini ve nasıl çalıştırıldığını kısaca açıkla.',
+    tx('acikla'),
+    tx(
+      'Bu projenin yapısını, ana bileşenlerini ve nasıl çalıştırıldığını kısaca açıkla.',
+    ),
   ),
   Istem(
-    'sunucu',
-    'Sunucunun durumuna bak: disk, bellek, yük, çalışan servisler ve son '
-        'hatalar. Bir sorun varsa nedenini ve çözümünü söyle; değişiklik yapmadan önce sor.',
+    tx('sunucu'),
+    tx(
+      'Sunucunun durumuna bak: disk, bellek, yük, çalışan servisler ve son hatalar. Bir sorun varsa nedenini ve çözümünü söyle; değişiklik yapmadan önce sor.',
+    ),
   ),
 ];
 

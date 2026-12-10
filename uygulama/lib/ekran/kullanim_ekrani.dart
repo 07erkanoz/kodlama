@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../arayuz/ortak.dart';
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 import 'oturum_listesi.dart' show KotaSatiri;
 
@@ -31,10 +32,10 @@ class _KullanimEkraniState extends State<KullanimEkrani> {
     final r = t.colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Kullanım'),
+        title: Text(tx('Kullanım')),
         actions: [
           IconButton(
-            tooltip: 'Yenile',
+            tooltip: tx('Yenile'),
             onPressed: () {
               widget.calisma.kotaYenile();
               setState(() => _veri = _yukle());
@@ -60,7 +61,7 @@ class _KullanimEkraniState extends State<KullanimEkrani> {
             padding: const EdgeInsets.all(16),
             children: [
               if (kotalar.isNotEmpty) ...[
-                Text('Kullanım sınırları', style: t.textTheme.titleSmall),
+                Text(tx('Kullanım sınırları'), style: t.textTheme.titleSmall),
                 const SizedBox(height: 8),
                 for (final a in _ajanlar)
                   for (final p in (kotalar[a] as List? ?? const []).cast<Map>())
@@ -70,17 +71,20 @@ class _KullanimEkraniState extends State<KullanimEkrani> {
               Row(
                 children: [
                   Expanded(
-                    child: Text('Son 14 gün', style: t.textTheme.titleSmall),
+                    child: Text(
+                      tx('Son 14 gün'),
+                      style: t.textTheme.titleSmall,
+                    ),
                   ),
                   SegmentedButton<String>(
                     showSelectedIcon: false,
                     style: const ButtonStyle(
                       visualDensity: VisualDensity.compact,
                     ),
-                    segments: const [
-                      ButtonSegment(value: 'jeton', label: Text('Jeton')),
-                      ButtonSegment(value: 'tur', label: Text('Tur')),
-                      ButtonSegment(value: 'sure', label: Text('Süre')),
+                    segments: [
+                      ButtonSegment(value: 'jeton', label: Text(tx('Jeton'))),
+                      ButtonSegment(value: 'tur', label: Text(tx('Tur'))),
+                      ButtonSegment(value: 'sure', label: Text(tx('Süre'))),
                     ],
                     selected: {_olcu},
                     onSelectionChanged: (s) => setState(() => _olcu = s.first),
@@ -129,7 +133,7 @@ num _deger(Map? a, String olcu) => switch (olcu) {
 String _kisaSayi(num n) => n >= 1e6
     ? '${(n / 1e6).toStringAsFixed(1)}M'
     : n >= 1e3
-    ? '${(n / 1e3).toStringAsFixed(n >= 1e4 ? 0 : 1)}B'
+    ? tx('{n}B', {'n': (n / 1e3).toStringAsFixed(n >= 1e4 ? 0 : 1)})
     : n.toStringAsFixed(n is int || n >= 10 ? 0 : 1);
 
 /// Günlük yığılmış çubuklar (Claude + Codex).
@@ -206,18 +210,18 @@ class _Grafik extends StatelessWidget {
   }
 }
 
-const _parcalar = {
-  'giris': 'Yeni giriş',
-  'onbellek_okuma': 'Önbellek',
-  'onbellek_yazma': 'Önb. yazma',
-  'cikis': 'Çıkış',
-  'akil': 'Akıl',
+Map<String, String> get _parcalar => {
+  'giris': tx('Yeni giriş'),
+  'onbellek_okuma': tx('Önbellek'),
+  'onbellek_yazma': tx('Önb. yazma'),
+  'cikis': tx('Çıkış'),
+  'akil': tx('Akıl'),
 };
 
-const _roller = {
-  'ana': 'Ana iş',
-  'inceleme': 'İnceleme',
-  'yan': 'Yan oturum',
+Map<String, String> get _roller => {
+  'ana': tx('Ana iş'),
+  'inceleme': tx('İnceleme'),
+  'yan': tx('Yan oturum'),
   'yanki': 'Yankı',
 };
 
@@ -266,7 +270,7 @@ class _Toplamlar extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Toplamlar', style: t.textTheme.titleSmall),
+        Text(tx('Toplamlar'), style: t.textTheme.titleSmall),
         const SizedBox(height: 8),
         Table(
           columnWidths: const {0: FlexColumnWidth(1.6)},
@@ -277,10 +281,10 @@ class _Toplamlar extends StatelessWidget {
             TableRow(
               children: [
                 hucre('', stil: baslik),
-                hucre('Tur', stil: baslik),
-                hucre('Jeton', stil: baslik),
-                hucre('Süre', stil: baslik),
-                hucre('Maliyet', stil: baslik),
+                hucre(tx('Tur'), stil: baslik),
+                hucre(tx('Jeton'), stil: baslik),
+                hucre(tx('Süre'), stil: baslik),
+                hucre(tx('Maliyet'), stil: baslik),
               ],
             ),
             for (final gun in [7, 30])
@@ -290,11 +294,18 @@ class _Toplamlar extends StatelessWidget {
                   final dk = (x['sure']! / 60000).round();
                   return TableRow(
                     children: [
-                      hucre('${ajanAdi(a)} · $gun gün'),
+                      hucre(
+                        tx('{ajan} · {n} gün', {'ajan': ajanAdi(a), 'n': gun}),
+                      ),
                       hucre('${x['tur']}'),
                       hucre(_kisaSayi(x['jeton']!)),
                       hucre(
-                        dk >= 60 ? '${dk ~/ 60} sa ${dk % 60} dk' : '$dk dk',
+                        dk >= 60
+                            ? tx('{sa} sa {dk} dk', {
+                                'sa': dk ~/ 60,
+                                'dk': dk % 60,
+                              })
+                            : tx('{dk} dk', {'dk': dk}),
                       ),
                       hucre(
                         x['maliyet']! > 0
@@ -307,12 +318,14 @@ class _Toplamlar extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 16),
-        Text('Jetonun dağılımı · 30 gün', style: t.textTheme.titleSmall),
+        Text(tx('Jetonun dağılımı · 30 gün'), style: t.textTheme.titleSmall),
         const SizedBox(height: 4),
         Text(
-          'Önbellekten okunan giriş çok ucuzdur ve toplamı şişirir; ajanları '
-          'karşılaştırırken yeni giriş ve çıkışa bak. Boş hücre: sağlayıcı '
-          'bildirmiyor ya da bu sürümden önceki turlar.',
+          tx(
+            'Önbellekten okunan giriş çok ucuzdur ve toplamı şişirir; ajanları '
+            'karşılaştırırken yeni giriş ve çıkışa bak. Boş hücre: sağlayıcı '
+            'bildirmiyor ya da bu sürümden önceki turlar.',
+          ),
           style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
         ),
         const SizedBox(height: 6),
@@ -361,9 +374,11 @@ class _Toplamlar extends StatelessWidget {
           }(),
         const SizedBox(height: 8),
         Text(
-          'Claude\'un maliyeti API fiyatıyla karşılığıdır; abonelikte ayrıca ödenmez. '
-          'Codex jeton sayar, maliyet bildirmez. Yankı\'da Claude\'a verilen işler '
-          'bu sürümden itibaren sayılır.',
+          tx(
+            'Claude\'un maliyeti API fiyatıyla karşılığıdır; abonelikte ayrıca ödenmez. '
+            'Codex jeton sayar, maliyet bildirmez. Yankı\'da Claude\'a verilen işler '
+            'bu sürümden itibaren sayılır.',
+          ),
           style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
         ),
       ],

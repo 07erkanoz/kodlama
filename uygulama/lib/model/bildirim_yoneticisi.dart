@@ -7,6 +7,7 @@ import '../servis/bildirim.dart';
 import '../servis/kopru_istemci.dart';
 import 'calisma.dart';
 import 'sesli_konusma.dart';
+import '../dil/dil.dart';
 
 /// Ajanların durumunu bildirimlere çevirir:
 ///
@@ -106,7 +107,7 @@ class BildirimYoneticisi {
     final o = c.oturumlar.where((x) => x['id'] == oturum).firstOrNull;
     return (o?['baslik'] as String?)?.trim().isNotEmpty == true
         ? o!['baslik'] as String
-        : 'Oturum';
+        : tx('Oturum');
   }
 
   // --- kalıcı "çalışıyor" bildirimi ve ön plan servisi
@@ -123,33 +124,41 @@ class BildirimYoneticisi {
     String? oturum;
     if (ses) {
       oturum = c.secili?.id;
-      baslik = 'Sesli konuşma sürüyor';
+      baslik = tx('Sesli konuşma sürüyor');
       metin = calisanlar.isNotEmpty
-          ? '${ajanAdi(calisanlar.first['ajan'] as String? ?? '')} çalışıyor'
-          : 'Ekran kilitliyken de dinliyor';
+          ? tx('{ajan} çalışıyor', {
+              'ajan': ajanAdi(calisanlar.first['ajan'] as String? ?? ''),
+            })
+          : tx('Ekran kilitliyken de dinliyor');
     } else if (_onaylar.isNotEmpty) {
       // Ajan onay bekliyor: "çalışıyor" demek yanıltır, iş durmuş bekliyor.
       final n = _onaylar.values.fold(0, (t, l) => t + l.length);
       oturum = _onaylar.keys.first;
       ilerleme = false;
-      baslik = n == 1 ? 'Onay bekliyor' : '$n onay bekliyor';
+      baslik = n == 1 ? tx('Onay bekliyor') : tx('{n} onay bekliyor', {'n': n});
       metin = _onaylar.keys.map(_baslik).join(' · ');
     } else if (calisanlar.isNotEmpty) {
       final ilk = calisanlar.first;
       oturum = ilk['id'] as String?;
       baslik = calisanlar.length == 1
-          ? '${ajanAdi(ilk['ajan'] as String? ?? '')} çalışıyor'
-          : '${calisanlar.length} ajan çalışıyor';
+          ? tx('{ajan} çalışıyor', {
+              'ajan': ajanAdi(ilk['ajan'] as String? ?? ''),
+            })
+          : tx('{n} ajan çalışıyor', {'n': calisanlar.length});
       metin = calisanlar.map((o) => o['baslik'] as String? ?? '').join(' · ');
     } else if (c.kurulum.calisiyor) {
-      baslik = 'Kurulum sürüyor';
+      baslik = tx('Kurulum sürüyor');
       metin = c.kurulum.adim;
     } else if (c.ayarlar.arkaPlandaAcik && c.baglanti == BaglantiDurumu.bagli) {
       // Boşta ama bağlı: küçük, sessiz bildirim; Atölye arka planda yaşar.
       ilerleme = false;
-      baslik = 'Atölye açık';
+      baslik = tx('Atölye açık');
       final n = c.oturumlar.length;
-      metin = n == 0 ? 'Köprüye bağlı' : 'Köprüye bağlı · $n oturum';
+      metin = n == 0
+          ? tx('Köprüye bağlı')
+          : n == 1
+          ? tx('Köprüye bağlı · 1 oturum')
+          : tx('Köprüye bağlı · {n} oturum', {'n': n});
     } else {
       calisiyor = false;
       baslik = metin = '';
@@ -233,45 +242,55 @@ class BildirimYoneticisi {
         _goster(
           oturum,
           hata == null
-              ? 'Tamamlandı · ${_baslik(oturum)}'
-              : 'Durdu · ${_baslik(oturum)}',
-          hata ?? 'Ajan işini bitirdi. Sonucu görmek için dokun.',
+              ? tx('Tamamlandı · {baslik}', {'baslik': _baslik(oturum)})
+              : tx('Durdu · {baslik}', {'baslik': _baslik(oturum)}),
+          hata ?? tx('Ajan işini bitirdi. Sonucu görmek için dokun.'),
         );
       case 'teslim':
         final makine = e['makine'] as String?;
         _goster(
           oturum,
           makine != null
-              ? 'Dosya $makine makinesine gitti · ${_baslik(oturum)}'
+              ? tx('Dosya {makine} makinesine gitti · {baslik}', {
+                  'makine': makine,
+                  'baslik': _baslik(oturum),
+                })
               : e['apk'] == true
-              ? 'APK hazır · ${_baslik(oturum)}'
-              : 'Dosya hazır · ${_baslik(oturum)}',
+              ? tx('APK hazır · {baslik}', {'baslik': _baslik(oturum)})
+              : tx('Dosya hazır · {baslik}', {'baslik': _baslik(oturum)}),
           makine != null
               ? '${e['ad'] ?? ''} → ${e['hedef'] ?? '~/Atolye-gelen'}'
               : e['apk'] == true
-              ? '${e['ad'] ?? ''} — kurmak için dokun.'
-              : '${e['ad'] ?? ''} — açmak için dokun.',
+              ? tx('{ad} — kurmak için dokun.', {'ad': e['ad'] ?? ''})
+              : tx('{ad} — açmak için dokun.', {'ad': e['ad'] ?? ''}),
           onemli: makine == null,
         );
       case 'terminal_istek' when e['durum'] == 'bekliyor':
         _goster(
           oturum,
-          'Terminalde seni bekliyor · ${_baslik(oturum)}',
-          '\$ ${e['komut'] ?? ''} — Enter\'a basman, gerekirse parolanı girmen gerekiyor.',
+          tx('Terminalde seni bekliyor · {baslik}', {
+            'baslik': _baslik(oturum),
+          }),
+          tx(
+            '\$ {komut} — Enter\'a basman, gerekirse parolanı girmen gerekiyor.',
+            {'komut': e['komut'] ?? ''},
+          ),
           onemli: true,
         );
       case 'kurulum' when e['tur'] == 'bitti':
         final basarili = e['kod'] == 0;
         _goster(
           null,
-          basarili ? 'Kurulum tamamlandı' : 'Kurulum tamamlanamadı',
-          basarili ? 'Atölye hazır.' : 'Ayrıntılar için Atölye\'yi aç.',
+          basarili ? tx('Kurulum tamamlandı') : tx('Kurulum tamamlanamadı'),
+          basarili ? tx('Atölye hazır.') : tx('Ayrıntılar için Atölye\'yi aç.'),
         );
       case 'giris' when e['tur'] == 'bitti' && e['basarili'] == true:
         _goster(
           null,
-          '${girisAdi(e['ajan'] as String? ?? '')} girişi tamamlandı',
-          'Atölye\'ye dönebilirsin.',
+          tx('{ad} girişi tamamlandı', {
+            'ad': girisAdi(e['ajan'] as String? ?? ''),
+          }),
+          tx('Atölye\'ye dönebilirsin.'),
         );
     }
   }
@@ -287,7 +306,7 @@ class BildirimYoneticisi {
     final kalan = liste!.length > 1 ? ' (+${liste.length - 1})' : '';
     _goster(
       oturum,
-      'Onay bekliyor$kalan · ${_baslik(oturum)}',
+      '${tx('Onay bekliyor')}$kalan · ${_baslik(oturum)}',
       '${e['arac'] ?? ''}: ${e['ozet'] ?? ''}'.trim(),
       onemli: true,
       rid: e['rid'] as String?,
@@ -310,9 +329,9 @@ class BildirimYoneticisi {
         final hata = e['hata'] as String?;
         _goster(
           oturum,
-          '${hata == null ? 'Tamamlandı' : 'Durdu'} · ${c.makineAdi(mid)} · '
-          '${m?.baslik(oturum) ?? 'Oturum'}',
-          hata ?? 'Ajan işini bitirdi. Sonucu görmek için dokun.',
+          '${hata == null ? tx('Tamamlandı') : tx('Durdu')} · ${c.makineAdi(mid)} · '
+          '${m?.baslik(oturum) ?? tx('Oturum')}',
+          hata ?? tx('Ajan işini bitirdi. Sonucu görmek için dokun.'),
         );
     }
   }
@@ -329,7 +348,7 @@ class BildirimYoneticisi {
     final kalan = liste!.length > 1 ? ' (+${liste.length - 1})' : '';
     _goster(
       oturum,
-      'Onay bekliyor$kalan · ${c.makineAdi(mid)} · ${m.baslik(oturum)}',
+      '${tx('Onay bekliyor')}$kalan · ${c.makineAdi(mid)} · ${m.baslik(oturum)}',
       '${e['arac'] ?? ''}: ${e['ozet'] ?? ''}'.trim(),
       onemli: true,
       rid: e['rid'] as String?,
@@ -343,8 +362,8 @@ class BildirimYoneticisi {
     } catch (_) {
       _goster(
         oturum,
-        'Onay iletilemedi · ${_baslik(oturum)}',
-        'Köprüye ulaşılamadı. Onaylamak için dokun.',
+        tx('Onay iletilemedi · {baslik}', {'baslik': _baslik(oturum)}),
+        tx('Köprüye ulaşılamadı. Onaylamak için dokun.'),
         onemli: true,
       );
     }

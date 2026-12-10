@@ -36,14 +36,14 @@ object Bildirimler {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val yonetici = baglam.getSystemService(NotificationManager::class.java)
         yonetici.createNotificationChannel(
-            NotificationChannel(KANAL_CALISAN, "Çalışan ajan", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Bir ajan çalışırken görünür; uygulamanın arka planda kapanmasını önler."
+            NotificationChannel(KANAL_CALISAN, Dil.m(baglam, "Çalışan ajan", "Running agent"), NotificationManager.IMPORTANCE_LOW).apply {
+                description = Dil.m(baglam, "Bir ajan çalışırken görünür; uygulamanın arka planda kapanmasını önler.", "Shown while an agent is running; keeps the app from being closed in the background.")
                 setShowBadge(false)
             }
         )
         yonetici.createNotificationChannel(
-            NotificationChannel(KANAL_OLAYLAR, "Onay ve sonuçlar", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Ajan onay beklediğinde ya da işi bittiğinde."
+            NotificationChannel(KANAL_OLAYLAR, Dil.m(baglam, "Onay ve sonuçlar", "Approvals and results"), NotificationManager.IMPORTANCE_HIGH).apply {
+                description = Dil.m(baglam, "Ajan onay beklediğinde ya da işi bittiğinde.", "When an agent needs approval or finishes its work.")
             }
         )
     }
@@ -86,8 +86,8 @@ object Bildirimler {
             .setShowWhen(false)
             .setCategory(if (ilerleme) NotificationCompat.CATEGORY_PROGRESS else NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(acmaNiyeti(baglam, oturum, 0))
-            .addAction(0, if (ses) "Konuşmayı bitir" else "Konuş", konus)
-            .addAction(0, "Atölye'den çık", cik)
+            .addAction(0, if (ses) Dil.m(baglam, "Konuşmayı bitir", "End conversation") else Dil.m(baglam, "Konuş", "Talk"), konus)
+            .addAction(0, Dil.m(baglam, "Atölye'den çık", "Quit Atölye"), cik)
         if (ilerleme) b.setProgress(0, 0, true)
         return b.build()
     }
@@ -123,9 +123,9 @@ object Bildirimler {
             .setCategory(if (onemli) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(acmaNiyeti(baglam, oturum, kimlik))
         if (rid != null && oturum != null) {
-            b.addAction(0, "İzin ver", kararNiyeti(baglam, kimlik, oturum, rid, "izin"))
-            b.addAction(0, "Bu oturumda hep", kararNiyeti(baglam, kimlik, oturum, rid, "hep"))
-            b.addAction(0, "Reddet", kararNiyeti(baglam, kimlik, oturum, rid, "red"))
+            b.addAction(0, Dil.m(baglam, "İzin ver", "Allow"), kararNiyeti(baglam, kimlik, oturum, rid, "izin"))
+            b.addAction(0, Dil.m(baglam, "Bu oturumda hep", "Always in this session"), kararNiyeti(baglam, kimlik, oturum, rid, "hep"))
+            b.addAction(0, Dil.m(baglam, "Reddet", "Deny"), kararNiyeti(baglam, kimlik, oturum, rid, "red"))
         }
         val bildirim = b.build()
         try {
@@ -155,7 +155,7 @@ class OnayAlici : android.content.BroadcastReceiver() {
         Bildirimler.iptal(baglam, kimlik)
         val kanal = Bildirimler.kanal
         if (kanal == null) {
-            Bildirimler.goster(baglam, kimlik, "Onay iletilemedi", "Atölye kapalı; onaylamak için dokun.", oturum, true)
+            Bildirimler.goster(baglam, kimlik, Dil.m(baglam, "Onay iletilemedi", "Approval not delivered"), Dil.m(baglam, "Atölye kapalı; onaylamak için dokun.", "Atölye is closed; tap to approve."), oturum, true)
             return
         }
         android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -197,7 +197,7 @@ class AtolyeServisi : Service() {
         val ses = intent?.getBooleanExtra("ses", false) == true
         val bildirim = Bildirimler.calisanBildirimi(
             this,
-            intent?.getStringExtra("baslik") ?: "Atölye açık",
+            intent?.getStringExtra("baslik") ?: Dil.m(this, "Atölye açık", "Atölye is running"),
             intent?.getStringExtra("metin") ?: "",
             intent?.getStringExtra("oturum"),
             intent?.getBooleanExtra("ilerleme", true) ?: true,

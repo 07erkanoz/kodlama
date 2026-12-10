@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../dil/dil.dart';
+
 /// Kod şehri: proje bir ada, klasörler mahalle, dosyalar bina (yüksekliği
 /// satır sayısıyla). Ajanın olayları ([SehirOyunu.olay]) robotun hareketine
 /// ve şehirdeki efektlere çevrilir; [SehirOyunu.ilerle] her karede çağrılır.
@@ -400,6 +402,9 @@ class SehirOyunu {
   final dalgalar = <Dalga>[];
   double bittiParlama = 0;
   String? bittiMetni;
+
+  /// Tur hatayla mı durdu (bittiMetni'nin dili değişebilir).
+  bool bittiHata = false;
   final _r = math.Random();
 
   String goreli(String yol) {
@@ -744,7 +749,13 @@ class SehirOyunu {
     );
     switch (ad) {
       case 'Read' || 'NotebookRead':
-        ekle(Eylem('oku', 'Oku · ${_kisa(yol ?? ozet)}', yol: yol));
+        ekle(
+          Eylem(
+            'oku',
+            tx('Oku · {yol}', {'yol': _kisa(yol ?? ozet)}),
+            yol: yol,
+          ),
+        );
       case 'Grep' || 'Glob' || 'LS':
         ekle(
           _arama(
@@ -764,7 +775,7 @@ class SehirOyunu {
         ekle(
           Eylem(
             'yaz',
-            'Düzenle · ${_kisa(yol)}',
+            tx('Düzenle · {yol}', {'yol': _kisa(yol)}),
             yol: yol,
             arti: arti,
             eksi: eksi,
@@ -775,7 +786,7 @@ class SehirOyunu {
         ekle(
           Eylem(
             yeni ? 'yeni' : 'yaz',
-            'Yaz · ${_kisa(yol)}',
+            tx('Yaz · {yol}', {'yol': _kisa(yol)}),
             yol: yol,
             arti: _satir(g['content'] as String?),
           ),
@@ -792,7 +803,7 @@ class SehirOyunu {
           ekle(
             Eylem(
               bina(p) == null ? 'yeni' : 'yaz',
-              'Düzenle · ${_kisa(p)}',
+              tx('Düzenle · {yol}', {'yol': _kisa(p)}),
               yol: p,
               arti: arti,
               eksi: eksi,
@@ -816,13 +827,19 @@ class SehirOyunu {
             .firstOrNull;
         if (eylemler.isNotEmpty && okunan.length == eylemler.length) {
           for (final y in okunan) {
-            ekle(Eylem('oku', 'Oku · ${_kisa(y)}', yol: _mutlak(y)));
+            ekle(
+              Eylem(
+                'oku',
+                tx('Oku · {yol}', {'yol': _kisa(y)}),
+                yol: _mutlak(y),
+              ),
+            );
           }
         } else if (arama != null &&
             eylemler.every((x) => x['type'] != 'unknown')) {
           ekle(
             _arama(
-              '${arama['type'] == 'search' ? 'Ara' : 'Listele'} · '
+              '${arama['type'] == 'search' ? tx('Ara') : tx('Listele')} · '
               '${_kisa(arama['query'] as String? ?? arama['path'] as String? ?? komut)}',
               arama['path'] as String?,
             ),
@@ -835,9 +852,9 @@ class SehirOyunu {
       case 'WebSearch' || 'WebFetch' || 'Web araması':
         ekle(Eylem('web', 'Web · ${_kisa(ozet, 40)}'));
       case 'Task' || 'Agent':
-        ekle(Eylem('yan', 'Yan ajan · ${_kisa(ozet, 40)}'));
+        ekle(Eylem('yan', tx('Yan ajan · {ne}', {'ne': _kisa(ozet, 40)})));
       case 'TodoWrite':
-        ekle(Eylem('dusun', 'Plan güncellendi'));
+        ekle(Eylem('dusun', tx('Plan güncellendi')));
       default:
         // Tanınmayan araç (MCP vb.): web değil, genel araç; şehrin üstünde.
         ekle(Eylem('arac', '${_kisa(ad, 18)} · ${_kisa(ozet, 30)}'));
@@ -895,11 +912,18 @@ class SehirOyunu {
       0,
       0,
     ), (s, v) => (s.$1 + v.$1, s.$2 + v.$2));
+    bittiHata = hata != null;
     bittiMetni = hata != null
-        ? 'Durdu · ${_kisa(hata, 40)}'
+        ? tx('Durdu · {hata}', {'hata': _kisa(hata, 40)})
         : turDegisen.isEmpty
-        ? 'Tamamlandı'
-        : 'Tamamlandı · ${turDegisen.length} dosya · +${t.$1} −${t.$2}';
+        ? tx('Tamamlandı')
+        : turDegisen.length == 1
+        ? tx('Tamamlandı · 1 dosya · +{a} −{e}', {'a': t.$1, 'e': t.$2})
+        : tx('Tamamlandı · {n} dosya · +{a} −{e}', {
+            'n': turDegisen.length,
+            'a': t.$1,
+            'e': t.$2,
+          });
     for (final y in turDegisen.keys) {
       final b = sehir.yoldan[y];
       if (b != null) _sac(V3(b.x, b.h, b.z), b.renk, 40, .14, yukari: .1);

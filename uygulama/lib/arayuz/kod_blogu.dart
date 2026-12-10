@@ -30,6 +30,7 @@ import 'package:re_highlight/styles/atom-one-dark.dart';
 import 'package:re_highlight/styles/atom-one-light.dart';
 
 import 'ortak.dart';
+import '../dil/dil.dart';
 
 /// Kod bloğunun dil etiketi (```python) ya da dosya uzantısı (py) →
 /// renklendirme kuralının adı ve kuralı. Bilinmeyen: null.
@@ -167,7 +168,7 @@ class _KodBloguState extends State<KodBlogu> {
       color: r.onSurface,
     );
     final renkli = kodRenklendir(widget.metin, widget.dil, taban, koyu: koyu);
-    final etiket = widget.dil.trim().isEmpty ? 'kod' : widget.dil.trim();
+    final etiket = widget.dil.trim().isEmpty ? tx('kod') : widget.dil.trim();
     final soluk = t.textTheme.labelMedium?.copyWith(color: r.onSurfaceVariant);
     return Container(
       margin: const EdgeInsets.only(top: 4, bottom: 12),
@@ -208,7 +209,7 @@ class _KodBloguState extends State<KodBlogu> {
                       _kopyalandi ? Icons.check_rounded : Icons.copy_rounded,
                       size: 15,
                     ),
-                    label: Text(_kopyalandi ? 'Kopyalandı' : 'Kopyala'),
+                    label: Text(_kopyalandi ? tx('Kopyalandı') : tx('Kopyala')),
                   ),
                 ],
               ),

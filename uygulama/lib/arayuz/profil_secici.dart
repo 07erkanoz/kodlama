@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 
 /// Hangi köprüye bağlı olunduğunu gösterir ve değiştirir: "Bu cihaz" ya da
@@ -49,7 +50,7 @@ class ProfilSecici extends StatelessWidget {
         CheckedPopupMenuItem(
           value: '__yerel',
           checked: c.profil == null,
-          child: const Text('Bu cihaz'),
+          child: Text(tx('Bu cihaz')),
         ),
         for (final p in c.ayarlar.kopruProfilleri)
           CheckedPopupMenuItem(
@@ -62,13 +63,13 @@ class ProfilSecici extends StatelessWidget {
             ),
           ),
         const PopupMenuDivider(),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: '__yonet',
           child: ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.add_link, size: 18),
-            title: Text('Başka makineye bağlan…'),
+            leading: const Icon(Icons.add_link, size: 18),
+            title: Text(tx('Başka makineye bağlan…')),
           ),
         ),
       ],
@@ -91,7 +92,7 @@ class ProfilSecici extends StatelessWidget {
       builder: (context, _) {
         final hata = calisma.profilHatasi;
         return Tooltip(
-          message: hata ?? 'Bağlı köprü: ${calisma.profilAdi}',
+          message: hata ?? tx('Bağlı köprü: {ad}', {'ad': calisma.profilAdi}),
           child: InkWell(
             borderRadius: BorderRadius.circular(6),
             onTap: () => _ac(context),

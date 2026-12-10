@@ -1,3 +1,4 @@
+import '../dil/dil.dart';
 import '../servis/ayarlar.dart';
 
 /// Yankı modunun rolleri ve seçimleri. Ses her zaman Codex'tir; geri kalan
@@ -90,8 +91,8 @@ class YankiSecimi {
 
   /// Çipte görünen kısa özet.
   String get ozet => isci == 'codex' && yazili == 'codex'
-      ? 'Yankı · Hepsi Codex'
+      ? tx('Yankı · Hepsi Codex')
       : isci == 'claude' && yazili == 'claude'
-      ? 'Yankı · Claude çalışır'
-      : 'Yankı · Karışık';
+      ? tx('Yankı · Claude çalışır')
+      : tx('Yankı · Karışık');
 }

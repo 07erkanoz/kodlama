@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:xterm/xterm.dart';
 
 import '../servis/kopru_istemci.dart';
+import '../dil/dil.dart';
 
 /// Bir proje klasöründe köprünün açtığı gerçek kabuk (PTY). Ekrandan
 /// çıkılınca kapanmaz; Terminal sayfası yeniden açılınca kaldığı yerden
@@ -63,8 +64,9 @@ class TerminalOturumu extends ChangeNotifier {
         final v = g['veri'] as String?;
         if (v != null && v.isNotEmpty) terminal.write(v);
         canli = g['canli'] == true;
-        if (canli)
+        if (canli) {
           _gonder('terminal_boyut', {'sutun': _sutun, 'satir': _satir});
+        }
         return;
       }
       if (_tid != null) {
@@ -79,7 +81,7 @@ class TerminalOturumu extends ChangeNotifier {
         } catch (_) {
           // köprü yeniden başlamış: terminal yok
         }
-        terminal.write('\r\n\x1b[2m— yeni kabuk —\x1b[0m\r\n');
+        terminal.write('\r\n\x1b[2m— ${tx('yeni kabuk')} —\x1b[0m\r\n');
       }
       final r = await istemci.iste('terminal_ac', {
         'cwd': cwd,
@@ -116,7 +118,7 @@ class TerminalOturumu extends ChangeNotifier {
     if (e['tur'] == 'kapandi') {
       canli = false;
       terminal.write(
-        '\r\n\x1b[2m— kabuk kapandı (${e['kod'] ?? '?'}) —\x1b[0m\r\n',
+        '\r\n\x1b[2m— ${tx('kabuk kapandı ({kod})', {'kod': e['kod'] ?? '?'})} —\x1b[0m\r\n',
       );
       notifyListeners();
       return;

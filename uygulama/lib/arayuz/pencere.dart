@@ -13,6 +13,7 @@ import '../model/calisma.dart';
 import '../model/widget_yoneticisi.dart';
 import 'ortak.dart';
 import 'profil_secici.dart';
+import '../dil/dil.dart';
 
 /// Linux masaüstünde pencerenin başlık çubuğunu uygulama çizer: GTK'nın
 /// çubuğu kaldırıldı (linux/runner/my_application.cc), yerine temaya uyan
@@ -54,7 +55,20 @@ void tepsiAyarla(bool acik) {
       return AppExitResponse.cancel;
     },
   );
+  tepsiDiliniAyarla();
   _tepsi.invokeMethod<void>('kur', acik).catchError((_) {});
+}
+
+/// Tepsi menüsünün yazıları seçilen dilde (dil değişince de çağrılır).
+void tepsiDiliniAyarla() {
+  if (!ozelPencereCubugu) return;
+  _tepsi
+      .invokeMethod<void>('dil', {
+        'ac': tx("Atölye'yi aç"),
+        'yeni': tx('Yeni oturum'),
+        'cik': tx('Çık'),
+      })
+      .catchError((_) {});
 }
 
 bool _tepsideKal = false;
@@ -214,8 +228,12 @@ class PencereCubugu extends StatelessWidget {
                       _Cip(
                         simge: Icons.bolt_rounded,
                         metin: calisan.length == 1
-                            ? '${ajanAdi(calisan.first['ajan'] as String? ?? '')} çalışıyor'
-                            : '${calisan.length} ajan çalışıyor',
+                            ? tx('{ajan} çalışıyor', {
+                                'ajan': ajanAdi(
+                                  calisan.first['ajan'] as String? ?? '',
+                                ),
+                              })
+                            : tx('{n} ajan çalışıyor', {'n': calisan.length}),
                         renk: r.primary,
                         ipucu: calisan
                             .map((o) => o['baslik'] as String? ?? '')
@@ -226,10 +244,10 @@ class PencereCubugu extends StatelessWidget {
                       _Cip(
                         simge: Icons.front_hand_outlined,
                         metin: onaySayisi == 1
-                            ? '1 onay bekliyor'
-                            : '$onaySayisi onay bekliyor',
+                            ? tx('1 onay bekliyor')
+                            : tx('{n} onay bekliyor', {'n': onaySayisi}),
                         renk: const Color(0xFFF59E0B),
-                        ipucu: 'Onay bekleyen oturumu aç',
+                        ipucu: tx('Onay bekleyen oturumu aç'),
                         bas: () => _oturumaGit(bekleyen.keys.first),
                       ),
                     if (genis && c.kotalar.isNotEmpty)
@@ -240,21 +258,21 @@ class PencereCubugu extends StatelessWidget {
                             : null,
                       ),
                     IconButton(
-                      tooltip: 'Ayarlar',
+                      tooltip: tx('Ayarlar'),
                       visualDensity: VisualDensity.compact,
                       onPressed: () => _ac(() => AyarlarEkrani(calisma: c)),
                       icon: const Icon(Icons.settings_outlined, size: 19),
                     ),
                     const SizedBox(width: 6),
                     _Dugme(
-                      ipucu: 'Küçült',
+                      ipucu: tx('Küçült'),
                       simge: Icons.remove_rounded,
                       bas: () => _yap('kucult'),
                     ),
                     ValueListenableBuilder<bool>(
                       valueListenable: pencereBuyuk,
                       builder: (context, buyuk, _) => _Dugme(
-                        ipucu: buyuk ? 'Eski boyutuna getir' : 'Büyüt',
+                        ipucu: buyuk ? tx('Eski boyutuna getir') : tx('Büyüt'),
                         simge: buyuk
                             ? Icons.filter_none_rounded
                             : Icons.crop_square_rounded,
@@ -263,7 +281,7 @@ class PencereCubugu extends StatelessWidget {
                       ),
                     ),
                     _Dugme(
-                      ipucu: 'Kapat',
+                      ipucu: tx('Kapat'),
                       simge: Icons.close_rounded,
                       kapat: true,
                       bas: () => _yap('kapat'),
@@ -302,7 +320,7 @@ class _Arama extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Oturumlarda ara',
+                  tx('Oturumlarda ara'),
                   overflow: TextOverflow.ellipsis,
                   style: t.textTheme.bodySmall?.copyWith(
                     color: r.onSurfaceVariant,
@@ -402,7 +420,7 @@ class _KotaOzeti extends StatelessWidget {
       for (final p in l.whereType<Map>()) {
         final k = (p['kullanim'] as num?)?.toInt() ?? 0;
         if (k > enCok) enCok = k;
-        ipucu.add('${ajanAdi(a)} · ${p['ad']}: %$k');
+        ipucu.add('${ajanAdi(a)} · ${p['ad']}: ${tx('%{n}', {'n': k})}');
       }
       final renk = enCok >= 90
           ? r.error
@@ -439,7 +457,7 @@ class _KotaOzeti extends StatelessWidget {
             ),
             const SizedBox(width: 4),
             Text(
-              '%$enCok',
+              tx('%{n}', {'n': enCok}),
               style: t.textTheme.labelSmall?.copyWith(
                 color: renk,
                 fontWeight: FontWeight.w600,

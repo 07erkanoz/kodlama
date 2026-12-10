@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../servis/apk_indir.dart';
 import '../servis/termux.dart';
@@ -99,19 +100,25 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
     widget.degisti();
     _bildir(
       r['vardi'] == true
-          ? 'İş akışı zaten vardı.'
-          : 'İş akışı eklendi. Commit edip push edince derleme başlatılabilir.',
+          ? tx('İş akışı zaten vardı.')
+          : tx(
+              'İş akışı eklendi. Commit edip push edince derleme başlatılabilir.',
+            ),
     );
   });
 
   Future<void> _imza() => _yap('imza', () async {
     final r = await c.istemci.iste('derleme_imza', {'cwd': widget.cwd});
-    _bildir('İmza anahtarı GitHub\'a kondu. Yedeği: ${r['yedek']}');
+    _bildir(
+      tx('İmza anahtarı GitHub\'a kondu. Yedeği: {yol}', {'yol': r['yedek']}),
+    );
   });
 
   Future<void> _baslat() => _yap('baslat', () async {
     await c.istemci.iste('derleme_baslat', {'cwd': widget.cwd});
-    _bildir('Derleme başladı. Birkaç dakika sürer; bittiğinde burada görünür.');
+    _bildir(
+      tx('Derleme başladı. Birkaç dakika sürer; bittiğinde burada görünür.'),
+    );
     await Future<void>.delayed(const Duration(seconds: 4));
   });
 
@@ -128,11 +135,13 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
       });
       final apk = ((s['apkler'] as List).first as Map)['yol'] as String;
       if (!Termux.destekleniyor) {
-        _bildir('APK indirildi: $apk');
+        _bildir(tx('APK indirildi: {apk}', {'apk': apk}));
         return;
       }
       if (!await Termux.kurulumIzniVar()) {
-        _bildir('Önce Atölye\'ye "bilinmeyen uygulamaları yükle" izni ver.');
+        _bildir(
+          tx('Önce Atölye\'ye "bilinmeyen uygulamaları yükle" izni ver.'),
+        );
         await Termux.kurulumIzniAc();
         return;
       }
@@ -145,7 +154,7 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
       );
       await Termux.apkKur(yerel);
     } catch (e) {
-      _bildir('İndirilemedi: $e');
+      _bildir(tx('İndirilemedi: {e}', {'e': e}));
     } finally {
       if (mounted) {
         setState(() {
@@ -176,14 +185,14 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  'Bulutta derleme (APK)',
+                  tx('Bulutta derleme (APK)'),
                   style: t.textTheme.labelLarge?.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
               IconButton(
-                tooltip: 'Yenile',
+                tooltip: tx('Yenile'),
                 visualDensity: VisualDensity.compact,
                 onPressed: mesgul ? null : _yenile,
                 icon: const Icon(Icons.refresh, size: 18),
@@ -192,17 +201,21 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
           ),
           Text(
             depo == null
-                ? 'Flutter uygulaması (${d['flutter']}) GitHub Actions\'ta derlenebilir; '
-                      'bunun için depo GitHub\'da olmalı ve gh ile giriş yapılmalı.'
-                : 'Telefonda Android SDK yok: APK $depo deposunun GitHub Actions\'ında '
-                      'derlenir, buradan indirilip kurulur. Ajan da başlatabilir.',
+                ? tx(
+                    'Flutter uygulaması ({v}) GitHub Actions\'ta derlenebilir; bunun için depo GitHub\'da olmalı ve gh ile giriş yapılmalı.',
+                    {'v': d['flutter']},
+                  )
+                : tx(
+                    'Telefonda Android SDK yok: APK {depo} deposunun GitHub Actions\'ında derlenir, buradan indirilip kurulur. Ajan da başlatabilir.',
+                    {'depo': depo},
+                  ),
             style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
           ),
           const SizedBox(height: 8),
           if (depo != null && !akis)
             _Dugme(
               simge: Icons.add,
-              ad: 'Derleme iş akışını ekle',
+              ad: tx('Derleme iş akışını ekle'),
               calisiyor: _calisan == 'sablon',
               etkin: !mesgul,
               bas: _sablon,
@@ -220,15 +233,15 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'İmza anahtarı yok: her derleme rastgele bir anahtarla imzalanır '
-                      've telefondaki eski sürümün üstüne kurulamaz. Kalıcı bir anahtar '
-                      'üretilip deponun gizli değişkenlerine konsun mu?',
+                      tx(
+                        'İmza anahtarı yok: her derleme rastgele bir anahtarla imzalanır ve telefondaki eski sürümün üstüne kurulamaz. Kalıcı bir anahtar üretilip deponun gizli değişkenlerine konsun mu?',
+                      ),
                       style: t.textTheme.bodySmall,
                     ),
                     const SizedBox(height: 6),
                     _Dugme(
                       simge: Icons.key_outlined,
-                      ad: 'İmza anahtarını kur',
+                      ad: tx('İmza anahtarını kur'),
                       calisiyor: _calisan == 'imza',
                       etkin: !mesgul,
                       bas: _imza,
@@ -238,7 +251,7 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
               ),
             _Dugme(
               simge: Icons.play_arrow_rounded,
-              ad: 'Derle',
+              ad: tx('Derle'),
               calisiyor: _calisan == 'baslat',
               etkin: !mesgul,
               bas: _baslat,
@@ -295,7 +308,7 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${k['displayTitle'] ?? 'Derleme'}',
+                  '${k['displayTitle'] ?? tx('Derleme')}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: t.textTheme.bodyMedium,
@@ -305,9 +318,11 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
                     '${k['headBranch'] ?? ''}',
                     if (zaman != null) _once(zaman),
                     if (!bitti)
-                      'sürüyor'
+                      tx('sürüyor')
                     else if (!basarili)
-                      k['conclusion'] == 'cancelled' ? 'iptal' : 'başarısız',
+                      k['conclusion'] == 'cancelled'
+                          ? tx('iptal')
+                          : tx('başarısız'),
                   ].where((x) => x.isNotEmpty).join(' · '),
                   style: t.textTheme.bodySmall?.copyWith(
                     color: r.onSurfaceVariant,
@@ -325,11 +340,11 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
             TextButton.icon(
               onPressed: mesgul ? null : () => _indirKur(k),
               icon: const Icon(Icons.install_mobile_outlined, size: 18),
-              label: Text(Termux.destekleniyor ? 'Kur' : 'İndir'),
+              label: Text(Termux.destekleniyor ? tx('Kur') : tx('İndir')),
             )
           else
             IconButton(
-              tooltip: 'GitHub\'da aç',
+              tooltip: tx('GitHub\'da aç'),
               visualDensity: VisualDensity.compact,
               onPressed: () => launchUrl(
                 Uri.parse('${k['url']}'),
@@ -344,10 +359,12 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
 
   static String _once(DateTime z) {
     final f = DateTime.now().difference(z);
-    if (f.inMinutes < 1) return 'az önce';
-    if (f.inHours < 1) return '${f.inMinutes} dk önce';
-    if (f.inDays < 1) return '${f.inHours} sa önce';
-    return '${f.inDays} gün önce';
+    if (f.inMinutes < 1) return tx('az önce');
+    if (f.inHours < 1) return tx('{n} dk önce', {'n': f.inMinutes});
+    if (f.inDays < 1) return tx('{n} sa önce', {'n': f.inHours});
+    return f.inDays == 1
+        ? tx('1 gün önce')
+        : tx('{n} gün önce', {'n': f.inDays});
   }
 }
 

@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../dil/dil.dart';
+
 /// Masaüstünde (Linux, macOS) köprüyü uygulama kendisi başlatır: Termux yok,
 /// köprü betiği uygulamanın içinde gelir.
 ///
@@ -126,7 +128,9 @@ class MasaustuKopru {
     final olustur = await Process.run('python3', ['-m', 'venv', '$_ev/venv']);
     if (olustur.exitCode != 0) {
       throw StateError(
-        'Python sanal ortamı kurulamadı (python3 kurulu mu?): ${olustur.stderr}',
+        tx('Python sanal ortamı kurulamadı (python3 kurulu mu?): {e}', {
+          'e': olustur.stderr,
+        }),
       );
     }
     final kur = await Process.run('$_ev/venv/bin/pip', [
@@ -135,7 +139,7 @@ class MasaustuKopru {
       'websockets',
     ]);
     if (kur.exitCode != 0) {
-      throw StateError('websockets kurulamadı: ${kur.stderr}');
+      throw StateError(tx('websockets kurulamadı: {e}', {'e': kur.stderr}));
     }
     return venv;
   }
@@ -198,8 +202,9 @@ class MasaustuKopru {
         await betik.writeAsString(kaynak);
         if (!await _servisleYenidenBaslat(port)) {
           throw StateError(
-            'Köprü servisi yeniden başlatılamadı; '
-            '"systemctl --user status atolye-kopru" ile bak.',
+            tx(
+              'Köprü servisi yeniden başlatılamadı; "systemctl --user status atolye-kopru" ile bak.',
+            ),
           );
         }
       }
@@ -215,7 +220,10 @@ class MasaustuKopru {
       await _durdur(port);
       if (await _acik(port)) {
         throw StateError(
-          'Eski köprü ($calisan) kapatılamadı; portu kullanan süreci kapatıp yeniden dene.',
+          tx(
+            'Eski köprü ({v}) kapatılamadı; portu kullanan süreci kapatıp yeniden dene.',
+            {'v': calisan},
+          ),
         );
       }
     }
@@ -250,7 +258,9 @@ class MasaustuKopru {
       if (await _acik(port)) return;
     }
     throw StateError(
-      'Köprü başlamadı; ayrıntı için $_ev/kopru.log dosyasına bak.',
+      tx('Köprü başlamadı; ayrıntı için {yol} dosyasına bak.', {
+        'yol': '$_ev/kopru.log',
+      }),
     );
   }
 }

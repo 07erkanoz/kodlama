@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.35.3"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.36.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "dil"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -65,6 +65,52 @@ TERMUX = "com.termux" in os.environ.get("PREFIX", "")
 REHBER = Path(__file__).with_name("termux_rehberi.md")
 # Asistan oturumlarının klasörü: bir projeye bağlı değil, proje listesinde görünmez.
 ASISTAN_KLASORU = KOK / ".atolye" / "asistan"
+
+# --- dil: kullanıcıya görünen iletiler ve ajanlara giden talimatlar uygulamanın diline göre. Türkçe metin
+# anahtardır; İngilizcesi EN sözlüğünde (dosyanın sonunda). Uygulama hello'da ve "dil" isteğiyle bildirir;
+# birden çok istemci varsa son bildiren geçerli. Köprünün kendini yenilemesinde (execv) ortam değişkeniyle,
+# köprünün açtığı MCP alt süreçlerine --dil= argümanıyla geçer.
+DILLER = ("tr", "en")
+DIL = os.environ.get("ATOLYE_DIL") if os.environ.get("ATOLYE_DIL") in DILLER else "tr"
+
+
+def dil_ayarla(dil) -> bool:
+    """Geçerli bir dil gelirse etkin dili değiştirir."""
+    global DIL
+    if dil not in DILLER:
+        return False
+    DIL = dil
+    os.environ["ATOLYE_DIL"] = dil
+    return True
+
+
+def _t(_metin: str, /, **kw) -> str:
+    """Türkçe metni etkin dile çevirir; kw verilirse {ad} yer tutucularını doldurur (str.format)."""
+    if DIL != "tr":
+        _metin = EN.get(_metin, _metin)
+    return _metin.format(**kw) if kw else _metin
+
+
+def _t_aciklama(d):
+    """JSON şemasındaki/araç tanımındaki "description" metinlerini etkin dile çevirir (kopya döner)."""
+    if isinstance(d, dict):
+        return {k: (_t(v) if k == "description" and isinstance(v, str) else _t_aciklama(v)) for k, v in d.items()}
+    if isinstance(d, list):
+        return [_t_aciklama(v) for v in d]
+    return d
+
+
+def kart_basligi(arac: str) -> str:
+    """Köprü onay kartında görünen başlık. arac "hep izin" anahtarı olarak Türkçe kalır."""
+    on = "Sunucu komutu · "
+    if arac.startswith(on):
+        return _t("Sunucu komutu · {ad}", ad=arac[len(on):])
+    return _t(arac)
+
+
+def dil_argumani() -> str:
+    """Köprünün açtığı MCP alt süreçlerine etkin dil."""
+    return f"--dil={DIL}"
 
 
 def ajan_rehberi() -> str | None:
@@ -143,7 +189,7 @@ def opencode_saglayicilari() -> list[str]:
 def giris_hesabi(ajan: str) -> str | None:
     """Girişin hangi hesapla yapıldığı (e-posta), yerel kimlik dosyalarından; bilinmiyorsa None."""
     if ajan == "opencode":
-        return ", ".join(opencode_saglayicilari()) or "yalnız ücretsiz modeller"
+        return ", ".join(opencode_saglayicilari()) or _t("yalnız ücretsiz modeller")
     try:
         if ajan == "codex":
             ev = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
@@ -152,7 +198,7 @@ def giris_hesabi(ajan: str) -> str | None:
             if len(jwt) >= 2:
                 yuk = json.loads(base64.urlsafe_b64decode(jwt[1] + "=" * (-len(jwt[1]) % 4)))
                 return yuk.get("email") or None
-            return "API anahtarı" if d.get("OPENAI_API_KEY") else None
+            return _t("API anahtarı") if d.get("OPENAI_API_KEY") else None
         if ajan == "claude":
             yer = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
             d = json.loads(yer.read_text(encoding="utf-8"))
@@ -188,7 +234,7 @@ def guvenli_yol(yol: str | os.PathLike) -> Path:
     r = p.resolve()
     kok = KOK.resolve()
     if r != kok and kok not in r.parents:
-        raise PermissionError(f"çalışma kökünün dışında: {yol}")
+        raise PermissionError(_t("çalışma kökünün dışında: {yol}", yol=yol))
     return r
 
 
@@ -473,7 +519,7 @@ def belge_oku(yol: Path) -> dict:
         return {"tur": "tablo", "sayfalar": xlsx_tablo(yol)}
     if u in (".csv", ".tsv"):
         return {"tur": "tablo", "sayfalar": csv_tablo(yol)}
-    raise ValueError(f"bu belge türü çevrilemiyor: {u}")
+    raise ValueError(_t("bu belge türü çevrilemiyor: {u}", u=u))
 
 
 # ---------------------------------------------------------------- kurulum ve giriş
@@ -533,18 +579,18 @@ async def calistir(args: list[str], cwd: Path | str | None = None, sure: float =
             stdin=asyncio.subprocess.PIPE if girdi is not None else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     except FileNotFoundError:
-        return 127, "", f"{args[0]} kurulu değil"
+        return 127, "", _t("{args} kurulu değil", args=args[0])
     try:
         o, e = await asyncio.wait_for(p.communicate(girdi), sure)
     except asyncio.TimeoutError:
         p.kill()
-        return 124, "", f"zaman aşımı ({int(sure)} sn)"
+        return 124, "", _t("zaman aşımı ({sure} sn)", sure=int(sure))
     return p.returncode, o.decode(errors="replace"), e.decode(errors="replace")
 
 
 def _sonuc(kod, out, err, ok_mesaj=""):
     if kod != 0:
-        raise RuntimeError((err or out).strip()[-2000:] or f"çıkış kodu {kod}")
+        raise RuntimeError((err or out).strip()[-2000:] or _t("çıkış kodu {kod}", kod=kod))
     return {"cikti": (out + err).strip()[-4000:] or ok_mesaj}
 
 
@@ -656,13 +702,15 @@ def inceleme_notu(o) -> str:
     """İnceleme açık oturumda yazan ajana: kimin incelediği ve incelemeyi kendisinin istemesi."""
     i = o.inceleme or {}
     ad = ajanin_adi(i.get("ajan")) + (f" · {i['model']}" if i.get("model") else "")
-    return (f"[Atölye: Bu sohbette çapraz inceleme açık; inceleyen {ad}. Dosya değiştirdiysen işini bitirince, "
-            "commit etmeden ve kullanıcıya teslim etmeden önce oturumlar aracının incelet işlevini çağır (ozet: ne "
-            "yaptığını bir iki cümleyle yaz). Rapor aracın sonucu olarak sana döner. Bulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz bulduğunu değiştirme. Sonra yeniden "
-            "incelet çağır ve degerlendirme alanına her bulgu için ne yaptığını ya da neden katılmadığını yaz; "
-            "inceleyen itirazını görüp ya kabul eder ya gerekçeyle sürdürür. KARAR: ONAY gelince ya da araç sınıra "
-            "gelindiğini söyleyince dur; anlaşamadığınız bulguları iki tarafın gerekçesiyle kullanıcıya bırak. "
-            "Dosya değiştirmediysen (yalnız soru yanıtladıysan) çağırma.]\n\n")
+    return (_t("[Atölye: Bu sohbette çapraz inceleme açık; inceleyen {ad}. Dosya değiştirdiysen işini bitirince, "
+               "commit etmeden ve kullanıcıya teslim etmeden önce oturumlar aracının incelet işlevini çağır (ozet: "
+               "ne yaptığını bir iki cümleyle yaz). Rapor aracın sonucu olarak sana döner. Bulgulara körü körüne "
+               "uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve geçerli, kısmen geçerli ya da "
+               "geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz bulduğunu değiştirme. Sonra "
+               "yeniden incelet çağır ve degerlendirme alanına her bulgu için ne yaptığını ya da neden "
+               "katılmadığını yaz; inceleyen itirazını görüp ya kabul eder ya gerekçeyle sürdürür. KARAR: ONAY "
+               "gelince ya da araç sınıra gelindiğini söyleyince dur; anlaşamadığınız bulguları iki tarafın "
+               "gerekçesiyle kullanıcıya bırak. Dosya değiştirmediysen (yalnız soru yanıtladıysan) çağırma.]\n\n", ad=ad))
 AJAN_ADLARI = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity", "opencode": "OpenCode"}
 
 
@@ -907,13 +955,13 @@ def dosyalari_dondur(ust: str, kaynak: str, dosyalar: list[str]) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="atolye-geri-") as d:
         ortam = {"GIT_INDEX_FILE": os.path.join(d, "index")}
         if _git(ust, "read-tree", kaynak, ortam=ortam)[0] != 0:
-            raise RuntimeError("anlık görüntü okunamadı")
+            raise RuntimeError(_t("anlık görüntü okunamadı"))
         kod, out = _git(ust, "ls-tree", "-r", "--name-only", "-z", kaynak)
         varlar = set(out.split("\0"))
         geri = [f for f in dosyalar if f in varlar]
         if geri and _git(ust, "checkout-index", "-f", "-z", "--stdin", ortam=ortam,
                          girdi="\0".join(geri).encode())[0] != 0:
-            raise RuntimeError("dosyalar geri yazılamadı")
+            raise RuntimeError(_t("dosyalar geri yazılamadı"))
         for f in dosyalar:
             if f not in varlar:
                 try:
@@ -1026,7 +1074,7 @@ def claude_mcp_listesi(cwd: Path | None) -> list[dict]:
 async def codex_mcp_listesi() -> list[dict]:
     kod, out, err = await calistir([shutil.which("codex") or "codex", "mcp", "list", "--json"], sure=60)
     if kod != 0:
-        raise RuntimeError(kisa((err or out).strip(), 400) or "codex mcp list başarısız")
+        raise RuntimeError(kisa((err or out).strip(), 400) or _t("codex mcp list başarısız"))
     liste = []
     for x in json.loads(out or "[]"):
         t = x.get("transport") or {}
@@ -1042,27 +1090,27 @@ async def codex_mcp_listesi() -> list[dict]:
 async def mcp_islem(op: str, m: dict) -> dict:
     ajan = m.get("ajan")
     if ajan not in ("claude", "codex"):
-        raise ValueError("ajan claude ya da codex olmalı")
+        raise ValueError(_t("ajan claude ya da codex olmalı"))
     if not shutil.which(ajan):
-        raise RuntimeError(f"{ajan} kurulu değil")
+        raise RuntimeError(_t("{ajan} kurulu değil", ajan=ajan))
     cwd = guvenli_yol(m["cwd"]) if m.get("cwd") else None
     if op == "mcp_liste":
         return {"sunucular": claude_mcp_listesi(cwd) if ajan == "claude" else await codex_mcp_listesi()}
     ad = (m.get("ad") or "").strip()
     if not MCP_AD.match(ad):
-        raise ValueError("ad yalnız harf, rakam, - _ . içerebilir")
+        raise ValueError(_t("ad yalnız harf, rakam, - _ . içerebilir"))
     if op == "mcp_sil":
         args = [ajan, "mcp", "remove", ad]
         if ajan == "claude" and m.get("kapsam"):
             args += ["--scope", m["kapsam"]]
         return _sonuc(*await calistir(args, cwd, 60), "silindi")
     if op != "mcp_ekle":
-        raise ValueError(f"bilinmeyen işlem: {op}")
+        raise ValueError(_t("bilinmeyen işlem: {op}", op=op))
     url = (m.get("url") or "").strip()
     komut = [str(a) for a in m.get("komut") or [] if str(a).strip()]
     ortam = [f"{k}={v}" for k, v in (m.get("ortam") or {}).items() if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", k)]
     if bool(url) == bool(komut):
-        raise ValueError("ya adres (http) ya da komut ver")
+        raise ValueError(_t("ya adres (http) ya da komut ver"))
     if ajan == "claude":
         # -e ve --header çok değer alır: adı yutmasınlar diye addan sonra gelirler.
         args = ["claude", "mcp", "add", "--scope", m.get("kapsam") or "user"]
@@ -1282,7 +1330,7 @@ async def derleme_durum(cwd: Path) -> dict:
     akis = (cwd / DERLEME_AKISI).is_file()
     d = {"flutter": flutter, "akis": akis, "akis_yolu": DERLEME_AKISI, "calismalar": [], "imza": False}
     if not shutil.which("gh"):
-        d["hata"] = "GitHub CLI (gh) kurulu değil"
+        d["hata"] = _t("GitHub CLI (gh) kurulu değil")
         return d
     depo = await depo_adi(cwd)
     d["depo"] = depo
@@ -1304,7 +1352,7 @@ async def derleme_durum(cwd: Path) -> dict:
 def derleme_sablonu_yaz(cwd: Path) -> dict:
     klasor = flutter_klasoru(cwd)
     if not klasor:
-        raise ValueError("bu depoda Android klasörü olan bir Flutter uygulaması bulunamadı")
+        raise ValueError(_t("bu depoda Android klasörü olan bir Flutter uygulaması bulunamadı"))
     hedef = cwd / DERLEME_AKISI
     if hedef.exists():
         return {"yol": str(hedef), "vardi": True}
@@ -1317,9 +1365,9 @@ async def derleme_imza(cwd: Path) -> dict:
     """Depo için kalıcı imza anahtarı: yoksa üret (yedeği ~/.atolye/imza/), GitHub gizlilerine koy."""
     depo = await depo_adi(cwd)
     if not depo:
-        raise RuntimeError("depo GitHub'da bulunamadı (gh girişi ve origin gerekli)")
+        raise RuntimeError(_t("depo GitHub'da bulunamadı (gh girişi ve origin gerekli)"))
     if not shutil.which("openssl"):
-        raise RuntimeError("openssl komutu yok. Termux'ta: pkg install openssl-tool (ya da openssl)")
+        raise RuntimeError(_t("openssl komutu yok. Termux'ta: pkg install openssl-tool (ya da openssl)"))
     IMZA_KLASORU.mkdir(parents=True, exist_ok=True)
     os.chmod(IMZA_KLASORU, 0o700)
     ad = depo.replace("/", "__")
@@ -1346,7 +1394,7 @@ async def derleme_imza(cwd: Path) -> dict:
 
 async def derleme_baslat(cwd: Path) -> dict:
     if not (cwd / DERLEME_AKISI).is_file():
-        raise ValueError("önce derleme iş akışını ekle")
+        raise ValueError(_t("önce derleme iş akışını ekle"))
     _, dal, _ = await calistir(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd, 15)
     args = ["gh", "workflow", "run", Path(DERLEME_AKISI).name]
     if dal.strip() and dal.strip() != "HEAD":
@@ -1355,7 +1403,7 @@ async def derleme_baslat(cwd: Path) -> dict:
     if kod != 0:
         hata = (err or out).strip()
         if "could not find" in hata.lower() or "not found" in hata.lower():
-            hata = "iş akışı GitHub'da yok: önce commit edip push et. (" + kisa(hata, 300) + ")"
+            hata = _t("iş akışı GitHub'da yok: önce commit edip push et. (") + kisa(hata, 300) + ")"
         raise RuntimeError(hata)
     return {"cikti": (out + err).strip()}
 
@@ -1368,7 +1416,7 @@ async def derleme_indir(cwd: Path, calisma: int) -> dict:
     _sonuc(*await calistir(["gh", "run", "download", str(int(calisma)), "-n", "apk", "-D", str(hedef)], cwd, 600))
     apkler = sorted(str(a) for a in hedef.rglob("*.apk"))
     if not apkler:
-        raise RuntimeError("yapıtta APK yok")
+        raise RuntimeError(_t("yapıtta APK yok"))
     return {"apkler": [{"yol": a, "boyut": Path(a).stat().st_size} for a in apkler]}
 
 
@@ -1390,9 +1438,9 @@ def izin_ozeti(izinler: dict) -> str:
     """Codex'in istediği ek izinler (item/permissions/requestApproval), okunur biçimde."""
     parca = []
     if (izinler.get("network") or {}).get("enabled"):
-        parca.append("ağ erişimi")
+        parca.append(_t("ağ erişimi"))
     fs = izinler.get("fileSystem") or {}
-    erisim = {"read": "okuma", "write": "yazma", "deny": "engel"}
+    erisim = {"read": _t("okuma"), "write": _t("yazma"), "deny": _t("engel")}
     for g in fs.get("entries") or []:
         y = g.get("path") or {}
         hedef = y.get("path") or y.get("pattern") or (y.get("value") or {}).get("kind") or "?"
@@ -1400,7 +1448,7 @@ def izin_ozeti(izinler: dict) -> str:
     for tur in ("read", "write"):
         for y in fs.get(tur) or []:
             parca.append(f"{erisim[tur]}: {y}")
-    return ", ".join(parca) or "ek izin"
+    return ", ".join(parca) or _t("ek izin")
 
 
 def _ara_norm(s: str) -> str:
@@ -1444,8 +1492,8 @@ def sunuculari_coz(liste: list[dict]) -> dict[str, dict]:
         ara = s.get("uzerinden")
         if ara and "_atlama" not in s:
             if ara in yol or ara not in hepsi:
-                s["_atlama_hata"] = (f"{ad}: aradaki sunucu ({ara}) bulunamadı" if ara not in hepsi
-                                     else f"{ad}: sunucular birbirinin üzerinden tanımlanmış (döngü)")
+                s["_atlama_hata"] = (_t("{ad}: aradaki sunucu ({ara}) bulunamadı", ad=ad, ara=ara) if ara not in hepsi
+                                     else _t("{ad}: sunucular birbirinin üzerinden tanımlanmış (döngü)", ad=ad))
             else:
                 s["_atlama"] = coz(ara, yol + (ad,))
         return s
@@ -1490,7 +1538,7 @@ SSH_HATALARI = [
 def ssh_hata_turu(err: str) -> tuple[str, str] | None:
     for arananlar, tur, mesaj in SSH_HATALARI:
         if any(a in err for a in arananlar):
-            return tur, mesaj
+            return tur, _t(mesaj)
     return None
 
 
@@ -1557,8 +1605,8 @@ async def ssh_hatasi(s: dict, err: str, varsayilan: str) -> Exception:
     mesaj = t[1]
     if s.get("uzerinden"):
         ayrinti["uzerinden"] = s["uzerinden"]
-        mesaj += (f" Bağlantı {s['uzerinden']} üzerinden kuruluyor; sorun telefonla "
-                  f"{s['uzerinden']} arasında da, {s['uzerinden']} ile bu sunucu arasında da olabilir.")
+        mesaj += (_t(" Bağlantı {uzerinden} üzerinden kuruluyor; sorun telefonla {uzerinden} arasında da, {uzerinden} ile "
+                     "bu sunucu arasında da olabilir.", uzerinden=s['uzerinden']))
     if t[0] == "anahtar_degisti":
         ayrinti["eski"] = await kayitli_parmaklar(s)
         ayrinti["yeni"] = [{"tur": a["tur"], "parmak": a["parmak"]} for a in await sunucu_anahtarlari(s)]
@@ -1572,8 +1620,8 @@ async def anahtara_guven(s: dict, parmak: str) -> dict:
     uyan = [a for a in anahtarlar if a["parmak"] == parmak]
     if not uyan:
         if not anahtarlar:
-            raise RuntimeError("sunucuya ulaşılamadı, anahtar okunamadı")
-        raise RuntimeError("sunucunun anahtarı gösterilenle aynı değil; yeniden dene")
+            raise RuntimeError(_t("sunucuya ulaşılamadı, anahtar okunamadı"))
+        raise RuntimeError(_t("sunucunun anahtarı gösterilenle aynı değil; yeniden dene"))
     bilinen = BILINEN_HOSTLAR
     bilinen.parent.mkdir(mode=0o700, exist_ok=True)
     if bilinen.exists():
@@ -1936,17 +1984,17 @@ async def uzak_listele(s: dict, klasor: str, yeni: str | None = None) -> dict:
     if yeni:
         ad = yeni.strip()
         if not ad or "/" in ad or ad in (".", ".."):
-            raise ValueError("geçersiz klasör adı")
+            raise ValueError(_t("geçersiz klasör adı"))
         ic += f"mkdir -p -- {shlex.quote(ad)} && cd -- {shlex.quote(ad)} || exit 4; "
     ic += ('echo "ATOLYE_YOL=$PWD"; [ -d .git ] && echo ATOLYE_GIT; '
            'for d in .[!.]* *; do [ -d "$d" ] && printf "%s\\n" "$d"; done 2>/dev/null')
     kod, out, err = await calistir(ssh_hedef(s) + ["--", shlex.join(["sh", "-c", ic])], sure=25)
     if kod == 3:
-        raise RuntimeError(f"{klasor}: klasör yok ya da açılamıyor")
+        raise RuntimeError(_t("{klasor}: klasör yok ya da açılamıyor", klasor=klasor))
     if kod == 4:
-        raise RuntimeError("klasör oluşturulamadı")
+        raise RuntimeError(_t("klasör oluşturulamadı"))
     if "ATOLYE_YOL=" not in out:
-        raise await ssh_hatasi(s, err, "bağlanılamadı")
+        raise await ssh_hatasi(s, err, _t("bağlanılamadı"))
     yol, git, klasorler = "", False, []
     for satir in out.splitlines():
         if satir.startswith("ATOLYE_YOL="):
@@ -1983,9 +2031,9 @@ async def uzak_gez(s: dict, klasor: str) -> dict:
           "else find . -mindepth 1 -maxdepth 1 -printf '%y\\t%s\\t%T@\\t%f\\n' | sed 's/^\\([^d]\\)/f/'; fi")
     kod, out, err = await calistir(ssh_hedef(s) + ["--", shlex.join(["sh", "-c", ic])], sure=30)
     if kod == 3:
-        raise RuntimeError(f"{klasor}: klasör yok ya da açılamıyor")
+        raise RuntimeError(_t("{klasor}: klasör yok ya da açılamıyor", klasor=klasor))
     if "ATOLYE_YOL=" not in out:
-        raise await ssh_hatasi(s, err, "bağlanılamadı")
+        raise await ssh_hatasi(s, err, _t("bağlanılamadı"))
     yol, ogeler = "", []
     for satir in out.splitlines():
         if satir.startswith("ATOLYE_YOL="):
@@ -2023,10 +2071,10 @@ def uzak_onbellek_kok() -> Path:
 def uzak_onbellek_yolu(sunucu: str, yol: str) -> Path:
     """Uzak dosyanın bu cihazdaki önbellek yolu (sunucu/yol yapısıyla)."""
     if not re.match(r"^[\w.\-]+$", sunucu or ""):
-        raise ValueError("geçersiz sunucu adı")
+        raise ValueError(_t("geçersiz sunucu adı"))
     parca = [x for x in yol.split("/") if x and x != "."]
     if ".." in parca or not parca:
-        raise ValueError("geçersiz uzak yol")
+        raise ValueError(_t("geçersiz uzak yol"))
     return guvenli_yol(uzak_onbellek_kok() / sunucu / "/".join(parca))
 
 
@@ -2048,9 +2096,9 @@ async def uzak_indir(s: dict, sunucu: str, yol: str) -> dict:
     aynı yapılır (düzenleyicinin çakışma denetimi bunu kullanır)."""
     st = await uzak_stat(s, yol)
     if st is None:
-        raise FileNotFoundError(f"{yol}: uzak dosya bulunamadı")
+        raise FileNotFoundError(_t("{yol}: uzak dosya bulunamadı", yol=yol))
     if st[0] > UZAK_INDIRME_SINIRI:
-        raise ValueError(f"dosya önizleme için çok büyük ({st[0] // (1024 * 1024)} MB)")
+        raise ValueError(_t("dosya önizleme için çok büyük ({st} MB)", st=st[0] // (1024 * 1024)))
     hedef = uzak_onbellek_yolu(sunucu, yol)
     hedef.parent.mkdir(parents=True, exist_ok=True)
     gecici = hedef.with_name(f".{hedef.name}.atolye-indir")
@@ -2077,11 +2125,11 @@ async def uzak_geri_yaz(s: dict, yerel: Path, yol: str, once: float | None, zorl
     if once is not None and not zorla:
         st = await uzak_stat(s, yol)
         if st is not None and abs(st[1] - float(once)) > 1:
-            raise RuntimeError("degisti: dosya sunucuda sen düzenlerken değişti")
+            raise RuntimeError(_t("degisti: dosya sunucuda sen düzenlerken değişti"))
     kod, _, err = await calistir(ssh_hedef(s) + ["--", f"cat > {_uzak_hedef(yol)}"], sure=300,
                                  girdi=yerel.read_bytes())
     if kod != 0:
-        raise await ssh_hatasi(s, err, "sunucuya yazılamadı")
+        raise await ssh_hatasi(s, err, _t("sunucuya yazılamadı"))
     st = await uzak_stat(s, yol)
     return st[1] if st else time.time()
 
@@ -2093,7 +2141,7 @@ async def ssh_anahtari_hazirla() -> str:
         kod, out, err = await calistir(["ssh-keygen", "-t", "ed25519", "-N", "", "-C",
                                         f"atolye@{socket.gethostname()}", "-f", str(SSH_ANAHTAR)], sure=30)
         if kod != 0:
-            raise RuntimeError(err.strip() or out.strip() or "anahtar oluşturulamadı")
+            raise RuntimeError(err.strip() or out.strip() or _t("anahtar oluşturulamadı"))
     return SSH_ANAHTAR.with_suffix(".pub").read_text().strip()
 
 
@@ -2128,8 +2176,8 @@ async def anahtar_gonder(s: dict, parola: str) -> dict:
         return {"tamam": True, "vardi": "ATOLYE_VARDI" in out, "anahtar": pub}
     hata = (err or out).strip()
     if "Permission denied" in hata:
-        raise RuntimeError("parola kabul edilmedi (ya da sunucuda parolayla giriş kapalı)")
-    raise RuntimeError(kisa(hata, 400) or f"gönderilemedi (çıkış {kod})")
+        raise RuntimeError(_t("parola kabul edilmedi (ya da sunucuda parolayla giriş kapalı)"))
+    raise RuntimeError(kisa(hata, 400) or _t("gönderilemedi (çıkış {kod})", kod=kod))
 
 
 # --- başka bir makinedeki Atölye köprüsüne bağlanmak (köprü profili)
@@ -2167,7 +2215,7 @@ async def kopru_anahtari_hazirla() -> str:
         kod, out, err = await calistir(["ssh-keygen", "-t", "ed25519", "-N", "", "-C", etiket,
                                         "-f", str(KOPRU_ANAHTAR)], sure=30)
         if kod != 0:
-            raise RuntimeError(err.strip() or out.strip() or "tünel anahtarı oluşturulamadı")
+            raise RuntimeError(err.strip() or out.strip() or _t("tünel anahtarı oluşturulamadı"))
     return KOPRU_ANAHTAR.with_suffix(".pub").read_text().strip()
 
 
@@ -2299,9 +2347,9 @@ async def uzak_kopru_hazirla(s: dict, port: int = 8765, ev: str = "", ak: str = 
         if hata:
             ayrinti = out.split(f"ATOLYE_HATA={hata}", 1)[-1].strip() or err.strip()
             if hata == "python":
-                raise RuntimeError(kisa(ayrinti, 400) or "sunucuda Python ortamı hazırlanamadı")
-            raise RuntimeError("köprü orada başlatılamadı: " + (kisa(ayrinti, 400) or "sebep okunamadı (köprü hemen kapandı)"))
-        raise await ssh_hatasi(s, err or out, "köprü orada hazırlanamadı")
+                raise RuntimeError(kisa(ayrinti, 400) or _t("sunucuda Python ortamı hazırlanamadı"))
+            raise RuntimeError(_t("köprü orada başlatılamadı: ") + (kisa(ayrinti, 400) or _t("sebep okunamadı (köprü hemen kapandı)")))
+        raise await ssh_hatasi(s, err or out, _t("köprü orada hazırlanamadı"))
     return {"token": alan["TOKEN"].strip(), "ad": alan.get("AD", "").strip() or s.get("ad"),
             "durum": alan.get("DURUM", ""), "linger": alan.get("LINGER") == "1", "port": port}
 
@@ -2359,7 +2407,7 @@ async def uzak_kopru_kaldir(s: dict) -> dict:
     if "ATOLYE_TAMAM" not in out:
         if alan.get("HATA"):
             raise RuntimeError(alan["HATA"])
-        raise await ssh_hatasi(s, err or out, "Atölye sunucudan kaldırılamadı")
+        raise await ssh_hatasi(s, err or out, _t("Atölye sunucudan kaldırılamadı"))
     return {}
 
 
@@ -2420,7 +2468,7 @@ class Tunel:
         err = (await self.surec.stderr.read()).decode(errors="replace") if self.surec.stderr else ""
         if self.surec.returncode is None:
             self.surec.kill()
-        raise await ssh_hatasi(self.s, err, "tünel açılamadı")
+        raise await ssh_hatasi(self.s, err, _t("tünel açılamadı"))
 
     async def _izle(self):
         bekle = 2
@@ -2655,7 +2703,7 @@ class Oturum:
                           "yol": str(hedef), "apk": kaynak.suffix.lower() == ".apk", "cikis": "derleme",
                           "goreli": goreli(yol, self.cwd)})
             except OSError as e:
-                self.yay({"ev": "uyari", "metin": f"Derleme çıktısı alınamadı ({Path(yol).name}): {e}"})
+                self.yay({"ev": "uyari", "metin": _t("Derleme çıktısı alınamadı ({name}): {e}", name=Path(yol).name, e=e)})
 
     def tur_sonu(self):
         """Bash ya da Python ile üretilen dosyalar araç olaylarında görünmez: farkı bul."""
@@ -2705,21 +2753,21 @@ class Oturum:
     async def tur_geri_al(self, no: int, ileri: bool = False) -> dict:
         """[no]. turun değiştirdiği dosyaları turun öncesine döndürür; [ileri] ise geri almayı geri alır."""
         if self.durum == "calisiyor":
-            raise RuntimeError("ajan çalışıyor; tur bitince geri al")
+            raise RuntimeError(_t("ajan çalışıyor; tur bitince geri al"))
         liste = self.turlar()
         k = next((x for x in liste if x["no"] == no), None)
         if not k:
-            raise ValueError("tur kaydı bulunamadı (en çok son 50 tur saklanır)")
+            raise ValueError(_t("tur kaydı bulunamadı (en çok son 50 tur saklanır)"))
         ust = k["ust"]
         if ileri:
             if not k.get("yedek"):
-                raise ValueError("bu turda geri alınmış bir şey yok")
+                raise ValueError(_t("bu turda geri alınmış bir şey yok"))
             await asyncio.to_thread(dosyalari_dondur, ust, k["yedek"], k["dosyalar"])
             k.pop("yedek", None)
         else:
             yedek = await asyncio.to_thread(anlik_goruntu, ust, f"Atölye: {no}. tur geri alınmadan önce")
             if not yedek:
-                raise RuntimeError("geri almadan önce yedek alınamadı; hiçbir şey değişmedi")
+                raise RuntimeError(_t("geri almadan önce yedek alınamadı; hiçbir şey değişmedi"))
             _git(ust, "update-ref", f"refs/atolye/tur/{self.id}/{no}-yedek", yedek)
             await asyncio.to_thread(dosyalari_dondur, ust, k["once"], k["dosyalar"])
             k["yedek"] = yedek
@@ -2740,7 +2788,7 @@ class Oturum:
         if self.sunucu:
             s = self.k.sunucular().get(self.sunucu)
             if not s:
-                raise ValueError(f"sunucu bulunamadı: {self.sunucu}")
+                raise ValueError(_t("sunucu bulunamadı: {sunucu}", sunucu=self.sunucu))
             args = kimlikli_komut(s, self.uzak_klasor or "~", args, ajan=True)
         elif not self.istemci:
             # Bu makine bir sunucuysa ve bağlı köprü kimlik iletiyorsa (git/gh, Claude anahtarı, API anahtarları).
@@ -2767,19 +2815,19 @@ class Oturum:
             try:
                 await self.isle(olay)
             except Exception as e:  # bir olayın bozukluğu oturumu düşürmesin
-                self.yay({"ev": "uyari", "metin": f"olay işlenemedi: {e}"}, kaydet=False)
+                self.yay({"ev": "uyari", "metin": _t("olay işlenemedi: {e}", e=e)}, kaydet=False)
         await surec.wait()
         if self.surec is surec:
             self.surec = None
             if self.durum == "calisiyor":
                 self.tur_sonu()
-                self.yay({"ev": "bitti", "hata": f"süreç kapandı (çıkış {surec.returncode})"})
+                self.yay({"ev": "bitti", "hata": _t("süreç kapandı (çıkış {returncode})", returncode=surec.returncode)})
                 self.durum_ver("bos")
             for rid in list(self.onaylar):
                 self.onay_kapandi(rid)
             if getattr(self, "ses", False):
                 self.ses = False
-                self.yay({"ev": "ses", "tur": "kapandi", "neden": "süreç kapandı"}, kaydet=False)
+                self.yay({"ev": "ses", "tur": "kapandi", "neden": _t("süreç kapandı")}, kaydet=False)
 
     async def _hata_oku(self, surec):
         son = []
@@ -2793,8 +2841,7 @@ class Oturum:
             s = self.k.sunucular().get(self.sunucu) if self.sunucu else None
             # ssh'nin kendi hatası (255): anlaşılır açıklama ve çözüm düğmesi için ayrıntı.
             if s and surec.returncode == 127:
-                self.yay({"ev": "uyari", "metin": f"{ajanin_adi(self.ajan)} {self.sunucu} sunucusunda kurulu değil. "
-                          f"Ayarlar › Sunucular › {self.sunucu} bölümünden kurabilirsin.",
+                self.yay({"ev": "uyari", "metin": _t("{ajan} {sunucu} sunucusunda kurulu değil. Ayarlar › Sunucular › {sunucu} bölümünden kurabilirsin.", ajan=ajanin_adi(self.ajan), sunucu=self.sunucu),
                           "kur": {"sunucu": self.sunucu, "ajan": self.ajan}})
             elif s and surec.returncode == 255 and ssh_hata_turu(metin):
                 h = await ssh_hatasi(s, metin, "")
@@ -2835,7 +2882,7 @@ class Oturum:
         rid = f"kp{self._kopru_no}{uuid.uuid4().hex[:4]}"
         f = asyncio.get_running_loop().create_future()
         self.onaylar[rid] = {"arac": arac, "_tur": "kopru", "_f": f, "_hep": arac}
-        self.yay({"ev": "onay", "rid": rid, "arac": arac, "ozet": kisa(ozet, 300),
+        self.yay({"ev": "onay", "rid": rid, "arac": kart_basligi(arac), "ozet": kisa(ozet, 300),
                   "girdi": kisa(girdi, 60000), "neden": ""})
         try:
             return await asyncio.wait_for(asyncio.shield(f), 900)
@@ -2937,7 +2984,7 @@ class ClaudeOturum(Oturum):
             a += ["--prompt-suggestions", "true"]  # tur sonunda olası sonraki mesaj (uygulamada çip)
         if self.mod == "inceleme" and "--json-schema" in self._bayrak:
             # İnceleme kararı metinden ayıklanmaz: Claude onu şemaya uyan bir nesne olarak verir.
-            a += ["--json-schema", json.dumps(INCELEME_SEMASI, ensure_ascii=False)]
+            a += ["--json-schema", json.dumps(_t_aciklama(INCELEME_SEMASI), ensure_ascii=False)]
         rehber = self.rehber()
         if (not_ := atolye_notu(self)):
             rehber = not_ + (f"\n\n{rehber}" if rehber else "")
@@ -2950,7 +2997,7 @@ class ClaudeOturum(Oturum):
             # Atölye'nin kendi araçları Claude'a da sorulmadan açık (değiştiren adımı köprü kendi kartıyla sorar).
             a += ["--allowedTools", *(f"mcp__{ad}" for ad in {**tanim, **dis, **mak})]
         if tanim:
-            rehber = (rehber + "\n\n" if rehber else "") + OTURUMLAR_NOTU
+            rehber = (rehber + "\n\n" if rehber else "") + _t(OTURUMLAR_NOTU)
         if mak:
             rehber = (rehber + "\n\n" if rehber else "") + makine_notu(self)
         if rehber:
@@ -2966,7 +3013,7 @@ class ClaudeOturum(Oturum):
 
     async def gonder(self, metin, ekler):
         if ekler:
-            metin += "\n\nEkler (Read aracıyla bakabilirsin):\n" + "\n".join(f"- {e}" for e in ekler)
+            metin += _t("\n\nEkler (Read aracıyla bakabilirsin):\n") + "\n".join(f"- {e}" for e in ekler)
         if not self.surec:
             self._bayrak = await claude_bayraklari(self.k, self.sunucu, self.komut("claude"))
             await self._baslat(self._args())
@@ -3046,7 +3093,7 @@ class ClaudeOturum(Oturum):
                 self.hep_izin.add(istek["arac"])
             yanit = {"behavior": "allow", "updatedInput": istek.get("_girdi", {})}
         else:
-            yanit = {"behavior": "deny", "message": "Kullanıcı reddetti."}
+            yanit = {"behavior": "deny", "message": _t("Kullanıcı reddetti.")}
         await self.yaz({"type": "control_response", "response": {
             "subtype": "success", "request_id": rid, "response": yanit}})
         self.onay_kapandi(rid)
@@ -3120,7 +3167,7 @@ class ClaudeOturum(Oturum):
                     and not model.startswith("<") and not self._yedek_uyarildi):
                 self._yedek_uyarildi = True
                 self.yay({"ev": "uyari", "bilgi": True,
-                          "metin": f"{self._ana_model} şu an meşgul; bu tur yedek modelle ({model}) sürüyor."})
+                          "metin": _t("{_ana_model} şu an meşgul; bu tur yedek modelle ({model}) sürüyor.", _ana_model=self._ana_model, model=model)})
             for c in mesaj.get("content") or []:
                 ct = c.get("type")
                 if ust:
@@ -3348,7 +3395,7 @@ async def cihaz_mcp_bul(s: dict) -> dict[str, list[str]]:
     betik = "; ".join(f"command -v {shlex.quote(k)} || true" for k in aranan) + "; echo ATOLYE_OK"
     kod, out, err = await calistir(ssh_hedef(s) + ["--", uzak_bash(betik)], sure=25)
     if kod != 0 or "ATOLYE_OK" not in out:
-        raise RuntimeError(kisa(err.strip(), 400) or "cihaza bağlanılamadı")
+        raise RuntimeError(kisa(err.strip(), 400) or _t("cihaza bağlanılamadı"))
     bulunan = {Path(x).name: x for x in out.split() if x.startswith("/")}
     bulunan.update({x: x for x in out.split() if x.startswith("/opt/")})
     sonuc = {}
@@ -3372,7 +3419,8 @@ def cihaz_mcp_tanimlari(o: "Oturum") -> dict[str, dict]:
         return tanim
     # LifeOS kurulu olsun olmasın: cihazda SSH ile kabuk komutu çalıştıran araç.
     tanim["cihaz_kabuk"] = {"command": sys.executable,
-                            "args": [str(Path(__file__).resolve()), "--kabuk-mcp", o.cihaz, str(EV.resolve())]}
+                            "args": [str(Path(__file__).resolve()), "--kabuk-mcp", o.cihaz, str(EV.resolve()),
+                                     dil_argumani()]}
     for ad, komut in (o.cihaz_mcp or {}).items():
         args = uzak_komut(s, "~", komut)
         tanim[f"cihaz_{ad}"] = {"command": args[0], "args": args[1:]}
@@ -3426,7 +3474,7 @@ def atolye_notu(o: "Oturum") -> str:
     """Kodlama oturumunun ajanına Atölye ortamı: kullanıcı neyi görür, çıktılar ona nasıl ulaşır."""
     if o.asistan or o.yanki or o.incelenen or o.istemci or isinstance(o, ClaudeYardimci) or o.mod == "inceleme":
         return ""
-    return ATOLYE_UZAK_NOTU if o.sunucu else ATOLYE_NOTU
+    return _t(ATOLYE_UZAK_NOTU if o.sunucu else ATOLYE_NOTU)
 
 
 def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
@@ -3436,7 +3484,7 @@ def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
         return {}
     return {"oturumlar": {"command": sys.executable,
                           "args": [str(Path(__file__).resolve()), "--oturumlar-mcp", str(EV.resolve()),
-                                   str(o.k.port), o.id]}}
+                                   str(o.k.port), o.id, dil_argumani()]}}
 
 
 def makine_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
@@ -3446,7 +3494,7 @@ def makine_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
         return {}
     return {"makineler": {"command": sys.executable,
                           "args": [str(Path(__file__).resolve()), "--makineler-mcp", str(EV.resolve()),
-                                   *([str(o.k.port), o.id] if o.k.port else [])]}}
+                                   *([str(o.k.port), o.id] if o.k.port else []), dil_argumani()]}}
 
 
 def makine_notu(o: "Oturum") -> str:
@@ -3454,11 +3502,11 @@ def makine_notu(o: "Oturum") -> str:
     if not makine_mcp_tanimi(o):
         return ""
     liste = ", ".join(f"{s['ad']} ({_makine_ozeti(s)['adres']})" for s in o.k.sunucular().values())
-    return ("Kullanıcının Atölye'de kayıtlı makineleri ve sunucuları: " + liste + ". İş başka bir makinede bir şey "
+    return (_t("Kullanıcının Atölye'de kayıtlı makineleri ve sunucuları: ") + liste + _t(". İş başka bir makinede bir şey "
             "gerektirirse (log, servis durumu, dağıtım, veritabanı, orada komut) makineler MCP aracını kullan: "
             "komut (SSH ile kabuk komutu), mcp_listesi, mcp_cagir. Atölye'nin SSH anahtarını ve atlama ayarlarını o "
             "bilir; kendi kabuğundan ssh çalıştırma. Değiştiren komutlar oturumun izin kipine göre kullanıcıya "
-            "onay kartıyla sorulur; reddedilirse yapma ve söyle.")
+            "onay kartıyla sorulur; reddedilirse yapma ve söyle."))
 
 
 # Çalışma alanının "kod şehri": projenin metin dosyaları ve satır sayıları (en büyük 180 dosya).
@@ -3511,7 +3559,7 @@ def istemci_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
         return {}
     return {o.dis_mcp: {"command": sys.executable,
                         "args": [str(Path(__file__).resolve()), "--istemci-mcp", str(EV.resolve()),
-                                 str(o.k.port), o.id]}}
+                                 str(o.k.port), o.id, dil_argumani()]}}
 
 
 def mcp_okuma(arac: str | None) -> bool:
@@ -3562,9 +3610,9 @@ class ClaudeYardimci(ClaudeOturum):
 
     def rehber(self):
         if self.ana.asistan:
-            return CLAUDE_ASISTAN_REHBERI
+            return _t(CLAUDE_ASISTAN_REHBERI)
         yerel = None if self.sunucu else ajan_rehberi()
-        return CLAUDE_YANKI_REHBERI + (f"\n\n{yerel}" if yerel else "")
+        return _t(CLAUDE_YANKI_REHBERI) + (f"\n\n{yerel}" if yerel else "")
 
     def tur_basi(self):
         # Claude Codex'in turunun içinde çalışır: değişen dosyaları Codex'in tur sonu bildirir.
@@ -3594,14 +3642,14 @@ class ClaudeYardimci(ClaudeOturum):
             if simdi() - self._son_not < 8:
                 return
             self._son_not = simdi()
-        asyncio.create_task(a.ses_metin(f"[Atölye durum bilgisi, kullanıcıya kısaca söyle] {metin}"))
+        asyncio.create_task(a.ses_metin(_t("[Atölye durum bilgisi, kullanıcıya kısaca söyle] {metin}", metin=metin)))
 
     def yay(self, olay: dict, kaydet: bool = True):
         ev = olay.get("ev")
         if ev == "onay":
             self.ana.onayi_sese(olay, "Claude")
         elif ev == "arac":
-            self._sese_bildir(f"Claude şimdi: {olay.get('ad')} {kisa(olay.get('ozet') or '', 100)}", hep=True)
+            self._sese_bildir(_t("Claude şimdi: {ad} {ozet}", ad=olay.get('ad'), ozet=kisa(olay.get('ozet') or '', 100)), hep=True)
         if ev == "metin":
             if (olay.get("metin") or "").strip():
                 self._son = olay["metin"]
@@ -3629,14 +3677,14 @@ class ClaudeYardimci(ClaudeOturum):
 
     async def sor(self, soru: str) -> str:
         if self._bekle and not self._bekle.done():
-            raise RuntimeError("Claude önceki işi yapıyor")
+            raise RuntimeError(_t("Claude önceki işi yapıyor"))
         self._son = ""
         self._bekle = asyncio.get_running_loop().create_future()
         await self.gonder(soru, [])
         hata, metin = await self._bekle
         if hata and not metin.strip():
             raise RuntimeError(hata)
-        return metin.strip() or "Claude bir cevap yazmadı."
+        return metin.strip() or _t("Claude bir cevap yazmadı.")
 
 
 # ---------------------------------------------------------------- Codex
@@ -3673,10 +3721,11 @@ class CodexOturum(Oturum):
             return
         ne = f"{olay.get('arac')} — {kisa(olay.get('ozet') or '', 160)}"
         if self.sesle_onay:
-            metin = (f"[Atölye: {kim} onay bekliyor: {ne}. Kullanıcıya kısaca ne için olduğunu söyle ve "
-                     "onaylıyor musun diye sor; onayla, hep onayla ya da reddet diyebilir.]")
+            metin = (_t("[Atölye: {kim} onay bekliyor: {ne}. Kullanıcıya kısaca ne için olduğunu söyle ve onaylıyor musun "
+                        "diye sor; onayla, hep onayla ya da reddet diyebilir.]", kim=kim, ne=ne))
         elif self.durum_notu != "kapali":
-            metin = f"[Atölye durum bilgisi, kullanıcıya kısaca söyle] {kim} onay bekliyor: {ne}. Kullanıcı ekrandan onaylamalı."
+            metin = _t("[Atölye durum bilgisi, kullanıcıya kısaca söyle] {kim} onay bekliyor: {ne}. Kullanıcı ekrandan "
+                       "onaylamalı.", kim=kim, ne=ne)
         else:
             return
         asyncio.create_task(self.ses_metin(metin))
@@ -3691,13 +3740,13 @@ class CodexOturum(Oturum):
             return
         rid = bekleyen[0]
         istek = self.onaylar.get(rid) or (self.yardimci.onaylar.get(rid) if self.yardimci else None) or {}
-        ad = {"izin": "izin verildi", "hep": "bu oturumda hep izin verildi", "red": "reddedildi"}[karar]
+        ad = {"izin": _t("izin verildi"), "hep": _t("bu oturumda hep izin verildi"), "red": _t("reddedildi")}[karar]
         asyncio.create_task(self.onayla(rid, karar))
-        self.yay({"ev": "uyari", "bilgi": True, "metin": f"Sesle {ad}: {istek.get('arac') or 'onay'}"})
+        self.yay({"ev": "uyari", "bilgi": True, "metin": _t("Sesle {ad}: {arac}", ad=ad, arac=istek.get('arac') or _t('onay'))})
         kalan = len(bekleyen) - 1
         asyncio.create_task(self.ses_metin(
-            f"[Atölye: kullanıcının sesli kararı uygulandı, {ad}. Bunu kısaca doğrula"
-            + (f"; {kalan} onay daha bekliyor." if kalan else ".") + " İşi Codex'e devretme.]"))
+            _t("[Atölye: kullanıcının sesli kararı uygulandı, {ad}. Bunu kısaca doğrula", ad=ad)
+            + (_t("; {kalan} onay daha bekliyor.", kalan=kalan) if kalan else ".") + _t(" İşi Codex'e devretme.]")))
 
     async def _rpc(self, yontem, params=None, bildirim=False):
         m = {"jsonrpc": "2.0", "method": yontem}
@@ -3749,21 +3798,21 @@ class CodexOturum(Oturum):
         if self.model:
             prm["model"] = self.model
         if self.asistan:
-            prm["developerInstructions"] = ASISTAN_REHBERI
+            prm["developerInstructions"] = _t(ASISTAN_REHBERI)
             prm["config"] = {"web_search": "live"}
         elif self.yanki:
             yerel = None if self.sunucu else ajan_rehberi()
-            ana = YANKI_REHBERI if self.isci == "claude" else YANKI_CODEX_REHBERI
+            ana = _t(YANKI_REHBERI if self.isci == "claude" else YANKI_CODEX_REHBERI)
             prm["developerInstructions"] = ana + (f"\n\n{yerel}" if yerel else "")
         if self.asistan and self.isci != "claude":
-            prm["developerInstructions"] += " Bu sohbette claude_sor kapalı: işleri kendin yap."
+            prm["developerInstructions"] += _t(" Bu sohbette claude_sor kapalı: işleri kendin yap.")
         if self.yanki:
             prm["developerInstructions"] += "\n\n" + self._cihaz_notu()
         if atolye_notu(self):
             prm["developerInstructions"] = (atolye_notu(self) + "\n\n" + prm.get("developerInstructions", "")).strip()
         if not self.yanki and makine_notu(self):
             prm["developerInstructions"] = (prm.get("developerInstructions", "") + "\n\n" + makine_notu(self)).strip()
-        alt_notu = OTURUMLAR_NOTU if oturum_mcp_tanimi(self) else ""
+        alt_notu = _t(OTURUMLAR_NOTU) if oturum_mcp_tanimi(self) else ""
         if alt_notu:
             prm["developerInstructions"] = (prm.get("developerInstructions", "") + "\n\n" + alt_notu).strip()
         sonuc = None
@@ -3771,10 +3820,10 @@ class CodexOturum(Oturum):
             try:
                 sonuc = await self._rpc("thread/resume", dict(prm, threadId=self.sid))
             except RuntimeError as e:
-                self.yay({"ev": "uyari", "metin": f"oturum sürdürülemedi, yeni başlıyor: {e}"})
+                self.yay({"ev": "uyari", "metin": _t("oturum sürdürülemedi, yeni başlıyor: {e}", e=e)})
         if sonuc is None:
             if self.yanki:
-                prm["dynamicTools"] = [CLAUDE_SOR_ARACI]
+                prm["dynamicTools"] = [_t_aciklama(CLAUDE_SOR_ARACI)]
             else:
                 rehber = None if self.sunucu else ajan_rehberi()
                 parcalar = [atolye_notu(self), rehber or "", makine_notu(self), alt_notu]
@@ -3787,9 +3836,9 @@ class CodexOturum(Oturum):
     async def gonder(self, metin, ekler):
         if self.yanki and self.yazili == "claude":
             if self.durum == "calisiyor":
-                raise RuntimeError("çalışan bir iş var; bitmesini bekle ya da durdur")
+                raise RuntimeError(_t("çalışan bir iş var; bitmesini bekle ya da durdur"))
             if not self.sunucu and not shutil.which("claude"):
-                raise RuntimeError("Claude Code kurulu değil")
+                raise RuntimeError(_t("Claude Code kurulu değil"))
             self.tur_basi()
             self.durum_ver("calisiyor")
             asyncio.create_task(self._claude_yazili(metin, ekler))
@@ -3797,9 +3846,9 @@ class CodexOturum(Oturum):
         await self._hazirla()
         if self.isci_notu and self.yanki:
             self.isci_notu = False
-            metin = ("[Atölye notu: işi yapan değişti. " + (
-                "Bundan sonra işleri claude_sor ile Claude'a ver." if self.isci == "claude"
-                else "Bundan sonra işi sen yapıyorsun; claude_sor kapalı, Claude çalışmıyor.") + "]\n\n" + metin)
+            metin = (_t("[Atölye notu: işi yapan değişti. ") + (
+                _t("Bundan sonra işleri claude_sor ile Claude'a ver.") if self.isci == "claude"
+                else _t("Bundan sonra işi sen yapıyorsun; claude_sor kapalı, Claude çalışmıyor.")) + "]\n\n" + metin)
         girdi = [{"type": "text", "text": metin}]
         for e in ekler:
             if Path(e).suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
@@ -3849,7 +3898,7 @@ class CodexOturum(Oturum):
     async def ses_baslat(self, sdp: str, ses: str | None = None, dil: str | None = None,
                          model: str | None = None, sesle_onay: bool = False):
         if not sdp:
-            raise ValueError("SDP teklifi yok")
+            raise ValueError(_t("SDP teklifi yok"))
         await self._hazirla()
         self.sesle_onay = sesle_onay
         if self.ses:
@@ -3922,42 +3971,42 @@ class CodexOturum(Oturum):
         sunucular = {} if self.sunucu else self.k.sunucular()
         if sunucular:
             liste = ", ".join(f"{s['ad']} ({_makine_ozeti(s)['adres']})" for s in sunucular.values())
-            makineler = MAKINELER_NOTU.format(liste=liste)
+            makineler = _t(MAKINELER_NOTU, liste=liste)
         else:
-            makineler = ("Kayıtlı makine ya da sunucu yok. Kullanıcı başka bir makineye bakmanı isterse, Atölye "
-                         "Ayarlar > Sunucular'dan bir kez eklemesi gerektiğini söyle; eklenince doğrudan ulaşırsın.")
+            makineler = (_t("Kayıtlı makine ya da sunucu yok. Kullanıcı başka bir makineye bakmanı isterse, Atölye "
+                         "Ayarlar > Sunucular'dan bir kez eklemesi gerektiğini söyle; eklenince doğrudan ulaşırsın."))
         cihaz = self._cihaz_notu_eski()
         return makineler + (f"\n\n{cihaz}" if cihaz else "")
 
     def _cihaz_notu_eski(self) -> str:
         if self.cihaz:
-            kabuk = KABUK_NOTU.format(cihaz=self.cihaz)
+            kabuk = _t(KABUK_NOTU, cihaz=self.cihaz)
             if self.cihaz_mcp:
                 adlar = ", ".join(f"cihaz_{a}" for a in self.cihaz_mcp)
-                return (f"Denetlenen cihaz: {self.cihaz} (SSH). Bu makinenin MCP araçları: {adlar}. "
-                        "LifeOS, sunucu, Folio isteklerini önce bu araçlarla yap. " + kabuk)
-            return (f"Denetlenen cihaz: {self.cihaz} (SSH); orada LifeOS MCP programı bulunamadı. " + kabuk)
+                return (_t("Denetlenen cihaz: {cihaz} (SSH). Bu makinenin MCP araçları: {adlar}. LifeOS, sunucu, Folio "
+                           "isteklerini önce bu araçlarla yap. ", cihaz=self.cihaz, adlar=adlar) + kabuk)
+            return (_t("Denetlenen cihaz: {cihaz} (SSH); orada LifeOS MCP programı bulunamadı. ", cihaz=self.cihaz) + kabuk)
         return ""
 
     async def cihaz_sec(self, cihaz: str | None):
         """Asistan'ın denetlediği cihazı değiştir. Codex ve Claude yeniden başlar,
         sohbet kaldığı yerden sürer (thread/resume, --resume)."""
         if self.durum == "calisiyor":
-            raise RuntimeError("Asistan çalışırken cihaz değiştirilemez")
+            raise RuntimeError(_t("Asistan çalışırken cihaz değiştirilemez"))
         mcp = {}
         if cihaz:
             s = self.k.sunucular().get(cihaz)
             if not s:
-                raise ValueError("sunucu bulunamadı")
+                raise ValueError(_t("sunucu bulunamadı"))
             mcp = await cihaz_mcp_bul(s)
         if self.ses:
             self.ses = False
-            self.yay({"ev": "ses", "tur": "kapandi", "neden": "cihaz değişti"}, kaydet=False)
+            self.yay({"ev": "ses", "tur": "kapandi", "neden": _t("cihaz değişti")}, kaydet=False)
         await self.kapat()
         self.cihaz, self.cihaz_mcp = cihaz, mcp
         self.k.oturumlari_kaydet()
-        self.yay({"ev": "uyari", "bilgi": True, "metin": f"Cihaz: {cihaz or 'yok'}"
-                  + (f" · araçlar: {', '.join(mcp)}" if mcp else (" · LifeOS MCP bulunamadı" if cihaz else ""))})
+        self.yay({"ev": "uyari", "bilgi": True, "metin": _t("Cihaz: {cihaz}", cihaz=cihaz or _t('yok'))
+                  + (_t(" · araçlar: {mcp}", mcp=', '.join(mcp)) if mcp else (_t(" · LifeOS MCP bulunamadı") if cihaz else ""))})
         return mcp
 
     async def _ayar_geri(self, prm: dict):
@@ -3991,11 +4040,11 @@ class CodexOturum(Oturum):
                                         self.yazili_effort if self.yazili_model else
                                         (self.yazili_effort or self.claude_effort))
             if ekler:
-                metin += "\n\nEkler (Read aracıyla bakabilirsin):\n" + "\n".join(f"- {e}" for e in ekler)
+                metin += _t("\n\nEkler (Read aracıyla bakabilirsin):\n") + "\n".join(f"- {e}" for e in ekler)
             y.dogrudan = True
             sonuc = await y.sor(metin)
             if self.ses:
-                y._sese_bildir(f"Claude yazılı işi bitirdi: {kisa(sonuc, 300)}")
+                y._sese_bildir(_t("Claude yazılı işi bitirdi: {sonuc}", sonuc=kisa(sonuc, 300)))
         except Exception as e:
             hata = str(e)
         finally:
@@ -4010,18 +4059,18 @@ class CodexOturum(Oturum):
         """Codex'in bize verdiği araç (dynamicTools) çağrıldı."""
         try:
             if prm.get("tool") != CLAUDE_SOR or not self.yanki:
-                raise RuntimeError(f"bilinmeyen araç: {prm.get('tool')}")
+                raise RuntimeError(_t("bilinmeyen araç: {tool}", tool=prm.get('tool')))
             if self.isci != "claude":
-                raise RuntimeError("Claude bu sohbette kapalı; işi kendin yap")
+                raise RuntimeError(_t("Claude bu sohbette kapalı; işi kendin yap"))
             soru = str((prm.get("arguments") or {}).get("soru") or "").strip()
             if not soru:
-                raise RuntimeError("soru boş")
+                raise RuntimeError(_t("soru boş"))
             if not self.sunucu and not shutil.which("claude"):
-                raise RuntimeError("Claude Code kurulu değil")
+                raise RuntimeError(_t("Claude Code kurulu değil"))
             y = await self._yardimci_al(self.claude_model, self.claude_effort)
             metin, basari = await y.sor(soru), True
         except Exception as e:
-            metin, basari = f"Araç hata verdi: {e}", False
+            metin, basari = _t("Araç hata verdi: {e}", e=e), False
         await self.yaz({"jsonrpc": "2.0", "id": rid, "result": {
             "success": basari, "contentItems": [{"type": "inputText", "text": kisa(metin, 60000)}]}})
 
@@ -4145,7 +4194,7 @@ class CodexOturum(Oturum):
                     else:
                         degerler = ", ".join(f"{d.get('display_name') or d.get('name')}: {d.get('value')}"
                                              for d in meta.get("tool_params_display") or [])
-                        ozet = f"{meta.get('tool_name') or 'araç'}" + (f" ({degerler})" if degerler else "")
+                        ozet = f"{meta.get('tool_name') or _t('araç')}" + (f" ({degerler})" if degerler else "")
                 self.yay({"ev": "onay", "rid": anahtar, "arac": f"MCP: {prm.get('serverName') or '?'}",
                           "ozet": kisa(ozet, 300), "girdi": kisa(prm, 60000), "neden": ""})
             elif yontem == "item/tool/requestUserInput" and prm.get("questions"):
@@ -4165,7 +4214,7 @@ class CodexOturum(Oturum):
                     if self._hep_mi(anahtar):
                         continue
                     secenek = self.onaylar[anahtar]["_secenek"]
-                    baslik = q.get("header") or "Onay"
+                    baslik = q.get("header") or _t("Onay")
                     if len(sorular) > 1:
                         baslik += f" ({i + 1}/{len(sorular)})"
                     self.yay({"ev": "onay", "rid": anahtar, "arac": baslik,
@@ -4179,11 +4228,11 @@ class CodexOturum(Oturum):
                                          "_hep": "Ek izin:" + json.dumps(izinler, sort_keys=True)}
                 if self._hep_mi(anahtar):
                     return
-                self.yay({"ev": "onay", "rid": anahtar, "arac": "Ek izin", "ozet": kisa(izin_ozeti(izinler), 300),
+                self.yay({"ev": "onay", "rid": anahtar, "arac": _t("Ek izin"), "ozet": kisa(izin_ozeti(izinler), 300),
                           "girdi": kisa(izinler, 8000), "neden": prm.get("reason") or ""})
             else:
                 # Sessizce reddetmek Codex'i "yapamıyorum"a düşürür: en azından görünsün.
-                self.yay({"ev": "uyari", "metin": f"Codex'in bir isteği desteklenmiyor ve reddedildi: {yontem}"})
+                self.yay({"ev": "uyari", "metin": _t("Codex'in bir isteği desteklenmiyor ve reddedildi: {yontem}", yontem=yontem)})
                 await self.yaz({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "desteklenmiyor"}})
             return
 
@@ -4292,7 +4341,7 @@ class CodexOturum(Oturum):
                     yeni = {k: v for k, v in eski.items() if k != "voice"}
                     self._ses_prm = yeni
                     self.yay({"ev": "ses", "tur": "bilgi",
-                              "metin": f"{eski['voice']} sesi desteklenmiyor; varsayılan ses kullanılıyor."},
+                              "metin": _t("{voice} sesi desteklenmiyor; varsayılan ses kullanılıyor.", voice=eski['voice'])},
                              kaydet=False)
                     asyncio.create_task(self._ses_yeniden(yeni))
                     return
@@ -4315,7 +4364,7 @@ class CodexOturum(Oturum):
             t = prm.get("turn") or {}
             hata = None
             if t.get("status") == "failed":
-                hata = ((t.get("error") or {}).get("message")) or "tur başarısız"
+                hata = ((t.get("error") or {}).get("message")) or _t("tur başarısız")
             elif t.get("status") == "interrupted":
                 hata = "durduruldu"
             self.tur = None
@@ -4526,7 +4575,7 @@ class AcpOturum(Oturum):
         await super()._oku()
         for f in self._bekleyen.values():  # süreç kapandı: bekleyen istekler boşa beklemesin
             if not f.done():
-                f.set_exception(RuntimeError(f"{ajanin_adi(self.ajan)} kapandı"))
+                f.set_exception(RuntimeError(_t("{ajan} kapandı", ajan=ajanin_adi(self.ajan))))
         self._bekleyen.clear()
 
     def _mcp(self) -> list[dict]:
@@ -4547,10 +4596,10 @@ class AcpOturum(Oturum):
         if self.sunucu:  # ACP mutlak yol ister: uzaktaki klasörün tam yolu
             s = self.k.sunucular().get(self.sunucu)
             if not s:
-                raise ValueError(f"sunucu bulunamadı: {self.sunucu}")
+                raise ValueError(_t("sunucu bulunamadı: {sunucu}", sunucu=self.sunucu))
             kod, out, err = await calistir(uzak_komut(s, self.uzak_klasor or "~", ["pwd"]), sure=25)
             if kod != 0:
-                raise RuntimeError(kisa(err.strip(), 300) or "uzak klasör bulunamadı")
+                raise RuntimeError(kisa(err.strip(), 300) or _t("uzak klasör bulunamadı"))
             cwd = out.strip().splitlines()[-1]
         await self._baslat(self._acp_komut())
         await self._rpc("initialize", {"protocolVersion": 1, "clientInfo": {"name": "atolye", "version": SURUM},
@@ -4563,7 +4612,7 @@ class AcpOturum(Oturum):
             try:
                 self._acp_sonuc = await self._rpc("session/load", dict(prm, sessionId=self.sid)) or {}
             except RuntimeError as e:
-                self.yay({"ev": "uyari", "metin": f"oturum sürdürülemedi, yeni başlıyor: {e}"})
+                self.yay({"ev": "uyari", "metin": _t("oturum sürdürülemedi, yeni başlıyor: {e}", e=e)})
                 self.sid = None
             finally:
                 self._yukleniyor = False
@@ -4595,11 +4644,11 @@ class AcpOturum(Oturum):
             try:
                 await self._rpc("session/set_model", {"sessionId": self.sid, "modelId": model})
             except RuntimeError as e:
-                self.yay({"ev": "uyari", "metin": f"model seçilemedi ({model}): {e}"})
+                self.yay({"ev": "uyari", "metin": _t("model seçilemedi ({model}): {e}", model=model, e=e)})
 
     async def gonder(self, metin, ekler):
         if self.durum == "calisiyor":
-            raise RuntimeError("çalışan bir iş var; bitmesini bekle ya da durdur")
+            raise RuntimeError(_t("çalışan bir iş var; bitmesini bekle ya da durdur"))
         if ekler:
             metin += "\n\nEkler (okuyabilirsin):\n" + "\n".join(f"- {e}" for e in ekler)
         self.tur_basi()
@@ -4612,7 +4661,7 @@ class AcpOturum(Oturum):
             await self._hazirla()
             if (not_ := getattr(self, "_ilk_not", "")):
                 self._ilk_not = ""
-                metin = f"[Atölye'nin notu, kullanıcı görmez]\n{not_}\n\n[Kullanıcının mesajı]\n{metin}"
+                metin = _t("[Atölye'nin notu, kullanıcı görmez]\n{not_}\n\n[Kullanıcının mesajı]\n{metin}", not_=not_, metin=metin)
             r = await self._rpc("session/prompt", {"sessionId": self.sid, "prompt": [{"type": "text", "text": metin}]})
             kullanim = r.get("usage") or {}
             if r.get("stopReason") not in (None, "end_turn", "cancelled"):
@@ -4899,7 +4948,7 @@ class OpencodeGiris:
             return
         yol = shutil.which("opencode")
         if not yol:
-            raise RuntimeError("OpenCode bu makinede kurulu değil")
+            raise RuntimeError(_t("OpenCode bu makinede kurulu değil"))
         with socket.socket() as k:
             k.bind(("127.0.0.1", 0))
             self.port = k.getsockname()[1]
@@ -4911,7 +4960,7 @@ class OpencodeGiris:
         for _ in range(120):  # ilk açılış sağlayıcı kataloğunu da yükler
             await asyncio.sleep(0.5)
             if self.surec.returncode is not None:
-                raise RuntimeError("OpenCode sunucusu açılamadı")
+                raise RuntimeError(_t("OpenCode sunucusu açılamadı"))
             try:
                 kod, _ = await self._http("GET", "/api/integration", sure=5)
                 if kod == 200:
@@ -4920,7 +4969,7 @@ class OpencodeGiris:
                 continue
         else:
             await self.kapat()
-            raise RuntimeError("OpenCode sunucusu yanıt vermedi")
+            raise RuntimeError(_t("OpenCode sunucusu yanıt vermedi"))
         if not self._bekci or self._bekci.done():
             self._bekci = asyncio.create_task(self._bekle())
 
@@ -4949,7 +4998,7 @@ class OpencodeGiris:
             await self._http("GET", "/api/integration")  # katalog tembel yüklenir: bir kez listele, yeniden dene
             kod, d = await self._http(yontem, yol, govde)
         if kod >= 400:
-            raise RuntimeError(d.get("message") or f"OpenCode yanıtı {kod}")
+            raise RuntimeError(d.get("message") or _t("OpenCode yanıtı {kod}", kod=kod))
         return d.get("data", d) if isinstance(d, dict) else {}
 
     async def entegrasyonlar(self) -> list[dict]:
@@ -4970,10 +5019,10 @@ class OpencodeGiris:
             yontemler = []
             for m in x.get("methods") or []:
                 if m.get("type") == "key":
-                    yontemler.append({"tur": "anahtar", "etiket": m.get("label") or "API anahtarı",
+                    yontemler.append({"tur": "anahtar", "etiket": m.get("label") or _t("API anahtarı"),
                                       "form": m.get("form") or []})
                 elif m.get("type") == "oauth":
-                    yontemler.append({"tur": "oauth", "id": m.get("id"), "etiket": m.get("label") or "Giriş",
+                    yontemler.append({"tur": "oauth", "id": m.get("id"), "etiket": m.get("label") or _t("Giriş"),
                                       "form": m.get("form") or []})
             if yontemler:
                 liste.append({"id": x["id"], "ad": x.get("name") or x["id"], "yontemler": yontemler,
@@ -4984,7 +5033,7 @@ class OpencodeGiris:
 
     async def anahtar(self, eid: str, anahtar: str, cevap: dict | None):
         if not anahtar.strip():
-            raise ValueError("anahtar boş")
+            raise ValueError(_t("anahtar boş"))
         await self._api("POST", f"/api/integration/{urllib.parse.quote(eid)}/connect/key",
                         {"key": anahtar.strip(), **({"answer": cevap} if cevap else {})})
 
@@ -5043,7 +5092,7 @@ class OpencodeOturum(AcpOturum):
                                 {"sessionId": self.sid, "configId": secenek, "value": deger})
             except RuntimeError as e:
                 if secenek == "model":
-                    self.yay({"ev": "uyari", "metin": f"model seçilemedi ({deger}): {e}"})
+                    self.yay({"ev": "uyari", "metin": _t("model seçilemedi ({deger}): {e}", deger=deger, e=e)})
 
 
 SURUCULER = {"claude": ClaudeOturum, "codex": CodexOturum, "agy": AgyOturum, "opencode": OpencodeOturum}
@@ -5083,39 +5132,39 @@ def sesli_karar(metin: str) -> str | None:
 
 def ses_tanitimi(dil: str | None, asistan: bool = False, yanki: bool = False, sesle_onay: bool = False) -> str:
     return _ses_tanitimi(dil, asistan, yanki) + (
-        " Atölye sana \"onay bekliyor\" diye bildirdiğinde kullanıcıya kısaca ne için onay istendiğini söyle "
+        _t(" Atölye sana \"onay bekliyor\" diye bildirdiğinde kullanıcıya kısaca ne için onay istendiğini söyle "
         "ve \"onaylıyor musun?\" diye sor. Kullanıcının onayla, hep onayla ya da reddet cevabını Atölye kendisi "
-        "uygular; bu cevabı Codex'e iş olarak devretme, yalnız kısaca karşılık ver."
+        "uygular; bu cevabı Codex'e iş olarak devretme, yalnız kısaca karşılık ver.")
         if sesle_onay else "")
 
 
 def _ses_tanitimi(dil: str | None, asistan: bool = False, yanki: bool = False) -> str:
     if asistan:
         return (
-            "Adın Yankı. Atölye uygulamasında kullanıcının genel asistanı olarak sesli konuşuyorsun; bir projede "
-            "değilsin. "
+            _t("Adın Yankı. Atölye uygulamasında kullanıcının genel asistanı olarak sesli konuşuyorsun; bir projede "
+            "değilsin. ")
             + SES_DILLERI.get(dil or "tr", SES_DILLERI["tr"])
-            + " Kısa ve doğal konuş. Bilgi, ajanda, not, makinelerin ve sunucuların durumu gibi işleri Codex'e "
+            + _t(" Kısa ve doğal konuş. Bilgi, ajanda, not, makinelerin ve sunucuların durumu gibi işleri Codex'e "
             "devret; Codex kullanıcının kayıtlı bütün makinelerine ve sunucularına SSH ile, oradaki MCP'lere "
             "(LifeOS, LifeOS Folio…) doğrudan ulaşır ve web araması yapar, ağır işleri Claude'a verir. Kullanıcıdan "
             "cihaz seçmesini ya da bağlanmasını isteme; makine adını Codex'e aynen ilet. "
-            "Uzun işlerde kullanıcıya beklediğini kısaca söyle. Onay gereken adımları kullanıcı ekrandan onaylar."
+            "Uzun işlerde kullanıcıya beklediğini kısaca söyle. Onay gereken adımları kullanıcı ekrandan onaylar.")
         )
     if yanki:
         return (
-            "Adın Yankı. Atölye uygulamasında, bir yazılım projesinde kullanıcıyla sesli konuşuyorsun. "
+            _t("Adın Yankı. Atölye uygulamasında, bir yazılım projesinde kullanıcıyla sesli konuşuyorsun. ")
             + SES_DILLERI.get(dil or "tr", SES_DILLERI["tr"])
-            + " Kısa ve doğal konuş; kod, yol ya da uzun çıktı okuma, özetle. İstenen her işi Codex'e "
+            + _t(" Kısa ve doğal konuş; kod, yol ya da uzun çıktı okuma, özetle. İstenen her işi Codex'e "
             "devret; Codex dosya düzenleme ve üretme işlerini Claude'a yaptırır, bu dakikalar sürebilir, "
             "kullanıcıya beklediğini kısaca söyle. Yapılanlar ekranda sohbette görünür; onayları kullanıcı "
-            "ekrandan verir."
+            "ekrandan verir.")
         )
     return (
-        "Atölye uygulamasında, telefondaki bir yazılım projesinde kullanıcıyla sesli konuşuyorsun. "
+        _t("Atölye uygulamasında, telefondaki bir yazılım projesinde kullanıcıyla sesli konuşuyorsun. ")
         + SES_DILLERI.get(dil or "tr", SES_DILLERI["tr"])
-        + " Kısa ve doğal konuş; kod, yol ya da uzun çıktı okuma, özetle. "
+        + _t(" Kısa ve doğal konuş; kod, yol ya da uzun çıktı okuma, özetle. "
         "Dosya okuma, kod yazma, komut çalıştırma gibi işleri Codex'e devret; "
-        "Codex'in yaptıkları ekranda sohbette görünür. Onay gereken adımları kullanıcı ekrandan onaylar."
+        "Codex'in yaptıkları ekranda sohbette görünür. Onay gereken adımları kullanıcı ekrandan onaylar.")
     )
 
 EFFORT_ADLARI = {"low": "Düşük", "medium": "Orta", "high": "Yüksek", "xhigh": "Çok yüksek",
@@ -5251,15 +5300,15 @@ class Kopru:
 
     def zaman_kaydet(self, is_: dict) -> dict:
         if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", is_.get("saat") or ""):
-            raise ValueError("saat SS:DD biçiminde olmalı")
+            raise ValueError(_t("saat SS:DD biçiminde olmalı"))
         if is_.get("ajan") not in SURUCULER:
-            raise ValueError("bilinmeyen ajan")
+            raise ValueError(_t("bilinmeyen ajan"))
         if not (is_.get("metin") or "").strip():
-            raise ValueError("istem boş")
+            raise ValueError(_t("istem boş"))
         gunler = sorted({int(g) for g in is_.get("gunler") or range(7) if 0 <= int(g) <= 6})
         if not is_.get("sunucu"):
             guvenli_yol(is_.get("cwd") or KOK)
-        temiz = {"id": is_.get("id") or uuid.uuid4().hex[:10], "ad": (is_.get("ad") or "").strip() or "İş",
+        temiz = {"id": is_.get("id") or uuid.uuid4().hex[:10], "ad": (is_.get("ad") or "").strip() or _t("İş"),
                  "saat": is_["saat"], "gunler": gunler or list(range(7)), "ajan": is_["ajan"],
                  "cwd": is_.get("cwd") or str(KOK), "sunucu": is_.get("sunucu") or None,
                  "uzak_klasor": is_.get("uzak_klasor") or None, "mod": is_.get("mod") or "otomatik",
@@ -5332,11 +5381,11 @@ class Kopru:
         if ev == "bitti":
             hata = olay.get("hata")
             asyncio.create_task(self.bildir(f"Atölye · {kisa(o.baslik, 50)}",
-                                            f"Hata: {kisa(str(hata), 140)}" if hata else "İş bitti.",
+                                            _t("Hata: {hata}", hata=kisa(str(hata), 140)) if hata else _t("İş bitti."),
                                             "hata" if hata else "bitti"))
         elif ev == "onay":
             asyncio.create_task(self.bildir(f"Atölye · {kisa(o.baslik, 50)}",
-                                            f"Onay bekliyor: {olay.get('arac') or 'araç'}", "onay"))
+                                            _t("Onay bekliyor: {arac}", arac=olay.get('arac') or _t('araç')), "onay"))
 
     def _kota_bildirimi(self, ajan: str, pencereler: list):
         """Bir pencere %80'i geçince bir kez uyar (sıfırlanana dek)."""
@@ -5346,10 +5395,10 @@ class Kopru:
             k = w.get("kullanim") or 0
             if k >= 80 and anahtar not in uyarildi:
                 uyarildi.add(anahtar)
-                metin = f"{AJAN_ADLARI.get(ajan, ajan)} {w.get('ad')} kotası %{k}" + (
-                    " (doldu)" if k >= 100 else "")
+                metin = _t("{ajan} {ad} kotası %{k}", ajan=AJAN_ADLARI.get(ajan, ajan), ad=w.get('ad'), k=k) + (
+                    _t(" (doldu)") if k >= 100 else "")
                 self.yayinla({"ev": "kota_uyari", "ajan": ajan, "pencere": w.get("ad"), "kullanim": k})
-                asyncio.create_task(self.bildir("Atölye · kota", metin, "kota"))
+                asyncio.create_task(self.bildir(_t("Atölye · kota"), metin, "kota"))
             elif k < 80:
                 uyarildi.discard(anahtar)
 
@@ -5382,7 +5431,7 @@ class Kopru:
         d = self.kuyruk()
         for g in d["gorevler"]:  # köprü yeniden başladı: yarıda kalanlar
             if g.get("durum") == "calisiyor" and g.get("oturum") not in self.oturumlar:
-                g["durum"], g["sonuc"] = "hata", "köprü yeniden başladı; görev yarıda kaldı"
+                g["durum"], g["sonuc"] = "hata", _t("köprü yeniden başladı; görev yarıda kaldı")
         self.kuyruk_kaydet(d, yay=False)
         while True:
             await asyncio.sleep(5)
@@ -5401,7 +5450,7 @@ class Kopru:
                 continue
             o = self.oturumlar.get(g.get("oturum") or "")
             if o is None:
-                g["durum"], g["sonuc"], degisti = "hata", "oturum silindi", True
+                g["durum"], g["sonuc"], degisti = "hata", _t("oturum silindi"), True
             elif o.durum != "calisiyor" and simdi() - g.get("baslama", 0) > 5:
                 g["durum"] = "bitti"
                 g["sonuc"] = kisa((o.son_cevap or o.son_metin or "").strip(), 400)
@@ -5447,7 +5496,7 @@ class Kopru:
         L = d["gorevler"]
         if op == "kuyruk_ekle":
             if m.get("ajan") not in SURUCULER or not (m.get("metin") or "").strip():
-                raise ValueError("ajan ve görev metni gerekli")
+                raise ValueError(_t("ajan ve görev metni gerekli"))
             L.append({"id": uuid.uuid4().hex[:10], "ajan": m["ajan"], "metin": m["metin"].strip(),
                       "baslik": (m.get("baslik") or "").strip() or None, "cwd": m.get("cwd"),
                       "sunucu": m.get("sunucu") or None, "uzak_klasor": m.get("uzak_klasor") or None,
@@ -5483,7 +5532,7 @@ class Kopru:
         kod, out, err = await calistir(ssh_hedef(s) + ["--", uzak_bash("ss -ltnH 2>/dev/null || netstat -ltn")],
                                        sure=25)
         if kod != 0:
-            raise RuntimeError(kisa((err or out).strip(), 300) or "portlar okunamadı")
+            raise RuntimeError(kisa((err or out).strip(), 300) or _t("portlar okunamadı"))
         portlar: dict[int, str] = {}
         for satir in out.splitlines():
             for parca in satir.split():
@@ -5513,7 +5562,7 @@ class Kopru:
             await asyncio.sleep(0.25)
             if p.returncode is not None:
                 hata = (await p.stderr.read()).decode(errors="replace").strip()
-                raise RuntimeError(kisa(hata, 300) or "tünel açılamadı")
+                raise RuntimeError(kisa(hata, 300) or _t("tünel açılamadı"))
             try:
                 with socket.create_connection(("127.0.0.1", yerel), timeout=0.5):
                     break
@@ -5537,7 +5586,7 @@ class Kopru:
             komut = {"flutter": "flutter build apk --release",
                      "gradle": "./gradlew assembleRelease"}.get(out.strip().splitlines()[-1] if out.strip() else "")
             if not komut:
-                raise ValueError("derleme komutu bulunamadı (Flutter ya da Gradle projesi değil); komutu yaz")
+                raise ValueError(_t("derleme komutu bulunamadı (Flutter ya da Gradle projesi değil); komutu yaz"))
         temel = {"ev": "uzak_derleme", "sunucu": sunucu, "klasor": klasor}
         self.yayinla({**temel, "tur": "basladi", "komut": komut})
 
@@ -5556,20 +5605,20 @@ class Kopru:
                 if tampon:
                     self.yayinla({**temel, "tur": "satir", "satirlar": tampon[-40:]})
                 if await p.wait() != 0:
-                    raise RuntimeError(f"derleme başarısız (çıkış {p.returncode})")
+                    raise RuntimeError(_t("derleme başarısız (çıkış {returncode})", returncode=p.returncode))
                 kod, out, _ = await calistir(uzak_komut(s, klasor, ["bash", "-lc",
                     "ls -t build/app/outputs/flutter-apk/*.apk app/build/outputs/apk/*/*.apk 2>/dev/null | head -1"]),
                     sure=25)
                 apk = out.strip().splitlines()[-1] if out.strip() else ""
                 if not apk:
-                    raise RuntimeError("derleme bitti ama APK bulunamadı")
+                    raise RuntimeError(_t("derleme bitti ama APK bulunamadı"))
                 hedef = EV / "derleme" / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', sunucu)}-{Path(apk).name}"
                 hedef.parent.mkdir(parents=True, exist_ok=True)
                 with open(hedef, "wb") as f:
                     c = await asyncio.create_subprocess_exec(*uzak_komut(s, klasor, ["cat", apk]),
                                                              stdout=f, stderr=asyncio.subprocess.DEVNULL)
                     if await c.wait() != 0:
-                        raise RuntimeError("APK sunucudan alınamadı")
+                        raise RuntimeError(_t("APK sunucudan alınamadı"))
                 self.yayinla({**temel, "tur": "bitti", "apk": str(hedef), "boyut": hedef.stat().st_size})
             except Exception as e:
                 self.yayinla({**temel, "tur": "hata", "hata": kisa(str(e), 400)})
@@ -5581,7 +5630,7 @@ class Kopru:
         r = await self.istek(None, {"op": "oturum_ac", "ajan": is_["ajan"], "cwd": is_.get("cwd"),
                                     "sunucu": is_.get("sunucu"), "uzak_klasor": is_.get("uzak_klasor"),
                                     "mod": is_.get("mod") or "otomatik",
-                                    "baslik": f"⏰ {is_.get('ad') or 'Zamanlanmış iş'}"})
+                                    "baslik": f"⏰ {is_.get('ad') or _t('Zamanlanmış iş')}"})
         oid = r["oturum"]["id"]
         self.yayinla({"ev": "oturum", "oturum": oid, "ozet": r["oturum"], "yeni": True})
         # Normal gönderim yolundan: talimat sohbet geçmişine de yazılsın.
@@ -5611,7 +5660,7 @@ class Kopru:
                 try:
                     await self.zaman_calistir(is_)
                 except Exception as e:
-                    self.yayinla({"ev": "uyari", "metin": f"Zamanlanmış iş çalıştırılamadı ({is_.get('ad')}): {e}"})
+                    self.yayinla({"ev": "uyari", "metin": _t("Zamanlanmış iş çalıştırılamadı ({ad}): {e}", ad=is_.get('ad'), e=e)})
             if degisti:
                 self._zaman_yaz(liste)
 
@@ -5876,7 +5925,7 @@ class Kopru:
             while True:
                 satir = await p.stdout.readline()
                 if not satir:
-                    raise RuntimeError("codex yanıt vermedi")
+                    raise RuntimeError(_t("codex yanıt vermedi"))
                 try:
                     j = json.loads(satir)
                 except ValueError:
@@ -5906,11 +5955,11 @@ class Kopru:
 
     async def kur_baslat(self, betik: str, ajanlar: list[str], asama: str):
         if self._kur and not self._kur["bitti"]:
-            raise ValueError("Bir kurulum zaten sürüyor.")
+            raise ValueError(_t("Bir kurulum zaten sürüyor."))
         if asama not in ("onyukleme", "paketler", "hepsi"):
-            raise ValueError("bilinmeyen kurulum aşaması")
+            raise ValueError(_t("bilinmeyen kurulum aşaması"))
         if not betik or len(betik) > 512 * 1024:
-            raise ValueError("kurulum betiği boş ya da çok büyük")
+            raise ValueError(_t("kurulum betiği boş ya da çok büyük"))
         ajanlar = [a for a in ajanlar if a in SURUCULER]
         EV.mkdir(parents=True, exist_ok=True)
         dosya = EV / "kur.sh"
@@ -5979,17 +6028,17 @@ class Kopru:
     def _sunucu(self, ad: str) -> dict:
         s = self.sunucular().get(ad)
         if not s:
-            raise ValueError("sunucu bulunamadı")
+            raise ValueError(_t("sunucu bulunamadı"))
         return s
 
     async def sunucu_kur(self, ad: str, ajanlar: list[str]):
         s = self._sunucu(ad)
         ajanlar = [a for a in dict.fromkeys(ajanlar) if a in SUNUCU_AJANLARI]
         if not ajanlar:
-            raise ValueError("kurulacak ajan seçilmedi")
+            raise ValueError(_t("kurulacak ajan seçilmedi"))
         d = self._skur.get(ad)
         if d and not d["bitti"]:
-            raise ValueError("Bu sunucuda bir kurulum zaten sürüyor.")
+            raise ValueError(_t("Bu sunucuda bir kurulum zaten sürüyor."))
         ic = f"ATOLYE_AJANLAR={shlex.quote(' '.join(ajanlar))} bash -s"
         surec = await asyncio.create_subprocess_exec(
             *ssh_hedef(s), "--", uzak_bash(ic), stdin=asyncio.subprocess.PIPE,
@@ -6028,8 +6077,8 @@ class Kopru:
         kod = await surec.wait()
         durum["bitti"], durum["kod"] = True, kod
         self.yayinla({"ev": "sunucu_kurulum", "sunucu": ad, "tur": "bitti", "kod": kod,
-                      "hata": None if kod == 0 else "İptal edildi." if durum.get("iptal") else
-                      "SSH bağlantısı kurulamadı." if kod == 255 else "Kurulum tamamlanamadı."})
+                      "hata": None if kod == 0 else _t("İptal edildi.") if durum.get("iptal") else
+                      _t("SSH bağlantısı kurulamadı.") if kod == 255 else _t("Kurulum tamamlanamadı.")})
 
     def sunucu_kur_durum(self, ad: str) -> dict:
         d = self._skur.get(ad)
@@ -6055,7 +6104,7 @@ class Kopru:
             self.giris_iptal()
             return await self._claude_jeton_al()
         if ajan not in GIRIS_KOMUT:
-            raise ValueError("bilinmeyen ajan")
+            raise ValueError(_t("bilinmeyen ajan"))
         self.giris_iptal()
         komut = GIRIS_KOMUT[ajan]
         # Tarayıcıyı CLI değil uygulama açar (adres olay olarak gelir).
@@ -6063,7 +6112,7 @@ class Kopru:
         if sunucu:
             s = self._sunucu(sunucu)
             if ajan not in SUNUCU_AJANLARI:
-                raise ValueError("bu ajanın sunucuda girişi yok")
+                raise ValueError(_t("bu ajanın sunucuda girişi yok"))
             if ajan == "agy":
                 return await self._agy_giris(None, s)
             # CLI'ın giriş komutu önce eski girişten çıkış yapar ve bu, anahtarı sunucu tarafında iptal eder;
@@ -6081,7 +6130,7 @@ class Kopru:
         else:
             yol = shutil.which(komut[0])
             if not yol:
-                raise RuntimeError(f"{ajan} kurulu değil; önce kur.")
+                raise RuntimeError(_t("{ajan} kurulu değil; önce kur.", ajan=ajan))
             if ajan == "agy":
                 return await self._agy_giris(yol)
             argv = [yol, *komut[1:]]
@@ -6192,12 +6241,12 @@ class Kopru:
             durum["bitti"], durum["basarili"] = True, basarili
             if not basarili:
                 if "Malformed" in (hata or "") or "invalid_grant" in (hata or ""):
-                    hata = "Kod kabul edilmedi (eksik ya da eski kod). Yeniden dene; yeni adresin kodunu yapıştır."
+                    hata = _t("Kod kabul edilmedi (eksik ya da eski kod). Yeniden dene; yeni adresin kodunu yapıştır.")
                 elif hata:
-                    hata = f"Giriş tamamlanamadı: {hata}"
+                    hata = _t("Giriş tamamlanamadı: {hata}", hata=hata)
                 else:
-                    hata = ("Süre doldu." if durum.get("zaman_asimi") else
-                            "İptal edildi." if durum.get("iptal") else "Giriş tamamlanamadı.")
+                    hata = (_t("Süre doldu.") if durum.get("zaman_asimi") else
+                            _t("İptal edildi.") if durum.get("iptal") else _t("Giriş tamamlanamadı."))
             if basarili and not durum.get("sunucu"):
                 self.giris_sorunlari.pop("agy", None)
             self.yayinla({"ev": "giris", "tur": "bitti", "ajan": "agy", "basarili": basarili, "hata": hata})
@@ -6208,7 +6257,7 @@ class Kopru:
         Etkileşimli komut geniş bir sanal terminalde açılır (adres ve anahtar tek satırda gelsin)."""
         yol = shutil.which("claude")
         if not yol:
-            raise RuntimeError("Claude bu cihazda kurulu değil.")
+            raise RuntimeError(_t("Claude bu cihazda kurulu değil."))
         import pty
         ana, alt = pty.openpty()
         fcntl.ioctl(ana, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 3000, 0, 0))
@@ -6292,11 +6341,11 @@ class Kopru:
             if not basarili:
                 son = " ".join(x.strip() for x in tampon.splitlines() if len(x.strip()) > 3)[-300:]
                 if hata and ("wasn't accepted" in hata or "invalid" in hata.lower()):
-                    hata = ("Kod kabul edilmedi (eksik, süresi dolmuş ya da önceki bir denemeden). "
-                            "Yeniden dene; açılan yeni sayfanın kodunu yapıştır.")
-                hata = ("Süre doldu." if durum.get("zaman_asimi") else "İptal edildi." if durum.get("iptal") else
-                        f"Anahtar alınamadı: {hata}" if hata else
-                        f"Anahtar alınamadı. Claude'un son mesajı: {son}" if son else "Anahtar alınamadı.")
+                    hata = (_t("Kod kabul edilmedi (eksik, süresi dolmuş ya da önceki bir denemeden). "
+                            "Yeniden dene; açılan yeni sayfanın kodunu yapıştır."))
+                hata = (_t("Süre doldu.") if durum.get("zaman_asimi") else _t("İptal edildi.") if durum.get("iptal") else
+                        _t("Anahtar alınamadı: {hata}", hata=hata) if hata else
+                        _t("Anahtar alınamadı. Claude'un son mesajı: {son}", son=son) if son else _t("Anahtar alınamadı."))
             self.yayinla({"ev": "giris", "tur": "bitti", "ajan": "claude_jeton", "basarili": basarili,
                           "hata": None if basarili else hata})
 
@@ -6350,8 +6399,8 @@ class Kopru:
         durum["bitti"], durum["basarili"] = True, basarili
         hata = None
         if not basarili:
-            hata = "Süre doldu." if durum.get("zaman_asimi") else \
-                "İptal edildi." if durum.get("iptal") else f"Giriş tamamlanamadı (çıkış {kod})."
+            hata = _t("Süre doldu.") if durum.get("zaman_asimi") else \
+                _t("İptal edildi.") if durum.get("iptal") else _t("Giriş tamamlanamadı (çıkış {kod}).", kod=kod)
         if basarili and not durum.get("sunucu"):
             self.giris_sorunlari.pop(ajan, None)
         self.yayinla({"ev": "giris", "tur": "bitti", "ajan": ajan, "basarili": basarili, "hata": hata})
@@ -6359,10 +6408,10 @@ class Kopru:
     async def giris_kod_gonder(self, kod: str):
         d = self._giris
         if not d or d["bitti"] or (not d["surec"].stdin and d.get("pty") is None):
-            raise ValueError("Çalışan bir giriş yok.")
+            raise ValueError(_t("Çalışan bir giriş yok."))
         kod = kod.strip()
         if not kod or len(kod) > 2000 or "\n" in kod:
-            raise ValueError("geçersiz kod")
+            raise ValueError(_t("geçersiz kod"))
         if d.get("pty") is not None:  # agy: sanal terminale yazılır, Enter ile gönderilir
             os.write(d["pty"], kod.encode() + b"\r")
             return
@@ -6399,7 +6448,7 @@ class Kopru:
         if sunucu:
             s = self.sunucular().get(sunucu)
             if not s:
-                raise ValueError("sunucu bulunamadı")
+                raise ValueError(_t("sunucu bulunamadı"))
             hedef, on = kimlik_ssh(s, [("-tt" if x == "-T" else x) for x in ssh_hedef(s)])
             ic = on + f"cd {_uzak_hedef(klasor or '~')} 2>/dev/null; exec \"${{SHELL:-bash}}\" -l"
             t = Terminal(self, Path.home(), sutun, satir, argv=hedef + ["--", uzak_bash(ic)],
@@ -6415,7 +6464,7 @@ class Kopru:
         çıktı ajana döner (parola ekrana yansımaz, çıktıda yoktur)."""
         komut = (komut or "").strip()
         if not komut or "\n" in komut:
-            raise ValueError("tek satırlık bir komut ver")
+            raise ValueError(_t("tek satırlık bir komut ver"))
         t = self.terminal_ac(o.cwd, 100, 30, sunucu=o.sunucu, klasor=o.uzak_klasor if o.sunucu else None)
         isaret = "[atölye: çıkış $?]"
         yazi = f"{komut}; echo \"{isaret}\""
@@ -6442,14 +6491,14 @@ class Kopru:
             kod = await asyncio.wait_for(asyncio.shield(bitti), 570)
         except asyncio.TimeoutError:
             o.yay({**istek, "durum": "zaman_asimi"})
-            return {"durum": "bekliyor", "metin": "Kullanıcı 9,5 dakikada komutu çalıştırmadı. Terminal açık "
-                                                  "duruyor; kullanıcıya çalıştırmasını hatırlat ve turu bitir."}
+            return {"durum": "bekliyor", "metin": _t("Kullanıcı 9,5 dakikada komutu çalıştırmadı. Terminal açık "
+                                                  "duruyor; kullanıcıya çalıştırmasını hatırlat ve turu bitir.")}
         finally:
             if dinle in t.dinleyiciler:
                 t.dinleyiciler.remove(dinle)
         if kod is None:
             o.yay({**istek, "durum": "kapandi"})
-            return {"durum": "kapandi", "metin": "Kullanıcı terminali komutu çalıştırmadan kapattı."}
+            return {"durum": "kapandi", "metin": _t("Kullanıcı terminali komutu çalıştırmadan kapattı.")}
         # kabuğun görünmez dizileri (OSC: başlık, komut işaretleri) ve renkler atılır
         duz = ANSI.sub("", re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", "".join(tampon))).replace("\r", "")
         # yalnız komutun çıktısı: hazır yazılan satırın yankısından sonra, gerçek işaretten önce
@@ -6459,7 +6508,7 @@ class Kopru:
         cikti = duz[bas:m.start() if m else len(duz)].strip()
         o.yay({**istek, "durum": "bitti", "kod": kod})
         return {"durum": "bitti", "kod": kod,
-                "metin": f"Kullanıcı komutu çalıştırdı; çıkış kodu {kod}.\nÇıktı (son kısım):\n{kisa(cikti[-4000:], 4000)}"}
+                "metin": _t("Kullanıcı komutu çalıştırdı; çıkış kodu {kod}.\nÇıktı (son kısım):\n{cikti}", kod=kod, cikti=kisa(cikti[-4000:], 4000))}
 
     async def kullaniciya_gonder(self, o: "Oturum", yol: str, aciklama: str, makine: str) -> dict:
         """Ajanın "kullaniciya_gonder" aracı: oturumun ürettiği bir dosyayı (APK, rapor, arşiv) kullanıcıya verir.
@@ -6467,14 +6516,14 @@ class Kopru:
         başka dosya açılır ya da paylaşılır. Makine verilirse dosya o makinenin ~/Atolye-gelen klasörüne gider."""
         kaynak = Path(os.path.expanduser(str(yol or "").strip()))
         if not str(kaynak) or str(kaynak) == ".":
-            raise ValueError("gönderilecek dosyanın yolunu ver")
+            raise ValueError(_t("gönderilecek dosyanın yolunu ver"))
         if not kaynak.is_absolute():
             kaynak = Path(o.cwd) / kaynak
         kaynak = kaynak.resolve()
         if not kaynak.is_file():
-            raise ValueError(f"dosya yok: {yol}")
+            raise ValueError(_t("dosya yok: {yol}", yol=yol))
         if gizli_yol(kaynak):
-            raise PermissionError("bu dosya gönderilmez (köprünün klasörü ya da SSH anahtarı)")
+            raise PermissionError(_t("bu dosya gönderilmez (köprünün klasörü ya da SSH anahtarı)"))
         boyut = kaynak.stat().st_size
         makine = (makine or "").strip()
         if makine:
@@ -6482,7 +6531,7 @@ class Kopru:
             karar = await o.kopru_onayi("Dosya gönder", f"{kaynak.name} → {makine}:~/Atolye-gelen/",
                                         {"dosya": str(kaynak), "makine": makine, "boyut": boyut})
             if karar not in ("izin", "hep"):
-                return {"metin": "Kullanıcı göndermeyi reddetti."}
+                return {"metin": _t("Kullanıcı göndermeyi reddetti.")}
             ad = shlex.quote(kaynak.name)
             betik = (f"mkdir -p ~/Atolye-gelen && cat > ~/Atolye-gelen/{ad}.part && "
                      f"mv -f ~/Atolye-gelen/{ad}.part ~/Atolye-gelen/{ad} && echo ~/Atolye-gelen/{ad}")
@@ -6492,11 +6541,11 @@ class Kopru:
                                                          stderr=asyncio.subprocess.PIPE)
                 out, err = await asyncio.wait_for(c.communicate(), 1800)
             if c.returncode != 0:
-                raise RuntimeError(f"{makine} makinesine gönderilemedi: {kisa(err.decode(errors='replace').strip(), 400)}")
+                raise RuntimeError(_t("{makine} makinesine gönderilemedi: {strip}", makine=makine, strip=kisa(err.decode(errors='replace').strip(), 400)))
             hedef = out.decode(errors="replace").strip().splitlines()[-1] if out.strip() else "~/Atolye-gelen"
             o.yay({"ev": "teslim", "id": uuid.uuid4().hex[:10], "ad": kaynak.name, "boyut": boyut,
                    "aciklama": aciklama, "makine": makine, "hedef": hedef})
-            return {"metin": f"{kaynak.name} ({boyut} bayt) {makine} makinesine gönderildi: {hedef}"}
+            return {"metin": _t("{name} ({boyut} bayt) {makine} makinesine gönderildi: {hedef}", name=kaynak.name, boyut=boyut, makine=makine, hedef=hedef)}
         klasor = EV / "teslim"
         klasor.mkdir(parents=True, exist_ok=True)
         for eski in klasor.iterdir():  # bir haftadan eskiler silinir
@@ -6514,9 +6563,9 @@ class Kopru:
         apk = kaynak.suffix.lower() == ".apk"
         o.yay({"ev": "teslim", "id": tid, "ad": kaynak.name, "boyut": boyut, "aciklama": aciklama,
                "yol": str(hedef), "apk": apk})
-        return {"metin": (f"{kaynak.name} ({boyut} bayt) kullanıcının Atölye'sine gönderildi; sohbette "
-                          + ("\"Kur\" düğmesiyle telefona kurulur." if apk else "açma ve paylaşma düğmeleriyle durur.")
-                          + " Kullanıcıya ayrıca derle ya da indir demene gerek yok.")}
+        return {"metin": (_t("{name} ({boyut} bayt) kullanıcının Atölye'sine gönderildi; sohbette ", name=kaynak.name, boyut=boyut)
+                          + (_t("\"Kur\" düğmesiyle telefona kurulur.") if apk else _t("açma ve paylaşma düğmeleriyle durur."))
+                          + _t(" Kullanıcıya ayrıca derle ya da indir demene gerek yok."))}
 
     async def terminal_islem(self, op: str, m: dict) -> dict:
         if op == "terminal_ac":
@@ -6529,7 +6578,7 @@ class Kopru:
             return {"terminaller": [t.ozet() for t in self.terminaller.values()]}
         t = self.terminaller.get(m.get("tid") or "")
         if not t:
-            raise ValueError("terminal yok")
+            raise ValueError(_t("terminal yok"))
         if op == "terminal_yaz":
             t.yaz(m.get("veri") or "")
         elif op == "terminal_boyut":
@@ -6540,17 +6589,17 @@ class Kopru:
             t.kapat()
             self.terminaller.pop(t.id, None)
         else:
-            raise ValueError(f"bilinmeyen işlem: {op}")
+            raise ValueError(_t("bilinmeyen işlem: {op}", op=op))
         return {}
 
     def kopru_yaz(self, kopru: str, rehber: str | None):
         if any(o.durum == "calisiyor" for o in self.oturumlar.values()):
-            raise ValueError("Bir ajan çalışıyor; bitince güncelle.")
+            raise ValueError(_t("Bir ajan çalışıyor; bitince güncelle."))
         if "SURUM" not in kopru or "def main" not in kopru:
-            raise ValueError("geçersiz köprü dosyası")
+            raise ValueError(_t("geçersiz köprü dosyası"))
         compile(kopru, "atolye_kopru.py", "exec")     # sözdizimi hatası varsa dosyaya dokunma
         if getattr(self, "_guncelleniyor", False):
-            raise ValueError("Köprü zaten güncelleniyor; birkaç saniye içinde yeniden bağlanır.")
+            raise ValueError(_t("Köprü zaten güncelleniyor; birkaç saniye içinde yeniden bağlanır."))
         yol = Path(__file__).resolve()
         # Her yazıma ayrı ara dosya: aynı anda gelen iki güncelleme (ya da SSH'li kurulum) yarım dosya bırakmasın.
         fd, ad = tempfile.mkstemp(dir=yol.parent, prefix=".atolye_kopru.", suffix=".tmp")
@@ -6601,7 +6650,8 @@ class Kopru:
     async def _modeller(self, ajan: str) -> list[dict]:
         """Seçilebilecek modeller ve her birinin effort düzeyleri."""
         if ajan == "claude":
-            return [dict(m, effortlar=CLAUDE_EFFORTLARI, varsayilan_effort=None) for m in CLAUDE_MODELLERI]
+            return [dict(m, aciklama=_t(m["aciklama"]), effortlar=CLAUDE_EFFORTLARI, varsayilan_effort=None)
+                    for m in CLAUDE_MODELLERI]
         if ajan == "agy":
             return await agy_modelleri()
         if ajan == "opencode":
@@ -6624,7 +6674,7 @@ class Kopru:
             while True:
                 satir = await p.stdout.readline()
                 if not satir:
-                    raise RuntimeError("codex yanıt vermedi")
+                    raise RuntimeError(_t("codex yanıt vermedi"))
                 try:
                     j = json.loads(satir)
                 except ValueError:
@@ -6712,13 +6762,13 @@ class Kopru:
 
     def paket_onerileri(self) -> dict[str, str]:
         """Paket → neden önerildiği (projelerdeki dosyalara ve temel ihtiyaca göre)."""
-        oneri = {p: "temel araç" for p in self.TEMEL_PAKETLER}
+        oneri = {p: _t("temel araç") for p in self.TEMEL_PAKETLER}
         for proje in self.projeler()[:40]:
             yol = Path(proje["yol"])
             for dosya, paketler in self.PROJE_ISARETLERI:
                 if (yol / dosya).exists() or (dosya.startswith("build.gradle") and any(yol.glob(f"*/{dosya}"))):
                     for p in paketler:
-                        oneri.setdefault(p, f"{proje['ad']} projesi ({dosya})")
+                        oneri.setdefault(p, _t("{ad} projesi ({dosya})", ad=proje['ad'], dosya=dosya))
         return oneri
 
     async def araclar(self) -> dict:
@@ -6742,7 +6792,7 @@ class Kopru:
         disk = shutil.disk_usage(Path.home())
         return {
             "termux": TERMUX,
-            "araclar": [{"komut": a[0], "ad": a[1], "paket": a[2], "grup": a[3], "aciklama": a[4], "surum": s,
+            "araclar": [{"komut": a[0], "ad": a[1], "paket": a[2], "grup": _t(a[3]), "aciklama": _t(a[4]), "surum": s,
                          **({"oneri": oneri[a[2]]} if s is None and a[2] in oneri else {})}
                         for a, s in zip(self.ARACLAR, sonuclar)],
             "depolama": (Path.home() / "storage").exists(),
@@ -6779,7 +6829,7 @@ class Kopru:
     def _sunucu(self, ad: str | None) -> dict:
         s = self.sunucular().get(ad or "")
         if not s:
-            raise ValueError(f"sunucu bulunamadı: {ad}")
+            raise ValueError(_t("sunucu bulunamadı: {ad}", ad=ad))
         return s
 
     async def uzak_git(self, op: str, m: dict) -> dict:
@@ -6797,7 +6847,7 @@ class Kopru:
         if op == "git_commit":
             mesaj = (m.get("mesaj") or "").strip()
             if not mesaj:
-                raise ValueError("commit mesajı boş")
+                raise ValueError(_t("commit mesajı boş"))
             kod, out, err = await kos(["git", "add", "-A", "--", *(m.get("yollar") or ["."])])
             if kod != 0:
                 raise RuntimeError(err.strip())
@@ -6806,10 +6856,10 @@ class Kopru:
             kod, out, err = await kos(["git", "push"], 300)
             if kod != 0 and "no upstream" in (err + out):
                 kod, out, err = await kos(["git", "push", "-u", "origin", "HEAD"], 300)
-            return _sonuc(kod, out, err, "gönderildi")
+            return _sonuc(kod, out, err, _t("gönderildi"))
         if op == "git_pull":
-            return _sonuc(*await kos(["git", "pull", "--ff-only"], 300), "güncel")
-        raise ValueError(f"bilinmeyen işlem: {op}")
+            return _sonuc(*await kos(["git", "pull", "--ff-only"], 300), _t("güncel"))
+        raise ValueError(_t("bilinmeyen işlem: {op}", op=op))
 
     def sunucular(self) -> dict[str, dict]:
         try:
@@ -6991,9 +7041,9 @@ class Kopru:
         p = guvenli_yol(yol)
         if p.exists():
             if p.is_dir():
-                raise ValueError("bu bir klasör")
+                raise ValueError(_t("bu bir klasör"))
             if once is not None and not zorla and abs(p.stat().st_mtime - float(once)) > 1e-3:
-                raise RuntimeError("degisti: dosya sen düzenlerken değişti")
+                raise RuntimeError(_t("degisti: dosya sen düzenlerken değişti"))
         p.parent.mkdir(parents=True, exist_ok=True)
         gecici = p.with_name(f".{p.name}.atolye-{os.getpid()}")
         gecici.write_text(metin, encoding="utf-8")
@@ -7012,7 +7062,7 @@ class Kopru:
         if op == "kopru_onayi":
             o = self.oturumlar.get(m.get("oturum") or "")
             if not o:
-                return {"karar": "red", "neden": "oturum bulunamadı"}
+                return {"karar": "red", "neden": _t("oturum bulunamadı")}
             if m.get("tur") == "komut":
                 # Başka makinede kabuk komutu: Asistan/Yankı'da sorulmaz (ajan yıkıcıyı önce sorar); kodlama
                 # oturumunda Bash gibi: okuyan komut "sor" kipi dışında serbest, gerisi kartla (serbest kipte sorulmaz).
@@ -7024,18 +7074,18 @@ class Kopru:
         if op == "yan_terminal":
             ana = self.oturumlar.get(m.get("ana") or "")
             if not ana:
-                raise ValueError("ana oturum bulunamadı")
+                raise ValueError(_t("ana oturum bulunamadı"))
             return await self.kullaniciya_calistir(ana, str(m.get("komut") or ""), str(m.get("neden") or ""))
         if op == "yan_teslim":
             ana = self.oturumlar.get(m.get("ana") or "")
             if not ana:
-                raise ValueError("ana oturum bulunamadı")
+                raise ValueError(_t("ana oturum bulunamadı"))
             return await self.kullaniciya_gonder(ana, str(m.get("yol") or ""), str(m.get("aciklama") or ""),
                                                  str(m.get("makine") or ""))
         if op == "yan_incele":
             ana = self.oturumlar.get(m.get("ana") or "")
             if not ana:
-                raise ValueError("ana oturum bulunamadı")
+                raise ValueError(_t("ana oturum bulunamadı"))
             return await self.arac_incelet(ana, str(m.get("ozet") or ""), str(m.get("degerlendirme") or ""))
         if op in ("yan_ac", "yan_modeller", "yan_liste", "yan_durum", "yan_yaz", "yan_durdur"):
             return await self.yan_istek(m)
@@ -7057,7 +7107,7 @@ class Kopru:
         if op == "proje_ac":
             ad = re.sub(r"[^\w.\- ]", "", m.get("ad", "")).strip()
             if not ad:
-                raise ValueError("geçersiz ad")
+                raise ValueError(_t("geçersiz ad"))
             p = guvenli_yol(KOK / ad)
             p.mkdir(parents=True, exist_ok=True)
             return {"yol": str(p)}
@@ -7068,11 +7118,11 @@ class Kopru:
         if op == "oturum_ac":
             ajan = m.get("ajan")
             if ajan not in SURUCULER:
-                raise ValueError("bilinmeyen ajan")
+                raise ValueError(_t("bilinmeyen ajan"))
             sunucu = m.get("sunucu") or None
             if m.get("asistan"):
                 if ajan != "codex":
-                    raise ValueError("Asistan Codex ile çalışır")
+                    raise ValueError(_t("Asistan Codex ile çalışır"))
                 ASISTAN_KLASORU.mkdir(parents=True, exist_ok=True)
                 o = CodexOturum(self, {"id": uuid.uuid4().hex[:12], "ajan": ajan, "cwd": str(ASISTAN_KLASORU),
                                        "mod": m.get("mod", "otomatik"), "model": m.get("model") or None,
@@ -7088,7 +7138,7 @@ class Kopru:
                 return {"oturum": o.ozet()}
             if sunucu:
                 if sunucu not in self.sunucular():
-                    raise ValueError("sunucu bulunamadı")
+                    raise ValueError(_t("sunucu bulunamadı"))
                 uzak = (m.get("uzak_klasor") or "~").strip()
                 cwd = KOK.resolve()
                 baslik = m.get("baslik") or f"{sunucu}:{uzak}"
@@ -7096,10 +7146,10 @@ class Kopru:
                 uzak = None
                 cwd = guvenli_yol(m.get("cwd") or KOK)
                 if not cwd.is_dir():
-                    raise ValueError("klasör yok")
+                    raise ValueError(_t("klasör yok"))
                 baslik = m.get("baslik")
             if m.get("yanki") and ajan != "codex":
-                raise ValueError("Yankı modu Codex ile çalışır")
+                raise ValueError(_t("Yankı modu Codex ile çalışır"))
             # İzin kipi: istenen; istenmediyse projenin kayıtlı kipi. "hatirla" ile
             # seçilen kip projenin kipi olur (başlangıç ekranı).
             anahtar = proje_anahtari(sunucu, uzak, cwd)
@@ -7132,12 +7182,12 @@ class Kopru:
         if op == "zaman_calistir":
             is_ = next((x for x in self.zamanlanmislar() if x.get("id") == m.get("id")), None)
             if not is_:
-                raise ValueError("iş bulunamadı")
+                raise ValueError(_t("iş bulunamadı"))
             return {"oturum": await self.zaman_calistir(is_)}
         if op == "inceleme_ayarla":
             o = self._oturum(m)
             if o.incelenen or o.istemci:
-                raise ValueError("bu oturumda inceleme yok")
+                raise ValueError(_t("bu oturumda inceleme yok"))
             o.inceleme = inceleme_ayari(m.get("inceleme"))
             self.oturumlari_kaydet()
             ozet = o.ozet()
@@ -7183,7 +7233,7 @@ class Kopru:
             metin = (m.get("metin") or "").strip()
             ekler = [str(guvenli_yol(e)) for e in m.get("ekler") or []]
             if not metin and not ekler:
-                raise ValueError("boş mesaj")
+                raise ValueError(_t("boş mesaj"))
             if o.baslik == o.cwd.name and metin and not self.gecmis(o.id, 1):
                 self.baslik_ver(o, metin)
             elif getattr(o, "asistan", False) and o.baslik == "Asistan" and metin:
@@ -7208,11 +7258,11 @@ class Kopru:
         if op == "yanki_ayar":
             o = self._oturum(m)
             if not isinstance(o, CodexOturum) or not o.yanki:
-                raise ValueError("bu oturum Yankı modunda değil")
+                raise ValueError(_t("bu oturum Yankı modunda değil"))
             if o.yardimci and o.yardimci.durum == "calisiyor":
-                raise RuntimeError("Claude çalışırken değiştirilemez")
+                raise RuntimeError(_t("Claude çalışırken değiştirilemez"))
             if o.durum == "calisiyor" and m.get("isci") not in (None, o.isci):
-                raise RuntimeError("çalışırken işi yapan değiştirilemez")
+                raise RuntimeError(_t("çalışırken işi yapan değiştirilemez"))
             for k in ("claude_model", "claude_effort", "yazili_model", "yazili_effort"):
                 if k in m:
                     setattr(o, k, (m.get(k) or "").strip() or None)
@@ -7225,10 +7275,10 @@ class Kopru:
                 # Codex'in yönergesi değişir: yeniden başlar, thread/resume ile kaldığı yerden sürer
                 if o.ses:
                     o.ses = False
-                    o.yay({"ev": "ses", "tur": "kapandi", "neden": "işi yapan değişti"}, kaydet=False)
+                    o.yay({"ev": "ses", "tur": "kapandi", "neden": _t("işi yapan değişti")}, kaydet=False)
                 await o.kapat()
                 o.isci_notu = True  # eski konuşma Codex'i yanıltmasın: sonraki mesaja not düşülür
-                o.yay({"ev": "uyari", "bilgi": True, "metin": "İşi yapan: " + ("Claude" if o.isci == "claude" else "Codex")})
+                o.yay({"ev": "uyari", "bilgi": True, "metin": _t("İşi yapan: ") + ("Claude" if o.isci == "claude" else "Codex")})
             if o.yardimci:  # yeni model bir sonraki işte; Claude sohbeti --resume ile sürer
                 await o.yardimci.kapat()
                 o.yardimci = None
@@ -7238,14 +7288,14 @@ class Kopru:
         if op == "asistan_cihaz":
             o = self._oturum(m)
             if not isinstance(o, CodexOturum) or not o.yanki:
-                raise ValueError("bu oturum Yankı modunda değil")
+                raise ValueError(_t("bu oturum Yankı modunda değil"))
             mcp = await o.cihaz_sec(m.get("cihaz") or None)
             self.yayinla({"ev": "oturum", "oturum": o.id, "ozet": o.ozet()})
             return {"oturum": o.ozet(), "araclar": list(mcp)}
         if op in ("ses_baslat", "ses_metin", "ses_bitir", "ses_sesleri"):
             o = self._oturum(m)
             if not isinstance(o, CodexOturum):
-                raise ValueError("sesli konuşma yalnızca Codex oturumlarında var")
+                raise ValueError(_t("sesli konuşma yalnızca Codex oturumlarında var"))
             if op == "ses_baslat":
                 await o.ses_baslat(m.get("sdp") or "", m.get("ses") or None, m.get("dil"),
                                    (m.get("model") or "").strip() or None, bool(m.get("sesle_onay")))
@@ -7262,14 +7312,14 @@ class Kopru:
         if op == "uzak_kopru_hazirla":
             s = self.sunucular().get(m.get("sunucu") or "")
             if not s:
-                raise ValueError("sunucu bulunamadı")
+                raise ValueError(_t("sunucu bulunamadı"))
             return await uzak_kopru_hazirla(s, int(m.get("port") or 8765), m.get("_ev") or "", m.get("_ak") or "",
                                             m.get("_servis", True) is not False, bool(m.get("yenile")))
         if op == "tunel_ac":
             ad = m.get("sunucu") or ""
             s = self.sunucular().get(ad)
             if not s:
-                raise ValueError("sunucu bulunamadı")
+                raise ValueError(_t("sunucu bulunamadı"))
             uzak = int(m.get("port") or 8765)
             t = self.tuneller.get(ad)
             if t and t.uzak_port == uzak and not t._kapali and await port_acik(t.yerel_port):
@@ -7277,7 +7327,7 @@ class Kopru:
             if t:
                 await t.kapat()
             if not KOPRU_ANAHTAR.exists():
-                raise RuntimeError("tünel anahtarı yok: önce bu sunucu için köprü profilini oluştur")
+                raise RuntimeError(_t("tünel anahtarı yok: önce bu sunucu için köprü profilini oluştur"))
             t = Tunel(s, uzak)
             await t.ac()
             self.tuneller[ad] = t
@@ -7304,11 +7354,11 @@ class Kopru:
             f = Path.home() / ".ssh" / "authorized_keys"
             parca = m.get("anahtar") or ""
             if len(parca) < 16:
-                raise ValueError("anahtar eksik")
+                raise ValueError(_t("anahtar eksik"))
             satirlar = f.read_text(errors="replace").splitlines()
             kalan = [x for x in satirlar if not (KOPRU_ANAHTAR_ETIKET in x and parca in x)]
             if len(kalan) == len(satirlar):
-                raise ValueError("cihaz bulunamadı")
+                raise ValueError(_t("cihaz bulunamadı"))
             f.write_text("\n".join(kalan) + "\n")
             return {}
         if op == "proje_izinleri":
@@ -7323,7 +7373,7 @@ class Kopru:
         if op == "proje_izni_sil":
             anahtar = m.get("anahtar") or ""
             if anahtar not in self.proje_izinleri():
-                raise ValueError("proje izni bulunamadı")
+                raise ValueError(_t("proje izni bulunamadı"))
             if m.get("ad"):
                 self.proje_izni_guncelle(anahtar, sil=(m.get("ajan") or "", m["ad"]))
             elif m.get("mod_sil"):
@@ -7383,7 +7433,7 @@ class Kopru:
         if op == "araclar":
             return await self.araclar()
         if op == "modeller":
-            return {"modeller": await self.modeller(m.get("ajan", "claude")), "effort_adlari": EFFORT_ADLARI}
+            return {"modeller": await self.modeller(m.get("ajan", "claude")), "effort_adlari": {k: _t(v) for k, v in EFFORT_ADLARI.items()}}
         if op == "listele":
             return self.listele(m.get("yol") or KOK)
         if op == "proje_haritasi":
@@ -7391,7 +7441,7 @@ class Kopru:
             if o and o.sunucu:
                 s = self.sunucular().get(o.sunucu)
                 if not s:
-                    raise ValueError("sunucu bulunamadı")
+                    raise ValueError(_t("sunucu bulunamadı"))
                 return await uzak_proje_haritasi(s, o.uzak_klasor or "~")
             return await asyncio.to_thread(proje_haritasi, guvenli_yol(m.get("cwd") or (o.cwd if o else KOK)))
         if op == "oku":
@@ -7452,7 +7502,7 @@ class Kopru:
             if op == "git_commit":
                 mesaj = (m.get("mesaj") or "").strip()
                 if not mesaj:
-                    raise ValueError("commit mesajı boş")
+                    raise ValueError(_t("commit mesajı boş"))
                 yollar = m.get("yollar")
                 kod, out, err = await calistir(["git", "add", "-A", "--", *(yollar or ["."])], cwd)
                 if kod != 0:
@@ -7462,20 +7512,20 @@ class Kopru:
                 kod, out, err = await calistir(["git", "push"], cwd, 300)
                 if kod != 0 and "no upstream" in (err + out):
                     kod, out, err = await calistir(["git", "push", "-u", "origin", "HEAD"], cwd, 300)
-                return _sonuc(kod, out, err, "gönderildi")
+                return _sonuc(kod, out, err, _t("gönderildi"))
             if op == "git_pull":
-                return _sonuc(*await calistir(["git", "pull", "--ff-only"], cwd, 300), "güncel")
+                return _sonuc(*await calistir(["git", "pull", "--ff-only"], cwd, 300), _t("güncel"))
             if op == "git_klonla":
                 url = (m.get("url") or "").strip()
                 if not re.match(r"^(https://|git@|ssh://)\S+$", url):
-                    raise ValueError("geçersiz depo adresi")
+                    raise ValueError(_t("geçersiz depo adresi"))
                 ad = re.sub(r"[^\w.\-]", "", m.get("ad") or url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git"))
                 hedef = guvenli_yol(KOK / ad)
                 if hedef.exists():
-                    raise ValueError(f"{ad} klasörü zaten var")
+                    raise ValueError(_t("{ad} klasörü zaten var", ad=ad))
                 _sonuc(*await calistir(["git", "clone", url, str(hedef)], KOK, 900))
                 return {"yol": str(hedef)}
-            raise ValueError(f"bilinmeyen işlem: {op}")
+            raise ValueError(_t("bilinmeyen işlem: {op}", op=op))
 
         # --- GitHub
         if op == "gh_durum":
@@ -7484,7 +7534,7 @@ class Kopru:
             kod, out, err = await calistir(["gh", "repo", "list", "--limit", "100", "--json",
                                             "nameWithOwner,description,url,sshUrl,updatedAt,isPrivate"], sure=60)
             if kod != 0:
-                raise RuntimeError(err.strip() or "GitHub depoları alınamadı")
+                raise RuntimeError(err.strip() or _t("GitHub depoları alınamadı"))
             return {"repolar": json.loads(out or "[]")}
         if op == "gh_pr":
             cwd = guvenli_yol(m["cwd"])
@@ -7495,7 +7545,7 @@ class Kopru:
             return {"url": out.strip().splitlines()[-1] if out.strip() else ""}
         if op == "gh_anahtar_ekle":
             if not SSH_ANAHTAR.with_suffix(".pub").exists():
-                raise ValueError("önce SSH anahtarı oluştur")
+                raise ValueError(_t("önce SSH anahtarı oluştur"))
             return _sonuc(*await calistir(["gh", "ssh-key", "add", str(SSH_ANAHTAR.with_suffix(".pub")),
                                             "--title", f"atolye-{socket.gethostname()}"], sure=60), "eklendi")
 
@@ -7508,22 +7558,22 @@ class Kopru:
                                   for x in self.sunucular().values()]}
         if op == "ssh_anahtar_olustur":
             if SSH_ANAHTAR.exists():
-                raise ValueError("anahtar zaten var")
+                raise ValueError(_t("anahtar zaten var"))
             return {"anahtar": await ssh_anahtari_hazirla()}
         if op == "sunucu_kaydet":
             ad = re.sub(r"[^\w.\-]", "", m.get("ad") or "")
             host = (m.get("host") or "").strip()
             if not ad or not re.match(r"^[\w.\-:\[\]]+$", host):
-                raise ValueError("ad ve sunucu adresi gerekli")
+                raise ValueError(_t("ad ve sunucu adresi gerekli"))
             kullanici = (m.get("kullanici") or "").strip()
             if kullanici and not re.match(r"^[\w.\-]+$", kullanici):
-                raise ValueError("geçersiz kullanıcı adı")
+                raise ValueError(_t("geçersiz kullanıcı adı"))
             hepsi = self.sunucular()
             eski_ad = m.get("eski_ad")
             onceki = dict(hepsi.get(eski_ad or ad) or {})
             if eski_ad and eski_ad != ad and eski_ad in hepsi:
                 if ad in hepsi:
-                    raise ValueError(f"{ad} adında bir sunucu zaten var")
+                    raise ValueError(_t("{ad} adında bir sunucu zaten var", ad=ad))
                 hepsi.pop(eski_ad)
                 for x in hepsi.values():  # üzerinden geçenler yeni adı izlesin
                     if x.get("uzerinden") == eski_ad:
@@ -7533,11 +7583,11 @@ class Kopru:
                 uzerinden = ad
             if uzerinden:
                 if uzerinden == ad or uzerinden not in hepsi:
-                    raise ValueError("aradaki sunucu kayıtlı değil")
+                    raise ValueError(_t("aradaki sunucu kayıtlı değil"))
                 zincir, x = set(), uzerinden
                 while x:  # aradaki sunucu (dolaylı da olsa) bunun üzerinden gidiyorsa döngü olur
                     if x == ad or x in zincir:
-                        raise ValueError(f"{uzerinden} zaten {ad} üzerinden bağlanıyor")
+                        raise ValueError(_t("{uzerinden} zaten {ad} üzerinden bağlanıyor", uzerinden=uzerinden, ad=ad))
                     zincir.add(x)
                     x = hepsi.get(x, {}).get("uzerinden")
             hepsi[ad] = {"ad": ad, "host": host, "kullanici": kullanici or None,
@@ -7551,35 +7601,35 @@ class Kopru:
         if op == "sunucu_anahtar_gonder":
             s = self.sunucular().get(m.get("ad"))
             if not s:
-                raise ValueError("sunucu bulunamadı")
+                raise ValueError(_t("sunucu bulunamadı"))
             if not m.get("parola"):
-                raise ValueError("parola gerekli")
+                raise ValueError(_t("parola gerekli"))
             return await anahtar_gonder(s, str(m["parola"]))
         if op == "sunucu_listele":
             s = self.sunucular().get(m.get("ad"))
             if not s:
-                raise ValueError("sunucu bulunamadı")
+                raise ValueError(_t("sunucu bulunamadı"))
             return await uzak_listele(s, m.get("yol") or s.get("klasor") or "~", m.get("yeni"))
         if op == "sunucu_sil":
             hepsi = self.sunucular()
             bagli = [x["ad"] for x in hepsi.values() if x.get("uzerinden") == m.get("ad")]
             if bagli:
-                raise ValueError(f"önce {', '.join(bagli)} kaydından \"üzerinden\" seçimini kaldır")
+                raise ValueError(_t("önce {bagli} kaydından \"üzerinden\" seçimini kaldır", bagli=', '.join(bagli)))
             hepsi.pop(m.get("ad"), None)
             self.sunuculari_yaz(hepsi)
             return {}
         if op == "sunucu_dene":
             s = self.sunucular().get(m.get("ad"))
             if not s:
-                raise ValueError("sunucu bulunamadı")
+                raise ValueError(_t("sunucu bulunamadı"))
             kod, out, err, d = await sunucu_durumu(s)
             if kod != 0 or "ATOLYE_OK" not in out:
-                raise await ssh_hatasi(s, err, "bağlanılamadı")
+                raise await ssh_hatasi(s, err, _t("bağlanılamadı"))
             return {"tamam": True, **d, "kimlik": s.get("kimlik") is not False}
         if op == "uzak_kopru_kaldir":
             s = self.sunucular().get(m.get("ad"))
             if not s:
-                raise ValueError("sunucu bulunamadı")
+                raise ValueError(_t("sunucu bulunamadı"))
             # Bu sunucuya açık tüneller kapansın (köprü artık orada yok).
             for anahtar, t in list(getattr(self, "tuneller", {}).items()):
                 if getattr(t, "s", {}).get("ad") == s["ad"]:
@@ -7595,7 +7645,7 @@ class Kopru:
             if "claude" in m:
                 t = str(m.get("claude") or "").strip()
                 if t and not re.fullmatch(r"sk-ant-[A-Za-z0-9_\-]{20,}", t):
-                    raise ValueError("Claude anahtarı sk-ant- ile başlamalı (claude setup-token çıktısı).")
+                    raise ValueError(_t("Claude anahtarı sk-ant- ile başlamalı (claude setup-token çıktısı)."))
                 if t:
                     d["claude"] = t
                 else:
@@ -7603,10 +7653,10 @@ class Kopru:
             if m.get("anahtar"):
                 k = str(m["anahtar"])
                 if k not in KIMLIK_ANAHTARLARI:
-                    raise ValueError("bilinmeyen anahtar")
+                    raise ValueError(_t("bilinmeyen anahtar"))
                 v = str(m.get("deger") or "").strip()
                 if "\n" in v or len(v) > 500:
-                    raise ValueError("geçersiz anahtar")
+                    raise ValueError(_t("geçersiz anahtar"))
                 a = d.setdefault("anahtarlar", {})
                 if v:
                     a[k] = v
@@ -7618,7 +7668,7 @@ class Kopru:
             hepsi = self.sunucular()
             s = hepsi.get(m.get("ad"))
             if not s:
-                raise ValueError("sunucu bulunamadı")
+                raise ValueError(_t("sunucu bulunamadı"))
             if m.get("acik") is False:
                 s["kimlik"] = False
             else:
@@ -7654,8 +7704,8 @@ class Kopru:
             self.bildirim_kaydet(a)
             return {"ayar": {k: v for k, v in a.items() if k != "anahtar"} | {"anahtar_var": bool(a.get("anahtar"))}}
         if op == "bildirim_dene":
-            if not await self.bildir("Atölye", "Deneme bildirimi: bildirimler çalışıyor.", "bitti", zorla=True):
-                raise RuntimeError("bildirim gönderilemedi (sunucu ya da konu ayarını kontrol et)")
+            if not await self.bildir("Atölye", _t("Deneme bildirimi: bildirimler çalışıyor."), "bitti", zorla=True):
+                raise RuntimeError(_t("bildirim gönderilemedi (sunucu ya da konu ayarını kontrol et)"))
             return {}
         if op == "tur_geri_al":
             return await self._oturum(m).tur_geri_al(int(m.get("tur_no") or 0), bool(m.get("ileri")))
@@ -7665,11 +7715,11 @@ class Kopru:
         if op == "oturum_catalla":
             o = self._oturum(m)
             if not isinstance(o, ClaudeOturum) or isinstance(o, ClaudeYardimci) or o.incelenen or not o.sid:
-                raise ValueError("yalnız konuşması başlamış Claude oturumları çatallanabilir")
+                raise ValueError(_t("yalnız konuşması başlamış Claude oturumları çatallanabilir"))
             if o.durum == "calisiyor":
-                raise RuntimeError("ajan çalışıyor; tur bitince çatalla")
+                raise RuntimeError(_t("ajan çalışıyor; tur bitince çatalla"))
             v = {k: x for k, x in o.veri().items() if k not in ("inceleyen", "raporlar", "son_cevap")}
-            yeni = ClaudeOturum(self, {**v, "id": uuid.uuid4().hex[:12], "baslik": kisa("Çatal · " + o.baslik, 60),
+            yeni = ClaudeOturum(self, {**v, "id": uuid.uuid4().hex[:12], "baslik": kisa(_t("Çatal · ") + o.baslik, 60),
                                        "olusturma": simdi(), "guncelleme": simdi()})
             yeni._catal = True
             # Sohbet geçmişi de kopyalanır: çatal açılınca konuşma aynı yerden görünür.
@@ -7696,7 +7746,7 @@ class Kopru:
         if op == "gorev_varsayilani":
             ajan = m.get("ajan") or ""
             if ajan not in SURUCULER:
-                raise ValueError("bilinmeyen ajan")
+                raise ValueError(_t("bilinmeyen ajan"))
             d = self.gorev_varsayilanlari()
             yeni = {k: (m.get(k) or "").strip() or None for k in ("model", "effort")}
             if any(yeni.values()):
@@ -7726,7 +7776,7 @@ class Kopru:
             if op == "opencode_giris_iptal":
                 await g.iptal(eid, str(m.get("deneme") or ""))
                 return {}
-            raise ValueError("bilinmeyen istek")
+            raise ValueError(_t("bilinmeyen istek"))
         if op == "sunucu_kur_durum":
             return self.sunucu_kur_durum(m.get("ad") or "")
         if op == "sunucu_kur_iptal":
@@ -7735,14 +7785,17 @@ class Kopru:
         if op == "sunucu_giris_aktar":
             # Kaldırıldı: bir cihazın girişini öbürüne kopyalamak iki cihazın aynı anahtarı paylaşmasına,
             # birinde yeniden giriş yapılınca ötekinin girişinin iptaline yol açıyordu.
-            raise ValueError("Giriş aktarma kaldırıldı; sunucuda kendi girişini yap.")
+            raise ValueError(_t("Giriş aktarma kaldırıldı; sunucuda kendi girişini yap."))
         if op == "sunucu_anahtar_guven":
             s = self.sunucular().get(m.get("ad"))
             if not s:
-                raise ValueError("sunucu bulunamadı")
+                raise ValueError(_t("sunucu bulunamadı"))
             if not str(m.get("parmak") or "").startswith("SHA256:"):
-                raise ValueError("parmak izi gerekli")
+                raise ValueError(_t("parmak izi gerekli"))
             return await anahtara_guven(s, str(m["parmak"]))
+        if op == "dil":
+            dil_ayarla(m.get("dil"))
+            return {}
         if op == "yukle":
             o = self._oturum(m)
             hedef_klasor = o.cwd / ".atolye" / "ekler"
@@ -7751,12 +7804,12 @@ class Kopru:
             hedef = hedef_klasor / f"{int(simdi())}_{ad}"
             hedef.write_bytes(base64.b64decode(m["veri"]))
             return {"yol": str(hedef)}
-        raise ValueError(f"bilinmeyen işlem: {op}")
+        raise ValueError(_t("bilinmeyen işlem: {op}", op=op))
 
     def _oturum(self, m) -> Oturum:
         o = self.oturumlar.get(m.get("oturum"))
         if not o:
-            raise ValueError("oturum bulunamadı")
+            raise ValueError(_t("oturum bulunamadı"))
         return o
 
     # --- bağlantı
@@ -7778,6 +7831,7 @@ class Kopru:
             return
         # Kilit tutulurken yeni olaylar bekler: önce selam, sonra kaçanlar,
         # sonra canlı olaylar, sırası bozulmadan.
+        dil_ayarla(ilk.get("dil"))  # son bağlanan istemcinin dili geçerli
         kilit = self._kilitler[ws] = asyncio.Lock()
         async with kilit:
             kacan = self.kacanlar(ilk.get("kimlik"), ilk.get("son"))
@@ -7821,12 +7875,11 @@ class Kopru:
             if o.ana_oturum:
                 ana = self.oturumlar.get(o.ana_oturum)
                 if ana is not None:
-                    durum = "hata verdi: " + str(olay["hata"]) if olay.get("hata") else "bitti"
+                    durum = _t("hata verdi: ") + str(olay["hata"]) if olay.get("hata") else _t("bitti")
                     if o.onaylar:
-                        durum += " (onay bekleyen adımı var)"
+                        durum += _t(" (onay bekleyen adımı var)")
                     ana.raporlar.append(
-                        f"[Yan oturum raporu] «{o.baslik}» ({o.ajan}, kimlik {o.id}) {durum}.\n\n"
-                        f"Son yanıtı:\n{o.son_cevap or '(yanıt yok)'}")
+                        _t("[Yan oturum raporu] «{baslik}» ({ajan}, kimlik {id}) {durum}.\n\nSon yanıtı:\n{son_cevap}", baslik=o.baslik, ajan=o.ajan, id=o.id, durum=durum, son_cevap=o.son_cevap or _t('(yanıt yok)')))
                     self.oturumlari_kaydet()
                     await self.raporlari_ilet(ana)
             elif o.raporlar:
@@ -7911,7 +7964,7 @@ class Kopru:
         r = self.oturumlar.get(o.inceleyen or "")
         if r is not None and (r.ajan != ajan or r.durum == "calisiyor"):
             if r.durum == "calisiyor":
-                o.yay({"ev": "uyari", "metin": "Önceki inceleme sürüyor; bu tur incelenmedi.", "bilgi": True})
+                o.yay({"ev": "uyari", "metin": _t("Önceki inceleme sürüyor; bu tur incelenmedi."), "bilgi": True})
                 return
             await r.kapat()
             self.oturumlar.pop(r.id, None)
@@ -7920,7 +7973,7 @@ class Kopru:
             r = SURUCULER[ajan](self, {"id": uuid.uuid4().hex[:12], "ajan": ajan, "cwd": str(o.cwd),
                                        "mod": "inceleme", "model": ayar.get("model") or None,
                                        "effort": ayar.get("effort") or None,
-                                       "baslik": kisa("İnceleme · " + o.baslik, 60), "incelenen": o.id})
+                                       "baslik": kisa(_t("İnceleme · ") + o.baslik, 60), "incelenen": o.id})
             self.oturumlar[r.id] = r
             o.inceleyen = r.id
         elif (r.model, r.effort) != (ayar.get("model") or None, ayar.get("effort") or None):
@@ -7936,28 +7989,28 @@ class Kopru:
         fark = son.get("fark") or ""
         kesildi = len(fark) > INCELEME_FARK_SINIRI
         parcalar = [
-            f"[Atölye kod incelemesi — {o._inc_sayac}. inceleme]",
-            f"Başka bir ajan ({ajanin_adi(o.ajan)}) bu projede bir istek üzerine kod değiştirdi. Sen kod "
-            "incelemecisisin: hiçbir dosyayı değiştirme, yalnız oku. Gerekirse dosyaları aç, okuma komutları "
-            "çalıştır (test çalıştırmak serbest ama dosya yazan her adım reddedilir).",
-            "Kullanıcının isteği:\n" + (kisa(son.get("istek") or "(bilinmiyor)", 4000)),
-            "Ajanın son yanıtı:\n" + (kisa(son.get("yanit") or "(yok)", 3000)),
+            _t("[Atölye kod incelemesi — {_inc_sayac}. inceleme]", _inc_sayac=o._inc_sayac),
+            _t("Başka bir ajan ({ajan}) bu projede bir istek üzerine kod değiştirdi. Sen kod incelemecisisin: "
+               "hiçbir dosyayı değiştirme, yalnız oku. Gerekirse dosyaları aç, okuma komutları çalıştır (test "
+               "çalıştırmak serbest ama dosya yazan her adım reddedilir).", ajan=ajanin_adi(o.ajan)),
+            _t("Kullanıcının isteği:\n") + (kisa(son.get("istek") or _t("(bilinmiyor)"), 4000)),
+            _t("Ajanın son yanıtı:\n") + (kisa(son.get("yanit") or _t("(yok)"), 3000)),
         ]
         if son.get("degerlendirme"):
             parcalar.append(
-                "Yazan ajanın önceki bulgularına yanıtı (her bulguyu doğrulayıp ne yaptığı ya da neden katılmadığı):\n"
-                + kisa(son["degerlendirme"], 4000) + "\n\nİtirazı haklıysa o bulguyu yeniden yazma. Haklı değilse "
+                _t("Yazan ajanın önceki bulgularına yanıtı (her bulguyu doğrulayıp ne yaptığı ya da neden katılmadığı):\n")
+                + kisa(son["degerlendirme"], 4000) + _t("\n\nİtirazı haklıysa o bulguyu yeniden yazma. Haklı değilse "
                 "bulguyu koru ve başlığın sonuna kısaca neden haklı olmadığını ekle. Düzeltildiğini söylediği "
-                "bulguların gerçekten düzeldiğini koddan doğrula.")
+                "bulguların gerçekten düzeldiğini koddan doğrula."))
         if fark.strip():
-            parcalar.append("Bu turdaki değişiklik (git diff)" + (" — çok uzun olduğu için kesildi, gerisini "
-                            "dosyalardan oku" if kesildi else "") + ":\n```diff\n" + fark[:INCELEME_FARK_SINIRI]
+            parcalar.append(_t("Bu turdaki değişiklik (git diff)") + (_t(" — çok uzun olduğu için kesildi, gerisini "
+                            "dosyalardan oku") if kesildi else "") + ":\n```diff\n" + fark[:INCELEME_FARK_SINIRI]
                             + "\n```")
         else:
-            parcalar.append("Proje git deposu değil; bu turda değişen dosyalar (kendin oku):\n"
+            parcalar.append(_t("Proje git deposu değil; bu turda değişen dosyalar (kendin oku):\n")
                             + "\n".join("- " + d for d in (son.get("dosyalar") or [])[:200]))
         parcalar.append(
-            "Yalnız gerçek sorunları bildir: hata, eksik iş, isteğe uymayan davranış, güvenlik ve veri kaybı. "
+            _t("Yalnız gerçek sorunları bildir: hata, eksik iş, isteğe uymayan davranış, güvenlik ve veri kaybı. "
             "Zevk ve stil tercihleri bulgu değildir. Her önemli bulguda dosya:satır ve hangi durumda neyin yanlış "
             "olacağını yaz. Önceki incelemelerde söyleyip düzeltilenleri tekrarlama.\n\n"
             "Yanıtını TAM bu biçimde ver (başka giriş cümlesi yazma). Başlık en çok 10 kelime; ayrıntı en çok iki "
@@ -7967,7 +8020,7 @@ class Kopru:
             "- [ÖNEMLİ] dosya:satır | kısa başlık\n"
             "  Ayrıntı: hangi durumda neyin yanlış olacağı.\n"
             "- [NOT] dosya:satır | küçük öneri (düzeltilmesi şart değil)\n"
-            "  Ayrıntı: kısa açıklama.")
+            "  Ayrıntı: kısa açıklama."))
         await self.istek(None, {"op": "gonder", "oturum": r.id, "metin": "\n\n".join(parcalar), "_ic": True})
 
     async def inceleme_bitti(self, r: "Oturum", olay: dict):
@@ -7981,15 +8034,15 @@ class Kopru:
             o.yay({**temel, "durum": "hata", "hata": str(olay["hata"])})
             g = getattr(o, "_inc_arac", None)
             if g is not None and not g.done():
-                g.set_exception(RuntimeError(f"inceleme yapılamadı: {olay['hata']}"))
+                g.set_exception(RuntimeError(_t("inceleme yapılamadı: {hata}", hata=olay['hata'])))
             return
         yapili = yapili_rapor(getattr(r, "yapili", None))
         rapor = yapili or inceleme_raporu(r.son_cevap)
         if yapili and not (r.son_cevap or "").strip():
             r.son_cevap = rapor_metni(rapor)
         if rapor["karar"] is None:
-            neden = "inceleyen geçerli bir karar vermedi" + (
-                f": {kisa(r.son_cevap.strip(), 300)}" if (r.son_cevap or "").strip() else " (boş yanıt)")
+            neden = _t("inceleyen geçerli bir karar vermedi") + (
+                f": {kisa(r.son_cevap.strip(), 300)}" if (r.son_cevap or "").strip() else _t(" (boş yanıt)"))
             await self.inceleme_bitti(r, {"hata": neden})
             return
         o.yay({**temel, "durum": "rapor", **rapor, "metin": kisa(r.son_cevap, 8000)})
@@ -8012,8 +8065,8 @@ class Kopru:
         oto = ayar.get("bicim", "oto") == "oto"
         if rapor["karar"] == "duzelt" and onemli and oto and o._inc_sayac < int(ayar.get("ust") or 3):
             if o.durum == "calisiyor":
-                o.yay({"ev": "uyari", "metin": "İnceleme bulguları geldi ama ajan çalışıyor; kartındaki "
-                       "düğmeyle sonra iletebilirsin.", "bilgi": True})
+                o.yay({"ev": "uyari", "metin": _t("İnceleme bulguları geldi ama ajan çalışıyor; kartındaki "
+                       "düğmeyle sonra iletebilirsin."), "bilgi": True})
             else:
                 await self.inceleme_ilet(o)
             return
@@ -8026,15 +8079,14 @@ class Kopru:
         """Yazan ajanın "incelet" aracı: bu turun farkını inceleyene verir, raporu bekler ve aracın sonucu
         olarak döndürür. Ajan bulguları aynı turda düzeltip yeniden isteyebilir; kart ve şehir ilerlemeyi gösterir."""
         if not o.inceleme_acik():
-            raise ValueError("Bu sohbette çapraz inceleme kapalı; kullanıcı açmadıkça incelet çağırma.")
+            raise ValueError(_t("Bu sohbette çapraz inceleme kapalı; kullanıcı açmadıkça incelet çağırma."))
         ayar = dict(o.inceleme or {})
         ust = int(ayar.get("tur") or 3)
         if o._inc_sayac >= ust:
-            return {"karar": "sinir", "metin": f"İnceleme sınırına gelindi ({ust}). Düzeltemediğin bulguları "
-                                               "kullanıcıya açıkça bildir ve turu bitir."}
+            return {"karar": "sinir", "metin": _t("İnceleme sınırına gelindi ({ust}). Düzeltemediğin bulguları kullanıcıya açıkça bildir ve turu bitir.", ust=ust)}
         r = self.oturumlar.get(o.inceleyen or "")
         if r is not None and r.durum == "calisiyor":
-            raise RuntimeError("Önceki inceleme sürüyor; birazdan yeniden dene.")
+            raise RuntimeError(_t("Önceki inceleme sürüyor; birazdan yeniden dene."))
         once_g = o._inc_once
         once = await once_g if once_g is not None else None
         fark, dosyalar = "", sorted(goreli(y, o.cwd) for y in o.bildirilen)
@@ -8049,7 +8101,7 @@ class Kopru:
             if dis_fark.strip():
                 fark, dosyalar = dis_fark, dis_dosyalar
         if not fark.strip() and not dosyalar:
-            return {"karar": "degisiklik_yok", "metin": "Bu turda incelenecek değişiklik bulunamadı."}
+            return {"karar": "degisiklik_yok", "metin": _t("Bu turda incelenecek değişiklik bulunamadı.")}
         son = {"fark": fark, "dosyalar": dosyalar, "istek": o._inc_istek,
                "yanit": ozet or o.son_cevap, "degerlendirme": degerlendirme.strip()}
         o._inc_son = son
@@ -8060,8 +8112,8 @@ class Kopru:
             rapor = await asyncio.wait_for(asyncio.shield(gelecek), 540)
         except asyncio.TimeoutError:
             o._inc_arac = None  # sonuç gelince kart görünür; ajana mesaj olarak gitmez
-            return {"karar": "suruyor", "metin": "İnceleme 9 dakikada bitmedi; sonucu kullanıcı kartta görecek. "
-                                                 "Turu bitirip durumu kullanıcıya bildir."}
+            return {"karar": "suruyor", "metin": _t("İnceleme 9 dakikada bitmedi; sonucu kullanıcı kartta görecek. "
+                                                 "Turu bitirip durumu kullanıcıya bildir.")}
         finally:
             if o._inc_arac is gelecek and gelecek.done():
                 o._inc_arac = None
@@ -8074,11 +8126,11 @@ class Kopru:
             satirlar.append(f"- [{'ÖNEMLİ' if b['onem'] == 'onemli' else 'NOT'}] {yer + ' | ' if yer else ''}"
                             f"{b.get('baslik') or b.get('metin')}" + (f"\n  {b['ayrinti']}" if b.get("ayrinti") else ""))
         if rapor["karar"] != "onay":
-            satirlar.append("Bulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz bulduğunu değiştirme. Sonra yeniden incelet çağır; degerlendirme alanına her bulgu "
-                            "için ne yaptığını ya da neden katılmadığını yaz."
+            satirlar.append(_t("Bulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz bulduğunu değiştirme. Sonra yeniden incelet çağır; degerlendirme alanına her bulgu "
+                            "için ne yaptığını ya da neden katılmadığını yaz.")
                             if sayi < ust else
-                            "Bu son incelemeydi. Bulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz bulduğunu değiştirme. Yeniden incelet çağırma; düzeltmediğin ve anlaşamadığın "
-                            "bulguları iki tarafın gerekçesiyle kullanıcıya bildir.")
+                            _t("Bu son incelemeydi. Bulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz bulduğunu değiştirme. Yeniden incelet çağırma; düzeltmediğin ve anlaşamadığın "
+                            "bulguları iki tarafın gerekçesiyle kullanıcıya bildir."))
         return {"karar": rapor["karar"], "metin": "\n".join(satirlar)}
 
     async def inceleme_ilet(self, o: "Oturum", notlar: bool = False):
@@ -8102,24 +8154,24 @@ class Kopru:
                     o._inc_son_rapor = son
                     break
         if not son:
-            raise ValueError("iletilecek inceleme raporu yok")
+            raise ValueError(_t("iletilecek inceleme raporu yok"))
         if son.get("iletildi"):
-            raise ValueError("bu rapor zaten iletildi")
+            raise ValueError(_t("bu rapor zaten iletildi"))
         if o.durum == "calisiyor":
-            raise RuntimeError("ajan çalışıyor; tur bitince ilet")
+            raise RuntimeError(_t("ajan çalışıyor; tur bitince ilet"))
         bulgular = [b for b in son["rapor"]["bulgular"] if b["onem"] == "onemli" or notlar]
         if not bulgular:
-            raise ValueError("iletilecek bulgu yok")
+            raise ValueError(_t("iletilecek bulgu yok"))
 
         def satir(b: dict) -> str:
             yer = f"{b['dosya']}:{b['satir']}" if b.get("dosya") and b.get("satir") else (b.get("dosya") or "")
             on = "" if b["onem"] == "onemli" else "[not] "
             return f"- {on}{yer + ' — ' if yer else ''}{b['baslik']}" + (f"\n  {b['ayrinti']}" if b.get("ayrinti") else "")
         ad = ajanin_adi(son["ajan"]) + (f" · {son['model']}" if son.get("model") else "")
-        metin = (f"[İnceleme — {ad}, {son.get('sayi') or 1}. inceleme]\n"
-                 + (f"Özet: {son['rapor']['ozet']}\n" if son["rapor"].get("ozet") else "")
+        metin = (_t("[İnceleme — {ad}, {sayi}. inceleme]\n", ad=ad, sayi=son.get('sayi') or 1)
+                 + (_t("Özet: {ozet}\n", ozet=son['rapor']['ozet']) if son["rapor"].get("ozet") else "")
                  + "\n".join(satir(b) for b in bulgular)
-                 + "\n\nBulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz bulduğunu değiştirme. Yanıtında her bulgu için kararını ve ne yaptığını kısaca yaz.")
+                 + _t("\n\nBulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz bulduğunu değiştirme. Yanıtında her bulgu için kararını ve ne yaptığını kısaca yaz."))
         son["iletildi"] = True
         onemli = sum(1 for b in son["rapor"]["bulgular"] if b["onem"] == "onemli")
         o._inc_bekleyen = {"acik": onemli, "ajan": son["ajan"], "model": son.get("model"), "sayi": son.get("sayi"),
@@ -8132,9 +8184,9 @@ class Kopru:
 
     async def incelet(self, o: "Oturum", ayar: dict | None):
         if o.incelenen or o.yanki or o.istemci or o.sunucu:
-            raise ValueError("bu oturum incelenemez (yerel proje oturumu olmalı)")
+            raise ValueError(_t("bu oturum incelenemez (yerel proje oturumu olmalı)"))
         if o.durum == "calisiyor":
-            raise RuntimeError("ajan çalışıyor; tur bitince incelet")
+            raise RuntimeError(_t("ajan çalışıyor; tur bitince incelet"))
         son = o._inc_son
         if not son:
             # Son turun farkı: oturum klasörü ve ajanın dokunduğu öteki depolar; turda yapılan commit'ler dahil.
@@ -8145,10 +8197,10 @@ class Kopru:
                 if yollar or bas:
                     fark, dosyalar = await tur_farki(o, bas=bas, yollar=yollar | set(o.bildirilen))
             if not fark.strip():
-                raise ValueError("incelenecek değişiklik bulunamadı: ne oturum klasöründe ne de ajanın son turda "
-                                 "dokunduğu depolarda commit edilmemiş ya da bu turda commit edilmiş fark var")
+                raise ValueError(_t("incelenecek değişiklik bulunamadı: ne oturum klasöründe ne de ajanın son turda "
+                                 "dokunduğu depolarda commit edilmemiş ya da bu turda commit edilmiş fark var"))
             son = {"fark": fark, "dosyalar": dosyalar,
-                   "istek": o._inc_istek or "(son turun değişikliklerinin genel incelemesi)", "yanit": o.son_cevap}
+                   "istek": o._inc_istek or _t("(son turun değişikliklerinin genel incelemesi)"), "yanit": o.son_cevap}
         # Oturumun inceleme biçimi geçerli ("oto": bulgular yazana gider ve düzeltme yeniden incelenir);
         # inceleme hiç ayarlanmamışsa yine döngü: iki ajan birbirinden kopuk çalışmasın.
         await self.inceleme_baslat(o, son, {"bicim": "oto", **(o.inceleme or {}), **(ayar or {})}, elle=True)
@@ -8156,24 +8208,24 @@ class Kopru:
     def _yan(self, ana_id: str, oid: str) -> "Oturum":
         o = self.oturumlar.get(oid or "")
         if not o or o.ana_oturum != ana_id:
-            raise ValueError("bu oturumun açtığı böyle bir yan oturum yok")
+            raise ValueError(_t("bu oturumun açtığı böyle bir yan oturum yok"))
         return o
 
     async def yan_istek(self, m: dict):
         op, ana_id = m.get("op"), m.get("ana") or ""
         ana = self.oturumlar.get(ana_id)
         if not ana:
-            raise ValueError("ana oturum bulunamadı")
+            raise ValueError(_t("ana oturum bulunamadı"))
         if op == "yan_ac":
             ajan = m.get("ajan") or ana.ajan
             if ajan not in SURUCULER:
-                raise ValueError("ajan claude, codex, agy ya da opencode olmalı")
+                raise ValueError(_t("ajan claude, codex, agy ya da opencode olmalı"))
             gorev = (m.get("gorev") or "").strip()
             if not gorev:
-                raise ValueError("görev boş")
+                raise ValueError(_t("görev boş"))
             cwd = guvenli_yol(KOK / m["proje"]) if m.get("proje") else ana.cwd
             if not cwd.is_dir():
-                raise ValueError(f"klasör yok: {m.get('proje')}")
+                raise ValueError(_t("klasör yok: {proje}", proje=m.get('proje')))
             mod = m.get("mod") if m.get("mod") in CLAUDE_MOD else ana.mod
             # Model söylenmediyse kullanıcının Ayarlar'da bu ajan için seçtiği görev modeli ve effort'u
             v = self.gorev_varsayilanlari().get(ajan) or {}
@@ -8188,15 +8240,14 @@ class Kopru:
             self.oturumlari_kaydet()
             self.yayinla({"ev": "oturum", "oturum": o.id, "ozet": o.ozet()})
             await self.istek(None, {"op": "gonder", "oturum": o.id,
-                                    "metin": gorev + f"\n\n(Bu görevi Atölye'de «{ana.baslik}» oturumu verdi; "
-                                                     "bitince son mesajın ona rapor olarak gider: sonucu kısa ve "
-                                                     "eksiksiz yaz.)"})
-            return {"id": o.id, "baslik": o.baslik, "ajan": ajan, "klasor": str(cwd), "model": model or "varsayılan",
+                                    "metin": gorev + _t("\n\n(Bu görevi Atölye'de «{baslik}» oturumu verdi; bitince son mesajın ona rapor olarak gider: sonucu "
+                                                        "kısa ve eksiksiz yaz.)", baslik=ana.baslik)})
+            return {"id": o.id, "baslik": o.baslik, "ajan": ajan, "klasor": str(cwd), "model": model or _t("varsayılan"),
                     "effort": effort}
         if op == "yan_modeller":
             ajan = m.get("ajan") or ""
             if ajan not in SURUCULER:
-                raise ValueError("ajan claude, codex, agy ya da opencode olmalı")
+                raise ValueError(_t("ajan claude, codex, agy ya da opencode olmalı"))
             liste = await self.modeller(ajan)
             return {"ajan": ajan, "gorev_varsayilani": self.gorev_varsayilanlari().get(ajan),
                     "modeller": [{k: x.get(k) for k in ("id", "ad", "aciklama", "effortlar", "varsayilan")
@@ -8212,13 +8263,13 @@ class Kopru:
         if op == "yan_yaz":
             o = self._yan(ana.id, m.get("oturum"))
             if o.durum == "calisiyor":
-                raise RuntimeError("yan oturum şu an çalışıyor; bitince yaz ya da önce durdur")
+                raise RuntimeError(_t("yan oturum şu an çalışıyor; bitince yaz ya da önce durdur"))
             await self.istek(None, {"op": "gonder", "oturum": o.id, "metin": m.get("metin") or ""})
             return {}
         if op == "yan_durdur":
             await self._yan(ana.id, m.get("oturum")).durdur()
             return {}
-        raise ValueError(f"bilinmeyen işlem: {op}")
+        raise ValueError(_t("bilinmeyen işlem: {op}", op=op))
 
     # --- başka uygulamalar (ör. Folio): Atölye'nin Android izin ekranından ayrı bir anahtar alırlar; yalnız
     # kendi oturumlarını açıp kullanabilirler, klasörleri ~/projeler/.atolye/istemci/<paket>.
@@ -8236,7 +8287,7 @@ class Kopru:
 
     def dis_istemci_ekle(self, paket: str, etiket: str) -> dict:
         if not re.fullmatch(r"[A-Za-z][\w.]{2,200}", paket or ""):
-            raise ValueError("geçersiz paket adı")
+            raise ValueError(_t("geçersiz paket adı"))
         hepsi = self.dis_istemci_listesi()
         x = hepsi.get(paket) or {"paket": paket, "token": secrets.token_urlsafe(24), "olusturma": simdi()}
         x["etiket"] = (etiket or paket)[:80]
@@ -8258,7 +8309,7 @@ class Kopru:
         for ws, ad in list(self.dis.items()):
             if ad == paket:
                 try:
-                    await ws.close(4401, "izin kaldırıldı")
+                    await ws.close(4401, _t("izin kaldırıldı"))
                 except Exception:
                     pass
         for o in [o for o in self.oturumlar.values() if o.istemci == paket]:
@@ -8299,7 +8350,7 @@ class Kopru:
         o = self.oturumlar.get(m.get("oturum"))
         mesaj = m.get("mesaj") or {}
         if not o or not o.istemci:
-            raise ValueError("oturum bulunamadı")
+            raise ValueError(_t("oturum bulunamadı"))
 
         def hata(metin):
             return {"mesaj": {"jsonrpc": "2.0", "id": mesaj.get("id"), "error": {"code": -32000, "message": metin}}}
@@ -8311,7 +8362,7 @@ class Kopru:
                 self.yayinla({"ev": "mcp", "oturum": o.id, "no": self._mcp_no, "mesaj": mesaj})
             return {}
         if not bagli:
-            return hata(f"{o.dis_mcp or 'uygulama'} bağlı değil")
+            return hata(_t("{dis_mcp} bağlı değil", dis_mcp=o.dis_mcp or _t('uygulama')))
         self._mcp_no += 1
         no = self._mcp_no
         f = asyncio.get_running_loop().create_future()
@@ -8320,7 +8371,7 @@ class Kopru:
             self.yayinla({"ev": "mcp", "oturum": o.id, "no": no, "mesaj": mesaj})
             return {"mesaj": await asyncio.wait_for(f, 120)}
         except asyncio.TimeoutError:
-            return hata(f"{o.dis_mcp or 'uygulama'} cevap vermedi (120 sn)")
+            return hata(_t("{uygulama} cevap vermedi (120 sn)", uygulama=o.dis_mcp or _t("uygulama")))
         finally:
             self._mcp_bekleyen.pop(no, None)
 
@@ -8329,7 +8380,7 @@ class Kopru:
     async def dis_istek(self, paket: str, m: dict):
         """Başka bir uygulamanın isteği: yalnız kendi oturumlarıyla, sınırlı işlemler."""
         if paket not in self.dis_istemci_listesi():
-            raise PermissionError("Atölye'deki izin kaldırılmış")
+            raise PermissionError(_t("Atölye'deki izin kaldırılmış"))
         op = m.get("op")
         if op == "durum":
             self.kotalari_tazele()
@@ -8339,7 +8390,7 @@ class Kopru:
             bekleyen = self._mcp_bekleyen.get(m.get("no"))
             o = self.oturumlar.get(m.get("oturum"))
             if not bekleyen or not o or o.istemci != paket or bekleyen[0] != o.id:
-                raise ValueError("bekleyen MCP isteği yok")
+                raise ValueError(_t("bekleyen MCP isteği yok"))
             if not bekleyen[1].done():
                 bekleyen[1].set_result(m.get("mesaj") or {})
             return {}
@@ -8349,11 +8400,11 @@ class Kopru:
         if op == "oturum_ac":
             ajan = m.get("ajan")
             if ajan not in ("claude", "codex"):
-                raise ValueError("ajan claude ya da codex olmalı")
+                raise ValueError(_t("ajan claude ya da codex olmalı"))
             mod = m.get("mod") if m.get("mod") in ("sor", "otomatik", "duzenle", "plan") else "sor"
             dis_mcp = m.get("mcp") or None
             if dis_mcp is not None and not re.fullmatch(r"[a-z_]{1,30}", str(dis_mcp)):
-                raise ValueError("mcp adı küçük harf ve _ olmalı")
+                raise ValueError(_t("mcp adı küçük harf ve _ olmalı"))
             o = SURUCULER[ajan](self, {"id": uuid.uuid4().hex[:12], "ajan": ajan, "cwd": str(self.dis_klasor(paket)),
                                         "mod": mod, "model": m.get("model") or None, "effort": m.get("effort") or None,
                                         "baslik": kisa(str(m.get("baslik") or "Folio"), 60), "istemci": paket,
@@ -8364,11 +8415,11 @@ class Kopru:
         if op in self.DIS_ISLEMLER:
             o = self.oturumlar.get(m.get("oturum"))
             if not o or o.istemci != paket:
-                raise ValueError("oturum bulunamadı")
+                raise ValueError(_t("oturum bulunamadı"))
             if op == "gonder":
                 m = {**m, "ekler": []}  # dosya yolu verilmez: belge metni mesajın içinde gelir
             return await self.istek(None, m)
-        raise PermissionError(f"bu uygulamaya kapalı işlem: {op}")
+        raise PermissionError(_t("bu uygulamaya kapalı işlem: {op}", op=op))
 
     async def _yanitla(self, ws, m):
         try:
@@ -8421,7 +8472,7 @@ class Kopru:
         try:
             p = teslim_yolu(yol) or guvenli_yol(yol)
             if gizli_yol(p) and not teslim_yolu(p):
-                raise PermissionError("bu dosya sunulmaz")
+                raise PermissionError(_t("bu dosya sunulmaz"))
             if p.is_dir():
                 p = p / "index.html"
             boyut = p.stat().st_size
@@ -8520,13 +8571,12 @@ def kabuk_mcp(cihaz: str, ev: Path = EV):
         s = None
     arac = {
         "name": "komut",
-        "description": (f"{cihaz} makinesinde (SSH) bir kabuk komutu çalıştırır ve çıktısını, hata çıktısını, "
-                        "çıkış kodunu döndürür. bash -lc ile, kullanıcının hesabıyla çalışır. Etkileşimli "
-                        "komutlar çalışmaz."),
+        "description": (_t("{cihaz} makinesinde (SSH) bir kabuk komutu çalıştırır ve çıktısını, hata çıktısını, çıkış kodunu "
+                           "döndürür. bash -lc ile, kullanıcının hesabıyla çalışır. Etkileşimli komutlar çalışmaz.", cihaz=cihaz)),
         "inputSchema": {"type": "object", "properties": {
-            "komut": {"type": "string", "description": "Çalıştırılacak kabuk komutu."},
-            "klasor": {"type": "string", "description": "Çalışma klasörü (varsayılan ~)."},
-            "sure": {"type": "integer", "description": "Zaman aşımı, saniye (varsayılan 120, en çok 580)."}},
+            "komut": {"type": "string", "description": _t("Çalıştırılacak kabuk komutu.")},
+            "klasor": {"type": "string", "description": _t("Çalışma klasörü (varsayılan ~).")},
+            "sure": {"type": "integer", "description": _t("Zaman aşımı, saniye (varsayılan 120, en çok 580).")}},
             "required": ["komut"]},
     }
 
@@ -8536,10 +8586,10 @@ def kabuk_mcp(cihaz: str, ev: Path = EV):
 
     def calis(a: dict) -> tuple[str, bool]:
         if not s:
-            return f"{cihaz} kayıtlı sunucular arasında yok.", True
+            return _t("{cihaz} kayıtlı sunucular arasında yok.", cihaz=cihaz), True
         komut = str(a.get("komut") or "").strip()
         if not komut:
-            return "komut boş", True
+            return _t("komut boş"), True
         sure = max(5, min(int(a.get("sure") or 120), 580))
         klasor = str(a.get("klasor") or "~")
         hedef, on = kimlik_ssh(s, ssh_hedef(s), ev)
@@ -8548,17 +8598,17 @@ def kabuk_mcp(cihaz: str, ev: Path = EV):
             r = subprocess.run(hedef + ["--", uzak_bash(ic)], capture_output=True,
                                stdin=subprocess.DEVNULL, timeout=sure)
         except subprocess.TimeoutExpired:
-            return f"zaman aşımı ({sure} sn); komut uzakta sürüyor olabilir.", True
+            return _t("zaman aşımı ({sure} sn); komut uzakta sürüyor olabilir.", sure=sure), True
         except FileNotFoundError:
-            return "ssh bulunamadı", True
+            return _t("ssh bulunamadı"), True
         out, err = r.stdout.decode(errors="replace"), r.stderr.decode(errors="replace")
-        parca = [f"çıkış kodu: {r.returncode}"]
+        parca = [_t("çıkış kodu: {returncode}", returncode=r.returncode)]
         if out.strip():
-            parca.append("--- çıktı ---\n" + kisa(out.rstrip(), 30000))
+            parca.append(_t("--- çıktı ---\n") + kisa(out.rstrip(), 30000))
         if err.strip():
-            parca.append("--- hata çıktısı ---\n" + kisa(err.rstrip(), 8000))
+            parca.append(_t("--- hata çıktısı ---\n") + kisa(err.rstrip(), 8000))
         if r.returncode == 255 and "Permission denied" in err:
-            parca.append("SSH anahtarı reddedildi: Atölye Ayarlar > Sunucular > Anahtarı gönder.")
+            parca.append(_t("SSH anahtarı reddedildi: Atölye Ayarlar > Sunucular > Anahtarı gönder."))
         return "\n".join(parca), r.returncode != 0
 
     for satir in sys.stdin:
@@ -8579,7 +8629,7 @@ def kabuk_mcp(cihaz: str, ev: Path = EV):
         elif yontem == "tools/call":
             prm = m.get("params") or {}
             if prm.get("name") != "komut":
-                yaz({"jsonrpc": "2.0", "id": no, "error": {"code": -32602, "message": "bilinmeyen araç"}})
+                yaz({"jsonrpc": "2.0", "id": no, "error": {"code": -32602, "message": _t("bilinmeyen araç")}})
                 continue
             metin, hata = calis(prm.get("arguments") or {})
             yaz({"jsonrpc": "2.0", "id": no, "result": {
@@ -8620,7 +8670,7 @@ def _uzak_mcp_bul(s: dict) -> dict[str, dict]:
                        timeout=30)
     out = r.stdout.decode(errors="replace")
     if "ATOLYE_OK" not in out:
-        raise RuntimeError(kisa(r.stderr.decode(errors="replace").strip(), 400) or "makineye bağlanılamadı")
+        raise RuntimeError(kisa(r.stderr.decode(errors="replace").strip(), 400) or _t("makineye bağlanılamadı"))
     bas, _, kalan = out.partition("ATOLYE_CODEX")
     codex_toml, _, kalan = kalan.partition("ATOLYE_CLAUDE")
     claude_json = kalan.rpartition("ATOLYE_OK")[0]
@@ -8645,12 +8695,12 @@ def _uzak_mcp_bul(s: dict) -> dict[str, dict]:
     try:
         import tomllib
         for ad, t in (tomllib.loads(codex_toml).get("mcp_servers") or {}).items():
-            ekle(ad, t, "Codex ayarı")
+            ekle(ad, t, _t("Codex ayarı"))
     except Exception:
         pass
     try:
         for ad, t in (json.loads(claude_json).get("mcpServers") or {}).items():
-            ekle(ad, t, "Claude ayarı")
+            ekle(ad, t, _t("Claude ayarı"))
     except Exception:
         pass
     return bulunan
@@ -8708,14 +8758,14 @@ def uzak_mcp_istek(s: dict, komut: list[str], yontem: str, prm: dict, sure: floa
                         gonder({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "desteklenmiyor"}})
             kalan = son - time.monotonic()
             if kalan <= 0:
-                raise RuntimeError(f"zaman aşımı ({int(sure)} sn)")
+                raise RuntimeError(_t("zaman aşımı ({sure} sn)", sure=int(sure)))
             hazir, _, _ = select.select([p.stdout], [], [], kalan)
             if not hazir:
                 continue
             parca = os.read(p.stdout.fileno(), 65536)
             if not parca:
                 hata = p.stderr.read().decode(errors="replace").strip() if p.poll() is not None else ""
-                raise RuntimeError("MCP kapandı" + (f": {kisa(hata, 600)}" if hata else ""))
+                raise RuntimeError(_t("MCP kapandı") + (f": {kisa(hata, 600)}" if hata else ""))
             tampon += parca
 
     try:
@@ -8984,38 +9034,38 @@ def makineler_mcp(ev: Path = EV, port: int | None = None, oturum: str | None = N
             pass
         return e
 
-    makine_ozl = {"type": "string", "description": "Makinenin kayıtlı adı (makineler aracının listesinden)."}
+    makine_ozl = {"type": "string", "description": _t("Makinenin kayıtlı adı (makineler aracının listesinden).")}
     araclar = [
         {"name": "makineler",
-         "description": ("Kullanıcının Atölye'de kayıtlı bütün makineleri ve sunucuları: adı, adresi, hangi "
-                         "makinenin üzerinden bağlanıldığı ve daha önce bakıldıysa üzerindeki MCP'ler."),
+         "description": (_t("Kullanıcının Atölye'de kayıtlı bütün makineleri ve sunucuları: adı, adresi, hangi "
+                         "makinenin üzerinden bağlanıldığı ve daha önce bakıldıysa üzerindeki MCP'ler.")),
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "komut",
-         "description": ("Bir makinede SSH ile (bash -lc, kullanıcının hesabıyla) kabuk komutu çalıştırır; "
+         "description": (_t("Bir makinede SSH ile (bash -lc, kullanıcının hesabıyla) kabuk komutu çalıştırır; "
                          "çıktıyı, hata çıktısını ve çıkış kodunu döndürür. Etkileşimli komutlar çalışmaz. "
-                         "Kodlama oturumunda değiştiren komutlar oturumun izin kipine göre kullanıcıya sorulur."),
+                         "Kodlama oturumunda değiştiren komutlar oturumun izin kipine göre kullanıcıya sorulur.")),
          "inputSchema": {"type": "object", "properties": {
              "makine": makine_ozl,
-             "komut": {"type": "string", "description": "Çalıştırılacak kabuk komutu."},
-             "klasor": {"type": "string", "description": "Çalışma klasörü (varsayılan ~)."},
-             "sure": {"type": "integer", "description": "Zaman aşımı, saniye (varsayılan 120, en çok 580)."}},
+             "komut": {"type": "string", "description": _t("Çalıştırılacak kabuk komutu.")},
+             "klasor": {"type": "string", "description": _t("Çalışma klasörü (varsayılan ~).")},
+             "sure": {"type": "integer", "description": _t("Zaman aşımı, saniye (varsayılan 120, en çok 580).")}},
              "required": ["makine", "komut"]}},
         {"name": "mcp_listesi",
-         "description": ("Bir makinede hangi MCP sunucularının (LifeOS, LifeOS Folio, kullanıcının Codex/Claude "
+         "description": (_t("Bir makinede hangi MCP sunucularının (LifeOS, LifeOS Folio, kullanıcının Codex/Claude "
                          "ayarlarındakiler) kurulu olduğunu ve her birinin araçlarını listeler. Sonuç birkaç saat "
-                         "saklanır; yenile=true yeniden bakar."),
+                         "saklanır; yenile=true yeniden bakar.")),
          "inputSchema": {"type": "object", "properties": {
              "makine": makine_ozl, "yenile": {"type": "boolean"}}, "required": ["makine"]}},
         {"name": "mcp_cagir",
-         "description": ("Bir makinedeki MCP sunucusunun bir aracını çağırır (önce mcp_listesi ile adlara bak). "
+         "description": (_t("Bir makinedeki MCP sunucusunun bir aracını çağırır (önce mcp_listesi ile adlara bak). "
                          "Değişiklik yapan araçlar (ekle, güncelle, gönder, sil…) çalışmadan önce kullanıcıya "
-                         "Atölye'de onay kartıyla sorulur; reddedilirse yapılmaz. Okuma araçları sormadan çalışır."),
+                         "Atölye'de onay kartıyla sorulur; reddedilirse yapılmaz. Okuma araçları sormadan çalışır.")),
          "inputSchema": {"type": "object", "properties": {
              "makine": makine_ozl,
-             "mcp": {"type": "string", "description": "MCP sunucusunun adı (ör. lifeos, folio)."},
-             "arac": {"type": "string", "description": "Aracın adı."},
-             "argumanlar": {"type": "object", "description": "Aracın argümanları."},
-             "onayli": {"type": "boolean", "description": "Kullanıcı bu değişikliği istedi ya da onayladı."}},
+             "mcp": {"type": "string", "description": _t("MCP sunucusunun adı (ör. lifeos, folio).")},
+             "arac": {"type": "string", "description": _t("Aracın adı.")},
+             "argumanlar": {"type": "object", "description": _t("Aracın argümanları.")},
+             "onayli": {"type": "boolean", "description": _t("Kullanıcı bu değişikliği istedi ya da onayladı.")}},
              "required": ["makine", "mcp", "arac"]}},
     ]
 
@@ -9024,9 +9074,9 @@ def makineler_mcp(ev: Path = EV, port: int | None = None, oturum: str | None = N
         hepsi = sunucular()
         s = hepsi.get(ad) or next((v for k, v in hepsi.items() if k.lower() == ad.lower()), None)
         if not s:
-            adlar = ", ".join(hepsi) or "yok"
-            raise RuntimeError(f"'{ad}' adında kayıtlı makine yok. Kayıtlı makineler: {adlar}. Yeni makineyi "
-                               "kullanıcı Atölye Ayarlar > Sunucular'dan ekler.")
+            adlar = ", ".join(hepsi) or _t("yok")
+            raise RuntimeError(_t("'{ad}' adında kayıtlı makine yok. Kayıtlı makineler: {adlar}. Yeni makineyi kullanıcı Atölye "
+                                  "Ayarlar > Sunucular'dan ekler.", ad=ad, adlar=adlar))
         return s["ad"], s
 
     def calis(ad_: str, a: dict) -> str:
@@ -9040,34 +9090,34 @@ def makineler_mcp(ev: Path = EV, port: int | None = None, oturum: str | None = N
                                 for m, k in env[s["ad"]].get("mcp", {}).items()}
                 liste.append(o)
             if not liste:
-                return "Kayıtlı makine yok. Kullanıcı Atölye Ayarlar > Sunucular'dan ekleyebilir."
+                return _t("Kayıtlı makine yok. Kullanıcı Atölye Ayarlar > Sunucular'dan ekleyebilir.")
             return json.dumps(liste, ensure_ascii=False, indent=1)
         if ad_ == "komut":
             ad, s = makine(a)
             komut = str(a.get("komut") or "").strip()
             if not komut:
-                raise RuntimeError("komut boş")
+                raise RuntimeError(_t("komut boş"))
             sure = max(5, min(int(a.get("sure") or 120), 580))
             if port and oturum:
                 karar = kopru_onayi_iste(port, oturum, ev, f"Sunucu komutu · {ad}", komut,
                                          {"makine": ad, "komut": komut, "klasor": a.get("klasor") or "~"}, "komut")
                 if karar not in ("izin", "hep"):
-                    raise RuntimeError(f"Kullanıcı {ad} üzerindeki bu komutu onaylamadı; çalıştırılmadı.")
+                    raise RuntimeError(_t("Kullanıcı {ad} üzerindeki bu komutu onaylamadı; çalıştırılmadı.", ad=ad))
             hedef, on = kimlik_ssh(s, ssh_hedef(s), ev)
             ic = on + f"cd {_uzak_hedef(str(a.get('klasor') or '~'))} && {komut}"
             try:
                 r = subprocess.run(hedef + ["--", uzak_bash(ic)], capture_output=True,
                                    stdin=subprocess.DEVNULL, timeout=sure)
             except subprocess.TimeoutExpired:
-                raise RuntimeError(f"zaman aşımı ({sure} sn); komut uzakta sürüyor olabilir.")
+                raise RuntimeError(_t("zaman aşımı ({sure} sn); komut uzakta sürüyor olabilir.", sure=sure))
             out, err = r.stdout.decode(errors="replace"), r.stderr.decode(errors="replace")
-            parca = [f"{ad} · çıkış kodu: {r.returncode}"]
+            parca = [_t("{ad} · çıkış kodu: {returncode}", ad=ad, returncode=r.returncode)]
             if out.strip():
-                parca.append("--- çıktı ---\n" + kisa(out.rstrip(), 30000))
+                parca.append(_t("--- çıktı ---\n") + kisa(out.rstrip(), 30000))
             if err.strip():
-                parca.append("--- hata çıktısı ---\n" + kisa(err.rstrip(), 8000))
+                parca.append(_t("--- hata çıktısı ---\n") + kisa(err.rstrip(), 8000))
             if r.returncode == 255 and "Permission denied" in err:
-                parca.append("SSH anahtarı reddedildi: Atölye Ayarlar > Sunucular > Anahtarı gönder.")
+                parca.append(_t("SSH anahtarı reddedildi: Atölye Ayarlar > Sunucular > Anahtarı gönder."))
             metin = "\n".join(parca)
             if r.returncode == 255:
                 raise RuntimeError(metin)
@@ -9076,7 +9126,7 @@ def makineler_mcp(ev: Path = EV, port: int | None = None, oturum: str | None = N
             ad, s = makine(a)
             e = envanter(ad, s, bool(a.get("yenile")))
             if not e["mcp"]:
-                return f"{ad} makinesinde MCP sunucusu bulunamadı (LifeOS, Folio ya da Codex/Claude ayarında)."
+                return _t("{ad} makinesinde MCP sunucusu bulunamadı (LifeOS, Folio ya da Codex/Claude ayarında).", ad=ad)
             return json.dumps({m: {k: v for k, v in kayit.items() if k != "komut"} for m, kayit in e["mcp"].items()},
                               ensure_ascii=False, indent=1)
         if ad_ == "mcp_cagir":
@@ -9088,20 +9138,21 @@ def makineler_mcp(ev: Path = EV, port: int | None = None, oturum: str | None = N
                 e = envanter(ad, s, True)
                 kayit = e["mcp"].get(mad)
             if not kayit:
-                raise RuntimeError(f"{ad} makinesinde '{mad}' MCP'si yok. Var olanlar: {', '.join(e['mcp']) or 'yok'}")
+                raise RuntimeError(_t("{ad} makinesinde '{mad}' MCP'si yok. Var olanlar: {mcp}", ad=ad, mad=mad,
+                                    mcp=', '.join(e['mcp']) or _t('yok')))
             arac_ad = str(a.get("arac") or "")
             bilgi = next((x for x in kayit.get("araclar") or [] if x.get("ad") == arac_ad), {})
             onayli = bool(a.get("onayli"))
             if degistiren_arac(arac_ad, bilgi.get("salt")):
                 # Değişiklik yapan araç: Atölye'de onay kartı (Yankı'da sesle de sorulur).
                 if not (port and oturum):
-                    raise RuntimeError("Bu araç değişiklik yapıyor ve onay alınamıyor (eski köprü); "
-                                       "kullanıcıdan işi kendisinin yapmasını iste.")
+                    raise RuntimeError(_t("Bu araç değişiklik yapıyor ve onay alınamıyor (eski köprü); "
+                                       "kullanıcıdan işi kendisinin yapmasını iste."))
                 ozet = ", ".join(f"{k}: {kisa(str(v), 60)}" for k, v in (a.get("argumanlar") or {}).items())
                 karar = kopru_onayi_iste(port, oturum, ev, f"{ad} · {mad} · {arac_ad}", ozet,
                                          a.get("argumanlar") or {})
                 if karar not in ("izin", "hep"):
-                    raise RuntimeError(f"Kullanıcı {arac_ad} işlemini onaylamadı; yapılmadı. Nedenini sorabilirsin.")
+                    raise RuntimeError(_t("Kullanıcı {arac_ad} işlemini onaylamadı; yapılmadı. Nedenini sorabilirsin.", arac_ad=arac_ad))
                 onayli = True
             sonuc = uzak_mcp_istek(s, kayit["komut"], "tools/call",
                                    {"name": arac_ad, "arguments": a.get("argumanlar") or {}},
@@ -9110,13 +9161,13 @@ def makineler_mcp(ev: Path = EV, port: int | None = None, oturum: str | None = N
             if sonuc.get("structuredContent") and not metin.strip():
                 metin = json.dumps(sonuc["structuredContent"], ensure_ascii=False)
             if sonuc.get("_sorulan") and not a.get("onayli"):
-                metin += ("\n\n[Bu araç onay istedi ve reddedildi: " + " | ".join(sonuc["_sorulan"])
-                          + "] Kullanıcı bu değişikliği açıkça istediyse onayli=true ile yeniden çağır, "
-                          "istemediyse önce ona sor.")
+                metin += (_t("\n\n[Bu araç onay istedi ve reddedildi: ") + " | ".join(sonuc["_sorulan"])
+                          + _t("] Kullanıcı bu değişikliği açıkça istediyse onayli=true ile yeniden çağır, "
+                          "istemediyse önce ona sor."))
             if sonuc.get("isError"):
-                raise RuntimeError(metin or "araç hata verdi")
-            return metin or "(boş sonuç)"
-        raise RuntimeError("bilinmeyen araç")
+                raise RuntimeError(metin or _t("araç hata verdi"))
+            return metin or _t("(boş sonuç)")
+        raise RuntimeError(_t("bilinmeyen araç"))
 
     def yaz(o):
         sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
@@ -9194,7 +9245,7 @@ def istemci_mcp(ev: Path, port: int, oturum: str):
                 try:
                     y = await asyncio.wait_for(f, 150)
                 except asyncio.TimeoutError:
-                    y = {"hata": "köprü cevap vermedi"}
+                    y = {"hata": _t("köprü cevap vermedi")}
                 if mesaj.get("id") is None:
                     return
                 if y.get("hata"):
@@ -9241,83 +9292,83 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
             while True:
                 y = json.loads(await asyncio.wait_for(w.recv(), sure))
                 if y.get("no") == 1 and y.get("hata"):
-                    raise RuntimeError("köprü anahtarı kabul etmedi")
+                    raise RuntimeError(_t("köprü anahtarı kabul etmedi"))
                 if y.get("no") == 2:
                     if y.get("hata"):
                         raise RuntimeError(y["hata"])
                     return y.get("sonuc") or {}
 
-    kimlik = {"type": "string", "description": "Yan oturumun kimliği (oturum_baslat ya da oturumlar verir)."}
+    kimlik = {"type": "string", "description": _t("Yan oturumun kimliği (oturum_baslat ya da oturumlar verir).")}
     araclar = [
         {"name": "oturum_baslat",
-         "description": ("Atölye'de yeni bir yan oturum açar ve görevi ona verir; hemen döner. Yan oturum "
+         "description": (_t("Atölye'de yeni bir yan oturum açar ve görevi ona verir; hemen döner. Yan oturum "
                          "kullanıcının listesinde görünür. Bitince sonucu sana \"[Yan oturum raporu]\" mesajı "
-                         "olarak gelir: beklemek için araç çağırma."),
+                         "olarak gelir: beklemek için araç çağırma.")),
          "inputSchema": {"type": "object", "properties": {
-             "gorev": {"type": "string", "description": "Tek başına anlaşılacak eksiksiz görev: amaç, dosyalar, "
-                                                         "bitti sayılacak durum."},
+             "gorev": {"type": "string", "description": _t("Tek başına anlaşılacak eksiksiz görev: amaç, dosyalar, "
+                                                         "bitti sayılacak durum.")},
              "model": {"type": "string", "description": (
-                 "Yalnız kullanıcı belirli bir model istediyse: ajan_modelleri'nin verdiği tam kimlik (ör. "
-                 "gemini-4-neon, opencode/deepseek-v4.1-flash-free). Boşsa kullanıcının görev varsayılanı.")},
-             "effort": {"type": "string", "description": "Yalnız kullanıcı istediyse düşünme gücü (ör. low, "
-                                                         "medium, high). Boşsa görev varsayılanı."},
+                 _t("Yalnız kullanıcı belirli bir model istediyse: ajan_modelleri'nin verdiği tam kimlik (ör. "
+                 "gemini-4-neon, opencode/deepseek-v4.1-flash-free). Boşsa kullanıcının görev varsayılanı."))},
+             "effort": {"type": "string", "description": _t("Yalnız kullanıcı istediyse düşünme gücü (ör. low, "
+                                                         "medium, high). Boşsa görev varsayılanı.")},
              "ajan": {"type": "string", "enum": ["claude", "codex", "agy", "opencode"],
-                      "description": ("Varsayılan: bu oturumun ajanı. agy: Antigravity (Gemini). opencode: OpenCode "
+                      "description": (_t("Varsayılan: bu oturumun ajanı. agy: Antigravity (Gemini). opencode: OpenCode "
                                       "(ücretsiz ve başka sağlayıcıların modelleri). Kurulu olmayan ajan seçilirse "
-                                      "yan oturum hata verir.")},
-             "proje": {"type": "string", "description": "~/projeler altındaki klasör (varsayılan: bu oturumun klasörü)."},
-             "baslik": {"type": "string", "description": "Listede görünecek kısa başlık."},
+                                      "yan oturum hata verir."))},
+             "proje": {"type": "string", "description": _t("~/projeler altındaki klasör (varsayılan: bu oturumun klasörü).")},
+             "baslik": {"type": "string", "description": _t("Listede görünecek kısa başlık.")},
              "mod": {"type": "string", "enum": ["sor", "otomatik", "duzenle", "plan"],
-                     "description": "İzin kipi (varsayılan: bu oturumunki)."}},
+                     "description": _t("İzin kipi (varsayılan: bu oturumunki).")}},
              "required": ["gorev"]}},
         {"name": "ajan_modelleri",
-         "description": ("Bir ajanın seçilebilen modelleri (kimlik, ad, effort düzeyleri) ve kullanıcının o ajan "
+         "description": (_t("Bir ajanın seçilebilen modelleri (kimlik, ad, effort düzeyleri) ve kullanıcının o ajan "
                          "için seçtiği görev varsayılanı. Kullanıcı belirli bir model adı söylediğinde tam kimliği "
-                         "bulmak için kullan."),
+                         "bulmak için kullan.")),
          "inputSchema": {"type": "object", "properties": {
              "ajan": {"type": "string", "enum": ["claude", "codex", "agy", "opencode"]}}, "required": ["ajan"]}},
-        {"name": "oturumlar", "description": "Bu oturumun açtığı yan oturumlar: başlık, ajan, durum, son yanıtın başı.",
+        {"name": "oturumlar", "description": _t("Bu oturumun açtığı yan oturumlar: başlık, ajan, durum, son yanıtın başı."),
          "inputSchema": {"type": "object", "properties": {}}},
-        {"name": "oturum_durumu", "description": "Bir yan oturumun durumu, bekleyen onayları ve son yanıtının tamamı.",
+        {"name": "oturum_durumu", "description": _t("Bir yan oturumun durumu, bekleyen onayları ve son yanıtının tamamı."),
          "inputSchema": {"type": "object", "properties": {"oturum": kimlik}, "required": ["oturum"]}},
-        {"name": "oturuma_yaz", "description": "Boştaki bir yan oturuma yeni mesaj (ek talimat ya da düzeltme) gönderir.",
+        {"name": "oturuma_yaz", "description": _t("Boştaki bir yan oturuma yeni mesaj (ek talimat ya da düzeltme) gönderir."),
          "inputSchema": {"type": "object", "properties": {"oturum": kimlik, "metin": {"type": "string"}},
                          "required": ["oturum", "metin"]}},
-        {"name": "oturumu_durdur", "description": "Çalışan bir yan oturumu durdurur.",
+        {"name": "oturumu_durdur", "description": _t("Çalışan bir yan oturumu durdurur."),
          "inputSchema": {"type": "object", "properties": {"oturum": kimlik}, "required": ["oturum"]}},
         {"name": "kullaniciya_calistir",
-         "description": ("sudo, parola, giriş ya da etkileşim isteyen bir komutu kendin çalıştıramazsın: bu araç "
+         "description": (_t("sudo, parola, giriş ya da etkileşim isteyen bir komutu kendin çalıştıramazsın: bu araç "
                          "komutu kullanıcının Atölye'de açılan terminaline (bu oturumun makinesinde) hazır yazar. "
                          "Kullanıcı inceleyip Enter'a basar, istenirse parolasını girer. Komut bitince çıkış kodu ve "
-                         "çıktı sana döner (birkaç dakika sürebilir). Parolayı asla kendin isteme ya da yazma."),
+                         "çıktı sana döner (birkaç dakika sürebilir). Parolayı asla kendin isteme ya da yazma.")),
          "inputSchema": {"type": "object", "properties": {
-             "komut": {"type": "string", "description": "Tek satırlık komut, ör. sudo pacman -S --needed restic"},
-             "neden": {"type": "string", "description": "Kullanıcıya bir cümleyle neden gerektiği."}},
+             "komut": {"type": "string", "description": _t("Tek satırlık komut, ör. sudo pacman -S --needed restic")},
+             "neden": {"type": "string", "description": _t("Kullanıcıya bir cümleyle neden gerektiği.")}},
              "required": ["komut", "neden"]}},
         {"name": "kullaniciya_gonder",
-         "description": ("Ürettiğin bir dosyayı (derlediğin APK, rapor, arşiv, görsel) kullanıcıya teslim eder. "
+         "description": (_t("Ürettiğin bir dosyayı (derlediğin APK, rapor, arşiv, görsel) kullanıcıya teslim eder. "
                          "Makine vermezsen dosya kullanıcının Atölye uygulamasına gider: sohbette kart çıkar, "
                          "telefonda APK \"Kur\" ile kurulur, başka dosya açılır ya da paylaşılır. makine verirsen "
                          "(Atölye'de kayıtlı bir makine adı) dosya o makinenin ~/Atolye-gelen klasörüne kopyalanır. "
                          "Derlediğin APK'yı kullanıcıya vermek için bunu kullan; kullanıcıdan yeniden derlemesini, "
-                         "dosyayı kendisinin çekmesini isteme."),
+                         "dosyayı kendisinin çekmesini isteme.")),
          "inputSchema": {"type": "object", "properties": {
-             "yol": {"type": "string", "description": "Dosyanın yolu (oturum klasörüne göre ya da mutlak), ör. "
-                                                      "build/app/outputs/flutter-apk/app-release.apk"},
-             "aciklama": {"type": "string", "description": "Kullanıcıya bir cümle: bu dosya ne."},
-             "makine": {"type": "string", "description": "İsteğe bağlı: dosyanın gideceği kayıtlı makine adı."}},
+             "yol": {"type": "string", "description": _t("Dosyanın yolu (oturum klasörüne göre ya da mutlak), ör. "
+                                                      "build/app/outputs/flutter-apk/app-release.apk")},
+             "aciklama": {"type": "string", "description": _t("Kullanıcıya bir cümle: bu dosya ne.")},
+             "makine": {"type": "string", "description": _t("İsteğe bağlı: dosyanın gideceği kayıtlı makine adı.")}},
              "required": ["yol"]}},
         {"name": "incelet",
-         "description": ("Çapraz inceleme açıksa: bu turdaki değişikliklerini inceleyen ajana (Claude, Codex ya da "
+         "description": (_t("Çapraz inceleme açıksa: bu turdaki değişikliklerini inceleyen ajana (Claude, Codex ya da "
                          "Antigravity) verir ve raporu bekler (birkaç dakika sürebilir). Rapor bu aracın sonucu "
                          "olarak döner: KARAR, ÖZET ve bulgular. Bulguları körü körüne uygulama: her birini kodla "
                          "doğrula, yalnız geçerli olanları düzelt, sonra degerlendirme ile yeniden çağır; ONAY "
-                         "gelince dur. İnceleme kapalıysa hata döner."),
+                         "gelince dur. İnceleme kapalıysa hata döner.")),
          "inputSchema": {"type": "object", "properties": {
-             "ozet": {"type": "string", "description": "Ne yaptığın, bir iki cümle (inceleyene bağlam)."},
+             "ozet": {"type": "string", "description": _t("Ne yaptığın, bir iki cümle (inceleyene bağlam).")},
              "degerlendirme": {"type": "string", "description": (
-                 "Yeniden incelet çağırıyorsan: önceki her bulgu için kararın (geçerli/kısmen/geçersiz), ne "
-                 "yaptığın ya da neden katılmadığın. İnceleyen bunu görür.")}}}},
+                 _t("Yeniden incelet çağırıyorsan: önceki her bulgu için kararın (geçerli/kısmen/geçersiz), ne "
+                 "yaptığın ya da neden katılmadığın. İnceleyen bunu görür."))}}}},
     ]
     islem = {"oturum_baslat": "yan_ac", "ajan_modelleri": "yan_modeller", "oturumlar": "yan_liste", "oturum_durumu": "yan_durum",
              "oturuma_yaz": "yan_yaz", "oturumu_durdur": "yan_durdur", "incelet": "yan_incele",
@@ -9345,7 +9396,7 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
             prm = m.get("params") or {}
             try:
                 if prm.get("name") not in islem:
-                    raise RuntimeError("bilinmeyen araç")
+                    raise RuntimeError(_t("bilinmeyen araç"))
                 sonuc = asyncio.run(iste({"op": islem[prm["name"]], **(prm.get("arguments") or {})}))
                 if prm["name"] in ("incelet", "kullaniciya_calistir", "kullaniciya_gonder") and isinstance(sonuc, dict) and sonuc.get("metin"):
                     metin, hata = sonuc["metin"], False  # rapor düz metin: ajan doğrudan okusun
@@ -9358,6 +9409,938 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
             yaz({"jsonrpc": "2.0", "id": no, "result": {}})
         else:
             yaz({"jsonrpc": "2.0", "id": no, "error": {"code": -32601, "message": "desteklenmiyor"}})
+
+
+# --- İngilizce çeviriler: koddaki _t() anahtarı (Türkçe metin, birebir) → İngilizcesi. Anahtar ile
+# çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
+# "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
+EN = {
+    "Önemli bulgu yoksa ONAY, varsa DUZELT.":
+        "APPROVE (ONAY) if there are no important findings, otherwise FIX (DUZELT).",
+    "Tek cümlelik genel değerlendirme.": "One-sentence overall assessment.",
+    "En önemlisi en üstte; aynı kökten gelenler birleştirilmiş.":
+        "Most important first; findings with the same root cause merged.",
+    "ONEMLI: düzeltilmeli. NOT: küçük öneri.": "ONEMLI: must be fixed. NOT: minor suggestion.",
+    "Proje içindeki yol.": "Path within the project.",
+    "En çok 10 kelime.": "At most 10 words.",
+    "Hangi durumda neyin yanlış olacağı, en çok iki cümle.":
+        "In which situation what goes wrong, at most two sentences.",
+    "Bir işi Claude Code'a verir ve cevabını döndürür. Claude çalışma klasöründe dosya okuyup "
+    "yazabilir, komut çalıştırabilir, MCP araçlarına ve web'e erişir. Düzenleme, üretme, kod, uzun "
+    "inceleme, taslak ve araştırma için kullan. Dakikalar sürebilir; beklerken kullanıcıya kısaca "
+    "söyle. Aynı sohbetteki önceki Claude işleri hatırlanır.":
+        "Hands a task to Claude Code and returns its answer. Claude can read and write files in the "
+        "working folder, run commands, and use MCP tools and the web. Use it for editing, generating, "
+        "code, long reviews, drafts and research. It can take minutes; tell the user briefly while "
+        "waiting. Earlier Claude tasks in the same chat are remembered.",
+    "Claude'dan istenen iş, kullanıcının sözleri ve bütün ayrıntılarıyla.":
+        "The task for Claude, with the user's words and all the details.",
+    "Düşük": "Low",
+    "Orta": "Medium",
+    "Yüksek": "High",
+    "Çok yüksek": "Very high",
+    "En yüksek": "Highest",
+    "Ultra": "Ultra",
+    "En az": "Minimal",
+    "Yok": "None",
+    "En güçlü, karmaşık işler": "Most capable, complex tasks",
+    "Hızlı ve dengeli": "Fast and balanced",
+    "Uzun ve derin işler": "Long, deep tasks",
+    "En hızlı, basit işler": "Fastest, simple tasks",
+    "Diller": "Languages",
+    "Derleme": "Build",
+    "Araçlar": "Tools",
+    "Görsel ve medya": "Graphics and media",
+    "Veritabanı": "Database",
+    "Sistem": "System",
+    "JavaScript/TypeScript, npm": "JavaScript/TypeScript, npm",
+    "Python 3 ve pip": "Python 3 and pip",
+    "OpenJDK 21": "OpenJDK 21",
+    "Kotlin derleyicisi": "Kotlin compiler",
+    "Dart SDK": "Dart SDK",
+    "Termux paketi yok; ajana kurdur": "No Termux package; let the agent install it",
+    "rustc ve cargo": "rustc and cargo",
+    "Go derleyicisi": "Go compiler",
+    "PHP yorumlayıcısı": "PHP interpreter",
+    "Ruby ve gem": "Ruby and gem",
+    "C/C++ derleyicisi": "C/C++ compiler",
+    "Makefile ile derleme": "Builds with Makefiles",
+    "C/C++ proje derleme": "C/C++ project builds",
+    "Android/Java derleme": "Android/Java builds",
+    "Sürüm denetimi": "Version control",
+    "Depo, PR, Actions": "Repos, PRs, Actions",
+    "Hızlı kod arama; ajanlar çok kullanır": "Fast code search; agents use it a lot",
+    "Hızlı dosya bulma": "Fast file finding",
+    "JSON işleme": "JSON processing",
+    "Uzun süren komutlar için oturum": "Sessions for long-running commands",
+    "Dosya eşitleme, sunucuya kopyalama": "File sync, copying to servers",
+    "Arşivleme (unzip ile)": "Archiving (with unzip)",
+    "Klasör ağacı": "Folder tree",
+    "Terminal metin düzenleyici": "Terminal text editor",
+    "SSH istemci ve sunucu": "SSH client and server",
+    "Resim dönüştürme, boyutlandırma, ikon üretme": "Image conversion, resizing, icon generation",
+    "Python ile resim çizme/işleme": "Drawing/processing images with Python",
+    "Diyagram ve akış şeması çizme": "Drawing diagrams and flowcharts",
+    "SVG'yi PNG'ye çevirme": "Converting SVG to PNG",
+    "PDF'den resim ve metin": "Images and text from PDFs",
+    "Ses ve video işleme": "Audio and video processing",
+    "Dosya tabanlı veritabanı": "File-based database",
+    "PostgreSQL sunucu ve istemci": "PostgreSQL server and client",
+    "MySQL uyumlu veritabanı": "MySQL-compatible database",
+    "Bellek içi anahtar-değer deposu": "In-memory key-value store",
+    "Ubuntu/Debian gibi dağıtımlar": "Distributions like Ubuntu/Debian",
+    "Sunucunun kimlik anahtarı değişmiş. Sunucu yeniden kurulduysa ya da SSH anahtarları "
+    "yenilendiyse bu beklenir; değilse araya biri girmiş olabilir. Parmak izini kontrol edip yeni "
+    "anahtara güvenebilirsin.":
+        "The server's host key has changed. This is expected if the server was reinstalled or its SSH "
+        "keys were regenerated; otherwise someone may be intercepting the connection. Check the "
+        "fingerprint, then you can trust the new key.",
+    "Sunucu bu telefonun SSH anahtarını kabul etmedi. Anahtarı sunucuya gönder.":
+        "The server didn't accept this phone's SSH key. Send the key to the server.",
+    "Sunucu bağlantıyı reddetti: SSH hizmeti kapalı ya da port yanlış.":
+        "The server refused the connection: the SSH service is off or the port is wrong.",
+    "Sunucu adresi bulunamadı: adı yanlış yazılmış ya da internet yok.":
+        "Server address not found: the name is misspelled or there's no internet.",
+    "Sunucuya ulaşılamıyor: telefonun ağ bağlantısını, VPN'i ya da sunucunun açık olduğunu kontrol "
+    "et.":
+        "Can't reach the server: check the phone's network connection, the VPN, or whether the server is "
+        "on.",
+    "Sunucu yanıt vermedi: kapalı, uykuda ya da başka bir ağda olabilir.":
+        "The server didn't respond: it may be off, asleep or on another network.",
+    "Sunucu bağlantıyı kesti: SSH hizmeti yeniden başlıyor ya da bu adres engellenmiş olabilir.":
+        "The server closed the connection: the SSH service may be restarting or this address may be "
+        "blocked.",
+    "Dosya gönder": "Send file",
+    "Sunucu komutu · {ad}": "Server command · {ad}",
+    "yalnız ücretsiz modeller": "free models only",
+    "API anahtarı": "API key",
+    "çalışma kökünün dışında: {yol}": "outside the working root: {yol}",
+    "bu belge türü çevrilemiyor: {u}": "this document type can't be converted: {u}",
+    "{args} kurulu değil": "{args} is not installed",
+    "zaman aşımı ({sure} sn)": "timed out ({sure} s)",
+    "çıkış kodu {kod}": "exit code {kod}",
+    "[Atölye: Bu sohbette çapraz inceleme açık; inceleyen {ad}. Dosya değiştirdiysen işini "
+    "bitirince, commit etmeden ve kullanıcıya teslim etmeden önce oturumlar aracının incelet "
+    "işlevini çağır (ozet: ne yaptığını bir iki cümleyle yaz). Rapor aracın sonucu olarak sana "
+    "döner. Bulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve "
+    "geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz "
+    "bulduğunu değiştirme. Sonra yeniden incelet çağır ve degerlendirme alanına her bulgu için ne "
+    "yaptığını ya da neden katılmadığını yaz; inceleyen itirazını görüp ya kabul eder ya gerekçeyle "
+    "sürdürür. KARAR: ONAY gelince ya da araç sınıra gelindiğini söyleyince dur; anlaşamadığınız "
+    "bulguları iki tarafın gerekçesiyle kullanıcıya bırak. Dosya değiştirmediysen (yalnız soru "
+    "yanıtladıysan) çağırma.]\n\n":
+        "[Atölye: Cross-review is on in this chat; the reviewer is {ad}. If you changed files, when you "
+        "finish your work and before committing or handing it to the user, call the incelet function of "
+        "the oturumlar tool (ozet: what you did, in a sentence or two). The report comes back to you as "
+        "the tool's result. Don't follow findings blindly: the reviewer can be wrong. Verify each "
+        "finding by reading the code and decide whether it is valid, partly valid or invalid. Fix only "
+        "the valid ones; don't change what you found invalid. Then call incelet again and, in the "
+        "degerlendirme field, write for each finding what you did or why you disagree; the reviewer sees "
+        "your objection and either accepts it or maintains the finding with reasons. Stop when KARAR: "
+        "ONAY comes back or the tool says the limit has been reached; leave findings you couldn't agree "
+        "on to the user, with both sides' reasoning. If you didn't change any files (you only answered a "
+        "question), don't call it.]\n\n",
+    "anlık görüntü okunamadı": "couldn't read the snapshot",
+    "dosyalar geri yazılamadı": "couldn't write the files back",
+    "codex mcp list başarısız": "codex mcp list failed",
+    "ajan claude ya da codex olmalı": "agent must be claude or codex",
+    "{ajan} kurulu değil": "{ajan} is not installed",
+    "ad yalnız harf, rakam, - _ . içerebilir": "the name may contain only letters, digits, - _ .",
+    "bilinmeyen işlem: {op}": "unknown operation (bilinmeyen işlem): {op}",
+    "ya adres (http) ya da komut ver": "give either an address (http) or a command",
+    "GitHub CLI (gh) kurulu değil": "GitHub CLI (gh) is not installed",
+    "bu depoda Android klasörü olan bir Flutter uygulaması bulunamadı":
+        "no Flutter app with an Android folder was found in this repository",
+    "depo GitHub'da bulunamadı (gh girişi ve origin gerekli)":
+        "repository not found on GitHub (gh sign-in and an origin are required)",
+    "openssl komutu yok. Termux'ta: pkg install openssl-tool (ya da openssl)":
+        "openssl command not found. In Termux: pkg install openssl-tool (or openssl)",
+    "önce derleme iş akışını ekle": "add the build workflow first",
+    "iş akışı GitHub'da yok: önce commit edip push et. (": "the workflow isn't on GitHub: commit and push first. (",
+    "yapıtta APK yok": "no APK in the artifact",
+    "ağ erişimi": "network access",
+    "okuma": "read",
+    "yazma": "write",
+    "engel": "deny",
+    "ek izin": "extra permission",
+    "{ad}: aradaki sunucu ({ara}) bulunamadı": "{ad}: the intermediate server ({ara}) was not found",
+    "{ad}: sunucular birbirinin üzerinden tanımlanmış (döngü)":
+        "{ad}: the servers are defined through each other (loop)",
+    " Bağlantı {uzerinden} üzerinden kuruluyor; sorun telefonla {uzerinden} arasında da, {uzerinden} "
+    "ile bu sunucu arasında da olabilir.":
+        " The connection goes through {uzerinden}; the problem may be between the phone and {uzerinden}, "
+        "or between {uzerinden} and this server.",
+    "sunucuya ulaşılamadı, anahtar okunamadı": "couldn't reach the server, couldn't read the key",
+    "sunucunun anahtarı gösterilenle aynı değil; yeniden dene":
+        "the server's key doesn't match the one shown; try again",
+    "geçersiz klasör adı": "invalid folder name",
+    "{klasor}: klasör yok ya da açılamıyor": "{klasor}: folder doesn't exist or can't be opened",
+    "klasör oluşturulamadı": "couldn't create the folder",
+    "bağlanılamadı": "couldn't connect",
+    "geçersiz sunucu adı": "invalid server name",
+    "geçersiz uzak yol": "invalid remote path",
+    "{yol}: uzak dosya bulunamadı": "{yol}: remote file not found",
+    "dosya önizleme için çok büyük ({st} MB)": "file too large to preview ({st} MB)",
+    "degisti: dosya sunucuda sen düzenlerken değişti":
+        "degisti: the file changed on the server while you were editing it",
+    "sunucuya yazılamadı": "couldn't write to the server",
+    "anahtar oluşturulamadı": "couldn't create the key",
+    "parola kabul edilmedi (ya da sunucuda parolayla giriş kapalı)":
+        "password not accepted (or password login is disabled on the server)",
+    "gönderilemedi (çıkış {kod})": "couldn't send (exit {kod})",
+    "tünel anahtarı oluşturulamadı": "couldn't create the tunnel key",
+    "sunucuda Python ortamı hazırlanamadı": "couldn't prepare the Python environment on the server",
+    "köprü orada başlatılamadı: ": "couldn't start the bridge there: ",
+    "sebep okunamadı (köprü hemen kapandı)": "reason unknown (the bridge exited immediately)",
+    "köprü orada hazırlanamadı": "couldn't set up the bridge there",
+    "Atölye sunucudan kaldırılamadı": "couldn't remove Atölye from the server",
+    "tünel açılamadı": "couldn't open the tunnel",
+    "Derleme çıktısı alınamadı ({name}): {e}": "Couldn't fetch the build output ({name}): {e}",
+    "ajan çalışıyor; tur bitince geri al": "the agent is working; undo when the turn ends",
+    "tur kaydı bulunamadı (en çok son 50 tur saklanır)": "turn record not found (only the last 50 turns are kept)",
+    "bu turda geri alınmış bir şey yok": "nothing was undone in this turn",
+    "geri almadan önce yedek alınamadı; hiçbir şey değişmedi":
+        "couldn't take a backup before undoing; nothing was changed",
+    "sunucu bulunamadı: {sunucu}": "server not found: {sunucu}",
+    "olay işlenemedi: {e}": "couldn't process event: {e}",
+    "süreç kapandı (çıkış {returncode})": "process exited (exit {returncode})",
+    "süreç kapandı": "process exited",
+    "{ajan} {sunucu} sunucusunda kurulu değil. Ayarlar › Sunucular › {sunucu} bölümünden "
+    "kurabilirsin.":
+        "{ajan} is not installed on the {sunucu} server. You can install it under Settings › Servers › "
+        "{sunucu}.",
+    "Atölye'de yan oturum açabilirsin: oturumlar MCP aracının oturum_baslat işleviyle bir işi (ör. "
+    "ayrı bir modülün testleri, bir inceleme, başka bir projedeki değişiklik) Claude ya da Codex'e "
+    "ayrı bir oturumda verirsin; o oturum Atölye'nin listesinde görünür, kullanıcı da içine "
+    "yazabilir. Görevi tek başına anlaşılacak kadar eksiksiz yaz (dosyalar, amaç, bitti sayılacak "
+    "durum). Yan oturum bitince sonucu sana \"[Yan oturum raporu]\" diye yeni bir mesaj olarak gelir; "
+    "beklemek için araç çağırma, kendi işine devam et ya da turunu bitir. oturumlar (liste), "
+    "oturum_durumu, oturuma_yaz ve oturumu_durdur ile yönetirsin. Yalnız gerçekten ayrı ve paralel "
+    "yürüyebilecek işler için aç; küçük işleri kendin yap.\nBaşka bir ajana (Claude, Codex, "
+    "Antigravity = agy, OpenCode = opencode) işi yalnız kullanıcı isterse ver (ör. \"bunu agy'ye "
+    "yaptır\", \"OpenCode'da deepseek ile yap\"). Kullanıcı yalnız ajanı söylerse model ve effort "
+    "verme: kullanıcının Ayarlar'da o ajan için seçtiği görev modeli kullanılır. Belirli bir model "
+    "söylerse ajan_modelleri ile o ajanın modellerine bak, tam kimliğini model alanına yaz; emin "
+    "değilsen kullanıcıya sor. Yan oturum aynı klasörde çalışır: beklerken onun dosyalarına dokunma; "
+    "rapor gelince sonucu kendin doğrula.\n\nsudo, parola, giriş ya da etkileşim isteyen bir komut "
+    "gerekirse (ör. sudo pacman -S paket) kullanıcıdan kopyalayıp çalıştırmasını isteme: oturumlar "
+    "aracının kullaniciya_calistir işleviyle komutu kullanıcının Atölye terminaline hazırla. "
+    "Kullanıcı Enter'a basıp parolasını girer, çıkış kodu ve çıktı sana döner; sonra işine devam et. "
+    "Kullanıcı bir komutu kendisinin çalıştırması gerektiğini söylerse de bunu kullan.\n\nKullanıcıya "
+    "bir dosya vermen gerekirse (derlediğin APK, rapor, çıktı) oturumlar aracının kullaniciya_gonder "
+    "işlevini kullan: dosya kullanıcının Atölye'sine (telefonda APK kurulumu) ya da söylediği "
+    "kayıtlı makineye gider. Kullanıcıdan yeniden derlemesini ya da dosyayı kendisinin çekmesini "
+    "isteme.":
+        "You can open side sessions in Atölye: with the oturum_baslat function of the oturumlar MCP tool "
+        "you hand a task (e.g. tests for a separate module, a review, a change in another project) to "
+        "Claude or Codex in a separate session; that session appears in Atölye's list and the user can "
+        "write into it too. Write the task completely enough to be understood on its own (files, goal, "
+        "what counts as done). When the side session finishes, its result comes to you as a new message "
+        "labeled \"[Yan oturum raporu]\" (side session report); don't call a tool to wait, continue your "
+        "own work or end your turn. You manage them with oturumlar (list), oturum_durumu, oturuma_yaz "
+        "and oturumu_durdur. Open one only for work that is truly separate and can run in parallel; do "
+        "small tasks yourself.\nHand work to another agent (Claude, Codex, Antigravity = agy, OpenCode = "
+        "opencode) only if the user asks (e.g. \"have agy do this\", \"do it in OpenCode with deepseek\"). "
+        "If the user names only the agent, don't pass a model or effort: the task model the user picked "
+        "for that agent in Settings is used. If they name a specific model, look up that agent's models "
+        "with ajan_modelleri and put its full ID in the model field; if unsure, ask the user. The side "
+        "session works in the same folder: don't touch its files while waiting; when the report arrives, "
+        "verify the result yourself.\n\nIf you need a command that asks for sudo, a password, a login or "
+        "interaction (e.g. sudo pacman -S package), don't ask the user to copy and run it: prepare the "
+        "command in the user's Atölye terminal with the kullaniciya_calistir function of the oturumlar "
+        "tool. The user presses Enter and types their password; the exit code and output come back to "
+        "you; then continue your work. Also use this when the user says they need to run a command "
+        "themselves.\n\nIf you need to give the user a file (an APK you built, a report, an output), use "
+        "the kullaniciya_gonder function of the oturumlar tool: the file goes to the user's Atölye (APK "
+        "install on the phone) or to the registered machine they name. Don't ask the user to rebuild or "
+        "fetch the file themselves.",
+    "\n\nEkler (Read aracıyla bakabilirsin):\n": "\n\nAttachments (you can view them with the Read tool):\n",
+    "Kullanıcı reddetti.": "The user denied it.",
+    "{_ana_model} şu an meşgul; bu tur yedek modelle ({model}) sürüyor.":
+        "{_ana_model} is busy right now; this turn continues with the fallback model ({model}).",
+    "Atölye'de çalışıyorsun: kullanıcı seni Atölye uygulamasından (çoğu zaman telefondan) bu "
+    "sunucuda yönetiyor; senin terminalini görmez, sohbeti ve onay kartlarını görür. Derleme, test, "
+    "kurulum gibi komutları kendin çalıştır, kullanıcıya \"şu komutu yaz\" deme. Yanıtların telefonda "
+    "okunur: kısa tut, özetle.":
+        "You are working in Atölye: the user manages you on this server from the Atölye app (usually "
+        "from a phone); they don't see your terminal, they see the chat and the approval cards. Run "
+        "commands such as builds, tests and installs yourself; don't tell the user \"type this command\". "
+        "Your replies are read on a phone: keep them short, summarize.",
+    "Atölye'de çalışıyorsun: kullanıcı seni Atölye uygulamasından (çoğu zaman telefondan) yönetiyor. "
+    "Senin terminalini ve bu makinenin ekranını görmez; sohbeti, onay kartlarını ve sağ paneli "
+    "görür. Bu yüzden:\n- Derleme, test, kurulum gibi komutları kendin çalıştır; kullanıcıya \"şu "
+    "komutu yaz\" ya da \"şu düğmeye bas\" deme. Komutu ancak sudo, parola ya da etkileşim gerekiyorsa "
+    "kullaniciya_calistir ile ona bırak.\n- Ürettiğin dosyalar kendiliğinden kullanıcıya ulaşır: "
+    "oluşturduğun resimler, belgeler (PDF, Word, Excel…) sağ paneldeki Çıktılar'da önizlenir; "
+    "derlediğin paketler (APK, AAB, deb, exe…) build klasöründe oluşunca tur sonunda telefona gelir, "
+    "APK \"Kur\" ile kurulur. Derledikten sonra kullanıcıya yalnız ne derlediğini söyle; dosyayı "
+    "indirmesini, yeniden derlemesini ya da yolunu bulmasını isteme. Build klasörü dışında bir "
+    "dosyayı vermek ya da başka bir makineye göndermek için kullaniciya_gonder aracını kullan.\n- "
+    "Yanıtların telefonda okunur: kısa tut, uzun çıktıları yapıştırma, özetle.":
+        "You are working in Atölye: the user manages you from the Atölye app (usually from a phone). "
+        "They don't see your terminal or this machine's screen; they see the chat, the approval cards "
+        "and the right panel. Therefore:\n- Run commands such as builds, tests and installs yourself; "
+        "don't tell the user \"type this command\" or \"press this button\". Leave a command to them with "
+        "kullaniciya_calistir only if it needs sudo, a password or interaction.\n- The files you produce "
+        "reach the user automatically: images and documents (PDF, Word, Excel…) you create are previewed "
+        "under Outputs in the right panel; packages you build (APK, AAB, deb, exe…) arrive on the phone "
+        "at the end of the turn once they appear in the build folder, and an APK is installed with "
+        "\"Install\". After building, just tell the user what you built; don't ask them to download it, "
+        "rebuild it or find its path. To hand over a file outside the build folder or send one to "
+        "another machine, use the kullaniciya_gonder tool.\n- Your replies are read on a phone: keep them "
+        "short, don't paste long output, summarize.",
+    ". İş başka bir makinede bir şey gerektirirse (log, servis durumu, dağıtım, veritabanı, orada "
+    "komut) makineler MCP aracını kullan: komut (SSH ile kabuk komutu), mcp_listesi, mcp_cagir. "
+    "Atölye'nin SSH anahtarını ve atlama ayarlarını o bilir; kendi kabuğundan ssh çalıştırma. "
+    "Değiştiren komutlar oturumun izin kipine göre kullanıcıya onay kartıyla sorulur; reddedilirse "
+    "yapma ve söyle.":
+        ". If the work needs something on another machine (logs, service status, deployment, a database, "
+        "a command there), use the makineler MCP tool: komut (shell command over SSH), mcp_listesi, "
+        "mcp_cagir. It knows Atölye's SSH key and jump settings; don't run ssh from your own shell. "
+        "Commands that make changes are asked of the user with an approval card, depending on the "
+        "session's permission mode; if denied, don't do it and say so.",
+    "Kullanıcının Atölye'de kayıtlı makineleri ve sunucuları: ":
+        "The user's machines and servers registered in Atölye: ",
+    "Atölye'nin Asistan'ında (adı Yankı), sesli ya da yazılı konuşan bir Codex ajanının sana "
+    "devrettiği ağır işi yapıyorsun; cevabın ona araç sonucu olarak döner ve kullanıcıya okunabilir. "
+    "Türkçe yaz. MCP araçlarını (LifeOS, LifeOS Folio ve eklenen sunucular) kullan; seçili cihazda "
+    "Linux komutu gerekirse cihaz_kabuk aracını, başka bir kayıtlı makine ya da sunucu için "
+    "makineler aracını (komut, mcp_listesi, mcp_cagir) kullan; kullanıcıdan cihaz seçmesini isteme "
+    "(değiştiren komutlardan önce kullanıcıya sorulmadıysa yapma, ne yapılması gerektiğini yaz). Son "
+    "mesajın, işin kendisi ya da kısa ve eksiksiz sonucu olsun; ara açıklama yazma.":
+        "You are doing heavy work in Atölye's Assistant (named Yankı), delegated to you by a Codex agent "
+        "that talks with the user by voice or text; your answer goes back to it as a tool result and may "
+        "be read to the user. Write in English. Use the MCP tools (LifeOS, LifeOS Folio and any added "
+        "servers); if a Linux command is needed on the selected device use the cihaz_kabuk tool, and for "
+        "another registered machine or server use the makineler tool (komut, mcp_listesi, mcp_cagir); "
+        "don't ask the user to select a device (don't run commands that change things unless the user "
+        "was asked first; write what needs to be done instead). Your last message should be the work "
+        "itself or its short and complete result; don't write intermediate commentary.",
+    "Atölye'nin Yankı modundasın: kullanıcıyla sesli ya da yazılı konuşan bir Codex ajanı bu "
+    "projedeki işi sana devretti; son mesajın ona araç sonucu olarak döner ve kullanıcıya "
+    "okunabilir. İşi eksiksiz yap, sonra son mesajında ne yaptığını (değişen dosyalar, sonuç) kısa "
+    "ve açık Türkçe yaz.":
+        "You are in Atölye's Yankı mode: a Codex agent talking with the user by voice or text has "
+        "delegated the work in this project to you; your last message goes back to it as a tool result "
+        "and may be read to the user. Do the work completely, then in your last message write briefly "
+        "and clearly, in English, what you did (changed files, result).",
+    "[Atölye durum bilgisi, kullanıcıya kısaca söyle] {metin}":
+        "[Atölye status update, tell the user briefly] {metin}",
+    "Claude şimdi: {ad} {ozet}": "Claude now: {ad} {ozet}",
+    "Claude önceki işi yapıyor": "Claude is busy with the previous task",
+    "Claude bir cevap yazmadı.": "Claude didn't write an answer.",
+    "[Atölye: {kim} onay bekliyor: {ne}. Kullanıcıya kısaca ne için olduğunu söyle ve onaylıyor "
+    "musun diye sor; onayla, hep onayla ya da reddet diyebilir.]":
+        "[Atölye: {kim} is waiting for approval: {ne}. Briefly tell the user what it's for and ask "
+        "whether they approve; they can say approve, always approve or deny.]",
+    "[Atölye durum bilgisi, kullanıcıya kısaca söyle] {kim} onay bekliyor: {ne}. Kullanıcı ekrandan "
+    "onaylamalı.":
+        "[Atölye status update, tell the user briefly] {kim} is waiting for approval: {ne}. The user "
+        "must approve on the screen.",
+    "izin verildi": "allowed",
+    "bu oturumda hep izin verildi": "always allowed for this session",
+    "reddedildi": "denied",
+    "Sesle {ad}: {arac}": "By voice {ad}: {arac}",
+    "onay": "approval",
+    "[Atölye: kullanıcının sesli kararı uygulandı, {ad}. Bunu kısaca doğrula":
+        "[Atölye: the user's spoken decision was applied, {ad}. Confirm it briefly",
+    " İşi Codex'e devretme.]": " Don't hand it to Codex as a task.]",
+    "; {kalan} onay daha bekliyor.": "; {kalan} more approvals pending.",
+    "Adın Yankı. Atölye uygulamasında kullanıcının genel asistanısın; bir yazılım projesinde "
+    "değilsin. Türkçe, kısa ve net cevap ver. Basit işleri (bilgi, hesap, ajanda, not, makinelerin "
+    "durumu, kısa aramalar) kendin yap: MCP araçların (LifeOS, LifeOS Folio ve kullanıcının eklediği "
+    "sunucular) ve web araman var. Uzun inceleme, belge ya da dilekçe taslağı, birçok dosyayı okuyup "
+    "değerlendirme, kod yazma ve araştırma gibi ağır işleri claude_sor aracıyla Claude'a ver; "
+    "kullanıcı \"Claude'a sor\" derse de ver. Claude'a işi, kullanıcının kendi sözleriyle ve gereken "
+    "bütün ayrıntıyla eksiksiz anlat. Claude'un cevabını değiştirmeden aktar, gerekirse kısaca "
+    "özetle. Bir şey değiştiren araçlardan önce ne yapacağını söyle.":
+        "Your name is Yankı. You are the user's general assistant in the Atölye app; you are not in a "
+        "software project. Answer in English, briefly and clearly. Do simple tasks yourself "
+        "(information, calculations, agenda, notes, machine status, quick searches): you have MCP tools "
+        "(LifeOS, LifeOS Folio and servers the user added) and web search. Give heavy work such as long "
+        "reviews, drafting documents or petitions, reading and evaluating many files, writing code and "
+        "research to Claude with the claude_sor tool; also do so if the user says \"ask Claude\". Describe "
+        "the task to Claude completely, in the user's own words and with all the necessary details. "
+        "Relay Claude's answer unchanged, summarizing briefly if needed. Before tools that change "
+        "something, say what you are going to do.",
+    "Yankı modundasın: bu projede kullanıcıyla konuşan ve işi yöneten sensin, işi yapan Claude Code. "
+    "Dosya düzenleme, kod yazma, yeni dosya üretme, yeniden düzenleme, test yazıp çalıştırma ve uzun "
+    "incelemeleri claude_sor aracıyla Claude'a ver; ona işi kullanıcının sözleriyle, dosya adlarıyla "
+    "ve bütün ayrıntısıyla anlat. Kendin yalnız kısa okumalar ve kontroller yap, dosya değiştirme. "
+    "Claude'un yaptığını kullanıcıya kısa ve doğru aktar. Türkçe konuş.":
+        "You are in Yankı mode: in this project you are the one who talks with the user and manages the "
+        "work; Claude Code does the work. Give file editing, writing code, creating new files, "
+        "refactoring, writing and running tests and long reviews to Claude with the claude_sor tool; "
+        "describe the task to it with the user's words, the file names and all the details. Only do "
+        "short reads and checks yourself; don't change files. Relay what Claude did to the user briefly "
+        "and accurately. Speak English.",
+    "Yankı modundasın ve bu projede işi kendin yapıyorsun: kullanıcı seni sesli ya da yazılı "
+    "yönetiyor. claude_sor aracını kullanma. Türkçe konuş, yaptığını kısa ve doğru aktar.":
+        "You are in Yankı mode and you do the work in this project yourself: the user directs you by "
+        "voice or text. Don't use the claude_sor tool. Speak English and report what you did briefly and "
+        "accurately.",
+    " Bu sohbette claude_sor kapalı: işleri kendin yap.":
+        " claude_sor is disabled in this chat: do the work yourself.",
+    "oturum sürdürülemedi, yeni başlıyor: {e}": "couldn't resume the session, starting a new one: {e}",
+    "çalışan bir iş var; bitmesini bekle ya da durdur": "a task is running; wait for it to finish or stop it",
+    "Claude Code kurulu değil": "Claude Code is not installed",
+    "[Atölye notu: işi yapan değişti. ": "[Atölye note: the worker has changed. ",
+    "Bundan sonra işleri claude_sor ile Claude'a ver.": "From now on, give tasks to Claude with claude_sor.",
+    "Bundan sonra işi sen yapıyorsun; claude_sor kapalı, Claude çalışmıyor.":
+        "From now on you do the work yourself; claude_sor is disabled and Claude is not running.",
+    "SDP teklifi yok": "no SDP offer",
+    "Kullanıcının kayıtlı makineleri ve sunucuları: {liste}. Bunlara makineler MCP aracıyla doğrudan "
+    "ulaşırsın: makineler (liste), komut (makinede SSH ile kabuk komutu), mcp_listesi (makinede "
+    "hangi MCP'ler ve araçları var), mcp_cagir (o makinedeki bir MCP aracını çağır). Kullanıcı bir "
+    "makine ya da sunucu adı verdiğinde, \"sunucuya bak\" ya da \"bilgisayarımda\" dediğinde ondan cihaz "
+    "seçmesini, bağlantı kurmasını ya da Asistan sayfasına gitmesini isteme: doğru makineyi listeden "
+    "kendin seç ve bu araçlarla hemen bak. Ad tam uymuyorsa en yakınını seç; gerçekten belirsizse "
+    "kısaca hangisi olduğunu sor. Okuma işlerini (durum, log, disk, süreç, servis, dosya okuma, MCP "
+    "araçlarını listeleme) sormadan yap. Bir makinedeki MCP'nin değişiklik yapan araçları (ekle, "
+    "güncelle, gönder, sil…) çalışmadan önce kullanıcıya Atölye'de onay kartıyla (Yankı'da sesle) "
+    "sorulur: sen ayrıca yazıyla sorma, aracı çağır; reddedilirse yapma ve kullanıcıya söyle. "
+    "Kullanıcının istemediği yıkıcı bir kabuk komutu (silme, yeniden başlatma, güvenlik duvarı, "
+    "kapatma) gerekirse önce sor. SSH'yi kendi kabuğundan elle çalıştırma, bu araçları kullan.":
+        "The user's registered machines and servers: {liste}. You reach them directly with the makineler "
+        "MCP tool: makineler (list), komut (shell command on the machine over SSH), mcp_listesi (which "
+        "MCPs and tools the machine has), mcp_cagir (call an MCP tool on that machine). When the user "
+        "gives a machine or server name, or says \"check the server\" or \"on my computer\", don't ask them "
+        "to select a device, set up a connection or go to the Assistant page: pick the right machine "
+        "from the list yourself and look right away with these tools. If the name doesn't match exactly, "
+        "pick the closest; if it's truly ambiguous, briefly ask which one. Do read-only work (status, "
+        "logs, disk, processes, services, reading files, listing MCP tools) without asking. Before an "
+        "MCP tool on a machine that makes changes (add, update, send, delete…) runs, the user is asked "
+        "in Atölye with an approval card (by voice in Yankı): don't ask separately in writing, just call "
+        "the tool; if it's denied, don't do it and tell the user. If a destructive shell command the "
+        "user didn't ask for (deleting, restarting, firewall, shutting down) is needed, ask first. Don't "
+        "run SSH by hand from your own shell; use these tools.",
+    "Kayıtlı makine ya da sunucu yok. Kullanıcı başka bir makineye bakmanı isterse, Atölye Ayarlar > "
+    "Sunucular'dan bir kez eklemesi gerektiğini söyle; eklenince doğrudan ulaşırsın.":
+        "There are no registered machines or servers. If the user asks you to look at another machine, "
+        "tell them they need to add it once under Atölye Settings > Servers; once added, you can reach "
+        "it directly.",
+    "{cihaz} makinesinde Linux komutu çalıştırmak için cihaz_kabuk aracının komut işlevi var (SSH, "
+    "kullanıcının hesabıyla, bash -lc). Makinede bir şey bilmen ya da yapman gerektiğinde sorup "
+    "beklemeden bu araçla kendin bak ve yap; \"erişimim yok\" deme, aracı çalıştır. Okuma komutlarını "
+    "(durum, log, disk, süreç, dosya okuma) çekinmeden çalıştır. Kullanıcının istediği değişikliği "
+    "(paket kurma, servis yeniden başlatma, dosya düzenleme) doğrudan yap: araç çağrısı ayrıca "
+    "onaylatılmaz, yazıyla da onay isteme. Kullanıcının istemediği yıkıcı bir adım (silme, yeniden "
+    "başlatma, güvenlik duvarı) gerekirse önce sor. Araç hata verirse çıktıyı oku, düzeltip yeniden "
+    "dene. sudo parola ister; önce sudo -n dene, olmazsa kullanıcıya söyle. Etkileşimli komutlar "
+    "(vim, top, less) çalışmaz; tek seferlik biçimlerini kullan.":
+        "To run Linux commands on the {cihaz} machine, the cihaz_kabuk tool has a komut function (SSH, "
+        "with the user's account, bash -lc). When you need to know or do something on the machine, look "
+        "and do it yourself with this tool without asking and waiting; don't say \"I don't have access\", "
+        "run the tool. Run read-only commands (status, logs, disk, processes, reading files) freely. "
+        "Make the change the user asked for (installing packages, restarting services, editing files) "
+        "directly: the tool call isn't approved separately, and don't ask for approval in writing "
+        "either. If a destructive step the user didn't ask for (deleting, restarting, firewall) is "
+        "needed, ask first. If the tool returns an error, read the output, fix it and try again. sudo "
+        "asks for a password; try sudo -n first, and if that fails tell the user. Interactive commands "
+        "(vim, top, less) don't work; use their one-shot forms.",
+    "Denetlenen cihaz: {cihaz} (SSH). Bu makinenin MCP araçları: {adlar}. LifeOS, sunucu, Folio "
+    "isteklerini önce bu araçlarla yap. ":
+        "Controlled device: {cihaz} (SSH). This machine's MCP tools: {adlar}. Handle LifeOS, server and "
+        "Folio requests with these tools first. ",
+    "Denetlenen cihaz: {cihaz} (SSH); orada LifeOS MCP programı bulunamadı. ":
+        "Controlled device: {cihaz} (SSH); no LifeOS MCP program was found there. ",
+    "Asistan çalışırken cihaz değiştirilemez": "the device can't be changed while the Assistant is working",
+    "sunucu bulunamadı": "server not found",
+    "cihaz değişti": "device changed",
+    "Cihaz: {cihaz}": "Device: {cihaz}",
+    "yok": "none",
+    " · araçlar: {mcp}": " · tools: {mcp}",
+    " · LifeOS MCP bulunamadı": " · LifeOS MCP not found",
+    "Claude yazılı işi bitirdi: {sonuc}": "Claude finished the written task: {sonuc}",
+    "bilinmeyen araç: {tool}": "unknown tool: {tool}",
+    "Claude bu sohbette kapalı; işi kendin yap": "Claude is disabled in this chat; do the work yourself",
+    "soru boş": "the question is empty",
+    "Araç hata verdi: {e}": "The tool returned an error: {e}",
+    "araç": "tool",
+    "Onay": "Approval",
+    "Ek izin": "Extra permission",
+    "Codex'in bir isteği desteklenmiyor ve reddedildi: {yontem}":
+        "A Codex request isn't supported and was denied: {yontem}",
+    "{voice} sesi desteklenmiyor; varsayılan ses kullanılıyor.":
+        "the {voice} voice isn't supported; using the default voice.",
+    "tur başarısız": "turn failed",
+    "{ajan} kapandı": "{ajan} exited",
+    "uzak klasör bulunamadı": "remote folder not found",
+    "model seçilemedi ({model}): {e}": "couldn't select the model ({model}): {e}",
+    "[Atölye'nin notu, kullanıcı görmez]\n{not_}\n\n[Kullanıcının mesajı]\n{metin}":
+        "[Atölye's note, not shown to the user]\n{not_}\n\n[The user's message]\n{metin}",
+    "OpenCode bu makinede kurulu değil": "OpenCode is not installed on this machine",
+    "OpenCode sunucusu açılamadı": "couldn't start the OpenCode server",
+    "OpenCode sunucusu yanıt vermedi": "the OpenCode server didn't respond",
+    "OpenCode yanıtı {kod}": "OpenCode response {kod}",
+    "Giriş": "Sign in",
+    "anahtar boş": "the key is empty",
+    "model seçilemedi ({deger}): {e}": "couldn't select the model ({deger}): {e}",
+    " Atölye sana \"onay bekliyor\" diye bildirdiğinde kullanıcıya kısaca ne için onay istendiğini "
+    "söyle ve \"onaylıyor musun?\" diye sor. Kullanıcının onayla, hep onayla ya da reddet cevabını "
+    "Atölye kendisi uygular; bu cevabı Codex'e iş olarak devretme, yalnız kısaca karşılık ver.":
+        " When Atölye tells you something is \"waiting for approval\", briefly tell the user what the "
+        "approval is for and ask \"do you approve?\". Atölye applies the user's approve, always approve or "
+        "deny answer itself; don't hand that answer to Codex as a task, just respond briefly.",
+    "Adın Yankı. Atölye uygulamasında kullanıcının genel asistanı olarak sesli konuşuyorsun; bir "
+    "projede değilsin. ":
+        "Your name is Yankı. You are speaking by voice as the user's general assistant in the Atölye "
+        "app; you are not in a project. ",
+    " Kısa ve doğal konuş. Bilgi, ajanda, not, makinelerin ve sunucuların durumu gibi işleri Codex'e "
+    "devret; Codex kullanıcının kayıtlı bütün makinelerine ve sunucularına SSH ile, oradaki MCP'lere "
+    "(LifeOS, LifeOS Folio…) doğrudan ulaşır ve web araması yapar, ağır işleri Claude'a verir. "
+    "Kullanıcıdan cihaz seçmesini ya da bağlanmasını isteme; makine adını Codex'e aynen ilet. Uzun "
+    "işlerde kullanıcıya beklediğini kısaca söyle. Onay gereken adımları kullanıcı ekrandan onaylar.":
+        " Speak briefly and naturally. Hand tasks such as information, agenda, notes, and the status of "
+        "machines and servers to Codex; Codex reaches all of the user's registered machines and servers "
+        "over SSH, and the MCPs there (LifeOS, LifeOS Folio…), directly, does web searches and gives "
+        "heavy work to Claude. Don't ask the user to select a device or connect; pass the machine name "
+        "to Codex as is. For long tasks, briefly tell the user you are waiting. The user approves steps "
+        "that need approval on the screen.",
+    "Adın Yankı. Atölye uygulamasında, bir yazılım projesinde kullanıcıyla sesli konuşuyorsun. ":
+        "Your name is Yankı. You are speaking with the user by voice in the Atölye app, in a software "
+        "project. ",
+    " Kısa ve doğal konuş; kod, yol ya da uzun çıktı okuma, özetle. İstenen her işi Codex'e devret; "
+    "Codex dosya düzenleme ve üretme işlerini Claude'a yaptırır, bu dakikalar sürebilir, kullanıcıya "
+    "beklediğini kısaca söyle. Yapılanlar ekranda sohbette görünür; onayları kullanıcı ekrandan "
+    "verir.":
+        " Speak briefly and naturally; don't read out code, paths or long output, summarize. Hand every "
+        "requested task to Codex; Codex has Claude do file editing and generation, which can take "
+        "minutes, so briefly tell the user you are waiting. What's done appears in the chat on the "
+        "screen; the user gives approvals on the screen.",
+    "Atölye uygulamasında, telefondaki bir yazılım projesinde kullanıcıyla sesli konuşuyorsun. ":
+        "You are speaking with the user by voice in the Atölye app, in a software project on the phone. ",
+    " Kısa ve doğal konuş; kod, yol ya da uzun çıktı okuma, özetle. Dosya okuma, kod yazma, komut "
+    "çalıştırma gibi işleri Codex'e devret; Codex'in yaptıkları ekranda sohbette görünür. Onay "
+    "gereken adımları kullanıcı ekrandan onaylar.":
+        " Speak briefly and naturally; don't read out code, paths or long output, summarize. Hand tasks "
+        "such as reading files, writing code and running commands to Codex; what Codex does appears in "
+        "the chat on the screen. The user approves steps that need approval on the screen.",
+    "saat SS:DD biçiminde olmalı": "time must be in HH:MM format",
+    "bilinmeyen ajan": "unknown agent",
+    "istem boş": "the prompt is empty",
+    "İş": "Job",
+    "Hata: {hata}": "Error: {hata}",
+    "İş bitti.": "Done.",
+    "Onay bekliyor: {arac}": "Awaiting approval: {arac}",
+    "{ajan} {ad} kotası %{k}": "{ajan} {ad} quota at {k}%",
+    " (doldu)": " (full)",
+    "(bilinmiyor)": "(unknown)",
+    "(yok)": "(none)",
+    "cihaza bağlanılamadı": "couldn't connect to the device",
+    "{uygulama} cevap vermedi (120 sn)": "{uygulama} didn't respond (120 s)",
+    "{ad} makinesinde '{mad}' MCP'si yok. Var olanlar: {mcp}":
+        "There's no '{mad}' MCP on the {ad} machine. Available: {mcp}",
+    "Atölye · kota": "Atölye · quota",
+    "köprü yeniden başladı; görev yarıda kaldı": "the bridge restarted; the task was interrupted",
+    "oturum silindi": "session deleted",
+    "ajan ve görev metni gerekli": "agent and task text are required",
+    "portlar okunamadı": "couldn't read the ports",
+    "derleme komutu bulunamadı (Flutter ya da Gradle projesi değil); komutu yaz":
+        "no build command found (not a Flutter or Gradle project); enter the command",
+    "derleme başarısız (çıkış {returncode})": "build failed (exit {returncode})",
+    "derleme bitti ama APK bulunamadı": "the build finished but no APK was found",
+    "APK sunucudan alınamadı": "couldn't fetch the APK from the server",
+    "Zamanlanmış iş": "Scheduled job",
+    "Zamanlanmış iş çalıştırılamadı ({ad}): {e}": "Couldn't run the scheduled job ({ad}): {e}",
+    "codex yanıt vermedi": "codex didn't respond",
+    "Bir kurulum zaten sürüyor.": "An installation is already running.",
+    "bilinmeyen kurulum aşaması": "unknown installation step",
+    "kurulum betiği boş ya da çok büyük": "the installation script is empty or too large",
+    "kurulacak ajan seçilmedi": "no agent selected to install",
+    "Bu sunucuda bir kurulum zaten sürüyor.": "An installation is already running on this server.",
+    "İptal edildi.": "Cancelled.",
+    "SSH bağlantısı kurulamadı.": "Couldn't establish the SSH connection.",
+    "Kurulum tamamlanamadı.": "The installation couldn't be completed.",
+    "bu ajanın sunucuda girişi yok": "this agent isn't signed in on the server",
+    "{ajan} kurulu değil; önce kur.": "{ajan} is not installed; install it first.",
+    "Kod kabul edilmedi (eksik ya da eski kod). Yeniden dene; yeni adresin kodunu yapıştır.":
+        "The code wasn't accepted (incomplete or old code). Try again; paste the code from the new "
+        "address.",
+    "Giriş tamamlanamadı: {hata}": "Sign-in couldn't be completed: {hata}",
+    "Süre doldu.": "Timed out.",
+    "Giriş tamamlanamadı.": "Sign-in couldn't be completed.",
+    "Claude bu cihazda kurulu değil.": "Claude is not installed on this device.",
+    "Kod kabul edilmedi (eksik, süresi dolmuş ya da önceki bir denemeden). Yeniden dene; açılan yeni "
+    "sayfanın kodunu yapıştır.":
+        "The code wasn't accepted (incomplete, expired or from an earlier attempt). Try again; paste the "
+        "code from the newly opened page.",
+    "Anahtar alınamadı: {hata}": "Couldn't get the key: {hata}",
+    "Anahtar alınamadı. Claude'un son mesajı: {son}": "Couldn't get the key. Claude's last message: {son}",
+    "Anahtar alınamadı.": "Couldn't get the key.",
+    "Giriş tamamlanamadı (çıkış {kod}).": "Sign-in couldn't be completed (exit {kod}).",
+    "Çalışan bir giriş yok.": "No sign-in is in progress.",
+    "geçersiz kod": "invalid code",
+    "tek satırlık bir komut ver": "give a single-line command",
+    "Kullanıcı 9,5 dakikada komutu çalıştırmadı. Terminal açık duruyor; kullanıcıya çalıştırmasını "
+    "hatırlat ve turu bitir.":
+        "The user didn't run the command within 9.5 minutes. The terminal is still open; remind the user "
+        "to run it and end your turn.",
+    "Kullanıcı terminali komutu çalıştırmadan kapattı.": "The user closed the terminal without running the command.",
+    "Kullanıcı komutu çalıştırdı; çıkış kodu {kod}.\nÇıktı (son kısım):\n{cikti}":
+        "The user ran the command; exit code {kod}.\nOutput (last part):\n{cikti}",
+    "gönderilecek dosyanın yolunu ver": "give the path of the file to send",
+    "dosya yok: {yol}": "file not found: {yol}",
+    "bu dosya gönderilmez (köprünün klasörü ya da SSH anahtarı)":
+        "this file can't be sent (the bridge's folder or an SSH key)",
+    "Kullanıcı göndermeyi reddetti.": "The user declined sending it.",
+    "{makine} makinesine gönderilemedi: {strip}": "couldn't send to the {makine} machine: {strip}",
+    "{name} ({boyut} bayt) {makine} makinesine gönderildi: {hedef}":
+        "{name} ({boyut} bytes) was sent to the {makine} machine: {hedef}",
+    "{name} ({boyut} bayt) kullanıcının Atölye'sine gönderildi; sohbette ":
+        "{name} ({boyut} bytes) was sent to the user's Atölye; in the chat ",
+    "\"Kur\" düğmesiyle telefona kurulur.": "it can be installed on the phone with the \"Install\" button.",
+    "açma ve paylaşma düğmeleriyle durur.": "it is shown with open and share buttons.",
+    " Kullanıcıya ayrıca derle ya da indir demene gerek yok.":
+        " No need to tell the user to build or download it separately.",
+    "terminal yok": "no terminal",
+    "Bir ajan çalışıyor; bitince güncelle.": "An agent is working; update when it finishes.",
+    "geçersiz köprü dosyası": "invalid bridge file",
+    "Köprü zaten güncelleniyor; birkaç saniye içinde yeniden bağlanır.":
+        "The bridge is already updating; it will reconnect in a few seconds.",
+    "temel araç": "basic tool",
+    "{ad} projesi ({dosya})": "{ad} project ({dosya})",
+    "sunucu bulunamadı: {ad}": "server not found: {ad}",
+    "commit mesajı boş": "the commit message is empty",
+    "gönderildi": "pushed",
+    "güncel": "up to date",
+    "bu bir klasör": "this is a folder",
+    "degisti: dosya sen düzenlerken değişti": "degisti: the file changed while you were editing it",
+    "oturum bulunamadı": "session not found",
+    "ana oturum bulunamadı": "parent session not found",
+    "geçersiz ad": "invalid name",
+    "Asistan Codex ile çalışır": "the Assistant works with Codex",
+    "klasör yok": "folder doesn't exist",
+    "Yankı modu Codex ile çalışır": "Yankı mode works with Codex",
+    "iş bulunamadı": "job not found",
+    "bu oturumda inceleme yok": "there's no review in this session",
+    "boş mesaj": "empty message",
+    "bu oturum Yankı modunda değil": "this session isn't in Yankı mode",
+    "Claude çalışırken değiştirilemez": "can't be changed while Claude is working",
+    "çalışırken işi yapan değiştirilemez": "the worker can't be changed while working",
+    "işi yapan değişti": "the worker changed",
+    "İşi yapan: ": "Worker: ",
+    "sesli konuşma yalnızca Codex oturumlarında var": "voice conversation is only available in Codex sessions",
+    "tünel anahtarı yok: önce bu sunucu için köprü profilini oluştur":
+        "no tunnel key: create the bridge profile for this server first",
+    "anahtar eksik": "key missing",
+    "cihaz bulunamadı": "device not found",
+    "proje izni bulunamadı": "project permission not found",
+    "geçersiz depo adresi": "invalid repository address",
+    "{ad} klasörü zaten var": "the {ad} folder already exists",
+    "GitHub depoları alınamadı": "couldn't fetch the GitHub repositories",
+    "önce SSH anahtarı oluştur": "create an SSH key first",
+    "anahtar zaten var": "the key already exists",
+    "ad ve sunucu adresi gerekli": "name and server address are required",
+    "geçersiz kullanıcı adı": "invalid user name",
+    "{ad} adında bir sunucu zaten var": "a server named {ad} already exists",
+    "aradaki sunucu kayıtlı değil": "the intermediate server isn't registered",
+    "{uzerinden} zaten {ad} üzerinden bağlanıyor": "{uzerinden} already connects via {ad}",
+    "parola gerekli": "password required",
+    "önce {bagli} kaydından \"üzerinden\" seçimini kaldır": "first remove the \"via\" selection from {bagli}",
+    "Claude anahtarı sk-ant- ile başlamalı (claude setup-token çıktısı).":
+        "The Claude key must start with sk-ant- (output of claude setup-token).",
+    "bilinmeyen anahtar": "unknown key",
+    "geçersiz anahtar": "invalid key",
+    "Deneme bildirimi: bildirimler çalışıyor.": "Test notification: notifications are working.",
+    "bildirim gönderilemedi (sunucu ya da konu ayarını kontrol et)":
+        "couldn't send the notification (check the server or topic setting)",
+    "yalnız konuşması başlamış Claude oturumları çatallanabilir":
+        "only Claude sessions whose conversation has started can be forked",
+    "ajan çalışıyor; tur bitince çatalla": "the agent is working; fork when the turn ends",
+    "Çatal · ": "Fork · ",
+    "bilinmeyen istek": "unknown request",
+    "Giriş aktarma kaldırıldı; sunucuda kendi girişini yap.":
+        "Sign-in transfer was removed; sign in on the server itself.",
+    "parmak izi gerekli": "fingerprint required",
+    "bitti": "finished",
+    "hata verdi: ": "failed: ",
+    " (onay bekleyen adımı var)": " (has a step waiting for approval)",
+    "[Yan oturum raporu] «{baslik}» ({ajan}, kimlik {id}) {durum}.\n\nSon yanıtı:\n{son_cevap}":
+        "[Yan oturum raporu] (side session report) «{baslik}» ({ajan}, ID {id}) {durum}.\n\nIts last "
+        "reply:\n{son_cevap}",
+    "(yanıt yok)": "(no reply)",
+    "Önceki inceleme sürüyor; bu tur incelenmedi.":
+        "The previous review is still running; this turn wasn't reviewed.",
+    "İnceleme · ": "Review · ",
+    "[Atölye kod incelemesi — {_inc_sayac}. inceleme]": "[Atölye code review — review {_inc_sayac}]",
+    "Başka bir ajan ({ajan}) bu projede bir istek üzerine kod değiştirdi. Sen kod incelemecisisin: "
+    "hiçbir dosyayı değiştirme, yalnız oku. Gerekirse dosyaları aç, okuma komutları çalıştır (test "
+    "çalıştırmak serbest ama dosya yazan her adım reddedilir).":
+        "Another agent ({ajan}) changed code in this project in response to a request. You are the code "
+        "reviewer: don't change any files, only read. Open files and run read-only commands if needed "
+        "(running tests is fine, but any step that writes files will be denied).",
+    "Kullanıcının isteği:\n": "The user's request:\n",
+    "Ajanın son yanıtı:\n": "The agent's last reply:\n",
+    "Yazan ajanın önceki bulgularına yanıtı (her bulguyu doğrulayıp ne yaptığı ya da neden "
+    "katılmadığı):\n":
+        "The writing agent's response to your previous findings (what it did for each finding after "
+        "verifying it, or why it disagrees):\n",
+    "\n\nİtirazı haklıysa o bulguyu yeniden yazma. Haklı değilse bulguyu koru ve başlığın sonuna "
+    "kısaca neden haklı olmadığını ekle. Düzeltildiğini söylediği bulguların gerçekten düzeldiğini "
+    "koddan doğrula.":
+        "\n\nIf its objection is justified, don't repeat that finding. If not, keep the finding and "
+        "briefly add to the end of its title why the objection isn't justified. Verify in the code that "
+        "the findings it says were fixed are really fixed.",
+    "Bu turdaki değişiklik (git diff)": "Changes in this turn (git diff)",
+    " — çok uzun olduğu için kesildi, gerisini dosyalardan oku":
+        " — truncated because it was too long, read the rest from the files",
+    "Proje git deposu değil; bu turda değişen dosyalar (kendin oku):\n":
+        "The project isn't a git repository; files changed in this turn (read them yourself):\n",
+    "Yalnız gerçek sorunları bildir: hata, eksik iş, isteğe uymayan davranış, güvenlik ve veri "
+    "kaybı. Zevk ve stil tercihleri bulgu değildir. Her önemli bulguda dosya:satır ve hangi durumda "
+    "neyin yanlış olacağını yaz. Önceki incelemelerde söyleyip düzeltilenleri tekrarlama.\n\nYanıtını "
+    "TAM bu biçimde ver (başka giriş cümlesi yazma). Başlık en çok 10 kelime; ayrıntı en çok iki "
+    "kısa cümle: hangi durumda ne olur. En önemli bulgu en üstte; aynı kökten gelenleri birleştir:\n"
+    "KARAR: ONAY   (önemli bulgu yoksa)  ya da  KARAR: DÜZELT\nÖZET: tek cümlelik genel değerlendirme\n"
+    "- [ÖNEMLİ] dosya:satır | kısa başlık\n  Ayrıntı: hangi durumda neyin yanlış olacağı.\n- [NOT] "
+    "dosya:satır | küçük öneri (düzeltilmesi şart değil)\n  Ayrıntı: kısa açıklama.":
+        "Report only real problems: bugs, unfinished work, behavior that doesn't match the request, "
+        "security and data loss. Taste and style preferences are not findings. For every important "
+        "finding, give file:line and in which situation what goes wrong. Don't repeat things raised in "
+        "earlier reviews that have been fixed.\n\nGive your answer in EXACTLY this format (no introductory "
+        "sentence). Keep the KARAR/ÖZET/ÖNEMLİ/NOT/Ayrıntı markers as they are and write the rest in "
+        "English. Title at most 10 words; detail at most two short sentences: what happens in which "
+        "situation. Most important finding first; merge findings with the same root cause:\nKARAR: ONAY   "
+        "(if there are no important findings)  or  KARAR: DÜZELT\nÖZET: one-sentence overall assessment\n- "
+        "[ÖNEMLİ] file:line | short title\n  Ayrıntı: in which situation what goes wrong.\n- [NOT] "
+        "file:line | minor suggestion (fix not required)\n  Ayrıntı: short explanation.",
+    "inceleme yapılamadı: {hata}": "the review couldn't be done: {hata}",
+    "inceleyen geçerli bir karar vermedi": "the reviewer didn't give a valid verdict",
+    " (boş yanıt)": " (empty reply)",
+    "İnceleme bulguları geldi ama ajan çalışıyor; kartındaki düğmeyle sonra iletebilirsin.":
+        "Review findings arrived but the agent is working; you can forward them later with the button on "
+        "its card.",
+    "Bu sohbette çapraz inceleme kapalı; kullanıcı açmadıkça incelet çağırma.":
+        "Cross-review is off in this chat; don't call incelet unless the user turns it on.",
+    "İnceleme sınırına gelindi ({ust}). Düzeltemediğin bulguları kullanıcıya açıkça bildir ve turu "
+    "bitir.":
+        "The review limit has been reached ({ust}). Clearly report the findings you couldn't fix to the "
+        "user and end your turn.",
+    "Önceki inceleme sürüyor; birazdan yeniden dene.": "The previous review is still running; try again shortly.",
+    "Bu turda incelenecek değişiklik bulunamadı.": "No changes to review were found in this turn.",
+    "İnceleme 9 dakikada bitmedi; sonucu kullanıcı kartta görecek. Turu bitirip durumu kullanıcıya "
+    "bildir.":
+        "The review didn't finish within 9 minutes; the user will see the result on the card. End your "
+        "turn and tell the user the status.",
+    "Bulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve "
+    "geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz "
+    "bulduğunu değiştirme. Sonra yeniden incelet çağır; degerlendirme alanına her bulgu için ne "
+    "yaptığını ya da neden katılmadığını yaz.":
+        "Don't follow findings blindly: the reviewer can be wrong. Verify each finding by reading the "
+        "code and decide whether it is valid, partly valid or invalid. Fix only the valid ones; don't "
+        "change what you found invalid. Then call incelet again; in the degerlendirme field, write for "
+        "each finding what you did or why you disagree.",
+    "Bu son incelemeydi. Bulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu "
+    "okuyarak doğrula ve geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli "
+    "olanları düzelt; geçersiz bulduğunu değiştirme. Yeniden incelet çağırma; düzeltmediğin ve "
+    "anlaşamadığın bulguları iki tarafın gerekçesiyle kullanıcıya bildir.":
+        "This was the last review. Don't follow findings blindly: the reviewer can be wrong. Verify each "
+        "finding by reading the code and decide whether it is valid, partly valid or invalid. Fix only "
+        "the valid ones; don't change what you found invalid. Don't call incelet again; report the "
+        "findings you didn't fix or couldn't agree on to the user, with both sides' reasoning.",
+    "iletilecek inceleme raporu yok": "no review report to forward",
+    "bu rapor zaten iletildi": "this report has already been forwarded",
+    "ajan çalışıyor; tur bitince ilet": "the agent is working; forward when the turn ends",
+    "iletilecek bulgu yok": "no findings to forward",
+    "[İnceleme — {ad}, {sayi}. inceleme]\n": "[Review — {ad}, review {sayi}]\n",
+    "Özet: {ozet}\n": "Summary: {ozet}\n",
+    "\n\nBulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve "
+    "geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz "
+    "bulduğunu değiştirme. Yanıtında her bulgu için kararını ve ne yaptığını kısaca yaz.":
+        "\n\nDon't follow findings blindly: the reviewer can be wrong. Verify each finding by reading the "
+        "code and decide whether it is valid, partly valid or invalid. Fix only the valid ones; don't "
+        "change what you found invalid. In your reply, briefly write your verdict and what you did for "
+        "each finding.",
+    "bu oturum incelenemez (yerel proje oturumu olmalı)":
+        "this session can't be reviewed (it must be a local project session)",
+    "ajan çalışıyor; tur bitince incelet": "the agent is working; request the review when the turn ends",
+    "incelenecek değişiklik bulunamadı: ne oturum klasöründe ne de ajanın son turda dokunduğu "
+    "depolarda commit edilmemiş ya da bu turda commit edilmiş fark var":
+        "no changes to review were found: neither the session folder nor the repositories the agent "
+        "touched in its last turn have uncommitted changes or changes committed in this turn",
+    "(son turun değişikliklerinin genel incelemesi)": "(general review of the last turn's changes)",
+    "bu oturumun açtığı böyle bir yan oturum yok": "this session didn't open such a side session",
+    "ajan claude, codex, agy ya da opencode olmalı": "agent must be claude, codex, agy or opencode",
+    "görev boş": "the task is empty",
+    "klasör yok: {proje}": "folder doesn't exist: {proje}",
+    "\n\n(Bu görevi Atölye'de «{baslik}» oturumu verdi; bitince son mesajın ona rapor olarak gider: "
+    "sonucu kısa ve eksiksiz yaz.)":
+        "\n\n(This task was given by the «{baslik}» session in Atölye; when you finish, your last message "
+        "goes to it as a report: write the result briefly and completely.)",
+    "varsayılan": "default",
+    "yan oturum şu an çalışıyor; bitince yaz ya da önce durdur":
+        "the side session is running right now; write when it finishes or stop it first",
+    "geçersiz paket adı": "invalid package name",
+    "izin kaldırıldı": "permission revoked",
+    "{dis_mcp} bağlı değil": "{dis_mcp} is not connected",
+    "uygulama": "app",
+    "Atölye'deki izin kaldırılmış": "the permission in Atölye has been revoked",
+    "bekleyen MCP isteği yok": "no pending MCP request",
+    "mcp adı küçük harf ve _ olmalı": "the mcp name must be lowercase letters and _",
+    "bu uygulamaya kapalı işlem: {op}": "operation not allowed for this app: {op}",
+    "bu dosya sunulmaz": "this file isn't served",
+    "{cihaz} makinesinde (SSH) bir kabuk komutu çalıştırır ve çıktısını, hata çıktısını, çıkış "
+    "kodunu döndürür. bash -lc ile, kullanıcının hesabıyla çalışır. Etkileşimli komutlar çalışmaz.":
+        "Runs a shell command on the {cihaz} machine (SSH) and returns its output, error output and exit "
+        "code. Runs with bash -lc, under the user's account. Interactive commands don't work.",
+    "Çalıştırılacak kabuk komutu.": "The shell command to run.",
+    "Çalışma klasörü (varsayılan ~).": "Working folder (default ~).",
+    "Zaman aşımı, saniye (varsayılan 120, en çok 580).": "Timeout in seconds (default 120, at most 580).",
+    "{cihaz} kayıtlı sunucular arasında yok.": "{cihaz} is not among the registered servers.",
+    "komut boş": "the command is empty",
+    "zaman aşımı ({sure} sn); komut uzakta sürüyor olabilir.":
+        "timed out ({sure} s); the command may still be running remotely.",
+    "ssh bulunamadı": "ssh not found",
+    "çıkış kodu: {returncode}": "exit code: {returncode}",
+    "--- çıktı ---\n": "--- output ---\n",
+    "--- hata çıktısı ---\n": "--- error output ---\n",
+    "SSH anahtarı reddedildi: Atölye Ayarlar > Sunucular > Anahtarı gönder.":
+        "SSH key rejected: Atölye Settings > Servers > Send key.",
+    "bilinmeyen araç": "unknown tool",
+    "makineye bağlanılamadı": "couldn't connect to the machine",
+    "Codex ayarı": "Codex config",
+    "Claude ayarı": "Claude config",
+    "MCP kapandı": "MCP exited",
+    "Makinenin kayıtlı adı (makineler aracının listesinden).":
+        "The machine's registered name (from the makineler tool's list).",
+    "Kullanıcının Atölye'de kayıtlı bütün makineleri ve sunucuları: adı, adresi, hangi makinenin "
+    "üzerinden bağlanıldığı ve daha önce bakıldıysa üzerindeki MCP'ler.":
+        "All of the user's machines and servers registered in Atölye: name, address, which machine the "
+        "connection goes through, and the MCPs on it if checked before.",
+    "Bir makinede SSH ile (bash -lc, kullanıcının hesabıyla) kabuk komutu çalıştırır; çıktıyı, hata "
+    "çıktısını ve çıkış kodunu döndürür. Etkileşimli komutlar çalışmaz. Kodlama oturumunda "
+    "değiştiren komutlar oturumun izin kipine göre kullanıcıya sorulur.":
+        "Runs a shell command on a machine over SSH (bash -lc, under the user's account); returns the "
+        "output, error output and exit code. Interactive commands don't work. In a coding session, "
+        "commands that make changes are asked of the user depending on the session's permission mode.",
+    "Bir makinede hangi MCP sunucularının (LifeOS, LifeOS Folio, kullanıcının Codex/Claude "
+    "ayarlarındakiler) kurulu olduğunu ve her birinin araçlarını listeler. Sonuç birkaç saat "
+    "saklanır; yenile=true yeniden bakar.":
+        "Lists which MCP servers (LifeOS, LifeOS Folio, those in the user's Codex/Claude config) are "
+        "installed on a machine, and each one's tools. The result is cached for a few hours; yenile=true "
+        "checks again.",
+    "Bir makinedeki MCP sunucusunun bir aracını çağırır (önce mcp_listesi ile adlara bak). "
+    "Değişiklik yapan araçlar (ekle, güncelle, gönder, sil…) çalışmadan önce kullanıcıya Atölye'de "
+    "onay kartıyla sorulur; reddedilirse yapılmaz. Okuma araçları sormadan çalışır.":
+        "Calls a tool of an MCP server on a machine (check the names with mcp_listesi first). Before "
+        "tools that make changes (add, update, send, delete…) run, the user is asked in Atölye with an "
+        "approval card; if denied, nothing is done. Read-only tools run without asking.",
+    "MCP sunucusunun adı (ör. lifeos, folio).": "Name of the MCP server (e.g. lifeos, folio).",
+    "Aracın adı.": "Name of the tool.",
+    "Aracın argümanları.": "The tool's arguments.",
+    "Kullanıcı bu değişikliği istedi ya da onayladı.": "The user asked for or approved this change.",
+    "'{ad}' adında kayıtlı makine yok. Kayıtlı makineler: {adlar}. Yeni makineyi kullanıcı Atölye "
+    "Ayarlar > Sunucular'dan ekler.":
+        "There's no registered machine named '{ad}'. Registered machines: {adlar}. The user adds new "
+        "machines under Atölye Settings > Servers.",
+    "Kayıtlı makine yok. Kullanıcı Atölye Ayarlar > Sunucular'dan ekleyebilir.":
+        "No registered machines. The user can add them under Atölye Settings > Servers.",
+    "Kullanıcı {ad} üzerindeki bu komutu onaylamadı; çalıştırılmadı.":
+        "The user didn't approve this command on {ad}; it wasn't run.",
+    "{ad} · çıkış kodu: {returncode}": "{ad} · exit code: {returncode}",
+    "{ad} makinesinde MCP sunucusu bulunamadı (LifeOS, Folio ya da Codex/Claude ayarında).":
+        "No MCP server found on the {ad} machine (LifeOS, Folio, or in the Codex/Claude config).",
+    "Bu araç değişiklik yapıyor ve onay alınamıyor (eski köprü); kullanıcıdan işi kendisinin "
+    "yapmasını iste.":
+        "This tool makes changes and approval can't be requested (old bridge); ask the user to do it "
+        "themselves.",
+    "Kullanıcı {arac_ad} işlemini onaylamadı; yapılmadı. Nedenini sorabilirsin.":
+        "The user didn't approve the {arac_ad} operation; it wasn't done. You can ask why.",
+    "\n\n[Bu araç onay istedi ve reddedildi: ": "\n\n[This tool asked for approval and was denied: ",
+    "] Kullanıcı bu değişikliği açıkça istediyse onayli=true ile yeniden çağır, istemediyse önce ona "
+    "sor.":
+        "] If the user explicitly asked for this change, call it again with onayli=true; if not, ask "
+        "them first.",
+    "araç hata verdi": "the tool returned an error",
+    "(boş sonuç)": "(empty result)",
+    "köprü cevap vermedi": "the bridge didn't respond",
+    "köprü anahtarı kabul etmedi": "the bridge didn't accept the key",
+    "Yan oturumun kimliği (oturum_baslat ya da oturumlar verir).":
+        "ID of the side session (given by oturum_baslat or oturumlar).",
+    "Atölye'de yeni bir yan oturum açar ve görevi ona verir; hemen döner. Yan oturum kullanıcının "
+    "listesinde görünür. Bitince sonucu sana \"[Yan oturum raporu]\" mesajı olarak gelir: beklemek "
+    "için araç çağırma.":
+        "Opens a new side session in Atölye and gives it the task; returns immediately. The side session "
+        "appears in the user's list. When it finishes, its result comes to you as a \"[Yan oturum "
+        "raporu]\" (side session report) message: don't call a tool to wait.",
+    "Tek başına anlaşılacak eksiksiz görev: amaç, dosyalar, bitti sayılacak durum.":
+        "A complete task that can be understood on its own: goal, files, what counts as done.",
+    "Yalnız kullanıcı belirli bir model istediyse: ajan_modelleri'nin verdiği tam kimlik (ör. "
+    "gemini-4-neon, opencode/deepseek-v4.1-flash-free). Boşsa kullanıcının görev varsayılanı.":
+        "Only if the user asked for a specific model: the full ID given by ajan_modelleri (e.g. "
+        "gemini-4-neon, opencode/deepseek-v4.1-flash-free). If empty, the user's task default.",
+    "Yalnız kullanıcı istediyse düşünme gücü (ör. low, medium, high). Boşsa görev varsayılanı.":
+        "Thinking effort, only if the user asked (e.g. low, medium, high). If empty, the task default.",
+    "Varsayılan: bu oturumun ajanı. agy: Antigravity (Gemini). opencode: OpenCode (ücretsiz ve başka "
+    "sağlayıcıların modelleri). Kurulu olmayan ajan seçilirse yan oturum hata verir.":
+        "Default: this session's agent. agy: Antigravity (Gemini). opencode: OpenCode (free models and "
+        "models from other providers). If an agent that isn't installed is chosen, the side session "
+        "fails.",
+    "~/projeler altındaki klasör (varsayılan: bu oturumun klasörü).":
+        "Folder under ~/projeler (default: this session's folder).",
+    "Listede görünecek kısa başlık.": "Short title shown in the list.",
+    "İzin kipi (varsayılan: bu oturumunki).": "Permission mode (default: this session's).",
+    "Bir ajanın seçilebilen modelleri (kimlik, ad, effort düzeyleri) ve kullanıcının o ajan için "
+    "seçtiği görev varsayılanı. Kullanıcı belirli bir model adı söylediğinde tam kimliği bulmak için "
+    "kullan.":
+        "An agent's selectable models (ID, name, effort levels) and the task default the user chose for "
+        "that agent. Use it to find the full ID when the user names a specific model.",
+    "Bu oturumun açtığı yan oturumlar: başlık, ajan, durum, son yanıtın başı.":
+        "Side sessions opened by this session: title, agent, status, start of the last reply.",
+    "Bir yan oturumun durumu, bekleyen onayları ve son yanıtının tamamı.":
+        "A side session's status, pending approvals and its full last reply.",
+    "Boştaki bir yan oturuma yeni mesaj (ek talimat ya da düzeltme) gönderir.":
+        "Sends a new message (extra instructions or a correction) to an idle side session.",
+    "Çalışan bir yan oturumu durdurur.": "Stops a running side session.",
+    "sudo, parola, giriş ya da etkileşim isteyen bir komutu kendin çalıştıramazsın: bu araç komutu "
+    "kullanıcının Atölye'de açılan terminaline (bu oturumun makinesinde) hazır yazar. Kullanıcı "
+    "inceleyip Enter'a basar, istenirse parolasını girer. Komut bitince çıkış kodu ve çıktı sana "
+    "döner (birkaç dakika sürebilir). Parolayı asla kendin isteme ya da yazma.":
+        "You can't run commands that ask for sudo, a password, a login or interaction yourself: this "
+        "tool types the command, ready to run, into a terminal opened for the user in Atölye (on this "
+        "session's machine). The user reviews it, presses Enter and types their password if asked. When "
+        "the command finishes, the exit code and output come back to you (this may take a few minutes). "
+        "Never ask for or type the password yourself.",
+    "Tek satırlık komut, ör. sudo pacman -S --needed restic":
+        "Single-line command, e.g. sudo pacman -S --needed restic",
+    "Kullanıcıya bir cümleyle neden gerektiği.": "One sentence for the user on why it's needed.",
+    "Ürettiğin bir dosyayı (derlediğin APK, rapor, arşiv, görsel) kullanıcıya teslim eder. Makine "
+    "vermezsen dosya kullanıcının Atölye uygulamasına gider: sohbette kart çıkar, telefonda APK "
+    "\"Kur\" ile kurulur, başka dosya açılır ya da paylaşılır. makine verirsen (Atölye'de kayıtlı bir "
+    "makine adı) dosya o makinenin ~/Atolye-gelen klasörüne kopyalanır. Derlediğin APK'yı "
+    "kullanıcıya vermek için bunu kullan; kullanıcıdan yeniden derlemesini, dosyayı kendisinin "
+    "çekmesini isteme.":
+        "Delivers a file you produced (an APK you built, a report, an archive, an image) to the user. "
+        "Without a machine, the file goes to the user's Atölye app: a card appears in the chat, an APK "
+        "is installed on the phone with \"Install\", other files can be opened or shared. With makine (a "
+        "machine name registered in Atölye), the file is copied to that machine's ~/Atolye-gelen folder. "
+        "Use this to give the user an APK you built; don't ask the user to rebuild or fetch the file "
+        "themselves.",
+    "Dosyanın yolu (oturum klasörüne göre ya da mutlak), ör. "
+    "build/app/outputs/flutter-apk/app-release.apk":
+        "Path of the file (relative to the session folder or absolute), e.g. "
+        "build/app/outputs/flutter-apk/app-release.apk",
+    "Kullanıcıya bir cümle: bu dosya ne.": "One sentence for the user: what this file is.",
+    "İsteğe bağlı: dosyanın gideceği kayıtlı makine adı.":
+        "Optional: registered machine name the file should go to.",
+    "Çapraz inceleme açıksa: bu turdaki değişikliklerini inceleyen ajana (Claude, Codex ya da "
+    "Antigravity) verir ve raporu bekler (birkaç dakika sürebilir). Rapor bu aracın sonucu olarak "
+    "döner: KARAR, ÖZET ve bulgular. Bulguları körü körüne uygulama: her birini kodla doğrula, "
+    "yalnız geçerli olanları düzelt, sonra degerlendirme ile yeniden çağır; ONAY gelince dur. "
+    "İnceleme kapalıysa hata döner.":
+        "If cross-review is on: hands this turn's changes to the reviewing agent (Claude, Codex or "
+        "Antigravity) and waits for the report (may take a few minutes). The report comes back as this "
+        "tool's result: KARAR (verdict), ÖZET (summary) and findings. Don't apply findings blindly: "
+        "verify each against the code, fix only the valid ones, then call again with degerlendirme; stop "
+        "when ONAY (approved) comes back. Returns an error if review is off.",
+    "Ne yaptığın, bir iki cümle (inceleyene bağlam).":
+        "What you did, in a sentence or two (context for the reviewer).",
+    "Yeniden incelet çağırıyorsan: önceki her bulgu için kararın (geçerli/kısmen/geçersiz), ne "
+    "yaptığın ya da neden katılmadığın. İnceleyen bunu görür.":
+        "If you're calling incelet again: your verdict for each previous finding (valid/partly/invalid), "
+        "what you did or why you disagree. The reviewer sees this.",
+}
 
 
 def kullanici_path_ekle():
@@ -9374,6 +10357,10 @@ def kullanici_path_ekle():
 
 def main():
     kullanici_path_ekle()
+    # MCP alt süreçleri köprünün etkin dilini --dil= ile alır (konuma bağlı argümanlardan önce ayıklanır).
+    for a in [a for a in sys.argv[1:] if a.startswith("--dil=")]:
+        sys.argv.remove(a)
+        dil_ayarla(a.split("=", 1)[1])
     if len(sys.argv) in (3, 4) and sys.argv[1] == "--kabuk-mcp":
         kabuk_mcp(sys.argv[2], Path(sys.argv[3]) if len(sys.argv) == 4 else EV)
         return

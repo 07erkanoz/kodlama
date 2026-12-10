@@ -4,6 +4,7 @@ import 'package:xterm/xterm.dart';
 
 import '../model/calisma.dart';
 import '../model/terminal_oturumu.dart';
+import '../dil/dil.dart';
 
 /// Proje klasöründe gerçek bir kabuk. Telefon klavyesinde olmayan tuşlar
 /// (Esc, Tab, Ctrl+C, oklar…) alttaki çubuktadır.
@@ -96,7 +97,7 @@ class _TerminalSayfasiState extends State<TerminalSayfasi> {
             listenable: t,
             builder: (context, _) => t.canli
                 ? IconButton(
-                    tooltip: 'Kabuğu kapat',
+                    tooltip: tx('Kabuğu kapat'),
                     onPressed: () async {
                       await t.kapat();
                       if (context.mounted) Navigator.of(context).pop();
@@ -104,7 +105,7 @@ class _TerminalSayfasiState extends State<TerminalSayfasi> {
                     icon: const Icon(Icons.power_settings_new),
                   )
                 : IconButton(
-                    tooltip: 'Yeni kabuk',
+                    tooltip: tx('Yeni kabuk'),
                     onPressed: t.baslat,
                     icon: const Icon(Icons.refresh),
                   ),
@@ -135,11 +136,13 @@ class _TerminalSayfasiState extends State<TerminalSayfasi> {
               builder: (context, _) => t.hata == null
                   ? const SizedBox.shrink()
                   : MaterialBanner(
-                      content: Text('Terminal açılamadı: ${t.hata}'),
+                      content: Text(
+                        tx('Terminal açılamadı: {e}', {'e': t.hata}),
+                      ),
                       actions: [
                         TextButton(
                           onPressed: t.baslat,
-                          child: const Text('Yeniden dene'),
+                          child: Text(tx('Yeniden dene')),
                         ),
                       ],
                     ),
@@ -215,7 +218,7 @@ class _TusCubugu extends StatelessWidget {
                 odak.requestFocus();
               },
               icon: const Icon(Icons.content_paste_rounded, size: 15),
-              label: const Text('Yapıştır', style: TextStyle(fontSize: 13)),
+              label: Text(tx('Yapıştır'), style: const TextStyle(fontSize: 13)),
             ),
           ),
           for (final (ad, veri) in tuslar)

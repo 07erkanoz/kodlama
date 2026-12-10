@@ -22,6 +22,13 @@ static GHashTable* bildirim_oturumu = nullptr;  // guint32 → gchar*
 static AppIndicator* tepsi = nullptr;
 static GtkWidget* tepsi_durum = nullptr;  // menüde tıklanmayan durum satırı
 static gboolean tepside_kal = FALSE;
+// Tepsi menüsünün yazıları: Dart seçilen dile göre "dil" ile gönderir.
+static gchar* yazi_ac = g_strdup("Atölye'yi aç");
+static gchar* yazi_yeni = g_strdup("Yeni oturum");
+static gchar* yazi_cik = g_strdup("Çık");
+static GtkWidget* oge_ac = nullptr;
+static GtkWidget* oge_yeni = nullptr;
+static GtkWidget* oge_cik = nullptr;
 
 // Simge dosyası: paketin içindeki flutter_assets/assets/ikon/ikon.png.
 static gchar* simge_klasoru() {
@@ -238,18 +245,18 @@ static void tepsiyi_kur() {
   app_indicator_set_title(tepsi, "Atölye");
 
   GtkWidget* menu = gtk_menu_new();
-  GtkWidget* ac = gtk_menu_item_new_with_label("Atölye'yi aç");
+  GtkWidget* ac = oge_ac = gtk_menu_item_new_with_label(yazi_ac);
   g_signal_connect(ac, "activate", G_CALLBACK(tepsi_ac), nullptr);
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), ac);
   tepsi_durum = gtk_menu_item_new_with_label("Atölye");
   gtk_widget_set_sensitive(tepsi_durum, FALSE);
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), tepsi_durum);
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-  GtkWidget* yeni = gtk_menu_item_new_with_label("Yeni oturum");
+  GtkWidget* yeni = oge_yeni = gtk_menu_item_new_with_label(yazi_yeni);
   g_signal_connect(yeni, "activate", G_CALLBACK(tepsi_yeni), nullptr);
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), yeni);
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());
-  GtkWidget* cik = gtk_menu_item_new_with_label("Çık");
+  GtkWidget* cik = oge_cik = gtk_menu_item_new_with_label(yazi_cik);
   g_signal_connect(cik, "activate", G_CALLBACK(tepsi_cik), nullptr);
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), cik);
   gtk_widget_show_all(menu);
@@ -263,6 +270,22 @@ static void tepsi_cagrisi(FlMethodChannel*, FlMethodCall* call, gpointer) {
   FlValue* arg = fl_method_call_get_args(call);
   if (g_strcmp0(ad, "gizle") == 0) {
     if (pencere != nullptr) gtk_widget_hide(GTK_WIDGET(pencere));
+  } else if (g_strcmp0(ad, "dil") == 0 && arg != nullptr &&
+             fl_value_get_type(arg) == FL_VALUE_TYPE_MAP) {
+    struct {
+      const gchar* anahtar;
+      gchar** yazi;
+      GtkWidget** oge;
+    } yazilar[] = {{"ac", &yazi_ac, &oge_ac},
+                   {"yeni", &yazi_yeni, &oge_yeni},
+                   {"cik", &yazi_cik, &oge_cik}};
+    for (auto& y : yazilar) {
+      FlValue* v = fl_value_lookup_string(arg, y.anahtar);
+      if (v == nullptr || fl_value_get_type(v) != FL_VALUE_TYPE_STRING) continue;
+      g_free(*y.yazi);
+      *y.yazi = g_strdup(fl_value_get_string(v));
+      if (*y.oge != nullptr) gtk_menu_item_set_label(GTK_MENU_ITEM(*y.oge), *y.yazi);
+    }
   } else if (g_strcmp0(ad, "kur") == 0) {
     tepside_kal = arg != nullptr &&
                   fl_value_get_type(arg) == FL_VALUE_TYPE_BOOL &&

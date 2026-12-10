@@ -1,9 +1,18 @@
 import 'package:flutter/material.dart';
 
 import '../arayuz/ortak.dart';
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 
-const _gunAdlari = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+List<String> get _gunAdlari => [
+  tx('Pzt'),
+  tx('Sal'),
+  tx('Çar'),
+  tx('Per'),
+  tx('Cum'),
+  tx('Cmt'),
+  tx('Paz'),
+];
 
 /// Ayarlar › Zamanlanmış işler: köprü belirlenen saatte (seçilen günlerde)
 /// yeni bir oturum açar ve istemi gönderir; sonuç sohbete ve bildirime düşer.
@@ -48,8 +57,9 @@ class _ZamanlanmisIslerState extends State<ZamanlanmisIsler> {
       await _yukle();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Kaydedilemedi: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Kaydedilemedi: {e}', {'e': e}))),
+        );
       }
     }
   }
@@ -64,10 +74,12 @@ class _ZamanlanmisIslerState extends State<ZamanlanmisIsler> {
     try {
       await c.istemci.iste('zaman_calistir', {'id': id});
       m.showSnackBar(
-        const SnackBar(content: Text('Başlatıldı; oturumlar listesinde.')),
+        SnackBar(content: Text(tx('Başlatıldı; oturumlar listesinde.'))),
       );
     } catch (e) {
-      m.showSnackBar(SnackBar(content: Text('Başlatılamadı: $e')));
+      m.showSnackBar(
+        SnackBar(content: Text(tx('Başlatılamadı: {e}', {'e': e}))),
+      );
     }
   }
 
@@ -80,11 +92,12 @@ class _ZamanlanmisIslerState extends State<ZamanlanmisIsler> {
   }
 
   String _gunler(List gunler) {
-    if (gunler.length == 7) return 'her gün';
+    if (gunler.length == 7) return tx('her gün');
     if (gunler.length == 5 && !gunler.contains(5) && !gunler.contains(6)) {
-      return 'hafta içi';
+      return tx('hafta içi');
     }
-    return [for (final g in gunler) _gunAdlari[g as int]].join(', ');
+    final adlar = _gunAdlari;
+    return [for (final g in gunler) adlar[g as int]].join(', ');
   }
 
   @override
@@ -93,7 +106,7 @@ class _ZamanlanmisIslerState extends State<ZamanlanmisIsler> {
     final r = t.colorScheme;
     if (!c.yetenek('zamanlanmis')) {
       return Text(
-        'Köprüyü güncelleyince (aşağıda) kullanılabilir.',
+        tx('Köprüyü güncelleyince (aşağıda) kullanılabilir.'),
         style: TextStyle(color: r.onSurfaceVariant),
       );
     }
@@ -105,7 +118,9 @@ class _ZamanlanmisIslerState extends State<ZamanlanmisIsler> {
       children: [
         if (isler.isEmpty)
           Text(
-            'Zamanlanmış iş yok. Ör. her sabah 9\'da sunucuların durumunu özetlet.',
+            tx(
+              'Zamanlanmış iş yok. Ör. her sabah 9\'da sunucuların durumunu özetlet.',
+            ),
             style: TextStyle(color: r.onSurfaceVariant),
           ),
         for (final x in isler)
@@ -129,9 +144,12 @@ class _ZamanlanmisIslerState extends State<ZamanlanmisIsler> {
                 'sil' => _sil(x['id'] as String),
                 _ => null,
               },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'simdi', child: Text('Şimdi çalıştır')),
-                PopupMenuItem(value: 'sil', child: Text('Sil')),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'simdi',
+                  child: Text(tx('Şimdi çalıştır')),
+                ),
+                PopupMenuItem(value: 'sil', child: Text(tx('Sil'))),
               ],
             ),
           ),
@@ -140,7 +158,7 @@ class _ZamanlanmisIslerState extends State<ZamanlanmisIsler> {
           child: TextButton.icon(
             onPressed: _duzenle,
             icon: const Icon(Icons.add, size: 16),
-            label: const Text('İş ekle'),
+            label: Text(tx('İş ekle')),
           ),
         ),
       ],
@@ -203,16 +221,19 @@ class _IsPenceresiState extends State<_IsPenceresi> {
   Widget build(BuildContext context) {
     final c = widget.calisma;
     final hedefler = <(String, String)>[
-      if (c.kok != null) ('yerel:${c.kok}', 'Projeler klasörü'),
+      if (c.kok != null) ('yerel:${c.kok}', tx('Projeler klasörü')),
       for (final p in c.projeler) ('yerel:${p['yol']}', '${p['ad']}'),
       for (final s in c.sunucular)
-        ('uzak:${s['ad']}', '${s['ad']} (SSH, ana klasör)'),
+        ('uzak:${s['ad']}', tx('{ad} (SSH, ana klasör)', {'ad': s['ad']})),
     ];
     if (!hedefler.any((h) => h.$1 == _hedef)) {
       hedefler.insert(0, (_hedef, _hedef.substring(_hedef.indexOf(':') + 1)));
     }
+    final gunAdlari = _gunAdlari;
     return AlertDialog(
-      title: Text(widget.eski == null ? 'Zamanlanmış iş' : 'İşi düzenle'),
+      title: Text(
+        widget.eski == null ? tx('Zamanlanmış iş') : tx('İşi düzenle'),
+      ),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -222,7 +243,7 @@ class _IsPenceresiState extends State<_IsPenceresi> {
             children: [
               TextField(
                 controller: _ad,
-                decoration: const InputDecoration(labelText: 'Ad'),
+                decoration: InputDecoration(labelText: tx('Ad')),
               ),
               const SizedBox(height: 8),
               Row(
@@ -236,7 +257,7 @@ class _IsPenceresiState extends State<_IsPenceresi> {
                   Expanded(
                     child: DropdownButtonFormField<String>(
                       initialValue: _ajan,
-                      decoration: const InputDecoration(labelText: 'Ajan'),
+                      decoration: InputDecoration(labelText: tx('Ajan')),
                       items: const [
                         DropdownMenuItem(
                           value: 'claude',
@@ -263,7 +284,7 @@ class _IsPenceresiState extends State<_IsPenceresi> {
                 children: [
                   for (var g = 0; g < 7; g++)
                     FilterChip(
-                      label: Text(_gunAdlari[g]),
+                      label: Text(gunAdlari[g]),
                       selected: _gunler.contains(g),
                       onSelected: (v) => setState(() {
                         _gunler = {..._gunler};
@@ -276,7 +297,7 @@ class _IsPenceresiState extends State<_IsPenceresi> {
               DropdownButtonFormField<String>(
                 initialValue: _hedef,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Nerede'),
+                decoration: InputDecoration(labelText: tx('Nerede')),
                 items: [
                   for (final (d, ad) in hedefler)
                     DropdownMenuItem(
@@ -289,18 +310,29 @@ class _IsPenceresiState extends State<_IsPenceresi> {
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
                 initialValue: _mod,
-                decoration: const InputDecoration(
-                  labelText: 'Çalışma biçimi',
-                  helperText: 'Kimse ekranda değilken onay beklerse iş durur.',
+                decoration: InputDecoration(
+                  labelText: tx('Çalışma biçimi'),
+                  helperText: tx(
+                    'Kimse ekranda değilken onay beklerse iş durur.',
+                  ),
                 ),
-                items: const [
-                  DropdownMenuItem(value: 'otomatik', child: Text('Otomatik')),
-                  DropdownMenuItem(value: 'sor', child: Text('Her adımda sor')),
+                items: [
+                  DropdownMenuItem(
+                    value: 'otomatik',
+                    child: Text(tx('Otomatik')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'sor',
+                    child: Text(tx('Her adımda sor')),
+                  ),
                   DropdownMenuItem(
                     value: 'duzenle',
-                    child: Text('Düzenlemeler serbest'),
+                    child: Text(tx('Düzenlemeler serbest')),
                   ),
-                  DropdownMenuItem(value: 'serbest', child: Text('Serbest')),
+                  DropdownMenuItem(
+                    value: 'serbest',
+                    child: Text(tx('Serbest')),
+                  ),
                 ],
                 onChanged: (v) => setState(() => _mod = v ?? _mod),
               ),
@@ -309,7 +341,7 @@ class _IsPenceresiState extends State<_IsPenceresi> {
                 controller: _metin,
                 minLines: 3,
                 maxLines: 8,
-                decoration: const InputDecoration(labelText: 'İstem'),
+                decoration: InputDecoration(labelText: tx('İstem')),
               ),
             ],
           ),
@@ -318,7 +350,7 @@ class _IsPenceresiState extends State<_IsPenceresi> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Vazgeç'),
+          child: Text(tx('Vazgeç')),
         ),
         FilledButton(
           onPressed: () {
@@ -337,7 +369,7 @@ class _IsPenceresiState extends State<_IsPenceresi> {
               'uzak_klasor': uzak ? '~' : null,
             });
           },
-          child: const Text('Kaydet'),
+          child: Text(tx('Kaydet')),
         ),
       ],
     );

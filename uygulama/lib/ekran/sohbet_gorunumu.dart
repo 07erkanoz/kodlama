@@ -26,6 +26,7 @@ import 'canli_onizleme.dart';
 import 'teslim_karti.dart';
 import 'terminal_sayfasi.dart';
 import 'onizleme.dart';
+import '../dil/dil.dart';
 
 /// Sohbetin ekrandaki birimi: tek tek öğeler değil, okunur gruplar.
 sealed class _Blok {}
@@ -278,18 +279,25 @@ String aracOzeti(List<AracOge> a) {
   return say.entries
       .map(
         (e) => switch ((e.key, e.value)) {
-          ('Komut', 1) => '1 komut çalıştırdı',
-          ('Komut', final n) => '$n komut çalıştırdı',
-          ('Okudu', final n) => '$n dosya okudu',
-          ('Yazdı', final n) => '$n dosya yazdı',
-          ('Düzenledi', final n) => '$n düzenleme',
-          ('Dosya aradı', final n) => '$n dosya araması',
-          ('İçerik aradı', final n) => '$n içerik araması',
-          ("Web'de aradı", final n) => '$n web araması',
-          ('Sayfa okudu', final n) => '$n sayfa okudu',
-          ('Plan', _) => 'planı güncelledi',
-          (final ad, 1) => ad,
-          (final ad, final n) => '$ad ×$n',
+          ('Komut', 1) => tx('1 komut çalıştırdı'),
+          ('Komut', final n) => tx('{n} komut çalıştırdı', {'n': n}),
+          ('Okudu', 1) => tx('1 dosya okudu'),
+          ('Okudu', final n) => tx('{n} dosya okudu', {'n': n}),
+          ('Yazdı', 1) => tx('1 dosya yazdı'),
+          ('Yazdı', final n) => tx('{n} dosya yazdı', {'n': n}),
+          ('Düzenledi', 1) => tx('1 düzenleme'),
+          ('Düzenledi', final n) => tx('{n} düzenleme', {'n': n}),
+          ('Dosya aradı', 1) => tx('1 dosya araması'),
+          ('Dosya aradı', final n) => tx('{n} dosya araması', {'n': n}),
+          ('İçerik aradı', 1) => tx('1 içerik araması'),
+          ('İçerik aradı', final n) => tx('{n} içerik araması', {'n': n}),
+          ("Web'de aradı", 1) => tx('1 web araması'),
+          ("Web'de aradı", final n) => tx('{n} web araması', {'n': n}),
+          ('Sayfa okudu', 1) => tx('1 sayfa okudu'),
+          ('Sayfa okudu', final n) => tx('{n} sayfa okudu', {'n': n}),
+          ('Plan', _) => tx('planı güncelledi'),
+          (final ad, 1) => aracEtiketi(ad),
+          (final ad, final n) => '${aracEtiketi(ad)} ×$n',
         },
       )
       .join(', ');
@@ -444,9 +452,12 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
           oturum: widget.calisma.acikTerminal(o.tid),
           baslik: o.sunucu == null ? 'Terminal' : 'Terminal · ${o.sunucu}',
           ipucu: o.durum == 'bekliyor'
-              ? '${ajanKisaAdi(s.ajan)} bu komutu senin çalıştırmanı istiyor: '
-                    'inceleyip Enter\'a bas; istenirse parolanı gir. '
-                    'Sonuç ${ajanaYonelme(s.ajan)} döner.'
+              ? tx(
+                  '{ajan} bu komutu senin çalıştırmanı istiyor: '
+                  'inceleyip Enter\'a bas; istenirse parolanı gir. '
+                  'Sonuç {ajana} döner.',
+                  {'ajan': ajanKisaAdi(s.ajan), 'ajana': ajanaYonelme(s.ajan)},
+                )
               : null,
         ),
       ),
@@ -476,7 +487,9 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       }
       await widget.calisma.inceletme(s, yanit);
     } catch (e) {
-      m.showSnackBar(SnackBar(content: Text('İnceleme başlatılamadı: $e')));
+      m.showSnackBar(
+        SnackBar(content: Text(tx('İnceleme başlatılamadı: {e}', {'e': e}))),
+      );
     }
   }
 
@@ -486,8 +499,9 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       _enAlta();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Gönderilemedi: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Gönderilemedi: {e}', {'e': e}))),
+        );
       }
     }
   }
@@ -498,9 +512,9 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     if (g == null || !mounted) return;
     widget.sohbet.gonderilemedi = null;
     if (_yazi.text.trim().isEmpty) _yazi.text = g.metin;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('Mesaj gönderilemedi: ${g.hata}')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(tx('Mesaj gönderilemedi: {e}', {'e': g.hata}))),
+    );
   }
 
   @override
@@ -554,7 +568,10 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
         m.showSnackBar(
           SnackBar(
             content: Text(
-              '$yol ${s.sunucu} sunucusunda; önizlemek için köprüyü güncelle.',
+              tx(
+                '{yol} {sunucu} sunucusunda; önizlemek için köprüyü güncelle.',
+                {'yol': yol, 'sunucu': s.sunucu},
+              ),
             ),
           ),
         );
@@ -563,7 +580,9 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       // Uzak dosya: bu cihaza indirilip yerel önizleyiciyle açılır.
       m.showSnackBar(
         SnackBar(
-          content: Text('${yol.split('/').last} sunucudan alınıyor…'),
+          content: Text(
+            tx('{ad} sunucudan alınıyor…', {'ad': yol.split('/').last}),
+          ),
           duration: const Duration(seconds: 2),
         ),
       );
@@ -574,7 +593,9 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
               if (mounted) _dosyaAc(y, yerel: true);
             },
             onError: (Object e) {
-              m.showSnackBar(SnackBar(content: Text('Açılamadı: $e')));
+              m.showSnackBar(
+                SnackBar(content: Text(tx('Açılamadı: {e}', {'e': e}))),
+              );
             },
           );
       return;
@@ -687,8 +708,9 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       if (_yazi.text.trim().isEmpty) _yazi.text = metin;
       if (mounted) setState(() => _ekler.addAll(ekler));
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Gönderilemedi: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Gönderilemedi: {e}', {'e': e}))),
+        );
       }
     }
   }
@@ -718,8 +740,9 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Ek yüklenemedi: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Ek yüklenemedi: {e}', {'e': e}))),
+        );
       }
     } finally {
       if (mounted) setState(() => _ekYukleniyor = false);
@@ -744,7 +767,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     if (r == null) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Panoda resim yok.')));
+            .showSnackBar(SnackBar(content: Text(tx('Panoda resim yok.'))));
       }
       return;
     }
@@ -761,11 +784,11 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final (i, simge, ad) in const [
-              (0, Icons.photo_camera_outlined, 'Fotoğraf çek'),
-              (1, Icons.photo_library_outlined, 'Galeriden resim'),
-              (2, Icons.content_paste, 'Panodaki resim'),
-              (3, Icons.attach_file, 'Dosya'),
+            for (final (i, simge, ad) in [
+              (0, Icons.photo_camera_outlined, tx('Fotoğraf çek')),
+              (1, Icons.photo_library_outlined, tx('Galeriden resim')),
+              (2, Icons.content_paste, tx('Panodaki resim')),
+              (3, Icons.attach_file, tx('Dosya')),
             ])
               ListTile(
                 leading: Icon(simge),
@@ -826,14 +849,16 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              'Sohbet yüklenemedi: ${s.yuklemeHatasi}',
+                              tx('Sohbet yüklenemedi: {e}', {
+                                'e': s.yuklemeHatasi,
+                              }),
                               textAlign: TextAlign.center,
                             ),
                             const SizedBox(height: 12),
                             FilledButton.tonalIcon(
                               onPressed: s.gecmisiYukle,
                               icon: const Icon(Icons.refresh_rounded),
-                              label: const Text('Yeniden dene'),
+                              label: Text(tx('Yeniden dene')),
                             ),
                           ],
                         ),
@@ -892,12 +917,12 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                                             ),
                                             label: Text(
                                               s.calisiyor
-                                                  ? 'Yanıt sürüyor'
-                                                  : 'Yeni ileti',
+                                                  ? tx('Yanıt sürüyor')
+                                                  : tx('Yeni ileti'),
                                             ),
                                           )
                                         : IconButton.filledTonal(
-                                            tooltip: 'En alta in',
+                                            tooltip: tx('En alta in'),
                                             onPressed: _enAlta,
                                             icon: const Icon(
                                               Icons.arrow_downward_rounded,
@@ -1006,8 +1031,8 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                       icerikEklendi: (ad, veri) =>
                           _yukle([(ad: ad, oku: () async => veri)]),
                       ipucu: s.calisiyor
-                          ? 'Araya yaz — çalışan işe eklenir'
-                          : 'Devam et…',
+                          ? tx('Araya yaz — çalışan işe eklenir')
+                          : tx('Devam et…'),
                       // Yankı'da modeller Yankı panelindedir; çipleri kutunun üstünde.
                       cipler: [
                         if (!s.yanki) araclar.model,
@@ -1027,7 +1052,9 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
                                       content: Text(
-                                        'İnceleme ayarlanamadı: $e',
+                                        tx('İnceleme ayarlanamadı: {e}', {
+                                          'e': e,
+                                        }),
                                       ),
                                     ),
                                   );
@@ -1042,8 +1069,8 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                             listenable: s.ses,
                             builder: (context, _) => IconButton(
                               tooltip: s.ses.acik
-                                  ? 'Sesli konuşmayı bitir'
-                                  : 'Codex ile sesli konuş',
+                                  ? tx('Sesli konuşmayı bitir')
+                                  : tx('Codex ile sesli konuş'),
                               isSelected: s.ses.acik,
                               icon: const Icon(Icons.mic_none_rounded),
                               selectedIcon: const Icon(Icons.mic_rounded),
@@ -1088,12 +1115,14 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
               child: CircularProgressIndicator(strokeWidth: 2),
             )
           : Icon(cihaz == null ? Icons.devices_other : Icons.dns_outlined),
-      etiket: cihaz == null ? 'Cihaz seç' : 'Cihaz: $cihaz',
-      ipucu: 'Asistan hangi cihazı denetlesin',
+      etiket: cihaz == null
+          ? tx('Cihaz seç')
+          : tx('Cihaz: {ad}', {'ad': cihaz}),
+      ipucu: tx('Asistan hangi cihazı denetlesin'),
       etkin: !s.calisiyor && !s.cihazDegisiyor,
       secili: cihaz ?? '',
       secenekler: [
-        ('', 'Cihaz yok', 'Yalnız bu telefondaki araçlar', true),
+        ('', tx('Cihaz yok'), tx('Yalnız bu telefondaki araçlar'), true),
         for (final k in c.sunucular)
           (
             k['ad'] as String,
@@ -1114,13 +1143,20 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
             SnackBar(
               content: Text(
                 bulunan.isEmpty
-                    ? '$v bağlandı ama LifeOS araçları bulunamadı.'
-                    : '$v: ${bulunan.map(_aracAdi).join(' ve ')} bağlandı.',
+                    ? tx('{ad} bağlandı ama LifeOS araçları bulunamadı.', {
+                        'ad': v,
+                      })
+                    : tx('{ad}: {araclar} bağlandı.', {
+                        'ad': v,
+                        'araclar': bulunan.map(_aracAdi).join(tx(' ve ')),
+                      }),
               ),
             ),
           );
         } catch (e) {
-          m.showSnackBar(SnackBar(content: Text('Cihaza bağlanılamadı: $e')));
+          m.showSnackBar(
+            SnackBar(content: Text(tx('Cihaza bağlanılamadı: {e}', {'e': e}))),
+          );
         }
       },
     );
@@ -1180,8 +1216,15 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
           ? () => _incelet(yanit)
           : null,
       inceletEtiketi: _incelemeVar
-          ? '${ajanaYonelme((s.inceleme?['ajan'] as String?) ?? (s.ajan == 'claude' ? 'codex' : 'claude'))} incelet'
-          : (s.ajan == 'claude' ? "Codex'e incelet" : "Claude'a incelet"),
+          ? tx('{ajan} incelet', {
+              'ajan': ajanaYonelme(
+                (s.inceleme?['ajan'] as String?) ??
+                    (s.ajan == 'claude' ? 'codex' : 'claude'),
+              ),
+            })
+          : (s.ajan == 'claude'
+                ? tx("Codex'e incelet")
+                : tx("Claude'a incelet")),
     ),
     _IncelemeBlok(:final oge) => IncelemeKarti(
       oge: oge,
@@ -1257,7 +1300,7 @@ class _Bos extends StatelessWidget {
             ),
             const SizedBox(height: 4),
             Text(
-              'Ne yapmak istediğini yaz.',
+              tx('Ne yapmak istediğini yaz.'),
               style: t.textTheme.bodyMedium?.copyWith(
                 color: t.colorScheme.onSurfaceVariant,
               ),
@@ -1383,10 +1426,10 @@ class _CalisiyorState extends State<_Calisiyor> {
 
 String sureYazisi(Duration d) {
   final sn = d.inSeconds;
-  if (sn < 60) return '$sn sn';
+  if (sn < 60) return tx('{sn} sn', {'sn': sn});
   final dk = sn ~/ 60;
-  if (dk < 60) return '$dk dk ${sn % 60} sn';
-  return '${dk ~/ 60} sa ${dk % 60} dk';
+  if (dk < 60) return tx('{dk} dk {sn} sn', {'dk': dk, 'sn': sn % 60});
+  return tx('{sa} sa {dk} dk', {'sa': dk ~/ 60, 'dk': dk % 60});
 }
 
 /// Modelin düşünmesi: düşünürken son satırları canlı gösterir, bitince
@@ -1461,10 +1504,10 @@ class _DusunceState extends State<_Dusunce> {
                   const SizedBox(width: 8),
                   Text(
                     o.akiyor
-                        ? 'Düşünüyor…'
+                        ? tx('Düşünüyor…')
                         : sure != null && sure.inSeconds > 0
-                        ? 'Düşündü · ${sureYazisi(sure)}'
-                        : 'Düşünce',
+                        ? tx('Düşündü · {sure}', {'sure': sureYazisi(sure)})
+                        : tx('Düşünce'),
                     style: t.textTheme.labelLarge?.copyWith(
                       color: r.onSurfaceVariant,
                       fontWeight: FontWeight.w500,
@@ -1564,18 +1607,18 @@ class _KullaniciBalonu extends StatelessWidget {
           children: [
             ListTile(
               leading: const Icon(Icons.copy_rounded),
-              title: const Text('Kopyala'),
+              title: Text(tx('Kopyala')),
               onTap: () => Navigator.pop(context, 'kopyala'),
             ),
             ListTile(
               leading: const Icon(Icons.edit_outlined),
-              title: const Text('Düzenleyip gönder'),
-              subtitle: const Text('Metin yazma kutusuna gelir'),
+              title: Text(tx('Düzenleyip gönder')),
+              subtitle: Text(tx('Metin yazma kutusuna gelir')),
               onTap: () => Navigator.pop(context, 'duzenle'),
             ),
             ListTile(
               leading: const Icon(Icons.replay_rounded),
-              title: const Text('Yeniden gönder'),
+              title: Text(tx('Yeniden gönder')),
               onTap: () => Navigator.pop(context, 'yeniden'),
             ),
           ],
@@ -1692,6 +1735,24 @@ class _KullaniciBalonu extends StatelessWidget {
   }
 }
 
+/// [aracGorunumu] adının ekranda gösterilen (çevrilmiş) hali; ad Türkçe
+/// anahtar olarak kalır ([aracOzeti] onunla sayar).
+String aracEtiketi(String ad) => switch (ad) {
+  'Komut' => tx('Komut'),
+  'Okudu' => tx('Okudu'),
+  'Yazdı' => tx('Yazdı'),
+  'Düzenledi' => tx('Düzenledi'),
+  'Defter' => tx('Defter'),
+  'Dosya aradı' => tx('Dosya aradı'),
+  'İçerik aradı' => tx('İçerik aradı'),
+  "Web'de aradı" => tx("Web'de aradı"),
+  'Sayfa okudu' => tx('Sayfa okudu'),
+  'Alt görev' => tx('Alt görev'),
+  'Plan' => tx('Plan'),
+  'Değişiklik' => tx('Değişiklik'),
+  _ => ad,
+};
+
 /// Aracın insanca adı ve simgesi.
 (String, IconData) aracGorunumu(String ad) => switch (ad) {
   'Bash' || 'Komut' => ('Komut', Icons.terminal_rounded),
@@ -1732,7 +1793,7 @@ class _EtkinlikState extends State<_Etkinlik> {
     final hata = a.where((x) => x.hata).length;
     final son = a.last;
     final (sonAd, sonSimge) = aracGorunumu(son.ad);
-    final baslik = a.length == 1 ? sonAd : aracOzeti(a);
+    final baslik = a.length == 1 ? aracEtiketi(sonAd) : aracOzeti(a);
     final ayrinti = kisaYol(son.ozet, widget.kok);
     final soluk = r.onSurfaceVariant;
     return Padding(
@@ -1853,7 +1914,7 @@ class _AracSatiriState extends State<_AracSatiri> {
                 SizedBox(
                   width: 92,
                   child: Text(
-                    ad,
+                    aracEtiketi(ad),
                     style: t.textTheme.labelMedium?.copyWith(
                       color: o.hata ? r.error : r.onSurface,
                     ),
@@ -1874,7 +1935,9 @@ class _AracSatiriState extends State<_AracSatiri> {
                   Padding(
                     padding: const EdgeInsets.only(left: 6),
                     child: Text(
-                      '${o.altlar.length} adım',
+                      o.altlar.length == 1
+                          ? tx('1 adım')
+                          : tx('{n} adım', {'n': o.altlar.length}),
                       style: t.textTheme.labelSmall?.copyWith(
                         color: r.onSurfaceVariant,
                       ),
@@ -1916,7 +1979,7 @@ class _AracSatiriState extends State<_AracSatiri> {
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 6),
                       child: Text(
-                        'Alt ajan başladı…',
+                        tx('Alt ajan başladı…'),
                         style: t.textTheme.bodySmall?.copyWith(
                           color: r.onSurfaceVariant,
                         ),
@@ -2049,17 +2112,17 @@ class KomutKarti extends StatelessWidget {
                 Expanded(
                   child: Text(
                     !bitti
-                        ? 'çalışıyor…'
+                        ? tx('çalışıyor…')
                         : hata
-                        ? 'hata ile bitti'
-                        : 'tamamlandı',
+                        ? tx('hata ile bitti')
+                        : tx('tamamlandı'),
                     style: t.textTheme.labelSmall?.copyWith(
                       color: hata ? const Color(0xFFFF8A80) : soluk,
                     ),
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Komutu kopyala',
+                  tooltip: tx('Komutu kopyala'),
                   visualDensity: VisualDensity.compact,
                   iconSize: 14,
                   color: soluk,
@@ -2190,13 +2253,14 @@ class _OnayKarti extends StatelessWidget {
   String get _baslik {
     final yol = oge.ozet.split('/').last;
     return switch (oge.arac) {
-      'Bash' || 'Komut' => 'Komut çalıştırmak istiyor',
-      'Write' => 'Dosya oluşturmak istiyor: $yol',
-      'Edit' || 'MultiEdit' => 'Dosyayı düzenlemek istiyor: $yol',
-      'Dosya değişikliği' => 'Dosyaları değiştirmek istiyor',
-      'WebFetch' => 'Bir sayfayı okumak istiyor',
-      'WebSearch' => 'Web\'de aramak istiyor',
-      _ => '${oge.arac} kullanmak istiyor',
+      'Bash' || 'Komut' => tx('Komut çalıştırmak istiyor'),
+      'Write' => tx('Dosya oluşturmak istiyor: {yol}', {'yol': yol}),
+      'Edit' ||
+      'MultiEdit' => tx('Dosyayı düzenlemek istiyor: {yol}', {'yol': yol}),
+      'Dosya değişikliği' => tx('Dosyaları değiştirmek istiyor'),
+      'WebFetch' => tx('Bir sayfayı okumak istiyor'),
+      'WebSearch' => tx('Web\'de aramak istiyor'),
+      _ => tx('{arac} kullanmak istiyor', {'arac': oge.arac}),
     };
   }
 
@@ -2206,14 +2270,18 @@ class _OnayKarti extends StatelessWidget {
     final r = t.colorScheme;
     if (oge.kapandi) {
       final (simge, metin, renk) = switch (oge.karar) {
-        'red' => (Icons.block, 'Reddedildi', r.error),
-        'hep' => (Icons.done_all, 'Bu oturumda hep izinli', r.onSurfaceVariant),
-        'proje' => (
-          Icons.verified_outlined,
-          'Bu projede hep izinli',
+        'red' => (Icons.block, tx('Reddedildi'), r.error),
+        'hep' => (
+          Icons.done_all,
+          tx('Bu oturumda hep izinli'),
           r.onSurfaceVariant,
         ),
-        _ => (Icons.check, 'İzin verildi', r.onSurfaceVariant),
+        'proje' => (
+          Icons.verified_outlined,
+          tx('Bu projede hep izinli'),
+          r.onSurfaceVariant,
+        ),
+        _ => (Icons.check, tx('İzin verildi'), r.onSurfaceVariant),
       };
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
@@ -2268,7 +2336,7 @@ class _OnayKarti extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${ajanAdi(ajan)} izin istiyor',
+                      tx('{ajan} izin istiyor', {'ajan': ajanAdi(ajan)}),
                       style: t.textTheme.labelSmall?.copyWith(
                         color: r.primary,
                         fontWeight: FontWeight.w600,
@@ -2309,16 +2377,16 @@ class _OnayKarti extends StatelessWidget {
             children: [
               OutlinedButton(
                 onPressed: () => karar('red'),
-                child: const Text('Reddet'),
+                child: Text(tx('Reddet')),
               ),
               OutlinedButton(
                 onPressed: () => karar('hep'),
-                child: const Text('Bu oturumda hep'),
+                child: Text(tx('Bu oturumda hep')),
               ),
               if (projede)
                 OutlinedButton(
                   onPressed: () => karar('proje'),
-                  child: const Text('Bu projede hep'),
+                  child: Text(tx('Bu projede hep')),
                 ),
               FilledButton.icon(
                 onPressed: () {
@@ -2326,7 +2394,7 @@ class _OnayKarti extends StatelessWidget {
                   karar('izin');
                 },
                 icon: const Icon(Icons.check, size: 18),
-                label: const Text('İzin ver'),
+                label: Text(tx('İzin ver')),
               ),
             ],
           ),
@@ -2374,7 +2442,9 @@ class BekleyenOnaylar extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(left: 4, bottom: 2),
                 child: Text(
-                  '${onaylar.length} onay bekliyor · sıradaki 1/${onaylar.length}',
+                  tx('{n} onay bekliyor · sıradaki 1/{n}', {
+                    'n': onaylar.length,
+                  }),
                   style: t.textTheme.labelMedium?.copyWith(
                     color: t.colorScheme.primary,
                   ),
@@ -2442,9 +2512,9 @@ class _Dosyalar extends StatelessWidget {
                   const SizedBox(width: 6),
                   Text(
                     switch (d.eylem) {
-                      'yeni' => 'yeni',
-                      'silindi' => 'silindi',
-                      _ => 'değişti',
+                      'yeni' => tx('yeni'),
+                      'silindi' => tx('silindi'),
+                      _ => tx('değişti'),
                     },
                     style: t.textTheme.labelSmall?.copyWith(
                       color: d.eylem == 'yeni'
@@ -2547,7 +2617,9 @@ class _BittiSatiriState extends State<_BittiSatiri> {
         children: [
           if (kopyalanir)
             IconButton(
-              tooltip: _kopyalandi ? 'Kopyalandı' : 'Yanıtı kopyala$_maliyet',
+              tooltip: _kopyalandi
+                  ? tx('Kopyalandı')
+                  : '${tx('Yanıtı kopyala')}$_maliyet',
               visualDensity: VisualDensity.compact,
               iconSize: 17,
               color: r.onSurfaceVariant,
@@ -2605,24 +2677,31 @@ class _TerminalIstekKarti extends StatelessWidget {
       'bitti' when oge.kod == 0 => (
         Icons.check_circle_rounded,
         const Color(0xFF16A34A),
-        'Çalıştı · sonuç ${ajanaYonelme(ajan)} döndü',
+        tx('Çalıştı · sonuç {ajana} döndü', {'ajana': ajanaYonelme(ajan)}),
       ),
       'bitti' => (
         Icons.error_outline_rounded,
         r.error,
-        'Hata ile bitti (çıkış ${oge.kod}) · sonuç ${ajanaYonelme(ajan)} döndü',
+        tx('Hata ile bitti (çıkış {kod}) · sonuç {ajana} döndü', {
+          'kod': oge.kod,
+          'ajana': ajanaYonelme(ajan),
+        }),
       ),
       'kapandi' => (
         Icons.cancel_outlined,
         r.onSurfaceVariant,
-        'Terminal çalıştırılmadan kapatıldı',
+        tx('Terminal çalıştırılmadan kapatıldı'),
       ),
       'zaman_asimi' => (
         Icons.schedule_rounded,
         const Color(0xFFD97706),
-        'Beklenmedi; terminal hâlâ açık',
+        tx('Beklenmedi; terminal hâlâ açık'),
       ),
-      _ => (Icons.keyboard_rounded, const Color(0xFFD97706), 'Seni bekliyor'),
+      _ => (
+        Icons.keyboard_rounded,
+        const Color(0xFFD97706),
+        tx('Seni bekliyor'),
+      ),
     };
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
@@ -2647,8 +2726,14 @@ class _TerminalIstekKarti extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '${ajanKisaAdi(ajan)} bu komutu senin çalıştırmanı istiyor'
-                  '${oge.sunucu == null ? '' : ' (${oge.sunucu})'}',
+                  oge.sunucu == null
+                      ? tx('{ajan} bu komutu senin çalıştırmanı istiyor', {
+                          'ajan': ajanKisaAdi(ajan),
+                        })
+                      : tx(
+                          '{ajan} bu komutu senin çalıştırmanı istiyor ({sunucu})',
+                          {'ajan': ajanKisaAdi(ajan), 'sunucu': oge.sunucu},
+                        ),
                   style: t.textTheme.titleSmall,
                 ),
               ),
@@ -2693,7 +2778,7 @@ class _TerminalIstekKarti extends StatelessWidget {
               (bekliyor ? FilledButton.icon : TextButton.icon)(
                 onPressed: ac,
                 icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                label: Text(bekliyor ? 'Terminali aç' : 'Terminal'),
+                label: Text(bekliyor ? tx('Terminali aç') : 'Terminal'),
               ),
             ],
           ),
@@ -2754,7 +2839,7 @@ class _KurulmamisAjanSatiri extends StatelessWidget {
                 ),
               ),
               icon: const Icon(Icons.dns_outlined, size: 18),
-              label: Text('$sunucu ayarlarında kur'),
+              label: Text(tx('{sunucu} ayarlarında kur', {'sunucu': sunucu})),
             ),
           ),
         ],
@@ -2816,11 +2901,14 @@ class _SesPaneli extends StatelessWidget {
     final r = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
     final (durum, renk) = switch (ses.durum) {
-      SesDurumu.kapali => ('Kapalı', r.outline),
-      SesDurumu.baglaniyor => ('Bağlanıyor…', r.tertiary),
-      SesDurumu.dinliyor => (ses.sessiz ? 'Sessizde' : 'Dinliyor', r.primary),
-      SesDurumu.konusuyor => ('Konuşuyor', r.secondary),
-      SesDurumu.calisiyor => ('Codex çalışıyor', r.tertiary),
+      SesDurumu.kapali => (tx('Kapalı'), r.outline),
+      SesDurumu.baglaniyor => (tx('Bağlanıyor…'), r.tertiary),
+      SesDurumu.dinliyor => (
+        ses.sessiz ? tx('Sessizde') : tx('Dinliyor'),
+        r.primary,
+      ),
+      SesDurumu.konusuyor => (tx('Konuşuyor'), r.secondary),
+      SesDurumu.calisiyor => (tx('Codex çalışıyor'), r.tertiary),
     };
     final son = ses.satirlar.length > 4
         ? ses.satirlar.sublist(ses.satirlar.length - 4)
@@ -2887,13 +2975,15 @@ class _SesPaneli extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  ses.acik ? 'Sesli konuşma · $durum' : 'Sesli konuşma',
+                  ses.acik
+                      ? tx('Sesli konuşma · {durum}', {'durum': durum})
+                      : tx('Sesli konuşma'),
                   style: t.labelLarge?.copyWith(color: renk),
                 ),
               ),
               if (ses.acik)
                 IconButton(
-                  tooltip: ses.sessiz ? 'Mikrofonu aç' : 'Sessize al',
+                  tooltip: ses.sessiz ? tx('Mikrofonu aç') : tx('Sessize al'),
                   visualDensity: VisualDensity.compact,
                   icon: Icon(
                     ses.sessiz ? Icons.mic_off_rounded : Icons.mic_rounded,
@@ -2902,7 +2992,7 @@ class _SesPaneli extends StatelessWidget {
                   onPressed: ses.sessizeAl,
                 ),
               IconButton(
-                tooltip: ses.acik ? 'Bitir' : 'Kapat',
+                tooltip: ses.acik ? tx('Bitir') : tx('Kapat'),
                 visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.close_rounded, size: 20),
                 onPressed: () {
@@ -2941,7 +3031,9 @@ class _SesPaneli extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
-                'Konuşabilirsin. "Kapat" deyince biter; onayları ekrandan verirsin.',
+                tx(
+                  'Konuşabilirsin. "Kapat" deyince biter; onayları ekrandan verirsin.',
+                ),
                 style: t.bodySmall?.copyWith(color: r.onSurfaceVariant),
               ),
             ),
@@ -2965,16 +3057,16 @@ class _TamEkranDugmesi extends StatelessWidget {
     child: InkWell(
       customBorder: const StadiumBorder(),
       onTap: onPressed,
-      child: const Padding(
-        padding: EdgeInsets.fromLTRB(10, 6, 12, 6),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 6, 12, 6),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.fullscreen_rounded, size: 18, color: Colors.white),
-            SizedBox(width: 6),
+            const Icon(Icons.fullscreen_rounded, size: 18, color: Colors.white),
+            const SizedBox(width: 6),
             Text(
-              'Tam ekran',
-              style: TextStyle(
+              tx('Tam ekran'),
+              style: const TextStyle(
                 color: Colors.white,
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -3135,7 +3227,7 @@ class _BaglamCipi extends StatelessWidget {
       ? '?'
       : n >= 1000000
       ? '${(n / 1000000).toStringAsFixed(n % 1000000 == 0 ? 0 : 1)} M'
-      : '${(n / 1000).round()} bin';
+      : tx('{n} bin', {'n': (n / 1000).round()});
 
   @override
   Widget build(BuildContext context) {
@@ -3155,8 +3247,13 @@ class _BaglamCipi extends StatelessWidget {
     return Tooltip(
       triggerMode: TooltipTriggerMode.tap,
       message:
-          'Bağlam: ${_bin(b['kullanilan'] as num?)} / ${_bin(ust)} token'
-          '${sikistirma != null ? '\nOtomatik özetleme ${_bin(sikistirma)} tokende' : ''}',
+          tx('Bağlam: {kul} / {ust} token', {
+            'kul': _bin(b['kullanilan'] as num?),
+            'ust': _bin(ust),
+          }) +
+          (sikistirma != null
+              ? '\n${tx('Otomatik özetleme {n} tokende', {'n': _bin(sikistirma)})}'
+              : ''),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         child: Row(
@@ -3174,7 +3271,7 @@ class _BaglamCipi extends StatelessWidget {
             ),
             const SizedBox(width: 5),
             Text(
-              '%${yuzde.round()}',
+              tx('%{n}', {'n': yuzde.round()}),
               style: t.textTheme.labelSmall?.copyWith(color: renk),
             ),
           ],
@@ -3209,25 +3306,33 @@ class _TurKaydiSatiriState extends State<_TurKaydiSatiri> {
       final evet = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text('Bu turun ${o.sayi} dosyası geri alınsın mı?'),
+          title: Text(
+            o.sayi == 1
+                ? tx('Bu turun 1 dosyası geri alınsın mı?')
+                : tx('Bu turun {n} dosyası geri alınsın mı?', {'n': o.sayi}),
+          ),
           content: SingleChildScrollView(
             child: Text(
-              'Dosyalar ajan bu turda dokunmadan önceki hallerine döner; '
+              '${tx('Dosyalar ajan bu turda dokunmadan önceki hallerine döner; '
               'turda eklenenler silinir. Önce şimdiki halin yedeği alınır, '
               '"Yeniden uygula" ile geri getirebilirsin. Commit\'lerine ve '
-              'git index\'ine dokunulmaz.\n\n'
+              'git index\'ine dokunulmaz.')}\n\n'
               '${o.dosyalar.join('\n')}'
-              '${o.sayi > o.dosyalar.length ? '\n… ve ${o.sayi - o.dosyalar.length} dosya daha' : ''}',
+              '${o.sayi - o.dosyalar.length == 1
+                  ? '\n${tx('… ve 1 dosya daha')}'
+                  : o.sayi > o.dosyalar.length
+                  ? '\n${tx('… ve {n} dosya daha', {'n': o.sayi - o.dosyalar.length})}'
+                  : ''}',
             ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Vazgeç'),
+              child: Text(tx('Vazgeç')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('Geri al'),
+              child: Text(tx('Geri al')),
             ),
           ],
         ),
@@ -3241,7 +3346,11 @@ class _TurKaydiSatiriState extends State<_TurKaydiSatiri> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(ileri ? 'Uygulanamadı: $e' : 'Geri alınamadı: $e'),
+            content: Text(
+              ileri
+                  ? tx('Uygulanamadı: {e}', {'e': e})
+                  : tx('Geri alınamadı: {e}', {'e': e}),
+            ),
           ),
         );
       }
@@ -3268,8 +3377,12 @@ class _TurKaydiSatiriState extends State<_TurKaydiSatiri> {
           Flexible(
             child: Text(
               o.geriAlindi
-                  ? 'Bu turun ${o.sayi} dosyası geri alındı'
-                  : 'Bu tur ${o.sayi} dosyayı değiştirdi',
+                  ? (o.sayi == 1
+                        ? tx('Bu turun 1 dosyası geri alındı')
+                        : tx('Bu turun {n} dosyası geri alındı', {'n': o.sayi}))
+                  : o.sayi == 1
+                  ? tx('Bu tur 1 dosyayı değiştirdi')
+                  : tx('Bu tur {n} dosyayı değiştirdi', {'n': o.sayi}),
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             ),
           ),
@@ -3284,7 +3397,7 @@ class _TurKaydiSatiriState extends State<_TurKaydiSatiri> {
             TextButton(
               style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
               onPressed: widget.etkin ? () => _yap(o.geriAlindi) : null,
-              child: Text(o.geriAlindi ? 'Yeniden uygula' : 'Geri al'),
+              child: Text(o.geriAlindi ? tx('Yeniden uygula') : tx('Geri al')),
             ),
         ],
       ),

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'ajan_isareti.dart';
 
 import 'tema.dart';
+import '../dil/dil.dart';
 
 const monospace = TextStyle(
   fontFamily: 'monospace',
@@ -31,7 +32,7 @@ String ajanKisaAdi(String ajan) => switch (ajan) {
 /// Giriş penceresinde hesabın adı: ajanlar ve GitHub.
 String girisAdi(String ad) => switch (ad) {
   'gh' => 'GitHub',
-  'claude_jeton' => 'Claude (sunucu anahtarı)',
+  'claude_jeton' => tx('Claude (sunucu anahtarı)'),
   _ => ajanAdi(ad),
 };
 
@@ -40,11 +41,11 @@ String goreliZaman(num? saniye) {
   if (saniye == null) return '';
   final t = DateTime.fromMillisecondsSinceEpoch((saniye * 1000).round());
   final fark = DateTime.now().difference(t);
-  if (fark.inMinutes < 1) return 'az önce';
-  if (fark.inMinutes < 60) return '${fark.inMinutes} dk';
-  if (fark.inHours < 24) return '${fark.inHours} sa';
-  if (fark.inDays == 1) return 'dün';
-  if (fark.inDays < 7) return '${fark.inDays} gün';
+  if (fark.inMinutes < 1) return tx('az önce');
+  if (fark.inMinutes < 60) return tx('{n} dk', {'n': fark.inMinutes});
+  if (fark.inHours < 24) return tx('{n} sa', {'n': fark.inHours});
+  if (fark.inDays == 1) return tx('dün');
+  if (fark.inDays < 7) return tx('{n} gün', {'n': fark.inDays});
   const aylar = [
     'Oca',
     'Şub',
@@ -59,7 +60,22 @@ String goreliZaman(num? saniye) {
     'Kas',
     'Ara',
   ];
-  return '${t.day} ${aylar[t.month - 1]}';
+  const ingilizceAylar = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final ay = (Dil.ingilizce ? ingilizceAylar : aylar)[t.month - 1];
+  return tx('{g} {ay}', {'g': t.day, 'ay': ay});
 }
 
 /// Ajanın küçük kimlik rozeti: renkli harf, nötr zemin.

@@ -19,6 +19,7 @@ import 'onizleme.dart';
 import 'oturum_listesi.dart';
 import 'sohbet_gorunumu.dart';
 import 'terminal_sayfasi.dart';
+import '../dil/dil.dart';
 
 /// Uygulamanın ana düzeni. Ekran boyuna ve katlanır telefonun menteşesine
 /// göre değişir; durum ([Calisma]) değişmediği için katlayıp açınca sohbet
@@ -72,9 +73,9 @@ class _AnaEkranState extends State<AnaEkran> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        const SnackBar(
-          content: Text('Çıkmak için bir kez daha geri bas'),
-          duration: Duration(seconds: 2),
+        SnackBar(
+          content: Text(tx('Çıkmak için bir kez daha geri bas')),
+          duration: const Duration(seconds: 2),
         ),
       );
   }
@@ -210,8 +211,8 @@ AppBar _ustCubukIci(
     leading: kenar
         ? IconButton(
             tooltip: c.kenarCubugu
-                ? 'Oturum listesini gizle'
-                : 'Oturum listesini göster',
+                ? tx('Oturum listesini gizle')
+                : tx('Oturum listesini göster'),
             onPressed: c.kenarCubuguDegistir,
             icon: Icon(
               c.kenarCubugu ? Icons.menu_open_rounded : Icons.menu_rounded,
@@ -220,7 +221,7 @@ AppBar _ustCubukIci(
         : menu
         ? Builder(
             builder: (context) => IconButton(
-              tooltip: 'Oturumlar',
+              tooltip: tx('Oturumlar'),
               onPressed: () => Scaffold.of(context).openDrawer(),
               icon: const Icon(Icons.menu_rounded),
             ),
@@ -229,7 +230,7 @@ AppBar _ustCubukIci(
     title: KameradanKacanBaslik(
       child: s == null
           ? Text(
-              'Yeni oturum',
+              tx('Yeni oturum'),
               style: t.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -269,7 +270,7 @@ AppBar _ustCubukIci(
       if (!ozelPencereCubugu && c.kotalar.isNotEmpty) KotaDugmesi(calisma: c),
       if (s != null)
         IconButton(
-          tooltip: 'Çalışma alanı',
+          tooltip: tx('Çalışma alanı'),
           onPressed: () => Navigator.of(context).push(
             MaterialPageRoute(
               builder: (_) => CalismaAlani(calisma: c, sohbet: s),
@@ -280,7 +281,7 @@ AppBar _ustCubukIci(
       if (s != null && dosyalar == _DosyaDugmesi.cekmece)
         Builder(
           builder: (context) => IconButton(
-            tooltip: 'Dosyalar',
+            tooltip: tx('Dosyalar'),
             onPressed: () => Scaffold.of(context).openEndDrawer(),
             icon: const Icon(Icons.folder_open_outlined),
           ),
@@ -288,8 +289,8 @@ AppBar _ustCubukIci(
       if (s != null && dosyalar == _DosyaDugmesi.panel)
         IconButton(
           tooltip: c.dosyaPaneli
-              ? 'Dosya panelini gizle'
-              : 'Dosya panelini göster',
+              ? tx('Dosya panelini gizle')
+              : tx('Dosya panelini göster'),
           isSelected: c.dosyaPaneli,
           onPressed: c.dosyaPaneliDegistir,
           icon: const Icon(Icons.view_sidebar_outlined),
@@ -297,7 +298,7 @@ AppBar _ustCubukIci(
         ),
       if (s != null)
         PopupMenuButton<String>(
-          tooltip: 'Diğer',
+          tooltip: tx('Diğer'),
           icon: const Icon(Icons.more_horiz),
           onSelected: (v) async {
             if (v == 'yeni') c.baslangica();
@@ -323,9 +324,9 @@ AppBar _ustCubukIci(
                 await c.sec(o);
               } catch (e) {
                 if (context.mounted) {
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text('Çatallanamadı: $e')));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(tx('Çatallanamadı: {e}', {'e': e}))),
+                  );
                 }
               }
             }
@@ -333,18 +334,20 @@ AppBar _ustCubukIci(
               final evet = await showDialog<bool>(
                 context: context,
                 builder: (context) => AlertDialog(
-                  title: const Text('Oturum silinsin mi?'),
-                  content: const Text(
-                    'Atölye kaydından silinir; klasördeki dosyalara dokunulmaz.',
+                  title: Text(tx('Oturum silinsin mi?')),
+                  content: Text(
+                    tx(
+                      'Atölye kaydından silinir; klasördeki dosyalara dokunulmaz.',
+                    ),
                   ),
                   actions: [
                     TextButton(
                       onPressed: () => Navigator.pop(context, false),
-                      child: const Text('Vazgeç'),
+                      child: Text(tx('Vazgeç')),
                     ),
                     FilledButton(
                       onPressed: () => Navigator.pop(context, true),
-                      child: const Text('Sil'),
+                      child: Text(tx('Sil')),
                     ),
                   ],
                 ),
@@ -353,19 +356,19 @@ AppBar _ustCubukIci(
             }
           },
           itemBuilder: (_) => [
-            const PopupMenuItem(value: 'yeni', child: Text('Yeni oturum')),
+            PopupMenuItem(value: 'yeni', child: Text(tx('Yeni oturum'))),
             if (s.sunucu == null && c.yetenek('terminal'))
               const PopupMenuItem(value: 'terminal', child: Text('Terminal')),
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'onizle',
-              child: Text('Yerel sunucuyu önizle'),
+              child: Text(tx('Yerel sunucuyu önizle')),
             ),
             if (s.ajan == 'claude' && !s.yanki && c.yetenek('catal'))
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'catal',
-                child: Text('Buradan çatalla (kopya sohbet)'),
+                child: Text(tx('Buradan çatalla (kopya sohbet)')),
               ),
-            const PopupMenuItem(value: 'sil', child: Text('Oturumu sil')),
+            PopupMenuItem(value: 'sil', child: Text(tx('Oturumu sil'))),
           ],
         ),
       const SizedBox(width: 6),
@@ -607,8 +610,8 @@ class _GuncellemeSeridi extends StatelessWidget {
                       children: [
                         Text(
                           durum.calisiyor
-                              ? 'Güncelleme indiriliyor'
-                              : 'Yeni sürüm var: ${surum.ad}',
+                              ? tx('Güncelleme indiriliyor')
+                              : tx('Yeni sürüm var: {ad}', {'ad': surum.ad}),
                           style: t.textTheme.titleSmall?.copyWith(
                             color: r.onPrimaryContainer,
                             fontWeight: FontWeight.w600,
@@ -618,13 +621,15 @@ class _GuncellemeSeridi extends StatelessWidget {
                           durum.calisiyor
                               ? [
                                   if (oran != null)
-                                    '%${(oran * 100).toStringAsFixed(0)}',
+                                    tx('%{n}', {
+                                      'n': (oran * 100).toStringAsFixed(0),
+                                    }),
                                   if (surum.boyut > 0)
                                     '${(surum.boyut / 1e6).toStringAsFixed(0)} MB',
                                 ].join(' · ')
                               : durum.hata ??
                                     [
-                                      'yapı ${surum.kod}',
+                                      tx('yapı {kod}', {'kod': surum.kod}),
                                       if (surum.boyut > 0)
                                         '${(surum.boyut / 1e6).toStringAsFixed(0)} MB',
                                     ].join(' · '),
@@ -638,11 +643,13 @@ class _GuncellemeSeridi extends StatelessWidget {
                     ),
                   ),
                   if (!durum.calisiyor) ...[
-                    TextButton(onPressed: kapat, child: const Text('Sonra')),
+                    TextButton(onPressed: kapat, child: Text(tx('Sonra'))),
                     FilledButton(
                       onPressed: () => guncellemeyiBaslat(surum),
                       child: Text(
-                        durum.hata != null ? 'Yeniden dene' : 'İndir ve kur',
+                        durum.hata != null
+                            ? tx('Yeniden dene')
+                            : tx('İndir ve kur'),
                       ),
                     ),
                   ],

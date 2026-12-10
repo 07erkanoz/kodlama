@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../servis/kopru_istemci.dart';
 import 'yanki_secimi.dart';
 import 'sesli_konusma.dart';
+import '../dil/dil.dart';
 
 /// Sohbette görünen bir öğe. Köprünün olaylarından kurulur; geçmiş de canlı
 /// akış da aynı [Sohbet.isle] yolundan geçer.
@@ -803,7 +804,7 @@ class Sohbet extends ChangeNotifier {
     final y = yeniden;
     if (y != null) {
       return (
-        metin: 'Yanıt alınamadı, yeniden deniyor',
+        metin: tx('Yanıt alınamadı, yeniden deniyor'),
         ayrinti: '${y.$1}${y.$2 != null ? '/${y.$2}' : ''}',
         onay: false,
       );
@@ -813,32 +814,34 @@ class Sohbet extends ChangeNotifier {
         final son = o.altlar.lastOrNull;
         return (
           metin: son == null
-              ? 'Alt ajan çalışıyor'
-              : 'Alt ajan · ${aracEylemi(son.ad).toLowerCase()}',
+              ? tx('Alt ajan çalışıyor')
+              : tx('Alt ajan · {eylem}', {
+                  'eylem': aracEylemi(son.ad).toLowerCase(),
+                }),
           ayrinti: son?.ozet ?? o.ozet,
           onay: false,
         );
       }
       switch (o) {
         case OnayOge(kapandi: false, :final ozet):
-          return (metin: 'Onayın bekleniyor', ayrinti: ozet, onay: true);
+          return (metin: tx('Onayın bekleniyor'), ayrinti: ozet, onay: true);
         case AracOge(bitti: false, :final ad, :final ozet):
           return (metin: aracEylemi(ad), ayrinti: ozet, onay: false);
         case DusunceOge(akiyor: true):
-          return (metin: 'Düşünüyor', ayrinti: null, onay: false);
+          return (metin: tx('Düşünüyor'), ayrinti: null, onay: false);
         case MetinOge(akiyor: true):
-          return (metin: 'Yazıyor', ayrinti: null, onay: false);
+          return (metin: tx('Yazıyor'), ayrinti: null, onay: false);
         case KullaniciOge():
-          return (metin: 'Başlıyor', ayrinti: null, onay: false);
+          return (metin: tx('Başlıyor'), ayrinti: null, onay: false);
         default:
           return (
-            metin: 'Sıradaki adımı düşünüyor',
+            metin: tx('Sıradaki adımı düşünüyor'),
             ayrinti: null,
             onay: false,
           );
       }
     }
-    return (metin: 'Çalışıyor', ayrinti: null, onay: false);
+    return (metin: tx('Çalışıyor'), ayrinti: null, onay: false);
   }
 
   Future<void> gonder(String metin, {List<String> ekler = const []}) async {
@@ -912,22 +915,22 @@ class Sohbet extends ChangeNotifier {
 
 /// Araç adına göre "ne yapıyor" cümlesi.
 String aracEylemi(String ad) => switch (ad) {
-  'Bash' || 'Komut' => 'Komut çalıştırıyor',
-  'Read' => 'Dosya okuyor',
-  'Write' => 'Dosya yazıyor',
+  'Bash' || 'Komut' => tx('Komut çalıştırıyor'),
+  'Read' => tx('Dosya okuyor'),
+  'Write' => tx('Dosya yazıyor'),
   'Edit' ||
   'MultiEdit' ||
   'Düzenle' ||
-  'Dosya değişikliği' => 'Dosya düzenliyor',
-  'NotebookEdit' => 'Defteri düzenliyor',
-  'Glob' => 'Dosya arıyor',
-  'Grep' => 'Kodda arıyor',
-  'WebSearch' || 'webSearch' => 'Web\'de arıyor',
-  'WebFetch' => 'Sayfa okuyor',
-  'Task' || 'Agent' => 'Alt görev yürütüyor',
-  'TodoWrite' => 'Planı güncelliyor',
-  'mcpToolCall' || 'dynamicToolCall' => 'Araç kullanıyor',
-  _ => '$ad kullanıyor',
+  'Dosya değişikliği' => tx('Dosya düzenliyor'),
+  'NotebookEdit' => tx('Defteri düzenliyor'),
+  'Glob' => tx('Dosya arıyor'),
+  'Grep' => tx('Kodda arıyor'),
+  'WebSearch' || 'webSearch' => tx('Web\'de arıyor'),
+  'WebFetch' => tx('Sayfa okuyor'),
+  'Task' || 'Agent' => tx('Alt görev yürütüyor'),
+  'TodoWrite' => tx('Planı güncelliyor'),
+  'mcpToolCall' || 'dynamicToolCall' => tx('Araç kullanıyor'),
+  _ => tx('{ad} kullanıyor', {'ad': ad}),
 };
 
 /// Kullanıcıya "çıktı" sayılan dosyalar: resim, belge, tablo, ses, video,

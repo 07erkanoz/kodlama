@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../dil/dil.dart';
+
 enum BaglantiDurumu { kapali, baglaniyor, bagli, yetkisiz }
 
 class KopruHatasi implements Exception {
@@ -105,6 +107,8 @@ class KopruIstemci {
       final yanit = await _istek({
         'op': 'hello',
         'token': token,
+        // Köprü ajanlara giden notları ve kendi iletilerini bu dilde yazar.
+        'dil': Dil.kod,
         if (_kopruKimlik != null) 'kimlik': _kopruKimlik,
         if (_sira != null) 'son': _sira,
       }, selam: true);
@@ -168,7 +172,7 @@ class KopruIstemci {
     _abone = null;
     _kanal = null;
     for (final c in _bekleyen.values) {
-      if (!c.isCompleted) c.completeError(KopruHatasi('bağlantı koptu'));
+      if (!c.isCompleted) c.completeError(KopruHatasi(tx('bağlantı koptu')));
     }
     _bekleyen.clear();
     if (durum.value != BaglantiDurumu.yetkisiz) {
@@ -207,7 +211,7 @@ class KopruIstemci {
     bool selam = false,
   }) {
     final kanal = _kanal;
-    if (kanal == null) return Future.error(KopruHatasi('bağlı değil'));
+    if (kanal == null) return Future.error(KopruHatasi(tx('bağlı değil')));
     final no = ++_no;
     if (selam) _selamNo = no;
     final c = Completer<Map<String, dynamic>>();
@@ -219,7 +223,7 @@ class KopruIstemci {
           : const Duration(seconds: 60),
       onTimeout: () {
         _bekleyen.remove(no);
-        throw KopruHatasi('köprü yanıt vermedi');
+        throw KopruHatasi(tx('köprü yanıt vermedi'));
       },
     );
   }

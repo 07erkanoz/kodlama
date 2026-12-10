@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../servis/bildirim.dart';
 import '../servis/kopru_istemci.dart';
@@ -112,20 +113,20 @@ class _KurulumEkraniState extends State<KurulumEkrani>
       final tamam = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Kurulum izni'),
-          content: const Text(
-            'Atölye\'nin Termux\'u kurdurabilmesi için Android\'in "Bilinmeyen '
-            'uygulamaları yükle" iznine ihtiyacı var. Açılan ekranda Atölye için '
-            'izni aç, sonra geri dön; indirme kendiliğinden başlar.',
+          title: Text(tx('Kurulum izni')),
+          content: Text(
+            tx(
+              'Atölye\'nin Termux\'u kurdurabilmesi için Android\'in "Bilinmeyen uygulamaları yükle" iznine ihtiyacı var. Açılan ekranda Atölye için izni aç, sonra geri dön; indirme kendiliğinden başlar.',
+            ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('Vazgeç'),
+              child: Text(tx('Vazgeç')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('İzin ekranını aç'),
+              child: Text(tx('İzin ekranını aç')),
             ),
           ],
         ),
@@ -197,8 +198,9 @@ class _KurulumEkraniState extends State<KurulumEkrani>
       }
       if (!c.yetenek('kur')) {
         setState(
-          () => _paketHatasi =
-              'Köprü güncellenemedi. Ayarlar → Köprü bölümünden tekrar dene.',
+          () => _paketHatasi = tx(
+            'Köprü güncellenemedi. Ayarlar → Köprü bölümünden tekrar dene.',
+          ),
         );
         return;
       }
@@ -268,8 +270,9 @@ class _KurulumEkraniState extends State<KurulumEkrani>
                 Text('Atölye', style: t.textTheme.headlineMedium),
                 const SizedBox(height: 4),
                 Text(
-                  'Telefonunda yerel geliştirme ortamı: Claude Code ve Codex, '
-                  'Termux içinde senin hesabınla çalışır.',
+                  tx(
+                    'Telefonunda yerel geliştirme ortamı: Claude Code ve Codex, Termux içinde senin hesabınla çalışır.',
+                  ),
                   style: t.textTheme.bodyMedium?.copyWith(
                     color: t.colorScheme.onSurfaceVariant,
                   ),
@@ -302,15 +305,18 @@ class _KurulumEkraniState extends State<KurulumEkrani>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Hangi ajanları kullanacaksın?', style: t.textTheme.titleMedium),
+        Text(
+          tx('Hangi ajanları kullanacaksın?'),
+          style: t.textTheme.titleMedium,
+        ),
         const SizedBox(height: 8),
-        for (final (ad, baslik, aciklama) in const [
+        for (final (ad, baslik, aciklama) in [
           (
             'claude',
             'Claude Code',
-            'Anthropic · Claude hesabı ya da API anahtarı',
+            tx('Anthropic · Claude hesabı ya da API anahtarı'),
           ),
-          ('codex', 'Codex', 'OpenAI · ChatGPT hesabı ya da API anahtarı'),
+          ('codex', 'Codex', tx('OpenAI · ChatGPT hesabı ya da API anahtarı')),
         ])
           CheckboxListTile(
             value: _secili.contains(ad),
@@ -327,22 +333,18 @@ class _KurulumEkraniState extends State<KurulumEkrani>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Kurulacaklar', style: t.textTheme.titleSmall),
+                Text(tx('Kurulacaklar'), style: t.textTheme.titleSmall),
                 const SizedBox(height: 6),
-                const Text(
-                  '• Termux (F-Droid ya da GitHub, resmi sürüm)\n'
-                  '• Termux içinde: python, nodejs, git\n'
-                  '• Seçtiğin ajanlar, resmi npm paketlerinden\n'
-                  '• Atölye köprüsü (~/.atolye): uygulamanın ajanlarla '
-                  'konuşmasını sağlar, yalnızca bu telefondan (127.0.0.1) '
-                  'erişilir\n\n'
-                  'Termux\'a yalnızca bir kez, kısa bir komut yapıştıracaksın; '
-                  'kurulumun geri kalanı ve giriş Atölye\'nin içinde ilerler.',
+                Text(
+                  tx(
+                    '• Termux (F-Droid ya da GitHub, resmi sürüm)\n• Termux içinde: python, nodejs, git\n• Seçtiğin ajanlar, resmi npm paketlerinden\n• Atölye köprüsü (~/.atolye): uygulamanın ajanlarla konuşmasını sağlar, yalnızca bu telefondan (127.0.0.1) erişilir\n\nTermux\'a yalnızca bir kez, kısa bir komut yapıştıracaksın; kurulumun geri kalanı ve giriş Atölye\'nin içinde ilerler.',
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Giriş bilgilerini Atölye görmez; her ajan kendi giriş '
-                  'ekranını açar.',
+                  tx(
+                    'Giriş bilgilerini Atölye görmez; her ajan kendi giriş ekranını açar.',
+                  ),
                   style: t.textTheme.bodySmall,
                 ),
               ],
@@ -358,7 +360,7 @@ class _KurulumEkraniState extends State<KurulumEkrani>
                   setState(() => _adim = _termuxVar == true ? 2 : 1);
                   if (_termuxVar == true) _kurulumaGec();
                 },
-          child: const Text('Onaylıyorum, devam et'),
+          child: Text(tx('Onaylıyorum, devam et')),
         ),
       ],
     );
@@ -374,10 +376,10 @@ class _KurulumEkraniState extends State<KurulumEkrani>
         const SizedBox(height: 8),
         Text(
           var_
-              ? 'Termux bu telefonda kurulu.'
-              : 'Termux kurulu değil. Atölye resmi sürümü GitHub\'dan indirip '
-                    'doğrular ve Android\'in yükleme ekranını açar; orada "Yükle"ye '
-                    'basman yeterli. Kurulum bitince buraya dön.',
+              ? tx('Termux bu telefonda kurulu.')
+              : tx(
+                  'Termux kurulu değil. Atölye resmi sürümü GitHub\'dan indirip doğrular ve Android\'in yükleme ekranını açar; orada "Yükle"ye basman yeterli. Kurulum bitince buraya dön.',
+                ),
         ),
         const SizedBox(height: 16),
         if (!var_) ...[
@@ -392,8 +394,8 @@ class _KurulumEkraniState extends State<KurulumEkrani>
             onPressed: _indiriliyor ? null : _termuxuKur,
             label: Text(
               _apkYolu == null
-                  ? 'Termux\'u indir ve kur'
-                  : 'Yükleme ekranını yeniden aç',
+                  ? tx('Termux\'u indir ve kur')
+                  : tx('Yükleme ekranını yeniden aç'),
             ),
           ),
           ValueListenableBuilder(
@@ -410,7 +412,10 @@ class _KurulumEkraniState extends State<KurulumEkrani>
                           valueListenable: _indirici.durum,
                           builder: (context, d, _) => Text(
                             oran != null && oran < 1
-                                ? '$d %${(oran * 100).round()}'
+                                ? tx('{d} %{p}', {
+                                    'd': d,
+                                    'p': (oran * 100).round(),
+                                  })
                                 : d,
                             style: t.textTheme.bodySmall?.copyWith(
                               color: r.onSurfaceVariant,
@@ -435,21 +440,23 @@ class _KurulumEkraniState extends State<KurulumEkrani>
                   Uri.parse(Termux.fdroidAdresi),
                   mode: LaunchMode.externalApplication,
                 ),
-                child: const Text('F-Droid\'den kur'),
+                child: Text(tx('F-Droid\'den kur')),
               ),
               const Spacer(),
               TextButton(
                 onPressed: _kontrol,
-                child: const Text('Kurdum, kontrol et'),
+                child: Text(tx('Kurdum, kontrol et')),
               ),
             ],
           ),
           Text(
-            'GitHub ve F-Droid sürümleri farklı imzalıdır; Termux eklentilerini aynı kaynaktan kur.',
+            tx(
+              'GitHub ve F-Droid sürümleri farklı imzalıdır; Termux eklentilerini aynı kaynaktan kur.',
+            ),
             style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
           ),
         ] else
-          FilledButton(onPressed: _kurulumaGec, child: const Text('Devam')),
+          FilledButton(onPressed: _kurulumaGec, child: Text(tx('Devam'))),
       ],
     );
   }
@@ -459,16 +466,12 @@ class _KurulumEkraniState extends State<KurulumEkrani>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Termux içinde kurulum', style: t.textTheme.titleMedium),
+        Text(tx('Termux içinde kurulum'), style: t.textTheme.titleMedium),
         const SizedBox(height: 8),
-        const Text(
-          '1. Aşağıdaki düğme komutu kopyalar ve Termux\'u açar.\n'
-          '2. Termux\'u ilk kez açıyorsan "Installing…" yazısı bitene kadar bekle.\n'
-          '3. Ekrana uzun bas → Paste (Yapıştır) → Enter.\n'
-          '4. Komut depoları günceller ve köprüyü kurar; 2–4 dakika sürer, soru '
-          'sormaz. Bitince Atölye\'ye kendiliğinden döner (dönmezse sen dön).\n\n'
-          'Depo hatası alırsan Termux\'ta "termux-change-repo" yazıp başka bir '
-          'ayna seç, sonra komutu yeniden yapıştır.',
+        Text(
+          tx(
+            '1. Aşağıdaki düğme komutu kopyalar ve Termux\'u açar.\n2. Termux\'u ilk kez açıyorsan "Installing…" yazısı bitene kadar bekle.\n3. Ekrana uzun bas → Paste (Yapıştır) → Enter.\n4. Komut depoları günceller ve köprüyü kurar; 2–4 dakika sürer, soru sormaz. Bitince Atölye\'ye kendiliğinden döner (dönmezse sen dön).\n\nDepo hatası alırsan Termux\'ta "termux-change-repo" yazıp başka bir ayna seç, sonra komutu yeniden yapıştır.',
+          ),
         ),
         const SizedBox(height: 12),
         Container(
@@ -491,7 +494,7 @@ class _KurulumEkraniState extends State<KurulumEkrani>
                   await Clipboard.setData(ClipboardData(text: _komut!));
                   await Termux.ac();
                 },
-          label: const Text('Kopyala ve Termux\'u aç'),
+          label: Text(tx('Kopyala ve Termux\'u aç')),
         ),
         const SizedBox(height: 16),
         Row(
@@ -506,10 +509,12 @@ class _KurulumEkraniState extends State<KurulumEkrani>
             Expanded(
               child: Text(
                 bagli
-                    ? 'Köprüye bağlandı.'
+                    ? tx('Köprüye bağlandı.')
                     : c.baglanti == BaglantiDurumu.yetkisiz
-                    ? 'Köprü çalışıyor ama anahtar eşleşmedi. Komutu yeniden çalıştır.'
-                    : 'Termux\'ta kurulum sürüyor; köprü bekleniyor…',
+                    ? tx(
+                        'Köprü çalışıyor ama anahtar eşleşmedi. Komutu yeniden çalıştır.',
+                      )
+                    : tx('Termux\'ta kurulum sürüyor; köprü bekleniyor…'),
               ),
             ),
           ],
@@ -524,17 +529,17 @@ class _KurulumEkraniState extends State<KurulumEkrani>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Araçlar ve ajanlar', style: t.textTheme.titleMedium),
+        Text(tx('Araçlar ve ajanlar'), style: t.textTheme.titleMedium),
         const SizedBox(height: 8),
         Text(
-          'Node.js, Git, GitHub CLI ve seçtiğin ajanlar kuruluyor. Termux\'u '
-          'açmana gerek yok; burada izleyebilirsin. İlk kurulumda yüzlerce MB '
-          'iner, birkaç dakika sürebilir.',
+          tx(
+            'Node.js, Git, GitHub CLI ve seçtiğin ajanlar kuruluyor. Termux\'u açmana gerek yok; burada izleyebilirsin. İlk kurulumda yüzlerce MB iner, birkaç dakika sürebilir.',
+          ),
           style: t.textTheme.bodyMedium?.copyWith(color: r.onSurfaceVariant),
         ),
         const SizedBox(height: 16),
         if (c.kopruGuncelleniyor)
-          const Row(
+          Row(
             children: [
               SizedBox(
                 width: 18,
@@ -542,7 +547,7 @@ class _KurulumEkraniState extends State<KurulumEkrani>
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
               SizedBox(width: 12),
-              Expanded(child: Text('Köprü güncelleniyor…')),
+              Expanded(child: Text(tx('Köprü güncelleniyor…'))),
             ],
           )
         else if (_paketHatasi != null) ...[
@@ -553,7 +558,7 @@ class _KurulumEkraniState extends State<KurulumEkrani>
               _paketlerBasladi = false;
               _paketlereGec();
             },
-            child: const Text('Yeniden dene'),
+            child: Text(tx('Yeniden dene')),
           ),
         ] else
           KurulumPaneli(
@@ -566,12 +571,9 @@ class _KurulumEkraniState extends State<KurulumEkrani>
           ),
         const SizedBox(height: 12),
         if (c.kurulum.basarili)
-          FilledButton(onPressed: _izinAdimina, child: const Text('Devam'))
+          FilledButton(onPressed: _izinAdimina, child: Text(tx('Devam')))
         else
-          TextButton(
-            onPressed: _izinAdimina,
-            child: const Text('Şimdilik geç'),
-          ),
+          TextButton(onPressed: _izinAdimina, child: Text(tx('Şimdilik geç'))),
       ],
     );
   }
@@ -611,18 +613,21 @@ class _KurulumEkraniState extends State<KurulumEkrani>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('İzinler', style: t.textTheme.titleMedium),
+        Text(tx('İzinler'), style: t.textTheme.titleMedium),
         const SizedBox(height: 8),
         Text(
-          'Birkaç küçük ayar: Atölye Termux\'u senin yerine yönetsin ve iş '
-          'bitince haber versin.',
+          tx(
+            'Birkaç küçük ayar: Atölye Termux\'u senin yerine yönetsin ve iş bitince haber versin.',
+          ),
           style: t.textTheme.bodyMedium?.copyWith(color: r.onSurfaceVariant),
         ),
         const SizedBox(height: 12),
         kart(
           Icons.terminal,
-          'Termux\'a komut gönderme',
-          'Köprü kapanırsa (telefon yeniden başlayınca) Atölye onu kendisi açar.',
+          tx('Termux\'a komut gönderme'),
+          tx(
+            'Köprü kapanırsa (telefon yeniden başlayınca) Atölye onu kendisi açar.',
+          ),
           _izinVar
               ? const Icon(Icons.check_circle, color: Color(0xFF22C55E))
               : FilledButton.tonal(
@@ -630,15 +635,16 @@ class _KurulumEkraniState extends State<KurulumEkrani>
                     final ok = await Termux.komutIzniIste();
                     if (mounted) setState(() => _izinVar = ok);
                   },
-                  child: const Text('İzin ver'),
+                  child: Text(tx('İzin ver')),
                 ),
         ),
         const SizedBox(height: 8),
         kart(
           Icons.notifications_outlined,
-          'Bildirimler',
-          'Ajan onay beklediğinde ya da işi bittiğinde haber verir; telefonu '
-              'cebine koyabilirsin.',
+          tx('Bildirimler'),
+          tx(
+            'Ajan onay beklediğinde ya da işi bittiğinde haber verir; telefonu cebine koyabilirsin.',
+          ),
           _bildirimIzni
               ? const Icon(Icons.check_circle, color: Color(0xFF22C55E))
               : FilledButton.tonal(
@@ -647,24 +653,25 @@ class _KurulumEkraniState extends State<KurulumEkrani>
                     final ok = await Bildirim.izinIste();
                     if (mounted) setState(() => _bildirimIzni = ok);
                   },
-                  child: const Text('İzin ver'),
+                  child: Text(tx('İzin ver')),
                 ),
         ),
         const SizedBox(height: 8),
         kart(
           Icons.battery_saver_outlined,
-          'Arka planda kesilmesin',
-          'Termux ayarlarında Pil → "Kısıtlama yok" seç; yoksa Android uzun '
-              'işleri öldürebilir.',
+          tx('Arka planda kesilmesin'),
+          tx(
+            'Termux ayarlarında Pil → "Kısıtlama yok" seç; yoksa Android uzun işleri öldürebilir.',
+          ),
           OutlinedButton(
             onPressed: Termux.termuxAyarlariniAc,
-            child: const Text('Aç'),
+            child: Text(tx('Aç')),
           ),
         ),
         const SizedBox(height: 16),
         FilledButton(
           onPressed: () => setState(() => _adim = 5),
-          child: const Text('Devam'),
+          child: Text(tx('Devam')),
         ),
       ],
     );
@@ -676,13 +683,12 @@ class _KurulumEkraniState extends State<KurulumEkrani>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Giriş', style: t.textTheme.titleMedium),
+        Text(tx('Giriş'), style: t.textTheme.titleMedium),
         const SizedBox(height: 8),
-        const Text(
-          'Hesabına tarayıcıda giriş yaparsın; Termux açılmaz. Atölye şifreni '
-          'ya da anahtarlarını görmez. Daha önce giriş yaptıysan bu adımı '
-          'atlayabilirsin: giriş bilgileri Termux\'ta saklanır, uygulama yeniden '
-          'kurulsa da kaybolmaz.',
+        Text(
+          tx(
+            'Hesabına tarayıcıda giriş yaparsın; Termux açılmaz. Atölye şifreni ya da anahtarlarını görmez. Daha önce giriş yaptıysan bu adımı atlayabilirsin: giriş bilgileri Termux\'ta saklanır, uygulama yeniden kurulsa da kaybolmaz.',
+          ),
         ),
         const SizedBox(height: 12),
         for (final ad in _secili)
@@ -694,21 +700,25 @@ class _KurulumEkraniState extends State<KurulumEkrani>
               title: Text(ad == 'claude' ? 'Claude Code' : 'Codex'),
               subtitle: Text(
                 ajanlar[ad]?['kurulu'] != true
-                    ? 'kurulu görünmüyor — bir önceki adımda hata olmuş olabilir'
+                    ? tx(
+                        'kurulu görünmüyor — bir önceki adımda hata olmuş olabilir',
+                      )
                     : ajanlar[ad]?['giris'] == true
-                    ? 'Giriş yapılmış · ${ajanlar[ad]?['surum'] ?? ''}'
-                    : (ajanlar[ad]?['surum'] as String? ?? 'kurulu'),
+                    ? tx('Giriş yapılmış · {v}', {
+                        'v': ajanlar[ad]?['surum'] ?? '',
+                      })
+                    : (ajanlar[ad]?['surum'] as String? ?? tx('kurulu')),
               ),
               trailing: ajanlar[ad]?['giris'] == true
                   ? TextButton(
                       onPressed: () => girisPenceresi(context, c, ad),
-                      child: const Text('Yeniden'),
+                      child: Text(tx('Yeniden')),
                     )
                   : FilledButton.tonal(
                       onPressed: ajanlar[ad]?['kurulu'] == true
                           ? () => girisPenceresi(context, c, ad)
                           : null,
-                      child: const Text('Giriş yap'),
+                      child: Text(tx('Giriş yap')),
                     ),
             ),
           ),
@@ -718,7 +728,7 @@ class _KurulumEkraniState extends State<KurulumEkrani>
             c.ayarlar.kurulumBitti = true;
             widget.bitti();
           },
-          child: const Text('Bitti, başla'),
+          child: Text(tx('Bitti, başla')),
         ),
       ],
     );
@@ -816,8 +826,8 @@ class _ElleBaglanState extends State<_ElleBaglan> {
       setState(() {
         _bekliyor = false;
         _hata = c.baglanti == BaglantiDurumu.yetkisiz
-            ? 'Anahtar yanlış.'
-            : 'Köprüye ulaşılamadı.';
+            ? tx('Anahtar yanlış.')
+            : tx('Köprüye ulaşılamadı.');
       });
     }
   }
@@ -829,15 +839,12 @@ class _ElleBaglanState extends State<_ElleBaglan> {
       children: [
         Text(
           MasaustuKopru.destekleniyor
-              ? 'Köprü bu bilgisayarda kendiliğinden başlatılır ve anahtarı '
-                    'okunur. Olmazsa elle başlatabilirsin:\n'
-                    '  python3 kopru/atolye_kopru.py\n'
-                    'Anahtarı görmek için:\n'
-                    '  python3 kopru/atolye_kopru.py --token-goster'
-              : 'Bu cihazda Termux yok. Köprüyü kendin başlat:\n'
-                    '  python3 kopru/atolye_kopru.py\n'
-                    'Anahtarı görmek için:\n'
-                    '  python3 kopru/atolye_kopru.py --token-goster',
+              ? tx(
+                  'Köprü bu bilgisayarda kendiliğinden başlatılır ve anahtarı okunur. Olmazsa elle başlatabilirsin:\n  python3 kopru/atolye_kopru.py\nAnahtarı görmek için:\n  python3 kopru/atolye_kopru.py --token-goster',
+                )
+              : tx(
+                  'Bu cihazda Termux yok. Köprüyü kendin başlat:\n  python3 kopru/atolye_kopru.py\nAnahtarı görmek için:\n  python3 kopru/atolye_kopru.py --token-goster',
+                ),
           style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
         ),
         const SizedBox(height: 16),
@@ -849,7 +856,7 @@ class _ElleBaglanState extends State<_ElleBaglan> {
         const SizedBox(height: 8),
         TextField(
           controller: _token,
-          decoration: const InputDecoration(labelText: 'Anahtar'),
+          decoration: InputDecoration(labelText: tx('Anahtar')),
           onSubmitted: (_) => _baglan(),
         ),
         if (_hata != null)
@@ -863,7 +870,7 @@ class _ElleBaglanState extends State<_ElleBaglan> {
         const SizedBox(height: 16),
         FilledButton(
           onPressed: _bekliyor ? null : _baglan,
-          child: const Text('Bağlan'),
+          child: Text(tx('Bağlan')),
         ),
       ],
     );

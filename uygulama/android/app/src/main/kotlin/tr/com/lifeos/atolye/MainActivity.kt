@@ -76,7 +76,7 @@ class MainActivity : FlutterActivity() {
                         val niyet = Intent(this@MainActivity, AtolyeServisi::class.java)
                         try {
                             if (call.argument<Boolean>("calisiyor") == true) {
-                                val baslik = call.argument<String>("baslik") ?: "Atölye açık"
+                                val baslik = call.argument<String>("baslik") ?: Dil.m(this@MainActivity, "Atölye açık", "Atölye is running")
                                 val metin = call.argument<String>("metin") ?: ""
                                 val oturum = call.argument<String>("oturum")
                                 val ilerleme = call.argument<Boolean>("ilerleme") ?: true
@@ -192,7 +192,7 @@ class MainActivity : FlutterActivity() {
                     "ac" -> {
                         val niyet = packageManager.getLaunchIntentForPackage(termux)
                         if (niyet == null) {
-                            result.error("yok", "Termux kurulu değil", null)
+                            result.error("yok", Dil.m(this@MainActivity, "Termux kurulu değil", "Termux is not installed"), null)
                         } else {
                             startActivity(niyet.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                             result.success(null)

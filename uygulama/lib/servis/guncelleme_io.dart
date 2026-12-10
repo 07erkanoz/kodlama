@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../dil/dil.dart';
 import 'termux_indir_io.dart' show AccumulatorSink;
 
 /// Deponun son sürümleri (GitHub API, giriş gerekmez).
@@ -19,7 +20,7 @@ Future<List<dynamic>> surumleriGetir(String depo) async {
       ..set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
     final yanit = await istek.close();
     if (yanit.statusCode != 200) {
-      throw HttpException('GitHub yanıtı ${yanit.statusCode}');
+      throw HttpException(tx('GitHub yanıtı {k}', {'k': yanit.statusCode}));
     }
     return jsonDecode(await yanit.transform(utf8.decoder).join())
         as List<dynamic>;
@@ -54,7 +55,7 @@ Future<String> surumuIndir(
     ozetci.close();
     if (ozet.events.single.toString() != sha256) {
       await hedef.delete();
-      throw StateError('İndirilen APK doğrulanamadı (SHA-256 eşleşmedi)');
+      throw StateError(tx('İndirilen APK doğrulanamadı (SHA-256 eşleşmedi)'));
     }
   }
   return hedef.path;
@@ -102,7 +103,7 @@ Future<void> surdurerekIndir(
       if (gelen > 0 && yanit.statusCode == 200) {
         gelen = 0; // sunucu kaldığı yerden vermedi: baştan
       } else if (yanit.statusCode != 200 && yanit.statusCode != 206) {
-        throw HttpException('APK alınamadı (${yanit.statusCode})');
+        throw HttpException(tx('APK alınamadı ({k})', {'k': yanit.statusCode}));
       }
       if (yanit.statusCode == 200 && yanit.contentLength > 0) {
         toplam = yanit.contentLength;
@@ -131,7 +132,9 @@ Future<void> surdurerekIndir(
       yazici = null;
       final t = toplam;
       if (t != null && gelen < t) {
-        throw HttpException('bağlantı erken kapandı ($gelen / $t)');
+        throw HttpException(
+          tx('bağlantı erken kapandı ({a} / {b})', {'a': gelen, 'b': t}),
+        );
       }
       sonHata = null;
       break;
@@ -146,8 +149,11 @@ Future<void> surdurerekIndir(
   }
   if (sonHata != null) {
     throw HttpException(
-      'indirme $deneme denemede tamamlanamadı '
-      '(${(gelen / 1048576).toStringAsFixed(1)} MB alındı): $sonHata',
+      tx('indirme {n} denemede tamamlanamadı ({mb} MB alındı): {e}', {
+        'n': deneme,
+        'mb': (gelen / 1048576).toStringAsFixed(1),
+        'e': sonHata,
+      }),
     );
   }
 }

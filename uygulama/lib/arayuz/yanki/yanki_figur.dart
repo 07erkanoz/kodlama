@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../../dil/dil.dart';
 import '../../model/sesli_konusma.dart';
 import '../tema.dart';
 import 'figurler.dart';
@@ -12,12 +13,12 @@ import 'kure.dart';
 
 /// Sesli konuşmanın görünüm seçenekleri: sade ya da LifeOS Yankı'nın
 /// figürlerinden biri.
-const sesGorunumleri = [
-  ('kure', 'Işık', 'Akan renkli ışık küresi'),
-  ('sade', 'Sade', 'Yalnız durum ve yazı'),
-  ('yanki', 'Yankı', 'Dalga, enerji küresi ve ağ'),
-  ('ag', 'Ağ', 'Geodezik küre'),
-  ('dalga', 'Dalga', 'Işık halkası'),
+List<(String, String, String)> get sesGorunumleri => [
+  ('kure', tx('Işık'), tx('Akan renkli ışık küresi')),
+  ('sade', tx('Sade'), tx('Yalnız durum ve yazı')),
+  ('yanki', 'Yankı', tx('Dalga, enerji küresi ve ağ')),
+  ('ag', tx('Ağ'), tx('Geodezik küre')),
+  ('dalga', tx('Dalga'), tx('Işık halkası')),
 ];
 
 /// Figürlerin arka planı: ışıkla çizilirler, koyu zeminde görünürler.
@@ -168,18 +169,19 @@ class _YankiEkraniState extends State<YankiEkrani> {
                 ? ses.satirlar.sublist(ses.satirlar.length - 3)
                 : ses.satirlar;
             final durum = switch (ses.durum) {
-              SesDurumu.kapali => 'Kapalı',
-              SesDurumu.baglaniyor => 'Bağlanıyor…',
-              SesDurumu.dinliyor => ses.sessiz ? 'Sessizde' : 'Dinliyor',
-              SesDurumu.konusuyor => 'Konuşuyor',
-              SesDurumu.calisiyor => 'Çalışıyor',
+              SesDurumu.kapali => tx('Kapalı'),
+              SesDurumu.baglaniyor => tx('Bağlanıyor…'),
+              SesDurumu.dinliyor =>
+                ses.sessiz ? tx('Sessizde') : tx('Dinliyor'),
+              SesDurumu.konusuyor => tx('Konuşuyor'),
+              SesDurumu.calisiyor => tx('Çalışıyor'),
             };
             return Column(
               children: [
                 Align(
                   alignment: Alignment.centerLeft,
                   child: IconButton(
-                    tooltip: 'Küçült',
+                    tooltip: tx('Küçült'),
                     color: yazi,
                     icon: const Icon(Icons.keyboard_arrow_down_rounded),
                     onPressed: () => Navigator.of(context).maybePop(),
@@ -257,7 +259,9 @@ class _YankiEkraniState extends State<YankiEkrani> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     IconButton.filledTonal(
-                      tooltip: ses.sessiz ? 'Mikrofonu aç' : 'Sessize al',
+                      tooltip: ses.sessiz
+                          ? tx('Mikrofonu aç')
+                          : tx('Sessize al'),
                       iconSize: 28,
                       onPressed: ses.acik ? ses.sessizeAl : null,
                       icon: Icon(
@@ -266,7 +270,7 @@ class _YankiEkraniState extends State<YankiEkrani> {
                     ),
                     const SizedBox(width: 28),
                     IconButton.filled(
-                      tooltip: 'Bitir',
+                      tooltip: tx('Bitir'),
                       iconSize: 28,
                       style: IconButton.styleFrom(
                         backgroundColor: const Color(0xFFE5484D),

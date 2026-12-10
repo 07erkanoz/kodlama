@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../arayuz/ortak.dart';
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../model/kurulum.dart';
 
@@ -31,19 +32,19 @@ class KurulumPaneli extends StatelessWidget {
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
               const SizedBox(width: 12),
-              Text('Kurulum başlatılıyor…', style: t.textTheme.bodyMedium),
+              Text(tx('Kurulum başlatılıyor…'), style: t.textTheme.bodyMedium),
             ],
           );
         }
         final (simge, baslik, renk) = k.calisiyor
-            ? (null, 'Kuruluyor…', r.primary)
+            ? (null, tx('Kuruluyor…'), r.primary)
             : k.basarili
             ? (
                 Icons.check_circle,
-                'Kurulum tamamlandı',
+                tx('Kurulum tamamlandı'),
                 const Color(0xFF22C55E),
               )
-            : (Icons.error_outline, 'Kurulum tamamlanamadı', r.error);
+            : (Icons.error_outline, tx('Kurulum tamamlanamadı'), r.error);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -121,7 +122,7 @@ class KurulumPaneli extends StatelessWidget {
               data: t.copyWith(dividerColor: Colors.transparent),
               child: ExpansionTile(
                 tilePadding: EdgeInsets.zero,
-                title: Text('Ayrıntılar', style: t.textTheme.labelLarge),
+                title: Text(tx('Ayrıntılar'), style: t.textTheme.labelLarge),
                 dense: true,
                 children: [_Cikti(satirlar: k.satirlar)],
               ),
@@ -131,7 +132,7 @@ class KurulumPaneli extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: TextButton(
                   onPressed: calisma.kurulumuIptalEt,
-                  child: const Text('İptal'),
+                  child: Text(tx('İptal')),
                 ),
               ),
             if (k.basarisiz && yenidenDene != null)
@@ -140,7 +141,7 @@ class KurulumPaneli extends StatelessWidget {
                 child: FilledButton.tonalIcon(
                   onPressed: yenidenDene,
                   icon: const Icon(Icons.refresh, size: 18),
-                  label: const Text('Yeniden dene'),
+                  label: Text(tx('Yeniden dene')),
                 ),
               ),
           ],
@@ -153,7 +154,7 @@ class KurulumPaneli extends StatelessWidget {
   static String _hataOzeti(KurulumDurumu k) {
     final uyari = k.satirlar.where((s) => s.tur == 'uyari').lastOrNull;
     final son = uyari ?? k.satirlar.lastOrNull;
-    final metin = son?.metin ?? 'Çıkış kodu ${k.kod}.';
+    final metin = son?.metin ?? tx('Çıkış kodu {k}.', {'k': k.kod});
     return metin.length > 220 ? '${metin.substring(0, 220)}…' : metin;
   }
 }
@@ -228,11 +229,12 @@ Future<void> kurulumuCalistir(
       final uygulamada = await c.kurulumuBaslat(ajanlar: ajanlar);
       if (!uygulamada) {
         mesaj.showSnackBar(
-          const SnackBar(
-            duration: Duration(seconds: 7),
+          SnackBar(
+            duration: const Duration(seconds: 7),
             content: Text(
-              'Köprü eski; kurulum komutu kopyalandı. Termux\'ta uzun bas → '
-              'Paste → Enter. Önce Ayarlar → Köprü → "Köprüyü güncelle" daha kolay.',
+              tx(
+                'Köprü eski; kurulum komutu kopyalandı. Termux\'ta uzun bas → Paste → Enter. Önce Ayarlar → Köprü → "Köprüyü güncelle" daha kolay.',
+              ),
             ),
           ),
         );

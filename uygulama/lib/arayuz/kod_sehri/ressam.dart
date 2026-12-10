@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../../dil/dil.dart';
 import 'sehir.dart';
 
 /// Kamera: hedefin çevresinde dönen, yukarıdan bakan basit bir perspektif.
@@ -146,21 +147,21 @@ class SehirRessami extends CustomPainter {
   void _altEtiketleri(Canvas c) {
     for (final a in oyun.altlar.values) {
       final ne = switch (a.tur) {
-        'oku' => 'OKUYOR',
-        'ara' => 'TARIYOR',
-        'yaz' => 'DÜZENLİYOR',
-        'komut' => 'KOMUT',
-        'test' => a.basarili == false ? 'TEST KALDI' : 'TEST',
-        'web' => 'WEB',
-        'arac' => 'ARAÇ',
-        'bitti' => a.basarili == false ? 'HATA' : 'BİTTİ',
-        _ => 'BAŞLIYOR',
+        'oku' => tx('OKUYOR'),
+        'ara' => tx('TARIYOR'),
+        'yaz' => tx('DÜZENLİYOR'),
+        'komut' => tx('KOMUT'),
+        'test' => a.basarili == false ? tx('TEST KALDI') : tx('TEST'),
+        'web' => tx('WEB'),
+        'arac' => tx('ARAÇ'),
+        'bitti' => a.basarili == false ? tx('HATA') : tx('BİTTİ'),
+        _ => tx('BAŞLIYOR'),
       };
       final (p, d) = kam.izdus(a.robot.p);
       _etiket(
         c,
         p.translate(0, -kam.olcek(d) * 1.05),
-        'ALT ${a.no} · $ne',
+        tx('ALT {n} · {ne}', {'n': a.no, 'ne': ne}),
         a.tur == 'bitti' && a.basarili == false
             ? const Color(0xFFFF5A6A)
             : a.robot.renk,
@@ -176,42 +177,45 @@ class SehirRessami extends CustomPainter {
     final yd = oyun.yeniden;
     final (String, Color)? et = o != null
         ? (
-            'ONAY BEKLİYOR${oyun.onaylar.length > 1 ? ' ×${oyun.onaylar.length}' : ''}',
+            '${tx('ONAY BEKLİYOR')}${oyun.onaylar.length > 1 ? ' ×${oyun.onaylar.length}' : ''}',
             const Color(0xFFFFB547),
           )
         : yd != null
         ? (
-            'YENİDEN DENİYOR · ${yd.$1}${yd.$2 != null ? '/${yd.$2}' : ''}',
+            '${tx('YENİDEN DENİYOR')} · ${yd.$1}${yd.$2 != null ? '/${yd.$2}' : ''}',
             const Color(0xFFFFB547),
           )
         : e == null
-        ? (oyun.dusunuyor ? ('DÜŞÜNÜYOR', const Color(0xFFC4B5FD)) : null)
+        ? (oyun.dusunuyor ? (tx('DÜŞÜNÜYOR'), const Color(0xFFC4B5FD)) : null)
         : e.basarili == false && e.gosterildi
-        ? ('HATA', const Color(0xFFFF5A6A))
+        ? (tx('HATA'), const Color(0xFFFF5A6A))
         : switch (e.tur) {
-            'oku' => ('OKUYOR', const Color(0xFF62D0FF)),
+            'oku' => (tx('OKUYOR'), const Color(0xFF62D0FF)),
             'ara' =>
               e.duraklar.isEmpty && e.basarili == null
-                  ? ('TARANIYOR', const Color(0xFFA78BFA))
+                  ? (tx('TARANIYOR'), const Color(0xFFA78BFA))
                   : e.duraklar.isEmpty
-                  ? ('EŞLEŞME YOK', const Color(0xFFA78BFA))
-                  : ('BULDU · ${e.duraklar.length}', const Color(0xFFA78BFA)),
-            'yaz' => ('DÜZENLİYOR', const Color(0xFFFFD38A)),
-            'yeni' => ('YENİ DOSYA', const Color(0xFFFFD38A)),
+                  ? (tx('EŞLEŞME YOK'), const Color(0xFFA78BFA))
+                  : (
+                      '${tx('BULDU')} · ${e.duraklar.length}',
+                      const Color(0xFFA78BFA),
+                    ),
+            'yaz' => (tx('DÜZENLİYOR'), const Color(0xFFFFD38A)),
+            'yeni' => (tx('YENİ DOSYA'), const Color(0xFFFFD38A)),
             'test' => (
               e.basarili == null
-                  ? 'TEST'
+                  ? tx('TEST')
                   : e.basarili!
-                  ? 'TEST GEÇTİ'
-                  : 'TEST KALDI',
+                  ? tx('TEST GEÇTİ')
+                  : tx('TEST KALDI'),
               const Color(0xFF4ADE80),
             ),
-            'komut' => ('KOMUT', const Color(0xFF62D0FF)),
-            'web' => ('WEB', const Color(0xFF93C5FD)),
-            'yan' => ('YAN AJAN', const Color(0xFFDCEFFF)),
-            'dusun' => ('PLAN', const Color(0xFFC4B5FD)),
-            'izle' => ('ÇALIŞIYOR', const Color(0xFF62D0FF)),
-            _ => ('ARAÇ', const Color(0xFF94A3B8)),
+            'komut' => (tx('KOMUT'), const Color(0xFF62D0FF)),
+            'web' => (tx('WEB'), const Color(0xFF93C5FD)),
+            'yan' => (tx('YAN AJAN'), const Color(0xFFDCEFFF)),
+            'dusun' => (tx('PLAN'), const Color(0xFFC4B5FD)),
+            'izle' => (tx('ÇALIŞIYOR'), const Color(0xFF62D0FF)),
+            _ => (tx('ARAÇ'), const Color(0xFF94A3B8)),
           };
     if (et == null) return;
     final (p, d) = kam.izdus(oyun.robot.p);

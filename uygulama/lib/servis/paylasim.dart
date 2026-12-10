@@ -12,18 +12,15 @@ class Paylasim {
 
   static Paylasim? _coz(Object? ham) {
     if (ham is! Map) return null;
-    final p = Paylasim(
-      (ham['metin'] as String?) ?? '',
-      [
-        for (final d in (ham['dosyalar'] as List?) ?? const [])
-          if (d is Map)
-            (
-              ad: '${d['ad']}',
-              yol: '${d['yol']}',
-              boyut: (d['boyut'] as num?)?.toInt() ?? 0,
-            ),
-      ],
-    );
+    final p = Paylasim((ham['metin'] as String?) ?? '', [
+      for (final d in (ham['dosyalar'] as List?) ?? const [])
+        if (d is Map)
+          (
+            ad: '${d['ad']}',
+            yol: '${d['yol']}',
+            boyut: (d['boyut'] as num?)?.toInt() ?? 0,
+          ),
+    ]);
     return p.bos ? null : p;
   }
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 import 'ssh_hatasi.dart';
 
@@ -29,21 +30,21 @@ Future<String?> _elleYaz(BuildContext context, String ad, String yol) async {
   final v = await showDialog<String>(
     context: context,
     builder: (context) => AlertDialog(
-      title: Text('$ad üzerinde klasör'),
+      title: Text(tx('{ad} üzerinde klasör', {'ad': ad})),
       content: TextField(
         controller: d,
         autofocus: true,
-        decoration: const InputDecoration(hintText: '/home/kullanici/proje'),
+        decoration: InputDecoration(hintText: tx('/home/kullanici/proje')),
         onSubmitted: (v) => Navigator.pop(context, v),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Vazgeç'),
+          child: Text(tx('Vazgeç')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, d.text),
-          child: const Text('Tamam'),
+          child: Text(tx('Tamam')),
         ),
       ],
     ),
@@ -114,7 +115,10 @@ class _UzakKlasorSeciciState extends State<_UzakKlasorSecici> {
       if (_yol == null && yol != '~') {
         await _ac('~');
         if (mounted) {
-          setState(() => _hata = '$yol açılamadı; ev klasörü açıldı.');
+          setState(
+            () =>
+                _hata = tx('{yol} açılamadı; ev klasörü açıldı.', {'yol': yol}),
+          );
         }
       }
     } finally {
@@ -135,21 +139,21 @@ class _UzakKlasorSeciciState extends State<_UzakKlasorSecici> {
     final ad = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Yeni klasör'),
+        title: Text(tx('Yeni klasör')),
         content: TextField(
           controller: d,
           autofocus: true,
-          decoration: const InputDecoration(hintText: 'proje-adi'),
+          decoration: InputDecoration(hintText: tx('proje-adi')),
           onSubmitted: (v) => Navigator.pop(context, v),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, d.text),
-            child: const Text('Oluştur'),
+            child: Text(tx('Oluştur')),
           ),
         ],
       ),
@@ -182,19 +186,19 @@ class _UzakKlasorSeciciState extends State<_UzakKlasorSecici> {
       child: Scaffold(
         appBar: AppBar(
           leading: IconButton(
-            tooltip: 'Kapat',
+            tooltip: tx('Kapat'),
             icon: const Icon(Icons.close_rounded),
             onPressed: () => Navigator.of(context).pop(),
           ),
-          title: Text('$_ad · klasör seç'),
+          title: Text(tx('{ad} · klasör seç', {'ad': _ad})),
           actions: [
             IconButton(
-              tooltip: 'Yolu yaz',
+              tooltip: tx('Yolu yaz'),
               icon: const Icon(Icons.edit_outlined),
               onPressed: _yukleniyor ? null : _elle,
             ),
             IconButton(
-              tooltip: 'Yeni klasör',
+              tooltip: tx('Yeni klasör'),
               icon: const Icon(Icons.create_new_folder_outlined),
               onPressed: _yukleniyor || yol == null ? null : _yeniKlasor,
             ),
@@ -210,14 +214,14 @@ class _UzakKlasorSeciciState extends State<_UzakKlasorSecici> {
                 child: Row(
                   children: [
                     IconButton(
-                      tooltip: 'Üst klasör',
+                      tooltip: tx('Üst klasör'),
                       onPressed: yol == null || yol == '/' || _yukleniyor
                           ? null
                           : () => _ac(_ust(yol)),
                       icon: const Icon(Icons.arrow_upward_rounded),
                     ),
                     IconButton(
-                      tooltip: 'Ev klasörü',
+                      tooltip: tx('Ev klasörü'),
                       onPressed: _yukleniyor ? null : () => _ac('~'),
                       icon: const Icon(Icons.home_outlined),
                     ),
@@ -274,7 +278,7 @@ class _UzakKlasorSeciciState extends State<_UzakKlasorSecici> {
               child: gorunen.isEmpty && !_yukleniyor
                   ? Center(
                       child: Text(
-                        yol == null ? '' : 'Bu klasörde alt klasör yok.',
+                        yol == null ? '' : tx('Bu klasörde alt klasör yok.'),
                         style: TextStyle(color: r.onSurfaceVariant),
                       ),
                     )
@@ -287,8 +291,10 @@ class _UzakKlasorSeciciState extends State<_UzakKlasorSecici> {
                                 setState(() => _gizliler = !_gizliler),
                             child: Text(
                               _gizliler
-                                  ? 'Gizli klasörleri sakla'
-                                  : 'Gizli klasörleri göster ($gizliSayisi)',
+                                  ? tx('Gizli klasörleri sakla')
+                                  : tx('Gizli klasörleri göster ({n})', {
+                                      'n': gizliSayisi,
+                                    }),
                             ),
                           );
                         }
@@ -319,8 +325,12 @@ class _UzakKlasorSeciciState extends State<_UzakKlasorSecici> {
                   icon: const Icon(Icons.check_rounded),
                   label: Text(
                     yol == null
-                        ? 'Bu klasörde çalış'
-                        : 'Bu klasörde çalış: ${yol.split('/').last.isEmpty ? '/' : yol.split('/').last}',
+                        ? tx('Bu klasörde çalış')
+                        : tx('Bu klasörde çalış: {ad}', {
+                            'ad': yol.split('/').last.isEmpty
+                                ? '/'
+                                : yol.split('/').last,
+                          }),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),

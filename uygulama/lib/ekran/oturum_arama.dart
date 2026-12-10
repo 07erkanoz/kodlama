@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../arayuz/ortak.dart';
 import '../model/calisma.dart';
+import '../dil/dil.dart';
 
 /// Bütün oturumlarda arama: kullanıcı mesajları ve ajan yanıtları. Sonuca
 /// dokununca o oturum açılır.
@@ -71,8 +72,8 @@ class _OturumAramaState extends State<OturumArama> {
           autofocus: true,
           onChanged: _degisti,
           onSubmitted: (v) => _ara(v.trim()),
-          decoration: const InputDecoration(
-            hintText: 'Oturumlarda ara',
+          decoration: InputDecoration(
+            hintText: tx('Oturumlarda ara'),
             border: InputBorder.none,
             enabledBorder: InputBorder.none,
             focusedBorder: InputBorder.none,
@@ -91,7 +92,7 @@ class _OturumAramaState extends State<OturumArama> {
           : _sonuclar.isEmpty
           ? Center(
               child: Text(
-                _son.length < 2 ? 'En az iki harf yaz.' : 'Sonuç yok.',
+                _son.length < 2 ? tx('En az iki harf yaz.') : tx('Sonuç yok.'),
                 style: TextStyle(color: r.onSurfaceVariant),
               ),
             )
@@ -116,7 +117,7 @@ class _OturumAramaState extends State<OturumArama> {
                     TextSpan(
                       children: [
                         TextSpan(
-                          text: x['ev'] == 'kullanici' ? 'Sen: ' : '',
+                          text: x['ev'] == 'kullanici' ? tx('Sen: ') : '',
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                         if (vurgu) ...[

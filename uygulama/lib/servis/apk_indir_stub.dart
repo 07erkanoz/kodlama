@@ -1,4 +1,5 @@
 import 'indirme_iptali.dart';
+import '../dil/dil.dart';
 
 /// Web'de APK indirilip kurulamaz.
 Future<String> apkIndir(
@@ -7,4 +8,4 @@ Future<String> apkIndir(
   void Function(double? oran)? ilerleme,
   int? boyut,
   IndirmeIptali? iptal,
-}) => throw UnsupportedError('APK yalnızca Android\'de kurulabilir');
+}) => throw UnsupportedError(tx('APK yalnızca Android\'de kurulabilir'));

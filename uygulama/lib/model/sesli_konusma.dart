@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import '../dil/dil.dart';
 import '../servis/kopru_istemci.dart';
 
 enum SesDurumu { kapali, baglaniyor, dinliyor, konusuyor, calisiyor }
@@ -130,7 +131,7 @@ class SesliKonusma extends ChangeNotifier {
             if (durum == SesDurumu.baglaniyor) _ver(SesDurumu.dinliyor);
           } else if (c == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
               c == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
-            hata ??= 'Ses bağlantısı koptu.';
+            hata ??= tx('Ses bağlantısı koptu.');
             unawaited(bitir());
           }
         };
@@ -180,15 +181,17 @@ class SesliKonusma extends ChangeNotifier {
   static String _acikla(Object e) {
     final s = '$e';
     if (e is TimeoutException) {
-      return 'Codex sesi zamanında cevap vermedi. Biraz sonra yeniden dene.';
+      return tx(
+        'Codex sesi zamanında cevap vermedi. Biraz sonra yeniden dene.',
+      );
     }
     if (s.contains('Permission') || s.contains('NotAllowed')) {
-      return 'Mikrofon izni verilmedi.';
+      return tx('Mikrofon izni verilmedi.');
     }
     if (s.contains('login') || s.contains('auth')) {
-      return 'Codex\'e giriş yapılmamış (Ayarlar › Ajanlar › Giriş yap).';
+      return tx('Codex\'e giriş yapılmamış (Ayarlar › Ajanlar › Giriş yap).');
     }
-    return 'Sesli konuşma açılamadı: $s';
+    return tx('Sesli konuşma açılamadı: {e}', {'e': s});
   }
 
   void hatayiKapat() {
@@ -285,7 +288,7 @@ class SesliKonusma extends ChangeNotifier {
     final calisiyor = ajanCalisiyor();
     if (calisiyor) _sonEtkinlik = DateTime.now();
     if (!calisiyor && sessizlik > sessizlikSiniri) {
-      satirlar.add(SesSatiri(false, '(Sessizlik uzadı, konuşma kapandı.)'));
+      satirlar.add(SesSatiri(false, tx('(Sessizlik uzadı, konuşma kapandı.)')));
       unawaited(bitir());
       return;
     }
@@ -306,7 +309,7 @@ class SesliKonusma extends ChangeNotifier {
           y.complete(e['sdp'] as String? ?? '');
         }
       case 'hata':
-        hata = 'Ses: ${e['metin'] ?? ''}';
+        hata = tx('Ses: {m}', {'m': e['metin'] ?? ''});
         if (_yanit case final y? when !y.isCompleted) {
           y.completeError(StateError(hata!));
         } else {
@@ -320,9 +323,11 @@ class SesliKonusma extends ChangeNotifier {
         // konuşma sessizce kaybolmasın.
         if (_pc != null && _yanit?.isCompleted != false) {
           final neden = (e['neden'] as String? ?? '').trim();
-          hata ??=
-              'Sesli konuşma karşı taraftan kapandı'
-              '${neden.isEmpty ? '' : ' ($neden)'}.';
+          hata ??= neden.isEmpty
+              ? tx('Sesli konuşma karşı taraftan kapandı.')
+              : tx('Sesli konuşma karşı taraftan kapandı ({neden}).', {
+                  'neden': neden,
+                });
           unawaited(bitir());
         }
       case 'parca':
@@ -392,12 +397,18 @@ bool durdurmaSozu(String soz) {
     'sus', 'susabilirsin', 'yeter',
     'dur', 'bitir', 'bitirelim', 'bitirebilirsin', 'bitirir',
     'görüşürüz', 'görüşmek', 'hoşçakal', 'hoşça',
+    // İngilizce
+    'stop', 'bye', 'goodbye', 'enough', 'quit', 'hang',
   };
   const dolgu = {
     'tamam', 'artık', 'lütfen', 'şimdi', 'hadi', 'haydi', 'peki', 'ok', //
     'okey', 'evet', 'konuşmayı', 'sohbeti', 'sesi', 'bu', 'kadar', 've',
     'teşekkürler', 'teşekkür', 'ederim', 'sağol', 'sağ', 'ol', 'kal',
     'üzere', 'mısın', 'misin',
+    // İngilizce
+    'okay', 'please', 'now', 'thanks', 'thank', 'you', 'that', 's', 'is',
+    'all', 'up', 'the', 'conversation', 'call', 'good', 'alright', 'for',
+    'today', 'talking', 'can', 'could', 'we',
   };
   return kelimeler.any(kapatma.contains) &&
       kelimeler.every((k) => kapatma.contains(k) || dolgu.contains(k));

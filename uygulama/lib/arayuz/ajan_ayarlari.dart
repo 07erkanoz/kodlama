@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 import 'ayar_paneli.dart';
 import 'mesaj_kutusu.dart';
@@ -7,43 +8,43 @@ import 'ortak.dart';
 
 /// Köprü model listesini veremezse (eski köprü, bağlantı yok) kullanılan
 /// yerleşik liste. Claude CLI takma adları her zaman en güncel modele gider.
-const _yedekModeller = <String, List<Map<String, dynamic>>>{
+Map<String, List<Map<String, dynamic>>> get _yedekModeller => {
   'claude': [
     {
       'id': 'opus',
       'ad': 'Opus',
-      'aciklama': 'En güçlü, karmaşık işler',
+      'aciklama': tx('En güçlü, karmaşık işler'),
       'effortlar': _claudeEffort,
     },
     {
       'id': 'sonnet',
       'ad': 'Sonnet',
-      'aciklama': 'Hızlı ve dengeli',
+      'aciklama': tx('Hızlı ve dengeli'),
       'effortlar': _claudeEffort,
     },
     {
       'id': 'fable',
       'ad': 'Fable',
-      'aciklama': 'Uzun ve derin işler',
+      'aciklama': tx('Uzun ve derin işler'),
       'effortlar': _claudeEffort,
     },
     {
       'id': 'haiku',
       'ad': 'Haiku',
-      'aciklama': 'En hızlı, basit işler',
+      'aciklama': tx('En hızlı, basit işler'),
       'effortlar': _claudeEffort,
     },
   ],
 };
 const _claudeEffort = ['low', 'medium', 'high', 'xhigh', 'max'];
 const _yedekEffort = ['low', 'medium', 'high', 'xhigh'];
-const _effortAdlari = {
-  'minimal': 'En az',
-  'low': 'Düşük',
-  'medium': 'Orta',
-  'high': 'Yüksek',
-  'xhigh': 'Çok yüksek',
-  'max': 'En yüksek',
+Map<String, String> get _effortAdlari => {
+  'minimal': tx('En az'),
+  'low': tx('Düşük'),
+  'medium': tx('Orta'),
+  'high': tx('Yüksek'),
+  'xhigh': tx('Çok yüksek'),
+  'max': tx('En yüksek'),
   'ultra': 'Ultra',
 };
 
@@ -67,7 +68,7 @@ Widget modelCipi({
   builder: (context) {
     final b = _ajanBilgisi(calisma, ajan, model);
     final modelAdi = model == null
-        ? (b.secili != null ? '${b.secili!['ad']}' : 'Varsayılan')
+        ? (b.secili != null ? '${b.secili!['ad']}' : tx('Varsayılan'))
         : '${b.secili?['ad'] ?? model}';
     // Seçilmemişse ajanın kendi ayarındaki düzey (köprü bildirir).
     final etkinEffort = effort ?? b.secili?['varsayilan_effort'] as String?;
@@ -98,13 +99,13 @@ Widget modelCipi({
             },
             modSec: (_) {},
           ))
-            if (bolum.baslik != 'Onay biçimi') bolum,
+            if (bolum.baslik != tx('Onay biçimi')) bolum,
         ],
       );
     }
 
     return AracDugmesi(
-      ipucu: '${ajanAdi(ajan)}: model ve düşünme gücü',
+      ipucu: tx('{ajan}: model ve düşünme gücü', {'ajan': ajanAdi(ajan)}),
       onTap: etkin ? ac : null,
       cocuklar: [
         if (rozet) ...[
@@ -133,14 +134,14 @@ Widget modelCipi({
   required void Function(String? model) modelSec,
   required void Function(String? effort) effortSec,
   required void Function(String mod) modSec,
-  String altBaslik = 'Bu oturumun ayarları',
+  String? altBaslik,
   Listenable? dinle,
   bool etkin = true,
 }) {
   final a = ayar();
   final b = _ajanBilgisi(calisma, a.ajan, a.model);
   final modelAdi = a.model == null
-      ? (b.secili != null ? '${b.secili!['ad']}' : 'Varsayılan model')
+      ? (b.secili != null ? '${b.secili!['ad']}' : tx('Varsayılan model'))
       : '${b.secili?['ad'] ?? a.model}';
   final etkinEffort = a.effort ?? b.secili?['varsayilan_effort'] as String?;
   final sira = etkinEffort == null ? 0 : b.effortlar.indexOf(etkinEffort) + 1;
@@ -149,7 +150,7 @@ Widget modelCipi({
   void ac(BuildContext context) => ayarPaneliAc(
     context,
     baslik: ajanAdi(ayar().ajan),
-    altBaslik: altBaslik,
+    altBaslik: altBaslik ?? tx('Bu oturumun ayarları'),
     onde: AjanRozeti(ajan: ayar().ajan, boyut: 32),
     dinle: Listenable.merge([calisma, ?dinle]),
     bolumler: () {
@@ -170,7 +171,7 @@ Widget modelCipi({
   return (
     model: Builder(
       builder: (context) => AracDugmesi(
-        ipucu: 'Model ve düşünme gücü',
+        ipucu: tx('Model ve düşünme gücü'),
         onTap: etkin ? () => ac(context) : null,
         cocuklar: [
           Flexible(child: Text(modelAdi)),
@@ -189,7 +190,7 @@ Widget modelCipi({
       builder: (context) {
         final r = Theme.of(context).colorScheme;
         return AracDugmesi(
-          ipucu: 'Onay biçimi: ${bc.$2}',
+          ipucu: tx('Onay biçimi: {x}', {'x': bc.$2}),
           onTap: etkin ? () => ac(context) : null,
           renk: a.mod == 'serbest'
               ? (r.brightness == Brightness.dark
@@ -207,13 +208,13 @@ Widget modelCipi({
   );
 }
 
-const _effortAciklamalari = {
-  'minimal': 'En kısa düşünme.',
-  'low': 'Hızlı yanıt, az düşünme.',
-  'medium': 'Çoğu iş için dengeli.',
-  'high': 'Zor hatalar ve tasarım işleri için.',
-  'xhigh': 'Çok kapsamlı düşünme; yavaş.',
-  'max': 'En derin düşünme; en yavaş ve en pahalı.',
+Map<String, String> get _effortAciklamalari => {
+  'minimal': tx('En kısa düşünme.'),
+  'low': tx('Hızlı yanıt, az düşünme.'),
+  'medium': tx('Çoğu iş için dengeli.'),
+  'high': tx('Zor hatalar ve tasarım işleri için.'),
+  'xhigh': tx('Çok kapsamlı düşünme; yavaş.'),
+  'max': tx('En derin düşünme; en yavaş ve en pahalı.'),
 };
 
 /// Ayar panelinin bölümleri: model, düşünme gücü ve onay biçimi.
@@ -234,21 +235,21 @@ List<AyarBolumu> ajanAyarBolumleri({
   final varsayilanEffort = b.secili?['varsayilan_effort'] as String?;
   return [
     AyarBolumu(
-      baslik: 'Model',
+      baslik: tx('Model'),
       secili: model ?? '',
       rozetler: {
         for (final m in b.modeller)
-          if (m['varsayilan'] == true) m['id'] as String: 'varsayılan',
+          if (m['varsayilan'] == true) m['id'] as String: tx('varsayılan'),
       },
       secenekler: [
         (
           '',
-          'Varsayılan',
+          tx('Varsayılan'),
           switch (ajan) {
-            'claude' => 'Claude ayarlarındaki model',
-            'agy' => 'Antigravity ayarlarındaki model',
-            'opencode' => 'OpenCode ayarlarındaki model',
-            _ => 'Codex ayarlarındaki model',
+            'claude' => tx('Claude ayarlarındaki model'),
+            'agy' => tx('Antigravity ayarlarındaki model'),
+            'opencode' => tx('OpenCode ayarlarındaki model'),
+            _ => tx('Codex ayarlarındaki model'),
           },
           true,
         ),
@@ -268,16 +269,18 @@ List<AyarBolumu> ajanAyarBolumleri({
     ),
     if (b.effortlar.isNotEmpty)
       AyarBolumu(
-        baslik: 'Düşünme gücü',
+        baslik: tx('Düşünme gücü'),
         bicim: AyarBicimi.seviye,
         secili: effort ?? '',
         secenekler: [
           (
             '',
-            'Varsayılan',
+            tx('Varsayılan'),
             varsayilanEffort != null
-                ? 'Modelin varsayılanı kullanılır: ${effortAdi(varsayilanEffort)}.'
-                : 'Modelin varsayılanı kullanılır.',
+                ? tx('Modelin varsayılanı kullanılır: {x}.', {
+                    'x': effortAdi(varsayilanEffort),
+                  })
+                : tx('Modelin varsayılanı kullanılır.'),
             true,
           ),
           for (final e in b.effortlar)
@@ -286,7 +289,7 @@ List<AyarBolumu> ajanAyarBolumleri({
         secildi: (v) => effortSec(v.isEmpty ? null : v),
       ),
     AyarBolumu(
-      baslik: 'Onay biçimi',
+      baslik: tx('Onay biçimi'),
       secili: mod,
       simgeler: {for (final c in calismaBicimleri) c.$1: c.$4},
       secenekler: [for (final c in calismaBicimleri) (c.$1, c.$2, c.$3, true)],
@@ -352,7 +355,7 @@ Widget incelemeCipi({
     );
     if (a == null) {
       return AracDugmesi(
-        ipucu: 'Çapraz inceleme: kapalı',
+        ipucu: tx('Çapraz inceleme: kapalı'),
         onTap: etkin ? ac : null,
         renk: r.onSurfaceVariant,
         cocuklar: const [Icon(Icons.rate_review_outlined)],
@@ -360,15 +363,21 @@ Widget incelemeCipi({
     }
     final ajan = a['ajan'] as String;
     final b = _ajanBilgisi(calisma, ajan, a['model'] as String?);
-    final modelAdi = b.secili != null ? '${b.secili!['ad']}' : 'Varsayılan';
+    final modelAdi = b.secili != null ? '${b.secili!['ad']}' : tx('Varsayılan');
     final effort =
         a['effort'] as String? ?? b.secili?['varsayilan_effort'] as String?;
     final sira = effort == null ? 0 : b.effortlar.indexOf(effort) + 1;
     final dar = MediaQuery.sizeOf(context).width < 420;
     return AracDugmesi(
-      ipucu:
-          '${ajanKisaAdi(ajan)} inceliyor: $modelAdi'
-          '${a['bicim'] == 'rapor' ? ' · yalnız rapor' : ' · otomatik düzelt'}',
+      ipucu: a['bicim'] == 'rapor'
+          ? tx('{ajan} inceliyor: {model} · yalnız rapor', {
+              'ajan': ajanKisaAdi(ajan),
+              'model': modelAdi,
+            })
+          : tx('{ajan} inceliyor: {model} · otomatik düzelt', {
+              'ajan': ajanKisaAdi(ajan),
+              'model': modelAdi,
+            }),
       onTap: etkin ? ac : null,
       renk: r.primary,
       cocuklar: [
@@ -413,8 +422,8 @@ Future<void> incelemePaneliAc(
   void yaz(Map<String, dynamic>? yeni) => degistir(yeni);
   return ayarPaneliAc(
     context,
-    baslik: 'Çapraz inceleme',
-    altBaslik: 'Dosya değişen her turu başka bir ajan inceler',
+    baslik: tx('Çapraz inceleme'),
+    altBaslik: tx('Dosya değişen her turu başka bir ajan inceler'),
     onde: const Icon(Icons.rate_review_outlined, size: 28),
     dinle: Listenable.merge([calisma, ?dinle]),
     bolumler: () {
@@ -422,17 +431,17 @@ Future<void> incelemePaneliAc(
       final ajan = a?['ajan'] as String?;
       return [
         AyarBolumu(
-          baslik: 'İnceleyen',
+          baslik: tx('İnceleyen'),
           secili: ajan ?? '',
           secenekler: [
-            ('', 'Kapalı', 'Turlar incelenmez.', true),
+            ('', tx('Kapalı'), tx('Turlar incelenmez.'), true),
             for (final x in const ['claude', 'codex', 'agy', 'opencode'])
               (
                 x,
                 ajanKisaAdi(x),
                 x == yazan
-                    ? 'Aynı ajan ama ayrı, temiz bir oturum.'
-                    : (kurulu(x) ? null : 'Kurulu değil'),
+                    ? tx('Aynı ajan ama ayrı, temiz bir oturum.')
+                    : (kurulu(x) ? null : tx('Kurulu değil')),
                 kurulu(x),
               ),
           ],
@@ -461,39 +470,48 @@ Future<void> incelemePaneliAc(
             effortSec: (v) => yaz({...a, 'effort': v}),
             modSec: (_) {},
           ))
-            if (bolum.baslik != 'Onay biçimi') bolum,
+            if (bolum.baslik != tx('Onay biçimi')) bolum,
           AyarBolumu(
-            baslik: 'Biçim',
+            baslik: tx('Biçim'),
             secili: a['bicim'] as String? ?? 'oto',
             simgeler: const {
               'oto': Icons.autorenew_rounded,
               'rapor': Icons.description_outlined,
             },
-            secenekler: const [
+            secenekler: [
               (
                 'oto',
-                'Otomatik düzelt',
-                'Önemli bulgular yazana gider, düzeltilir, yeniden incelenir.',
+                tx('Otomatik düzelt'),
+                tx(
+                  'Önemli bulgular yazana gider, düzeltilir, yeniden incelenir.',
+                ),
                 true,
               ),
               (
                 'rapor',
-                'Yalnız rapor',
-                'Bulgular sohbette kart olarak kalır; ne yapılacağına sen karar verirsin.',
+                tx('Yalnız rapor'),
+                tx(
+                  'Bulgular sohbette kart olarak kalır; ne yapılacağına sen karar verirsin.',
+                ),
                 true,
               ),
             ],
             secildi: (v) => yaz({...a, 'bicim': v}),
           ),
           AyarBolumu(
-            baslik: 'En fazla inceleme',
+            baslik: tx('En fazla inceleme'),
             bicim: AyarBicimi.seviye,
             secili: '${a['tur'] ?? 3}',
-            secenekler: const [
-              ('1', '1', 'Tek inceleme; düzeltme yeniden incelenmez.', true),
+            secenekler: [
+              (
+                '1',
+                '1',
+                tx('Tek inceleme; düzeltme yeniden incelenmez.'),
+                true,
+              ),
               ('2', '2', null, true),
-              ('3', '3', 'Çoğu iş için yeterli.', true),
-              ('5', '5', 'Uzun işler; kota daha çok harcanır.', true),
+              ('3', '3', tx('Çoğu iş için yeterli.'), true),
+              ('5', '5', tx('Uzun işler; kota daha çok harcanır.'), true),
             ],
             secildi: (v) => yaz({...a, 'tur': int.parse(v)}),
           ),

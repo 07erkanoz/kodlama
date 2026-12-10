@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../arayuz/ortak.dart';
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 
 /// GitHub'daki depolardan birini (gh ile) ya da herhangi bir adresi klonlar.
@@ -77,7 +78,7 @@ class _KlonlaState extends State<_Klonla> {
         )
         .toList();
     return AlertDialog(
-      title: const Text('Depo klonla'),
+      title: Text(tx('Depo klonla')),
       content: SizedBox(
         width: 520,
         // Klavye açılınca taşmasın: yükseklik ekrana göre kısalır.
@@ -94,8 +95,8 @@ class _KlonlaState extends State<_Klonla> {
                 Expanded(
                   child: TextField(
                     controller: _adres,
-                    decoration: const InputDecoration(
-                      hintText: 'https://github.com/kullanici/depo.git',
+                    decoration: InputDecoration(
+                      hintText: tx('https://github.com/kullanici/depo.git'),
                     ),
                     onSubmitted: (v) =>
                         v.trim().isEmpty ? null : _klonla(v.trim()),
@@ -108,7 +109,7 @@ class _KlonlaState extends State<_Klonla> {
                       : () => _adres.text.trim().isEmpty
                             ? null
                             : _klonla(_adres.text.trim()),
-                  child: const Text('Klonla'),
+                  child: Text(tx('Klonla')),
                 ),
               ],
             ),
@@ -124,7 +125,7 @@ class _KlonlaState extends State<_Klonla> {
               ),
             const SizedBox(height: 16),
             Text(
-              'GitHub depoların',
+              tx('GitHub depoların'),
               style: t.textTheme.labelLarge?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -132,9 +133,9 @@ class _KlonlaState extends State<_Klonla> {
             const SizedBox(height: 8),
             TextField(
               controller: _ara,
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.search, size: 18),
-                hintText: 'Ara',
+              decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.search, size: 18),
+                hintText: tx('Ara'),
               ),
             ),
             const SizedBox(height: 8),
@@ -142,7 +143,10 @@ class _KlonlaState extends State<_Klonla> {
               child: _repoHata != null
                   ? Center(
                       child: Text(
-                        'GitHub depoları alınamadı. Ayarlar → GitHub\'dan giriş yap.\n$_repoHata',
+                        tx(
+                          'GitHub depoları alınamadı. Ayarlar → GitHub\'dan giriş yap.\n{h}',
+                          {'h': _repoHata},
+                        ),
                         textAlign: TextAlign.center,
                         style: TextStyle(color: r.onSurfaceVariant),
                       ),
@@ -188,7 +192,7 @@ class _KlonlaState extends State<_Klonla> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Kapat'),
+          child: Text(tx('Kapat')),
         ),
       ],
     );

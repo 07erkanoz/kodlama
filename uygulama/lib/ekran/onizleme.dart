@@ -14,6 +14,7 @@ import '../model/calisma.dart';
 import '../model/sohbet.dart';
 import 'teslim_karti.dart';
 import '../servis/dosya_disari.dart';
+import '../dil/dil.dart';
 
 const _resim = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
 const _ses = {'mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac', 'weba'};
@@ -130,7 +131,7 @@ class Onizleme extends StatelessWidget {
             adres.toString(),
             errorBuilder: (_, e, _) => _Bilgi(
               simge: Icons.broken_image_outlined,
-              metin: 'Resim açılamadı: $e',
+              metin: tx('Resim açılamadı: {e}', {'e': e}),
             ),
           ),
         ),
@@ -168,7 +169,7 @@ class Onizleme extends StatelessWidget {
                 mode: LaunchMode.externalApplication,
               ),
               icon: const Icon(Icons.open_in_browser),
-              label: const Text('Tarayıcıda aç'),
+              label: Text(tx('Tarayıcıda aç')),
             ),
           ),
           Expanded(
@@ -222,7 +223,10 @@ class _OynaticiState extends State<_Oynatici> {
   @override
   Widget build(BuildContext context) {
     if (_hata != null) {
-      return _Bilgi(simge: Icons.error_outline, metin: 'Oynatılamadı: $_hata');
+      return _Bilgi(
+        simge: Icons.error_outline,
+        metin: tx('Oynatılamadı: {e}', {'e': _hata}),
+      );
     }
     if (!widget.ses) {
       return ColoredBox(
@@ -354,7 +358,7 @@ class _BelgeOnizlemeState extends State<_BelgeOnizleme> {
         if (snap.hasError) {
           return _Bilgi(
             simge: Icons.error_outline,
-            metin: 'Belge okunamadı: ${snap.error}',
+            metin: tx('Belge okunamadı: {e}', {'e': snap.error}),
           );
         }
         if (!snap.hasData) {
@@ -364,9 +368,9 @@ class _BelgeOnizlemeState extends State<_BelgeOnizleme> {
         if (d['tur'] == 'tablo') {
           final sayfalar = (d['sayfalar'] as List).cast<Map>();
           if (sayfalar.isEmpty) {
-            return const _Bilgi(
+            return _Bilgi(
               simge: Icons.table_chart_outlined,
-              metin: 'Boş tablo.',
+              metin: tx('Boş tablo.'),
             );
           }
           return _Tablolar(sayfalar: sayfalar);
@@ -425,10 +429,7 @@ class _Tablo extends StatelessWidget {
     final t = Theme.of(context);
     final r = t.colorScheme;
     if (satirlar.isEmpty) {
-      return const _Bilgi(
-        simge: Icons.table_chart_outlined,
-        metin: 'Boş sayfa.',
-      );
+      return _Bilgi(simge: Icons.table_chart_outlined, metin: tx('Boş sayfa.'));
     }
     final sutun = satirlar
         .map((s) => s.length)
@@ -550,16 +551,25 @@ class _MetinOnizlemeState extends State<_MetinOnizleme> {
         if (d['buyuk'] == true) {
           return _Bilgi(
             simge: Icons.insert_drive_file_outlined,
-            metin:
-                'Dosya önizleme için büyük (${d['boyut']} bayt). Başka uygulamada açabilirsin.',
+            metin: tx(
+              'Dosya önizleme için büyük ({n} bayt). Başka uygulamada açabilirsin.',
+              {'n': d['boyut']},
+            ),
           );
         }
         if (d['ikili'] == true) {
           return _Bilgi(
             simge: Icons.insert_drive_file_outlined,
-            metin:
-                'Bu dosya türü burada önizlenemiyor${(d['tur'] as String? ?? '').isEmpty ? '' : ' (${d['tur']})'}.\n'
-                'Üstteki düğmeyle başka bir uygulamada açabilir ya da paylaşabilirsin.',
+            metin: (d['tur'] as String? ?? '').isEmpty
+                ? tx(
+                    'Bu dosya türü burada önizlenemiyor.\n'
+                    'Üstteki düğmeyle başka bir uygulamada açabilir ya da paylaşabilirsin.',
+                  )
+                : tx(
+                    'Bu dosya türü burada önizlenemiyor ({tur}).\n'
+                    'Üstteki düğmeyle başka bir uygulamada açabilir ya da paylaşabilirsin.',
+                    {'tur': d['tur']},
+                  ),
           );
         }
         final metin = d['metin'] as String? ?? '';
@@ -569,7 +579,7 @@ class _MetinOnizlemeState extends State<_MetinOnizleme> {
                 bottom: 14,
                 child: FloatingActionButton.small(
                   heroTag: null,
-                  tooltip: 'Düzenle',
+                  tooltip: tx('Düzenle'),
                   onPressed: () async {
                     await Navigator.of(context).push(
                       MaterialPageRoute(
@@ -598,7 +608,7 @@ class _MetinOnizlemeState extends State<_MetinOnizleme> {
                 right: 10,
                 top: 10,
                 child: IconButton.filledTonal(
-                  tooltip: 'Kaynağı göster',
+                  tooltip: tx('Kaynağı göster'),
                   onPressed: () => setState(() => _kaynak = true),
                   icon: const Icon(Icons.code),
                 ),
@@ -689,13 +699,13 @@ List<Widget> _disariDugmeleri(BuildContext context, Calisma c, String yol) {
 
   return [
     IconButton(
-      tooltip: 'Başka uygulamada aç',
+      tooltip: tx('Başka uygulamada aç'),
       onPressed: () =>
           dene(() => baskaUygulamadaAc(c.istemci.dosyaAdresi(yol), ad)),
       icon: const Icon(Icons.open_in_new),
     ),
     IconButton(
-      tooltip: 'Paylaş',
+      tooltip: tx('Paylaş'),
       onPressed: () => dene(() => paylas(c.istemci.dosyaAdresi(yol), ad)),
       icon: const Icon(Icons.ios_share),
     ),
@@ -771,7 +781,7 @@ class OnizlemePaneli extends StatelessWidget {
               ),
               ..._disariDugmeleri(context, calisma, yol),
               IconButton(
-                tooltip: 'Kapat',
+                tooltip: tx('Kapat'),
                 onPressed: kapat,
                 icon: const Icon(Icons.close),
               ),

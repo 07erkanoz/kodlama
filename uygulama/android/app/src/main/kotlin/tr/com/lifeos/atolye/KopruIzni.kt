@@ -27,7 +27,7 @@ class KopruIzni : Activity() {
         super.onCreate(savedInstanceState)
         val paket = callingActivity?.packageName
         if (paket == null || paket == packageName) {
-            bitir(null, "Atölye'ye bağlanmak için startActivityForResult ile açılmalı.")
+            bitir(null, Dil.m(this, "Atölye'ye bağlanmak için startActivityForResult ile açılmalı.", "Must be opened with startActivityForResult to connect to Atölye."))
             return
         }
         val etiket = try {
@@ -36,16 +36,22 @@ class KopruIzni : Activity() {
             paket
         }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("$etiket Atölye'ye bağlanmak istiyor")
+            .setTitle(Dil.m(this, "$etiket Atölye'ye bağlanmak istiyor", "$etiket wants to connect to Atölye"))
             .setMessage(
-                "$etiket, telefondaki Claude Code ve Codex'e Atölye'nin köprüsü üzerinden soru " +
-                    "sorabilecek. Yalnız kendi sohbetlerini görür; Atölye'deki projelerin, sunucuların ve " +
-                    "sohbetlerin ona kapalıdır. Ajanların onay isteyen adımlarını $etiket sana sorar.\n\n" +
-                    "İzni istediğin zaman Atölye › Ayarlar › Bağlı uygulamalar'dan kaldırabilirsin.\n\n$paket",
+                if (Dil.ingilizce(this))
+                    "$etiket will be able to ask Claude Code and Codex on this phone through Atölye's bridge. " +
+                        "It only sees its own chats; your projects, servers and chats in Atölye stay closed to it. " +
+                        "$etiket will ask you about agent steps that need approval.\n\n" +
+                        "You can revoke this any time in Atölye › Settings › Connected apps.\n\n$paket"
+                else
+                    "$etiket, telefondaki Claude Code ve Codex'e Atölye'nin köprüsü üzerinden soru " +
+                        "sorabilecek. Yalnız kendi sohbetlerini görür; Atölye'deki projelerin, sunucuların ve " +
+                        "sohbetlerin ona kapalıdır. Ajanların onay isteyen adımlarını $etiket sana sorar.\n\n" +
+                        "İzni istediğin zaman Atölye › Ayarlar › Bağlı uygulamalar'dan kaldırabilirsin.\n\n$paket",
             )
-            .setPositiveButton("İzin ver") { _, _ -> izinVer(paket, etiket) }
-            .setNegativeButton("Reddet") { _, _ -> bitir(null, "Kullanıcı izin vermedi.") }
-            .setOnCancelListener { bitir(null, "Kullanıcı izin vermedi.") }
+            .setPositiveButton(Dil.m(this, "İzin ver", "Allow")) { _, _ -> izinVer(paket, etiket) }
+            .setNegativeButton(Dil.m(this, "Reddet", "Deny")) { _, _ -> bitir(null, Dil.m(this, "Kullanıcı izin vermedi.", "The user denied permission.")) }
+            .setOnCancelListener { bitir(null, Dil.m(this, "Kullanıcı izin vermedi.", "The user denied permission.")) }
             .show()
     }
 
@@ -58,7 +64,7 @@ class KopruIzni : Activity() {
             8765L
         }
         if (anaAnahtar.isNullOrEmpty()) {
-            bitir(null, "Atölye henüz kurulmamış: Atölye'yi açıp köprüyü kur.")
+            bitir(null, Dil.m(this, "Atölye henüz kurulmamış: Atölye'yi açıp köprüyü kur.", "Atölye is not set up yet: open Atölye and set up the bridge."))
             return
         }
         Thread {
@@ -78,12 +84,12 @@ class KopruIzni : Activity() {
                 when {
                     kod in 200..299 -> JSONObject(govde)
                     kod == 404 -> throw Exception(
-                        "Atölye köprüsü eski: Atölye'yi açıp köprüyü güncelle.",
+                        Dil.m(this, "Atölye köprüsü eski: Atölye'yi açıp köprüyü güncelle.", "Atölye's bridge is outdated: open Atölye and update the bridge."),
                     )
-                    else -> throw Exception(govde.ifEmpty { "köprü hata verdi ($kod)" })
+                    else -> throw Exception(govde.ifEmpty { Dil.m(this, "köprü hata verdi ($kod)", "the bridge returned an error ($kod)") })
                 }
             } catch (e: java.io.IOException) {
-                Exception("Atölye köprüsü çalışmıyor: Atölye'yi açıp köprünün bağlandığını gör, sonra yeniden dene.")
+                Exception(Dil.m(this, "Atölye köprüsü çalışmıyor: Atölye'yi açıp köprünün bağlandığını gör, sonra yeniden dene.", "Atölye's bridge is not running: open Atölye, make sure the bridge is connected, then try again."))
             } catch (e: Exception) {
                 e
             }
@@ -97,7 +103,7 @@ class KopruIzni : Activity() {
                         null,
                     )
                 } else {
-                    bitir(null, (sonuc as Exception).message ?: "bağlanılamadı")
+                    bitir(null, (sonuc as Exception).message ?: Dil.m(this, "bağlanılamadı", "could not connect"))
                 }
             }
         }.start()

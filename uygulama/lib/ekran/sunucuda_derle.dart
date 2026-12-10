@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../arayuz/ortak.dart';
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../servis/apk_indir.dart';
 import '../servis/termux.dart';
@@ -56,8 +57,9 @@ class _SunucudaDerleState extends State<SunucudaDerle> {
             _gunluk.addAll(
               ((e['satirlar'] as List?) ?? const []).cast<String>(),
             );
-            if (_gunluk.length > 400)
+            if (_gunluk.length > 400) {
               _gunluk.removeRange(0, _gunluk.length - 400);
+            }
           case 'bitti':
             _durum = 'bitti';
             _apk = e['apk'] as String?;
@@ -106,22 +108,22 @@ class _SunucudaDerleState extends State<SunucudaDerle> {
     return showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('${widget.sunucu} sunucusunda derle'),
+        title: Text(tx('{s} sunucusunda derle', {'s': widget.sunucu})),
         content: TextField(
           controller: kutu,
-          decoration: const InputDecoration(
-            labelText: 'Derleme komutu (boşsa otomatik)',
+          decoration: InputDecoration(
+            labelText: tx('Derleme komutu (boşsa otomatik)'),
             helperText: 'Flutter: flutter build apk --release · Gradle: ./gradlew assembleRelease',
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Vazgeç'),
+            child: Text(tx('Vazgeç')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, kutu.text.trim()),
-            child: const Text('Derle'),
+            child: Text(tx('Derle')),
           ),
         ],
       ),
@@ -131,14 +133,16 @@ class _SunucudaDerleState extends State<SunucudaDerle> {
   Future<void> _kur(String apk) async {
     final m = ScaffoldMessenger.of(context);
     if (!Termux.destekleniyor) {
-      m.showSnackBar(SnackBar(content: Text('APK hazır: $apk')));
+      m.showSnackBar(
+        SnackBar(content: Text(tx('APK hazır: {apk}', {'apk': apk}))),
+      );
       return;
     }
     if (!await Termux.kurulumIzniVar()) {
       m.showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'Önce Atölye\'ye "bilinmeyen uygulamaları yükle" izni ver.',
+            tx('Önce Atölye\'ye "bilinmeyen uygulamaları yükle" izni ver.'),
           ),
         ),
       );
@@ -156,7 +160,9 @@ class _SunucudaDerleState extends State<SunucudaDerle> {
       );
       await Termux.apkKur(yerel);
     } catch (e) {
-      m.showSnackBar(SnackBar(content: Text('İndirilemedi: $e')));
+      m.showSnackBar(
+        SnackBar(content: Text(tx('İndirilemedi: {e}', {'e': e}))),
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -182,7 +188,10 @@ class _SunucudaDerleState extends State<SunucudaDerle> {
               Icon(Icons.dns_outlined, size: 16, color: r.onSurfaceVariant),
               const SizedBox(width: 6),
               Expanded(
-                child: Text('Sunucuda derleme', style: t.textTheme.titleSmall),
+                child: Text(
+                  tx('Sunucuda derleme'),
+                  style: t.textTheme.titleSmall,
+                ),
               ),
               if (suruyor || _kuruluyor)
                 SizedBox(
@@ -198,18 +207,21 @@ class _SunucudaDerleState extends State<SunucudaDerle> {
                   onPressed: _baslat,
                   icon: const Icon(Icons.build_outlined, size: 16),
                   label: Text(
-                    _durum == null ? 'Sunucuda derle' : 'Yeniden derle',
+                    _durum == null ? tx('Sunucuda derle') : tx('Yeniden derle'),
                   ),
                 ),
             ],
           ),
           if (_durum == 'hata')
-            Text(_hata ?? 'Derleme başarısız', style: TextStyle(color: r.error))
+            Text(
+              _hata ?? tx('Derleme başarısız'),
+              style: TextStyle(color: r.error),
+            )
           else if (_durum == 'bitti')
             Text(
               _kuruluyor
-                  ? 'APK indiriliyor…'
-                  : 'Derlendi: ${_apk?.split('/').last ?? ''}',
+                  ? tx('APK indiriliyor…')
+                  : tx('Derlendi: {ad}', {'ad': _apk?.split('/').last ?? ''}),
               style: t.textTheme.bodySmall,
             ),
           if (_gunluk.isNotEmpty)

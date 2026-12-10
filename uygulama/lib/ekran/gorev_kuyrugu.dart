@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../arayuz/ortak.dart';
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 
 /// Görev kuyruğu: görevler sırayla yeni oturumlarda çalışır; telefon kapalıyken
@@ -68,7 +69,7 @@ class _GorevKuyruguState extends State<GorevKuyrugu> {
     final r = t.colorScheme;
     if (!c.yetenek('kuyruk')) {
       return Text(
-        'Köprüyü güncelleyince kullanılabilir.',
+        tx('Köprüyü güncelleyince kullanılabilir.'),
         style: TextStyle(color: r.onSurfaceVariant),
       );
     }
@@ -88,8 +89,10 @@ class _GorevKuyruguState extends State<GorevKuyrugu> {
       children: [
         if (gorevler.isEmpty)
           Text(
-            'Kuyruk boş. Görevleri ekleyip telefonu kapatabilirsin; sırayla '
-            'çalışırlar, bitince bildirim gelir (bildirim açıksa).',
+            tx(
+              'Kuyruk boş. Görevleri ekleyip telefonu kapatabilirsin; sırayla '
+              'çalışırlar, bitince bildirim gelir (bildirim açıksa).',
+            ),
             style: TextStyle(color: r.onSurfaceVariant),
           ),
         for (final (i, g) in gorevler.indexed)
@@ -104,10 +107,13 @@ class _GorevKuyruguState extends State<GorevKuyrugu> {
             subtitle: Text(
               [
                 ajanKisaAdi((g['calisan_ajan'] ?? g['ajan']) as String),
-                if (g['devredildi'] == true) 'kota dolu, yedeğe devredildi',
-                if (g['not'] == 'kota') 'kota dolu, sıfırlanmasını bekliyor',
+                if (g['devredildi'] == true) tx('kota dolu, yedeğe devredildi'),
+                if (g['not'] == 'kota')
+                  tx('kota dolu, sıfırlanmasını bekliyor'),
                 if (g['yedek_ajan'] != null && g['durum'] == 'bekliyor')
-                  'yedek: ${ajanKisaAdi(g['yedek_ajan'] as String)}',
+                  tx('yedek: {a}', {
+                    'a': ajanKisaAdi(g['yedek_ajan'] as String),
+                  }),
                 if ((g['sonuc'] as String?)?.isNotEmpty == true) g['sonuc'],
               ].join(' · '),
               maxLines: 3,
@@ -127,16 +133,15 @@ class _GorevKuyruguState extends State<GorevKuyrugu> {
               },
               itemBuilder: (_) => [
                 if (i > 0 && g['durum'] == 'bekliyor')
-                  const PopupMenuItem(
-                    value: 'yukari',
-                    child: Text('Yukarı al'),
-                  ),
+                  PopupMenuItem(value: 'yukari', child: Text(tx('Yukarı al'))),
                 if (i < gorevler.length - 1 && g['durum'] == 'bekliyor')
-                  const PopupMenuItem(value: 'asagi', child: Text('Aşağı al')),
+                  PopupMenuItem(value: 'asagi', child: Text(tx('Aşağı al'))),
                 PopupMenuItem(
                   value: 'sil',
                   child: Text(
-                    g['durum'] == 'calisiyor' ? 'Durdur ve kaldır' : 'Kaldır',
+                    g['durum'] == 'calisiyor'
+                        ? tx('Durdur ve kaldır')
+                        : tx('Kaldır'),
                   ),
                 ),
               ],
@@ -148,18 +153,18 @@ class _GorevKuyruguState extends State<GorevKuyrugu> {
             TextButton.icon(
               onPressed: _ekle,
               icon: const Icon(Icons.add, size: 16),
-              label: const Text('Görev ekle'),
+              label: Text(tx('Görev ekle')),
             ),
             if (gorevler.isNotEmpty)
               TextButton.icon(
                 onPressed: () => _iste('kuyruk_ayar', {'duraklat': !duraklat}),
                 icon: Icon(duraklat ? Icons.play_arrow : Icons.pause, size: 16),
-                label: Text(duraklat ? 'Sürdür' : 'Duraklat'),
+                label: Text(duraklat ? tx('Sürdür') : tx('Duraklat')),
               ),
             if (biten)
               TextButton(
                 onPressed: () => _iste('kuyruk_temizle'),
-                child: const Text('Bitenleri temizle'),
+                child: Text(tx('Bitenleri temizle')),
               ),
           ],
         ),
@@ -217,15 +222,15 @@ class _GorevPenceresiState extends State<_GorevPenceresi> {
     if (!kurulu.contains(_ajan)) _ajan = kurulu.first;
     final hedefler = <(String, String)>[
       for (final p in c.projeler) ('yerel:${p['yol']}', '${p['ad']}'),
-      if (c.kok != null) ('yerel:${c.kok}', 'Projeler klasörü'),
+      if (c.kok != null) ('yerel:${c.kok}', tx('Projeler klasörü')),
       for (final s in c.sunucular)
-        ('uzak:${s['ad']}', '${s['ad']} (SSH, ana klasör)'),
+        ('uzak:${s['ad']}', tx('{ad} (SSH, ana klasör)', {'ad': s['ad']})),
     ];
     if (!hedefler.any((h) => h.$1 == _hedef)) {
       hedefler.insert(0, (_hedef, _hedef.substring(_hedef.indexOf(':') + 1)));
     }
     return AlertDialog(
-      title: const Text('Kuyruğa görev ekle'),
+      title: Text(tx('Kuyruğa görev ekle')),
       content: SizedBox(
         width: 440,
         child: SingleChildScrollView(
@@ -238,23 +243,23 @@ class _GorevPenceresiState extends State<_GorevPenceresi> {
                 minLines: 3,
                 maxLines: 8,
                 autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Görev',
-                  helperText: 'Tek başına anlaşılacak kadar eksiksiz yaz.',
+                decoration: InputDecoration(
+                  labelText: tx('Görev'),
+                  helperText: tx('Tek başına anlaşılacak kadar eksiksiz yaz.'),
                 ),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: _baslik,
-                decoration: const InputDecoration(
-                  labelText: 'Kısa başlık (isteğe bağlı)',
+                decoration: InputDecoration(
+                  labelText: tx('Kısa başlık (isteğe bağlı)'),
                 ),
               ),
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
                 initialValue: _hedef,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Nerede'),
+                decoration: InputDecoration(labelText: tx('Nerede')),
                 items: [
                   for (final (d, ad) in hedefler)
                     DropdownMenuItem(
@@ -270,7 +275,7 @@ class _GorevPenceresiState extends State<_GorevPenceresi> {
                   Expanded(
                     child: DropdownButtonFormField<String>(
                       initialValue: _ajan,
-                      decoration: const InputDecoration(labelText: 'Ajan'),
+                      decoration: InputDecoration(labelText: tx('Ajan')),
                       items: [
                         for (final a in kurulu)
                           DropdownMenuItem(
@@ -285,19 +290,18 @@ class _GorevPenceresiState extends State<_GorevPenceresi> {
                   Expanded(
                     child: DropdownButtonFormField<String?>(
                       initialValue: _yedek,
-                      decoration: const InputDecoration(
-                        labelText: 'Kota dolarsa',
+                      decoration: InputDecoration(
+                        labelText: tx('Kota dolarsa'),
                       ),
                       items: [
-                        const DropdownMenuItem(
-                          value: null,
-                          child: Text('Bekle'),
-                        ),
+                        DropdownMenuItem(value: null, child: Text(tx('Bekle'))),
                         for (final a in kurulu)
                           if (a != _ajan)
                             DropdownMenuItem(
                               value: a,
-                              child: Text('${ajanKisaAdi(a)} yapsın'),
+                              child: Text(
+                                tx('{a} yapsın', {'a': ajanKisaAdi(a)}),
+                              ),
                             ),
                       ],
                       onChanged: (v) => setState(() => _yedek = v),
@@ -308,20 +312,30 @@ class _GorevPenceresiState extends State<_GorevPenceresi> {
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
                 initialValue: _mod,
-                decoration: const InputDecoration(
-                  labelText: 'Çalışma biçimi',
-                  helperText:
-                      'Kimse ekranda değilken onay beklerse görev durur; '
-                      'bildirim açıksa haber gelir.',
+                decoration: InputDecoration(
+                  labelText: tx('Çalışma biçimi'),
+                  helperText: tx(
+                    'Kimse ekranda değilken onay beklerse görev durur; '
+                    'bildirim açıksa haber gelir.',
+                  ),
                 ),
-                items: const [
-                  DropdownMenuItem(value: 'otomatik', child: Text('Otomatik')),
+                items: [
+                  DropdownMenuItem(
+                    value: 'otomatik',
+                    child: Text(tx('Otomatik')),
+                  ),
                   DropdownMenuItem(
                     value: 'duzenle',
-                    child: Text('Düzenlemeler serbest'),
+                    child: Text(tx('Düzenlemeler serbest')),
                   ),
-                  DropdownMenuItem(value: 'sor', child: Text('Her adımda sor')),
-                  DropdownMenuItem(value: 'serbest', child: Text('Serbest')),
+                  DropdownMenuItem(
+                    value: 'sor',
+                    child: Text(tx('Her adımda sor')),
+                  ),
+                  DropdownMenuItem(
+                    value: 'serbest',
+                    child: Text(tx('Serbest')),
+                  ),
                 ],
                 onChanged: (v) => setState(() => _mod = v ?? _mod),
               ),
@@ -332,7 +346,7 @@ class _GorevPenceresiState extends State<_GorevPenceresi> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('Vazgeç'),
+          child: Text(tx('Vazgeç')),
         ),
         FilledButton(
           onPressed: () {
@@ -350,7 +364,7 @@ class _GorevPenceresiState extends State<_GorevPenceresi> {
               'uzak_klasor': uzak ? '~' : null,
             });
           },
-          child: const Text('Kuyruğa ekle'),
+          child: Text(tx('Kuyruğa ekle')),
         ),
       ],
     );
@@ -413,7 +427,7 @@ class _BildirimAyarlariState extends State<BildirimAyarlari> {
     final r = t.colorScheme;
     if (!c.yetenek('bildirim')) {
       return Text(
-        'Köprüyü güncelleyince kullanılabilir.',
+        tx('Köprüyü güncelleyince kullanılabilir.'),
         style: TextStyle(color: r.onSurfaceVariant),
       );
     }
@@ -429,10 +443,12 @@ class _BildirimAyarlariState extends State<BildirimAyarlari> {
       children: [
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Bildirim gönder (ntfy)'),
-          subtitle: const Text(
-            'Uygulama kapalıyken köprü telefona bildirim yollar. ntfy '
-            'uygulamasında aşağıdaki konuya abone ol.',
+          title: Text(tx('Bildirim gönder (ntfy)')),
+          subtitle: Text(
+            tx(
+              'Uygulama kapalıyken köprü telefona bildirim yollar. ntfy '
+              'uygulamasında aşağıdaki konuya abone ol.',
+            ),
           ),
           value: acik,
           onChanged: (v) => _iste('bildirim_ayarla', {
@@ -443,9 +459,9 @@ class _BildirimAyarlariState extends State<BildirimAyarlari> {
         if (acik) ...[
           TextField(
             controller: _sunucu,
-            decoration: const InputDecoration(
-              labelText: 'ntfy sunucusu',
-              helperText: 'Kendi ntfy sunucun varsa onun adresi.',
+            decoration: InputDecoration(
+              labelText: tx('ntfy sunucusu'),
+              helperText: tx('Kendi ntfy sunucun varsa onun adresi.'),
             ),
             onSubmitted: (v) => _iste('bildirim_ayarla', {'sunucu': v.trim()}),
           ),
@@ -459,13 +475,13 @@ class _BildirimAyarlariState extends State<BildirimAyarlari> {
                 ),
               ),
               IconButton(
-                tooltip: 'Kopyala',
+                tooltip: tx('Kopyala'),
                 icon: const Icon(Icons.copy, size: 18),
                 onPressed: () =>
                     Clipboard.setData(ClipboardData(text: _abonelik)),
               ),
               IconButton(
-                tooltip: 'ntfy\'de aç',
+                tooltip: tx('ntfy\'de aç'),
                 icon: const Icon(Icons.open_in_new, size: 18),
                 onPressed: () => launchUrl(
                   Uri.parse(_abonelik),
@@ -477,11 +493,11 @@ class _BildirimAyarlariState extends State<BildirimAyarlari> {
           Wrap(
             spacing: 6,
             children: [
-              for (final (k, ad) in const [
-                ('bitti', 'İş bitti'),
-                ('onay', 'Onay bekliyor'),
-                ('hata', 'Hata'),
-                ('kota', 'Kota %80'),
+              for (final (k, ad) in [
+                ('bitti', tx('İş bitti')),
+                ('onay', tx('Onay bekliyor')),
+                ('hata', tx('Hata')),
+                ('kota', tx('Kota %80')),
               ])
                 FilterChip(
                   label: Text(ad),
@@ -497,7 +513,7 @@ class _BildirimAyarlariState extends State<BildirimAyarlari> {
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Yalnız uygulama kapalıyken'),
+            title: Text(tx('Yalnız uygulama kapalıyken')),
             value: a['yalniz_kapaliyken'] != false,
             onChanged: (v) =>
                 _iste('bildirim_ayarla', {'yalniz_kapaliyken': v}),
@@ -510,16 +526,14 @@ class _BildirimAyarlariState extends State<BildirimAyarlari> {
                 try {
                   await c.istemci.iste('bildirim_dene');
                   m.showSnackBar(
-                    const SnackBar(
-                      content: Text('Deneme bildirimi gönderildi'),
-                    ),
+                    SnackBar(content: Text(tx('Deneme bildirimi gönderildi'))),
                   );
                 } catch (e) {
                   m.showSnackBar(SnackBar(content: Text('$e')));
                 }
               },
               icon: const Icon(Icons.notifications_active_outlined, size: 18),
-              label: const Text('Deneme bildirimi gönder'),
+              label: Text(tx('Deneme bildirimi gönder')),
             ),
           ),
         ],

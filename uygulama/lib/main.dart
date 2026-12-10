@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'arayuz/pencere.dart';
+import 'dil/dil.dart';
 import 'arayuz/tam_ekran.dart';
 import 'arayuz/tema.dart';
 import 'ekran/ana_ekran.dart';
@@ -16,6 +18,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
   final ayarlar = await Ayarlar.yukle();
+  Dil.ayarla(ayarlar.dil);
   tamEkranBaslat(ayarlar.tamEkran);
   tepsiAyarla(ayarlar.tepsideKal);
   final calisma = Calisma(ayarlar);
@@ -42,13 +45,31 @@ class AtolyeUygulamasi extends StatefulWidget {
   State<AtolyeUygulamasi> createState() => _AtolyeUygulamasiState();
 }
 
-class _AtolyeUygulamasiState extends State<AtolyeUygulamasi> {
+class _AtolyeUygulamasiState extends State<AtolyeUygulamasi>
+    with WidgetsBindingObserver {
   late bool _kurulumBitti = widget.calisma.ayarlar.kurulumBitti;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (_kurulumBitti) widget.calisma.baslat();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Cihazın dili değişti: "sistem" seçiliyse uygulama da değişir.
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    if (Dil.secim == 'sistem' && Dil.ayarla('sistem')) {
+      widget.calisma.dilKopruyeBildir();
+      setState(() {});
+      Dil.hepsiniYenile();
+    }
   }
 
   @override
@@ -59,6 +80,9 @@ class _AtolyeUygulamasiState extends State<AtolyeUygulamasi> {
         title: 'Atölye',
         navigatorKey: widget.gezgin,
         debugShowCheckedModeBanner: false,
+        locale: Locale(Dil.kod),
+        supportedLocales: const [Locale('tr'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         theme: Tema.acik(),
         darkTheme: Tema.koyu(),
         themeMode: switch (widget.calisma.tema) {

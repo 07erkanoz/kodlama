@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../arayuz/ortak.dart';
+import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../servis/termux.dart';
 import 'opencode_giris.dart';
@@ -55,9 +56,12 @@ Future<void> girisPenceresi(
         duration: const Duration(seconds: 7),
         content: Text(
           acildi
-              ? 'Köprü eski; giriş Termux\'ta açılıyor. Önce Ayarlar → Köprü → '
-                    '"Köprüyü güncelle" ile uygulama içinde girebilirsin.'
-              : 'Köprü eski; giriş komutu kopyalandı: Termux\'ta uzun bas → Paste → Enter.',
+              ? tx(
+                  'Köprü eski; giriş Termux\'ta açılıyor. Önce Ayarlar → Köprü → "Köprüyü güncelle" ile uygulama içinde girebilirsin.',
+                )
+              : tx(
+                  'Köprü eski; giriş komutu kopyalandı: Termux\'ta uzun bas → Paste → Enter.',
+                ),
         ),
       ),
     );
@@ -162,8 +166,8 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
           const SizedBox(height: 12),
           Text(
             widget.ajan == 'claude_jeton'
-                ? 'Sunucular için Claude anahtarı alındı.'
-                : '$ad hesabına giriş yapıldı.',
+                ? tx('Sunucular için Claude anahtarı alındı.')
+                : tx('{ad} hesabına giriş yapıldı.', {'ad': ad}),
             style: t.textTheme.titleSmall,
           ),
         ],
@@ -176,14 +180,14 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
           Icon(Icons.error_outline, size: 40, color: r.error),
           const SizedBox(height: 12),
           Text(
-            g.hata ?? 'Giriş tamamlanamadı.',
+            g.hata ?? tx('Giriş tamamlanamadı.'),
             textAlign: TextAlign.center,
             style: TextStyle(color: r.onSurfaceVariant),
           ),
         ],
       );
     } else if (g.url == null) {
-      icerik = const Row(
+      icerik = Row(
         children: [
           SizedBox(
             width: 18,
@@ -191,7 +195,7 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
             child: CircularProgressIndicator(strokeWidth: 2),
           ),
           SizedBox(width: 14),
-          Expanded(child: Text('Giriş başlatılıyor…')),
+          Expanded(child: Text(tx('Giriş başlatılıyor…'))),
         ],
       );
     } else {
@@ -200,24 +204,25 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(switch (widget.ajan) {
-            'codex' => '1. Tarayıcıda ChatGPT hesabınla giriş yap.',
-            'gh' => '1. Tarayıcıda GitHub hesabınla giriş yap.',
-            'agy' =>
+            'codex' => tx('1. Tarayıcıda ChatGPT hesabınla giriş yap.'),
+            'gh' => tx('1. Tarayıcıda GitHub hesabınla giriş yap.'),
+            'agy' => tx(
               '1. Tarayıcıda Google hesabınla giriş yap; verilen kodu kopyala.',
-            _ => '1. Tarayıcıda Claude hesabınla giriş yap ve izin ver.',
+            ),
+            _ => tx('1. Tarayıcıda Claude hesabınla giriş yap ve izin ver.'),
           }, style: t.textTheme.bodyMedium),
           const SizedBox(height: 10),
           FilledButton.icon(
             onPressed: _tarayiciAc,
             icon: const Icon(Icons.open_in_browser, size: 18),
-            label: const Text('Tarayıcıda aç'),
+            label: Text(tx('Tarayıcıda aç')),
           ),
           if (g.kod != null) ...[
             const SizedBox(height: 18),
             Text(
               widget.ajan == 'gh'
-                  ? '2. GitHub bu kodu isteyecek:'
-                  : '2. İstenirse bu kodu gir:',
+                  ? tx('2. GitHub bu kodu isteyecek:')
+                  : tx('2. İstenirse bu kodu gir:'),
               style: t.textTheme.bodyMedium,
             ),
             const SizedBox(height: 8),
@@ -239,7 +244,7 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Kopyala',
+                    tooltip: tx('Kopyala'),
                     onPressed: () =>
                         Clipboard.setData(ClipboardData(text: g.kod!)),
                     icon: const Icon(Icons.copy, size: 18),
@@ -250,8 +255,8 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
             const SizedBox(height: 6),
             Text(
               widget.ajan == 'gh'
-                  ? 'Kod panoya da kopyalandı.'
-                  : 'Kod panoya da kopyalandı; 15 dakika geçerli.',
+                  ? tx('Kod panoya da kopyalandı.')
+                  : tx('Kod panoya da kopyalandı; 15 dakika geçerli.'),
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             ),
           ],
@@ -263,7 +268,7 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
               g.kodIste) ...[
             const SizedBox(height: 18),
             Text(
-              '2. Sayfa bir kod gösterirse buraya yapıştır:',
+              tx('2. Sayfa bir kod gösterirse buraya yapıştır:'),
               style: t.textTheme.bodyMedium,
             ),
             const SizedBox(height: 8),
@@ -272,15 +277,12 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
                 Expanded(
                   child: TextField(
                     controller: _kod,
-                    decoration: const InputDecoration(hintText: 'Kod'),
+                    decoration: InputDecoration(hintText: tx('Kod')),
                     onSubmitted: (_) => _kodGonder(),
                   ),
                 ),
                 const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: _kodGonder,
-                  child: const Text('Gönder'),
-                ),
+                FilledButton(onPressed: _kodGonder, child: Text(tx('Gönder'))),
               ],
             ),
           ],
@@ -296,8 +298,8 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
               Expanded(
                 child: Text(
                   _kodGitti
-                      ? 'Kod gönderildi, doğrulanıyor…'
-                      : 'Giriş tamamlanınca burası kendiliğinden kapanır.',
+                      ? tx('Kod gönderildi, doğrulanıyor…')
+                      : tx('Giriş tamamlanınca burası kendiliğinden kapanır.'),
                   style: t.textTheme.bodySmall?.copyWith(
                     color: r.onSurfaceVariant,
                   ),
@@ -312,8 +314,8 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
     return AlertDialog(
       title: Text(
         widget.sunucu == null
-            ? '$ad girişi · ${c.kopruEtiketi}'
-            : '$ad girişi · ${widget.sunucu}',
+            ? tx('{ad} girişi · {yer}', {'ad': ad, 'yer': c.kopruEtiketi})
+            : tx('{ad} girişi · {yer}', {'ad': ad, 'yer': widget.sunucu}),
       ),
       content: SizedBox(
         width: 420,
@@ -327,12 +329,12 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
               _kapaniyor = false;
               await c.girisBaslat(widget.ajan);
             },
-            child: const Text('Yeniden dene'),
+            child: Text(tx('Yeniden dene')),
           ),
         if (g.basarili != true)
           TextButton(
             onPressed: bitti ? () => Navigator.of(context).pop() : _iptalEt,
-            child: Text(bitti ? 'Kapat' : 'İptal'),
+            child: Text(bitti ? tx('Kapat') : tx('İptal')),
           ),
       ],
     );
@@ -367,11 +369,11 @@ Future<void> _opencodeGirisi(
         cwd: t.cwd,
         oturum: t,
         baslik: sunucu == null
-            ? 'OpenCode girişi'
-            : 'OpenCode girişi · $sunucu',
-        ipucu:
-            'Oklarla sağlayıcını seç, Enter\'a bas; istenen anahtarı yapıştır '
-            'ya da tarayıcı girişini tamamla. Bitince geri dön.',
+            ? tx('OpenCode girişi')
+            : tx('OpenCode girişi · {yer}', {'yer': sunucu}),
+        ipucu: tx(
+          'Oklarla sağlayıcını seç, Enter\'a bas; istenen anahtarı yapıştır ya da tarayıcı girişini tamamla. Bitince geri dön.',
+        ),
       ),
     ),
   );
@@ -393,10 +395,10 @@ Future<void> opencodeKur(BuildContext context, Calisma c) async {
         calisma: c,
         cwd: t.cwd,
         oturum: t,
-        baslik: 'OpenCode kurulumu · ${c.kopruEtiketi}',
-        ipucu:
-            'OpenCode\'un resmi kurulum komutu hazır: Enter\'a bas. Bitince '
-            'geri dön; OpenCode ajan listesinde görünür.',
+        baslik: tx('OpenCode kurulumu · {yer}', {'yer': c.kopruEtiketi}),
+        ipucu: tx(
+          'OpenCode\'un resmi kurulum komutu hazır: Enter\'a bas. Bitince geri dön; OpenCode ajan listesinde görünür.',
+        ),
       ),
     ),
   );

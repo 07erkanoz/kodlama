@@ -380,9 +380,7 @@ class _Seviye extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(2, 8, 2, 0),
             child: Text(
               aciklama,
-              style: t.textTheme.bodySmall?.copyWith(
-                color: r.onSurfaceVariant,
-              ),
+              style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             ),
           ),
       ],

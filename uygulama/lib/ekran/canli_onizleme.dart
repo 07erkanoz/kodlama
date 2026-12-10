@@ -7,6 +7,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../model/calisma.dart';
 import '../servis/port_tara.dart';
+import '../dil/dil.dart';
 
 /// Uygulamanın içinde web görünümü yalnızca Android/iOS/macOS'ta var;
 /// diğerlerinde sayfa tarayıcıda açılır.
@@ -116,9 +117,11 @@ class _CanliOnizlemeState extends State<CanliOnizleme> {
         onWebResourceError: (e) {
           if (e.isForMainFrame == false || !mounted) return;
           setState(
-            () => _hata =
-                'Sayfa açılamadı (${e.description}). Sunucu çalışıyor mu? '
-                'Ajandan sunucuyu başlatmasını isteyebilirsin.',
+            () => _hata = tx(
+              'Sayfa açılamadı ({e}). Sunucu çalışıyor mu? '
+              'Ajandan sunucuyu başlatmasını isteyebilirsin.',
+              {'e': e.description},
+            ),
           );
         },
       ),
@@ -173,7 +176,7 @@ class _CanliOnizlemeState extends State<CanliOnizleme> {
               onSubmitted: _alandanAc,
               style: t.textTheme.bodyMedium,
               decoration: InputDecoration(
-                hintText: 'Port ya da adres (ör. 5173)',
+                hintText: tx('Port ya da adres (ör. 5173)'),
                 isDense: true,
                 filled: true,
                 fillColor: r.surfaceContainerHighest,
@@ -189,13 +192,13 @@ class _CanliOnizlemeState extends State<CanliOnizleme> {
           actions: [
             if (w != null)
               IconButton(
-                tooltip: 'Yenile',
+                tooltip: tx('Yenile'),
                 onPressed: w.reload,
                 icon: const Icon(Icons.refresh),
               ),
             if (_adres != null)
               IconButton(
-                tooltip: 'Tarayıcıda aç',
+                tooltip: tx('Tarayıcıda aç'),
                 onPressed: () async {
                   final a = await w?.currentUrl();
                   await launchUrl(
@@ -207,7 +210,7 @@ class _CanliOnizlemeState extends State<CanliOnizleme> {
               ),
             if (_adres != null)
               IconButton(
-                tooltip: 'Yerel sunucular',
+                tooltip: tx('Yerel sunucular'),
                 onPressed: () {
                   setState(() => _adres = null);
                   _tara();
@@ -227,11 +230,11 @@ class _CanliOnizlemeState extends State<CanliOnizleme> {
             : !gomuluTarayiciVar
             ? _Ortada(
                 simge: Icons.open_in_browser,
-                metin: 'Bu platformda sayfa tarayıcıda açılır.',
+                metin: tx('Bu platformda sayfa tarayıcıda açılır.'),
                 dugme: FilledButton(
                   onPressed: () =>
                       launchUrl(_adres!, mode: LaunchMode.externalApplication),
-                  child: const Text('Tarayıcıda aç'),
+                  child: Text(tx('Tarayıcıda aç')),
                 ),
               )
             : Stack(
@@ -247,7 +250,7 @@ class _CanliOnizlemeState extends State<CanliOnizleme> {
                           dugme: FilledButton.icon(
                             onPressed: () => _ac(_adres!),
                             icon: const Icon(Icons.refresh, size: 18),
-                            label: const Text('Yeniden dene'),
+                            label: Text(tx('Yeniden dene')),
                           ),
                         ),
                       ),
@@ -267,11 +270,13 @@ class _CanliOnizlemeState extends State<CanliOnizleme> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Yerel sunucular', style: t.textTheme.titleMedium),
+          Text(tx('Yerel sunucular'), style: t.textTheme.titleMedium),
           const SizedBox(height: 4),
           Text(
-            'Ajanın bu telefonda başlattığı geliştirme sunucuları (Vite, Flask, '
-            'python -m http.server…). Listede yoksa üstteki alana port yaz.',
+            tx(
+              'Ajanın bu telefonda başlattığı geliştirme sunucuları (Vite, Flask, '
+              'python -m http.server…). Listede yoksa üstteki alana port yaz.',
+            ),
             style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
           ),
           const SizedBox(height: 12),
@@ -283,13 +288,14 @@ class _CanliOnizlemeState extends State<CanliOnizleme> {
           else if (s.isEmpty)
             _Ortada(
               simge: Icons.dns_outlined,
-              metin:
-                  'Çalışan bir sunucu bulunamadı. Ajandan örneğin '
-                  '"projeyi 5173 portunda çalıştır" diye isteyebilirsin.',
+              metin: tx(
+                'Çalışan bir sunucu bulunamadı. Ajandan örneğin '
+                '"projeyi 5173 portunda çalıştır" diye isteyebilirsin.',
+              ),
               dugme: OutlinedButton.icon(
                 onPressed: _tara,
                 icon: const Icon(Icons.refresh, size: 18),
-                label: const Text('Yeniden tara'),
+                label: Text(tx('Yeniden tara')),
               ),
             )
           else
@@ -308,11 +314,13 @@ class _CanliOnizlemeState extends State<CanliOnizleme> {
               widget.calisma.profil == null &&
               widget.calisma.sunucular.isNotEmpty) ...[
             const SizedBox(height: 20),
-            Text('Sunuculardaki sunucular', style: t.textTheme.titleMedium),
+            Text(tx('Sunuculardaki sunucular'), style: t.textTheme.titleMedium),
             const SizedBox(height: 4),
             Text(
-              'Sunucuda çalışan bir geliştirme sunucusunu (npm run dev…) SSH '
-              'tüneliyle burada aç.',
+              tx(
+                'Sunucuda çalışan bir geliştirme sunucusunu (npm run dev…) SSH '
+                'tüneliyle burada aç.',
+              ),
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             ),
             for (final sv in widget.calisma.sunucular)
@@ -389,8 +397,9 @@ class _UzakPortlarState extends State<_UzakPortlar> {
       widget.ac(Uri.parse('http://127.0.0.1:${r['yerel']}/'));
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Tünel açılamadı: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Tünel açılamadı: {e}', {'e': e}))),
+        );
       }
     } finally {
       if (mounted) setState(() => _aciliyor = null);
@@ -423,9 +432,9 @@ class _UzakPortlarState extends State<_UzakPortlar> {
                 );
               }
               if (s.data!.isEmpty) {
-                return const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text('Dinleyen port yok.'),
+                return Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(tx('Dinleyen port yok.')),
                 );
               }
               return Column(
