@@ -40,6 +40,22 @@ class _OturumListesiState extends State<OturumListesi> {
   Calisma get calisma => widget.calisma;
   VoidCallback? get secildi => widget.secildi;
 
+  /// Proje grupları: çalışan proje kendiliğinden açık, ötekiler kapalı.
+  /// Elle açılan / kapatılan yalnız bu açılışta geçerli (kalıcı değil):
+  /// uygulama yeniden açılınca yine yalnız aktif projeler açık gelir.
+  static final _elleAcilan = <String>{};
+  static final _elleKapatilan = <String>{};
+
+  bool _projeAcik(String anahtar, bool calisiyor) => calisiyor
+      ? !_elleKapatilan.contains(anahtar)
+      : _elleAcilan.contains(anahtar);
+
+  void _projeAcKapa(String anahtar, bool calisiyor) {
+    final kume = calisiyor ? _elleKapatilan : _elleAcilan;
+    if (!kume.remove(anahtar)) kume.add(anahtar);
+    setState(() {});
+  }
+
   void _grubuAcKapa(String anahtar) {
     final acik = calisma.ayarlar.acikGruplar;
     if (!acik.remove(anahtar)) acik.add(anahtar);
@@ -139,7 +155,8 @@ class _OturumListesiState extends State<OturumListesi> {
     secildi?.call();
   }
 
-  /// Projeye göre gruplar: en son çalışılan proje üstte; her grubun içinde
+  /// Projeye göre gruplar: çalışanlar, sonra en son çalışılan proje üstte;
+  /// yalnız çalışan projeler açık gelir. Her grubun içinde
   /// sohbetler en yeniden eskiye.
   List<Widget> _projeGruplari(
     BuildContext context,
@@ -156,11 +173,18 @@ class _OturumListesiState extends State<OturumListesi> {
     num son(List<Map<String, dynamic>> l) => l
         .map((o) => o['guncelleme'] as num? ?? 0)
         .fold<num>(0, (a, b) => a > b ? a : b);
+    // Çalışan projeler en üstte, sonra en son işlem yapılan.
+    int calisanMi(List<Map<String, dynamic>> l) =>
+        l.any((o) => o['durum'] == 'calisiyor') ? 1 : 0;
     final sirali = gruplar.entries.toList()
-      ..sort((a, b) => son(b.value.$2).compareTo(son(a.value.$2)));
-    final acik = calisma.ayarlar.acikGruplar;
+      ..sort((a, b) {
+        final c = calisanMi(b.value.$2) - calisanMi(a.value.$2);
+        return c != 0 ? c : son(b.value.$2).compareTo(son(a.value.$2));
+      });
     final adlar = calisma.ayarlar.grupAdlari;
     final seciliId = calisma.secili?.id;
+    bool calisan(MapEntry<String, (String, List<Map<String, dynamic>>)> g) =>
+        g.value.$2.any((o) => o['durum'] == 'calisiyor');
     return [
       for (final g in sirali) ...[
         _GrupBasligi(
@@ -168,9 +192,9 @@ class _OturumListesiState extends State<OturumListesi> {
           ad: adlar[g.key] ?? g.value.$1,
           ipucu: g.key.substring(g.key.indexOf('|') + 1),
           sayi: g.value.$2.length,
-          calisiyor: g.value.$2.any((o) => o['durum'] == 'calisiyor'),
-          acik: acik.contains(g.key),
-          onTap: () => _grubuAcKapa(g.key),
+          calisiyor: calisan(g),
+          acik: _projeAcik(g.key, calisan(g)),
+          onTap: () => _projeAcKapa(g.key, calisan(g)),
           yeniOturum: () => _yeniOturum(g.value.$2.first, makine),
           yenidenAdlandir: () =>
               _yenidenAdlandir(g.key, adlar[g.key] ?? g.value.$1),
@@ -178,7 +202,7 @@ class _OturumListesiState extends State<OturumListesi> {
         ),
         // Kapalı grupta da seçili sohbet görünür kalır.
         for (final o in g.value.$2)
-          if (acik.contains(g.key) || o['id'] == seciliId)
+          if (_projeAcik(g.key, calisan(g)) || o['id'] == seciliId)
             _satir(
               context,
               o,

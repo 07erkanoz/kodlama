@@ -102,17 +102,23 @@ class AjanRozeti extends StatelessWidget {
               renk: ajan != 'codex' ? renk : r.onSurface,
             ),
           ),
+          // Çalışırken köşede dönen halka: birden çok oturum aynı anda
+          // çalışıyorsa her biri ayrı ayrı döner.
           if (calisiyor)
             Positioned(
-              right: -2,
-              bottom: -2,
+              right: -3,
+              bottom: -3,
               child: Container(
-                width: 10,
-                height: 10,
+                width: 13,
+                height: 13,
+                padding: const EdgeInsets.all(1.5),
                 decoration: BoxDecoration(
-                  color: r.primary,
+                  color: r.surfaceContainerLow,
                   shape: BoxShape.circle,
-                  border: Border.all(color: r.surfaceContainerLow, width: 2),
+                ),
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.8,
+                  color: r.primary,
                 ),
               ),
             ),
