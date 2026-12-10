@@ -78,6 +78,21 @@ String goreliZaman(num? saniye) {
   return tx('{g} {ay}', {'g': t.day, 'ay': ay});
 }
 
+/// Bir kullanım sınırının yüzdesi. Sıfırlanma zamanı geçmişse sınır yenilenmiştir:
+/// köprü yeniden okuyana kadar eski (ör. %100) değer gösterilmez, 0 sayılır.
+int kotaYuzdesi(Map p) {
+  final sifir = p['sifirlanma'] as num?;
+  if (sifir != null &&
+      sifir > 0 &&
+      sifir * 1000 <= DateTime.now().millisecondsSinceEpoch) {
+    return 0;
+  }
+  return ((p['kullanim'] as num?) ?? 0).round();
+}
+
+/// 5 saatlik pencere mi ('5 saat', '5 hours', '5h')?
+bool kisaKota(Map p) => '${p['ad'] ?? ''}'.trimLeft().startsWith('5');
+
 /// Ajanın küçük kimlik rozeti: renkli harf, nötr zemin.
 class AjanRozeti extends StatelessWidget {
   const AjanRozeti({

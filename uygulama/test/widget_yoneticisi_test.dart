@@ -47,8 +47,8 @@ void main() {
     ];
     c.kotalar = {
       'claude': [
-        {'ad': '5 saat', 'kullanim': 30, 'sifirlanma': 1000},
-        {'ad': 'Hafta', 'kullanim': 62, 'sifirlanma': 2000},
+        {'ad': '5 saat', 'kullanim': 30, 'sifirlanma': 4000000000},
+        {'ad': 'Hafta', 'kullanim': 62, 'sifirlanma': 4000002000},
       ],
     };
   });
@@ -77,7 +77,7 @@ void main() {
     expect(b['baslik'], 'Ofis:/srv');
     expect(b['ajanAdi'], 'Codex');
     expect(o['onay'], isNull);
-    expect((o['kota'] as Map)['claude'], {'yuzde': 62, 'sifirlanma': 2000});
+    expect((o['kota'] as Map)['claude'], {'yuzde': 62, 'sifirlanma': 4000002000});
     expect((o['kota'] as Map).containsKey('codex'), isFalse);
     final ayar = o['ayar'] as Map;
     expect(ayar['saydamlik'], 40);

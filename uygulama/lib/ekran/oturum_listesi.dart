@@ -1191,7 +1191,7 @@ class _KotaPaneliState extends State<KotaPaneli> {
     final ozet = [
       for (final a in ajanlar)
         if (kotalar[a]!.isNotEmpty)
-          '${a == 'claude' ? 'Claude' : ajanAdi(a)} ${tx('%{n}', {'n': kotalar[a]!.cast<Map>().map((p) => (p['kullanim'] as num?) ?? 0).fold<num>(0, (x, y) => x > y ? x : y)})}',
+          '${a == 'claude' ? 'Claude' : ajanAdi(a)} ${tx('%{n}', {'n': kotalar[a]!.cast<Map>().map(kotaYuzdesi).fold<num>(0, (x, y) => x > y ? x : y)})}',
     ].join(' · ');
     final stil = t.textTheme.labelSmall?.copyWith(
       color: r.onSurfaceVariant,
@@ -1294,7 +1294,7 @@ class KotaSatiri extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final r = t.colorScheme;
-    final kullanim = (p['kullanim'] as num?) ?? 0;
+    final kullanim = kotaYuzdesi(p);
     final sifir = p['sifirlanma'] as num?;
     String? kalan;
     if (sifir != null) {

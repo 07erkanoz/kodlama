@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../ekran/oturum_arama.dart';
 import '../ekran/widget_ayarlari.dart';
+import '../arayuz/ortak.dart' show kotaYuzdesi;
 import '../servis/bildirim.dart';
 import '../servis/kopru_istemci.dart';
 import 'bildirim_yoneticisi.dart';
@@ -124,15 +125,13 @@ class WidgetYoneticisi {
     for (final a in const ['claude', 'codex']) {
       Map? enDolu;
       for (final p in (c.kotalar[a] ?? const []).whereType<Map>()) {
-        if (enDolu == null ||
-            ((p['kullanim'] as num?) ?? 0) >
-                ((enDolu['kullanim'] as num?) ?? 0)) {
+        if (enDolu == null || kotaYuzdesi(p) > kotaYuzdesi(enDolu)) {
           enDolu = p;
         }
       }
       if (enDolu != null) {
         kota[a] = {
-          'yuzde': ((enDolu['kullanim'] as num?) ?? 0).round(),
+          'yuzde': kotaYuzdesi(enDolu),
           'sifirlanma': enDolu['sifirlanma'],
         };
       }

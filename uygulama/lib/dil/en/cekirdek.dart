@@ -103,7 +103,7 @@ const Map<String, String> enCekirdek = {
   'Eski boyutuna getir': 'Restore',
   'Büyüt': 'Maximize',
   'Kapat': 'Close',
-  'Kullanım sınırları · en çok %{n}': 'Usage limits · max {n}%',
+  'Kullanım sınırları · 5 saatlik %{n}': 'Usage limits · 5-hour {n}%',
   'Oturum': 'Session',
   'Ajan': 'Agent',
   'Sesli konuşma sürüyor': 'Voice conversation in progress',

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../ekran/oturum_listesi.dart';
 import '../model/calisma.dart';
 import '../dil/dil.dart';
+import 'ortak.dart';
 
 /// Telefonun üst çubuğunda kullanım: en dolu sınırın yüzdesini gösteren küçük
 /// bir halka. Dokununca bütün sınırlar (Claude, Codex; birden çok makine varsa
@@ -11,15 +12,21 @@ class KotaDugmesi extends StatelessWidget {
   const KotaDugmesi({super.key, required this.calisma});
   final Calisma calisma;
 
+  /// Halkada 5 saatlik sınırların en dolusu; haftalık bir sınır %90'ı
+  /// geçtiyse o (daha acil). Sıfırlanmış sınırlar 0 sayılır.
   static int _enCok(Map<String, List<dynamic>> kotalar) {
-    var en = 0;
+    var kisa = 0, uzun = 0;
     for (final l in kotalar.values) {
       for (final p in l.whereType<Map>()) {
-        final k = (p['kullanim'] as num?)?.toInt() ?? 0;
-        if (k > en) en = k;
+        final k = kotaYuzdesi(p);
+        if (kisaKota(p)) {
+          if (k > kisa) kisa = k;
+        } else if (k > uzun) {
+          uzun = k;
+        }
       }
     }
-    return en;
+    return uzun >= 90 && uzun > kisa ? uzun : kisa;
   }
 
   @override
@@ -32,7 +39,7 @@ class KotaDugmesi extends StatelessWidget {
         ? const Color(0xFFF59E0B)
         : r.primary;
     return IconButton(
-      tooltip: tx('Kullanım sınırları · en çok %{n}', {'n': en}),
+      tooltip: tx('Kullanım sınırları · 5 saatlik %{n}', {'n': en}),
       onPressed: () => _ac(context),
       icon: SizedBox.square(
         dimension: 26,

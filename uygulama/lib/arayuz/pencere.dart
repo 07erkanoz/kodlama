@@ -418,7 +418,7 @@ class _KotaOzeti extends StatelessWidget {
       final l = kotalar[a] ?? const [];
       var enCok = 0;
       for (final p in l.whereType<Map>()) {
-        final k = (p['kullanim'] as num?)?.toInt() ?? 0;
+        final k = kotaYuzdesi(p);
         if (k > enCok) enCok = k;
         ipucu.add('${ajanAdi(a)} · ${p['ad']}: ${tx('%{n}', {'n': k})}');
       }
