@@ -106,6 +106,11 @@ class _TurKaydiBlok extends _Blok {
   final TurKaydiOge oge;
 }
 
+class _SikistirmaBlok extends _Blok {
+  _SikistirmaBlok(this.oge);
+  final SikistirmaOge oge;
+}
+
 class _UyariBlok extends _Blok {
   _UyariBlok(this.metin, {this.bilgi = false, this.ssh, this.kur});
   final String metin;
@@ -128,6 +133,7 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
     if (o is! KullaniciOge &&
         o is! DosyaOge &&
         o is! BittiOge &&
+        o is! SikistirmaOge &&
         o is! IncelemeOge &&
         o is! IncelemeSonucOge &&
         (ilk || o.kaynak != kaynak)) {
@@ -180,6 +186,8 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
         out.add(_TurKaydiBlok(o));
       case UyariOge():
         out.add(_UyariBlok(o.metin, bilgi: o.bilgi, ssh: o.ssh, kur: o.kur));
+      case SikistirmaOge():
+        out.add(_SikistirmaBlok(o));
     }
   }
   return _katla(out);
@@ -689,6 +697,19 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     ),
   );
 
+  Future<void> _sikistir() async {
+    try {
+      await s.sikistir();
+      _enAlta();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Sıkıştırılamadı: {e}', {'e': e}))),
+        );
+      }
+    }
+  }
+
   /// Süren ek yüklemesi: gönder'e yükleme bitmeden basılırsa mesaj, ek
   /// köprüye inene kadar bekler (ek yarım ya da eksik gitmez).
   Future<void>? _yuklemeIsi;
@@ -1036,7 +1057,16 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                       // Yankı'da modeller Yankı panelindedir; çipleri kutunun üstünde.
                       cipler: [
                         if (!s.yanki) araclar.model,
-                        if (s.baglam?['yuzde'] is num) _BaglamCipi(s.baglam!),
+                        if (s.baglam?['yuzde'] is num)
+                          _BaglamCipi(
+                            s.baglam!,
+                            sikistir:
+                                widget.calisma.yetenek('sikistir') &&
+                                    s.ajan == 'claude' &&
+                                    !s.calisiyor
+                                ? _sikistir
+                                : null,
+                          ),
                         if (_incelemeVar)
                           incelemeCipi(
                             calisma: widget.calisma,
@@ -1272,6 +1302,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       metin: metin,
       bilgi: bilgi,
     ),
+    _SikistirmaBlok(:final oge) => _SikistirmaSatiri(oge: oge),
   };
 }
 
@@ -2848,6 +2879,59 @@ class _KurulmamisAjanSatiri extends StatelessWidget {
   }
 }
 
+/// "Bağlam özetlendi · 40 bin → 13 bin token": Claude Code sohbetin eski
+/// kısmını özetledi (elle ya da eşikte kendiliğinden).
+class _SikistirmaSatiri extends StatelessWidget {
+  const _SikistirmaSatiri({required this.oge});
+  final SikistirmaOge oge;
+
+  static String _bin(int n) =>
+      n >= 1000 ? tx('{n} bin', {'n': (n / 1000).round()}) : '$n';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final r = t.colorScheme;
+    final once = oge.once, sonra = oge.sonra;
+    final ayrinti = once != null && sonra != null
+        ? tx('{once} → {sonra} token', {
+            'once': _bin(once),
+            'sonra': _bin(sonra),
+          })
+        : null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Expanded(child: Divider(color: r.outlineVariant)),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.compress_rounded, size: 14, color: r.outline),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    [
+                      oge.elle
+                          ? tx('Bağlam özetlendi')
+                          : tx('Bağlam doldu, otomatik özetlendi'),
+                      ?ayrinti,
+                    ].join(' · '),
+                    style: t.textTheme.labelSmall?.copyWith(color: r.outline),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(child: Divider(color: r.outlineVariant)),
+        ],
+      ),
+    );
+  }
+}
+
 class _UyariSatiri extends StatelessWidget {
   const _UyariSatiri({required this.metin, this.bilgi = false});
   final String metin;
@@ -3220,8 +3304,67 @@ class _CapaKutusu extends RenderProxyBox {
 
 /// Bağlamın doluluğu: küçük bir halka ve yüzde; dokununca ayrıntı.
 class _BaglamCipi extends StatelessWidget {
-  const _BaglamCipi(this.b);
+  const _BaglamCipi(this.b, {this.sikistir});
   final Map<String, dynamic> b;
+
+  /// Bağlamı şimdi özetletir; null ise düğme görünmez (Claude değil ya da
+  /// ajan çalışıyor).
+  final Future<void> Function()? sikistir;
+
+  void _ac(BuildContext context, String bilgi) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                tx('Bağlam'),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              Text(bilgi),
+              const SizedBox(height: 8),
+              Text(
+                tx(
+                  'Sıkıştırınca Claude Code sohbetin eski kısmını özetler; '
+                  'sonraki turlar daha az token harcar. Ayrıntılar özette '
+                  'kaybolabilir.',
+                ),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: sikistir == null
+                    ? null
+                    : () {
+                        Navigator.pop(context);
+                        sikistir!();
+                      },
+                icon: const Icon(Icons.compress_rounded, size: 18),
+                label: Text(tx('Şimdi sıkıştır')),
+              ),
+              if (sikistir == null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    tx(
+                      'Ajan çalışırken ya da Claude dışı oturumda sıkıştırılamaz.',
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall,
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   String _bin(num? n) => n == null
       ? '?'
@@ -3244,16 +3387,17 @@ class _BaglamCipi extends StatelessWidget {
         : yuzde >= 50
         ? const Color(0xFFF59E0B)
         : t.colorScheme.onSurfaceVariant;
-    return Tooltip(
-      triggerMode: TooltipTriggerMode.tap,
-      message:
-          tx('Bağlam: {kul} / {ust} token', {
-            'kul': _bin(b['kullanilan'] as num?),
-            'ust': _bin(ust),
-          }) +
-          (sikistirma != null
-              ? '\n${tx('Otomatik özetleme {n} tokende', {'n': _bin(sikistirma)})}'
-              : ''),
+    final bilgi =
+        tx('Bağlam: {kul} / {ust} token', {
+          'kul': _bin(b['kullanilan'] as num?),
+          'ust': _bin(ust),
+        }) +
+        (sikistirma != null
+            ? '\n${tx('Otomatik özetleme {n} tokende', {'n': _bin(sikistirma)})}'
+            : '');
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => _ac(context, bilgi),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         child: Row(

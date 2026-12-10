@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.36.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.36.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "dil"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -3024,6 +3024,19 @@ class ClaudeOturum(Oturum):
         self.durum_ver("calisiyor")
         await self.yaz({"type": "user", "message": {"role": "user", "content": metin}})
 
+    async def sikistir(self):
+        """Bağlamı şimdi özetletir (Claude Code'un /compact komutu). Sohbete kullanıcı mesajı düşmez;
+        sonunda compact_boundary gelir, tur "bitti" ile kapanır."""
+        if self.durum == "calisiyor":
+            raise ValueError(_t("ajan çalışırken sıkıştırılamaz; iş bitince yeniden dene"))
+        if not self.surec:
+            self._bayrak = await claude_bayraklari(self.k, self.sunucu, self.komut("claude"))
+            await self._baslat(self._args())
+        self.tur_basi()
+        self.yapili = None
+        self.durum_ver("calisiyor")
+        await self.yaz({"type": "user", "message": {"role": "user", "content": "/compact"}})
+
     async def durdur(self):
         if self.surec:
             await self.yaz({"type": "control_request", "request_id": uuid.uuid4().hex,
@@ -3046,6 +3059,13 @@ class ClaudeOturum(Oturum):
 
     async def _baglam_oku(self):
         """Tur bitince bağlamın doluluğu (get_context_usage): uygulamada çubuk olarak görünür."""
+        sonra, self._sonra_jeton = getattr(self, "_sonra_jeton", None), None
+        b = getattr(self, "baglam", None)
+        if sonra and b and b.get("ust"):
+            # Sıkıştırmanın hemen ardından get_context_usage eski (özet öncesi) değeri verir: özet sonrasını göster.
+            self.baglam = {**b, "kullanilan": sonra, "yuzde": round(sonra * 100 / b["ust"])}
+            self.yay({"ev": "baglam", **self.baglam}, kaydet=False)
+            return
         y = await self._kontrol({"subtype": "get_context_usage"})
         if not y or not y.get("maxTokens"):
             return
@@ -3114,6 +3134,14 @@ class ClaudeOturum(Oturum):
             f = self._kontroller.get(r.get("request_id"))
             if f and not f.done():
                 f.set_result((r.get("response") or {}) if r.get("subtype") == "success" else None)
+        elif t == "system" and ev.get("subtype") == "status" and ev.get("status") == "compacting":
+            self.yay({"ev": "sikistiriliyor"}, kaydet=False)
+        elif t == "system" and ev.get("subtype") == "compact_boundary":
+            # Claude Code bağlamı özetledi (elle /compact ya da eşikte kendiliğinden): sohbette satır olur.
+            md = ev.get("compact_metadata") or {}
+            self.yay({"ev": "sikistirildi", "tetik": md.get("trigger") or "auto",
+                      "once": md.get("pre_tokens"), "sonra": md.get("post_tokens")})
+            self._sonra_jeton = md.get("post_tokens")
         elif t == "system" and ev.get("subtype") == "api_retry":
             # API yanıt vermedi, Claude bekleyip yeniden deniyor: kullanıcı "takıldı mı" diye beklemesin.
             self.yay({"ev": "yeniden", "deneme": ev.get("attempt"), "ust": ev.get("max_retries"),
@@ -7249,6 +7277,12 @@ class Kopru:
             else:
                 await o.gonder(metin, ekler)
             return {}
+        if op == "sikistir":
+            o = self._oturum(m)
+            if not isinstance(o, ClaudeOturum) or getattr(o, "asistan", False):
+                raise ValueError(_t("bu oturumda sıkıştırma yok (yalnız Claude Code)"))
+            await o.sikistir()
+            return {}
         if op == "durdur":
             o = self._oturum(m)
             o._inc_durdu = True
@@ -9415,6 +9449,9 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    "ajan çalışırken sıkıştırılamaz; iş bitince yeniden dene":
+        "can't compact while the agent is working; try again when it finishes",
+    "bu oturumda sıkıştırma yok (yalnız Claude Code)": "compacting is not available in this session (Claude Code only)",
     "Önemli bulgu yoksa ONAY, varsa DUZELT.":
         "APPROVE (ONAY) if there are no important findings, otherwise FIX (DUZELT).",
     "Tek cümlelik genel değerlendirme.": "One-sentence overall assessment.",

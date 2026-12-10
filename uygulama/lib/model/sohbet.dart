@@ -225,6 +225,13 @@ class TurKaydiOge extends Oge {
   bool geriAlindi = false;
 }
 
+/// Claude Code bağlamı özetledi: elle ("Sıkıştır") ya da eşikte kendiliğinden.
+class SikistirmaOge extends Oge {
+  SikistirmaOge({required this.elle, this.once, this.sonra});
+  final bool elle;
+  final int? once, sonra;
+}
+
 class UyariOge extends Oge {
   UyariOge(this.metin, {this.bilgi = false, this.ssh, this.kur});
   final String metin;
@@ -261,6 +268,9 @@ class Sohbet extends ChangeNotifier {
   /// API yanıt vermedi, ajan yeniden deniyor: (deneme, üst sınır). Ajandan
   /// yeni bir şey gelince kalkar.
   (int, int?)? yeniden;
+
+  /// Claude Code bağlamı şu an özetliyor.
+  bool sikistiriliyor = false;
 
   /// Claude'un önerdiği sonraki mesaj (tur sonunda); yazınca ya da yeni tur
   /// başlayınca kalkar.
@@ -675,8 +685,23 @@ class Sohbet extends ChangeNotifier {
           if (bos) ogeler.remove(d);
           return bos;
         });
+        sikistiriliyor = false;
+        // Yalnız sıkıştırma turuysa "bitti" satırı eklenmez: özetleme satırı yeter.
+        if (ogeler.lastOrNull is! SikistirmaOge || e['hata'] != null) {
+          ogeler.add(
+            BittiOge(e['hata'] as String?, (e['maliyet'] as num?)?.toDouble()),
+          );
+        }
+      case 'sikistiriliyor':
+        sikistiriliyor = true;
+      case 'sikistirildi':
+        sikistiriliyor = false;
         ogeler.add(
-          BittiOge(e['hata'] as String?, (e['maliyet'] as num?)?.toDouble()),
+          SikistirmaOge(
+            elle: e['tetik'] == 'manual',
+            once: (e['once'] as num?)?.toInt(),
+            sonra: (e['sonra'] as num?)?.toInt(),
+          ),
         );
       case 'uyari':
         ogeler.add(
@@ -801,6 +826,9 @@ class Sohbet extends ChangeNotifier {
   /// Ajanın şu an ne yaptığı, kısa bir cümleyle; çalışmıyorsa null.
   ({String metin, String? ayrinti, bool onay})? get etkinlik {
     if (!calisiyor) return null;
+    if (sikistiriliyor) {
+      return (metin: tx('Bağlam özetleniyor'), ayrinti: null, onay: false);
+    }
     final y = yeniden;
     if (y != null) {
       return (
@@ -864,6 +892,9 @@ class Sohbet extends ChangeNotifier {
   }
 
   Future<void> durdur() => istemci.iste('durdur', {'oturum': id});
+
+  /// Bağlamı şimdi özetletir (Claude Code'un /compact'i).
+  Future<void> sikistir() => istemci.iste('sikistir', {'oturum': id});
 
   /// Bir turun dosya değişikliklerini geri alır ([ileri]: geri almayı geri alır).
   Future<void> turGeriAl(int no, {bool ileri = false}) =>

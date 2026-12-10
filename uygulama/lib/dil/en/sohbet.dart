@@ -320,4 +320,14 @@ const Map<String, String> enSohbet = {
   'Bu tur {n} dosyayı değiştirdi': 'This turn changed {n} files',
   'Yeniden uygula': 'Reapply',
   'Çalışma klasöründeki git değişikliklerini incele, mantıklı gruplar halinde açıklayıcı mesajlarla commit et. Push yapma.': 'Review the git changes in the working folder and commit them in sensible groups with descriptive messages. Do not push.',
+  'Bağlam özetleniyor': 'Compacting context',
+  'Sıkıştırılamadı: {e}': 'Could not compact: {e}',
+  'Bağlam': 'Context',
+  'Sıkıştırınca Claude Code sohbetin eski kısmını özetler; sonraki turlar daha az token harcar. Ayrıntılar özette kaybolabilir.': 'Compacting makes Claude Code summarize the older part of the chat; later turns use fewer tokens. Some details may be lost in the summary.',
+  'Şimdi sıkıştır': 'Compact now',
+  'Ajan çalışırken ya da Claude dışı oturumda sıkıştırılamaz.':
+      "Can't compact while the agent is working or in a non-Claude session.",
+  '{once} → {sonra} token': '{once} → {sonra} tokens',
+  'Bağlam özetlendi': 'Context compacted',
+  'Bağlam doldu, otomatik özetlendi': 'Context full, compacted automatically',
 };
