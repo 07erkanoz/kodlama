@@ -501,4 +501,5 @@ const Map<String, String> enAyarlar = {
   'Köprünün çalıştığı bu makineyi Tailscale ağına kat: sabit IP ya da port yönlendirmesi olmadan her yerden ulaşılır. Kurulumu köprü yapar; sudo parolası gerekirse sorulur.': 'Add the machine running this bridge to your Tailscale network: it becomes reachable from anywhere without a static IP or port forwarding. The bridge does the installation; it asks for the sudo password if needed.',
   'Bağlı · {a}': 'Connected · {a}',
   'Kurulu ama bağlı değil.': 'Installed but not connected.',
+  '  ·  Tailscale ile': '  ·  via Tailscale',
 };

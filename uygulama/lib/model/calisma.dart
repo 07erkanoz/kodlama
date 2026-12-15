@@ -46,7 +46,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.38.3';
+  static const gerekenKopruSurumu = '0.39.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -61,6 +61,10 @@ class Calisma extends ChangeNotifier {
 
   /// Sunucuya SSH ile ajan kurulumları (sunucu adı → durum).
   final sunucuKurulum = <String, KurulumDurumu>{};
+
+  /// Sunucuya bağlantının şu anki yolu ('tailscale' ya da 'internet'); köprü
+  /// Tailscale adresine ulaşabildikçe onu kullanır, yol değişince olay gelir.
+  final sunucuYol = <String, String>{};
 
   /// Köprünün bütün olayları; istemci yeniden kurulsa da aynı akış.
   final _olayAkisi = StreamController<Map<String, dynamic>>.broadcast();
@@ -404,6 +408,12 @@ class Calisma extends ChangeNotifier {
         kurulum.isle(e);
         // Kurulum bitince ajanların kurulu/sürüm bilgisi değişmiştir.
         if (e['tur'] == 'bitti') yenile();
+      case 'sunucu_yol':
+        final ad = e['sunucu'];
+        if (ad is String) {
+          sunucuYol[ad] = e['yol'] as String? ?? 'internet';
+          notifyListeners();
+        }
       case 'sunucu_kurulum':
         final ad = e['sunucu'];
         if (ad is String) {

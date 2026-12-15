@@ -196,8 +196,6 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
           if (!mounted || k!.tur != 'tailscale') return;
           if (k.parola) {
             await _tailscaleKur(ad, parolaSor: true, yanlis: k.kod != 5);
-          } else if (k.basarili && ad.isNotEmpty) {
-            await _tailscaleAdresTeklif(ad);
           }
         });
       }
@@ -1370,7 +1368,11 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                     Text(ad, style: t.textTheme.titleMedium),
                     Text(
                       '${s['kullanici'] != null ? '${s['kullanici']}@' : ''}${s['host']}:${s['port']}'
-                      '${s['uzerinden'] != null ? tx('  ·  {x} üzerinden', {'x': s['uzerinden']}) : ''}',
+                      '${(c.sunucuYol[ad] ?? s['yol']) == 'tailscale'
+                          ? tx('  ·  Tailscale ile')
+                          : s['uzerinden'] != null
+                          ? tx('  ·  {x} üzerinden', {'x': s['uzerinden']})
+                          : ''}',
                       style: t.textTheme.bodySmall?.copyWith(
                         color: r.onSurfaceVariant,
                       ),
@@ -2013,7 +2015,6 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final kurulu = ts['kurulu'] == true;
     final bagli = ts['bagli'] == true;
     final tsAd = (ts['ad'] ?? ts['ip']) as String?;
-    final host = _sunucuKaydi(ad)?['host'] as String?;
     final (durum, renk) = !kurulu
         ? (tx('kurulu değil'), r.onSurfaceVariant)
         : bagli
@@ -2046,16 +2047,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
               enabled: !mesgul,
               tooltip: tx('Diğer'),
               icon: const Icon(Icons.more_vert, size: 18),
-              onSelected: (s) => switch (s) {
-                'adres' => _tailscaleAdresTeklif(ad, sor: false),
-                _ => _tailscaleKur(ad),
-              },
+              onSelected: (_) => _tailscaleKur(ad),
               itemBuilder: (_) => [
-                if (tsAd != null && host != tsAd && host != ts['ip'])
-                  PopupMenuItem(
-                    value: 'adres',
-                    child: Text(tx('Bağlantı adresini Tailscale yap')),
-                  ),
                 PopupMenuItem(value: 'kur', child: Text(tx('Güncelle'))),
               ],
             )
@@ -2125,14 +2118,6 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         ],
       ),
     );
-  }
-
-  Map<String, dynamic>? _sunucuKaydi(String ad) {
-    final l = (_ssh?['sunucular'] as List?) ?? const [];
-    for (final s in l) {
-      if (s is Map && s['ad'] == ad) return s.cast<String, dynamic>();
-    }
-    return null;
   }
 
   /// Sunucuya Tailscale kurar ve bağlar. Giriş adresi gelince tarayıcıda açılır
@@ -2216,49 +2201,6 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final p = kutu.text;
     kutu.dispose();
     return tamam == true ? p : null;
-  }
-
-  /// Sunucu tailnet'e bağlandıktan sonra: kaydın adresi Tailscale adına
-  /// geçirilsin mi? Köprü önce o adresle bağlanmayı dener; olmazsa değiştirmez.
-  Future<void> _tailscaleAdresTeklif(String ad, {bool sor = true}) async {
-    final ts = _sunucuTs[ad];
-    final tsAd = (ts?['ad'] ?? ts?['ip']) as String?;
-    final host = _sunucuKaydi(ad)?['host'];
-    if (tsAd == null || host == tsAd || host == ts?['ip']) return;
-    if (sor) {
-      final evet = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(tx('Tailscale adresine geçilsin mi?')),
-          content: Text(
-            tx(
-              '{ad} artık Tailscale ağında: {ts}. Atölye bu sunucuya bundan sonra '
-              'bu adresle bağlansın mı? Bu cihazın da Tailscale ağında olması '
-              'gerekir; bağlanılamazsa kayıt değişmez.',
-              {'ad': ad, 'ts': tsAd},
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(tx('Şimdi değil')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(tx('Geç')),
-            ),
-          ],
-        ),
-      );
-      if (evet != true) return;
-    }
-    await _yap('tsadres:$ad', () async {
-      await c.istemci.iste('sunucu_tailscale_adres', {'ad': ad});
-      _bildir(
-        tx('{ad} artık {ts} adresiyle bağlanıyor.', {'ad': ad, 'ts': tsAd}),
-      );
-    });
-    if (mounted) await _sunucuDene(ad);
   }
 
   Future<void> _sunucuyaKur(String ad, List<String> ajanlar) async {

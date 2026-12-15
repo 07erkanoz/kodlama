@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.38.3"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.39.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -1456,6 +1456,40 @@ def _ara_norm(s: str) -> str:
     return s.replace("İ", "i").replace("I", "i").replace("ı", "i").lower()
 
 
+# --- Tailscale yolu: kayıtta Tailscale adresi (tailscale_ip ya da tailscale adı) varsa köprü ona ulaşabildiği
+# sürece onu kullanır, ulaşamazsa (telefonda Tailscale kapalı gibi) kayıtlı normal adrese düşer. Kullanıcı adres
+# seçmez; yol ts_dongusu'nun yoklamasıyla kendiliğinden değişir.
+TS_YOL: dict[str, bool] = {}  # sunucu adı → Tailscale adresine şu an ulaşılıyor mu
+
+
+def ts_hedef(s: dict) -> str | None:
+    return s.get("tailscale_ip") or s.get("tailscale") or None
+
+
+def etkin(s: dict) -> dict:
+    """Bağlanırken kullanılacak kayıt: Tailscale yolu açıksa adres/port onunkiyle değişir, atlama kalkar."""
+    if not s or s.get("_ts") or not ts_hedef(s) or not TS_YOL.get(s.get("ad")):
+        return s
+    e = {k: v for k, v in s.items() if k not in ("_atlama", "_atlama_hata", "uzerinden")}
+    e.update(host=ts_hedef(s), port=int(s.get("tailscale_port") or 22), _ts=True)
+    return e
+
+
+async def ts_yokla(s: dict, sure: float = 2.5) -> bool:
+    """Tailscale adresinin SSH portuna bu cihazdan ulaşılıyor mu; sonucu TS_YOL'a yazar."""
+    h = ts_hedef(s)
+    ok = False
+    if h:
+        try:
+            _, w = await asyncio.wait_for(asyncio.open_connection(h, int(s.get("tailscale_port") or 22)), sure)
+            w.close()
+            ok = True
+        except (OSError, asyncio.TimeoutError, ValueError):
+            ok = False
+    TS_YOL[s.get("ad")] = ok
+    return ok
+
+
 def _ssh_adres(s: dict) -> str:
     return f"{s['kullanici']}@{s['host']}" if s.get("kullanici") else s["host"]
 
@@ -1467,6 +1501,7 @@ def _atlama_secenegi(s: dict) -> list[str]:
     a = s.get("_atlama")
     if not a:
         return []
+    a = etkin(a)  # aradaki makineye de Tailscale'den gidilebilir
     ara = ["ssh", *_atlama_secenegi(a), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
            "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30",
            "-W", f"[{s['host']}]:{int(s.get('port') or 22)}" if ":" in s["host"] else f"{s['host']}:{int(s.get('port') or 22)}",
@@ -1475,6 +1510,7 @@ def _atlama_secenegi(s: dict) -> list[str]:
 
 
 def ssh_hedef(s: dict) -> list[str]:
+    s = etkin(s)
     if s.get("_atlama_hata"):
         raise RuntimeError(s["_atlama_hata"])
     return ["ssh", "-T", *_atlama_secenegi(s), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
@@ -1486,6 +1522,14 @@ def sunuculari_coz(liste: list[dict]) -> dict[str, dict]:
     """sunucular.json kayıtları; "uzerinden" verilmişse o sunucunun bilgisi `_atlama`
     olarak eklenir (zincir olabilir, döngü ya da eksik kayıt atlanmaz: hata verir)."""
     hepsi = {x["ad"]: dict(x) for x in liste if isinstance(x, dict) and x.get("ad")}
+    for x in hepsi.values():
+        o = x.pop("tailscale_onceki", None)
+        if isinstance(o, dict) and o.get("host"):  # 0.37–0.38: adres Tailscale'inkiyle değiştirilmişti
+            x.setdefault("tailscale", x["host"])
+            x.setdefault("tailscale_port", x.get("port") or 22)
+            x["host"], x["port"] = o["host"], o.get("port") or 22
+            if o.get("uzerinden"):
+                x["uzerinden"] = o["uzerinden"]
 
     def coz(ad: str, yol: tuple) -> dict:
         s = hepsi[ad]
@@ -1562,6 +1606,7 @@ async def _parmak(satir: str) -> tuple[str, str] | None:
 
 async def sunucu_anahtarlari(s: dict) -> list[dict]:
     """Sunucunun şu an sunduğu kimlik anahtarları: [{tur, parmak, satir}]."""
+    s = etkin(s)
     tara = ["ssh-keyscan", "-T", "8", "-p", str(s.get("port") or 22), s["host"]]
     if s.get("_atlama"):  # sunucuya yalnız aradaki makine ulaşabilir: taramayı orada yap
         tara = ssh_hedef(s["_atlama"]) + ["--", shlex.join(tara)]
@@ -1578,6 +1623,7 @@ async def sunucu_anahtarlari(s: dict) -> list[dict]:
 
 async def kayitli_parmaklar(s: dict) -> list[dict]:
     """known_hosts'ta bu sunucu için kayıtlı (eski) anahtarların parmak izleri."""
+    s = etkin(s)
     if not BILINEN_HOSTLAR.exists():
         return []
     kod, out, _ = await calistir(["ssh-keygen", "-F", _host_adi(s), "-l", "-f", str(BILINEN_HOSTLAR)], sure=10)
@@ -1596,6 +1642,7 @@ async def kayitli_parmaklar(s: dict) -> list[dict]:
 
 async def ssh_hatasi(s: dict, err: str, varsayilan: str) -> Exception:
     """ssh'nin hata çıktısını SshHatasi'na çevirir; tanınmazsa düz hata."""
+    s = etkin(s)
     err = (err or "").strip()
     t = ssh_hata_turu(err)
     if not t:
@@ -1935,6 +1982,7 @@ exit $hata
 
 # Sunucuda hangi araçlar var, hangi ajanlara giriş yapılmış (kimlik dosyası ya da anahtar).
 SUNUCU_DENE_BETIK = (
+    'echo "ATOLYE_SSHPORT ${SSH_CONNECTION##* }"; '
     "echo ATOLYE_OK; PATH=\"$PATH:$HOME/.opencode/bin\"; command -v claude codex agy opencode git gh lifeos lifeos-folio lifeos_folio; "
     # GitHub: gh girişi ya da (gh yoksa) git'in kimlik deposundaki github.com kaydı
     '{ gh auth token -h github.com >/dev/null 2>&1 || grep -qs "@github.com" "$HOME/.git-credentials"; } '
@@ -2044,8 +2092,9 @@ async def sunucu_durumu(s: dict, sure: float = 25) -> tuple[int, str, str, dict]
                for a in SUNUCU_AJANLARI]
     github = {"kurulu": "gh" in araclar, "giris": "github" in girisli}
     ts = next((tailscale_satiri(x) for x in out.splitlines() if x.startswith("ATOLYE_TS ")), None)
+    port = next((x.split()[1] for x in out.splitlines() if x.startswith("ATOLYE_SSHPORT ") and len(x.split()) > 1), "")
     tailscale = {"kurulu": ts is not None, "bagli": bool(ts and ts["durum"] == "Running"),
-                 "ad": ts and ts["ad"], "ip": ts and ts["ip"]}
+                 "ad": ts and ts["ad"], "ip": ts and ts["ip"], "port": int(port) if port.isdigit() else None}
     return kod, out, err, {"araclar": araclar, "ajanlar": ajanlar, "github": github, "tailscale": tailscale}
 
 
@@ -2235,6 +2284,7 @@ async def ssh_anahtari_hazirla() -> str:
 async def anahtar_gonder(s: dict, parola: str) -> dict:
     """Bu cihazın açık anahtarını sunucunun ~/.ssh/authorized_keys dosyasına ekler (ssh-copy-id gibi).
     Parola bir kez SSH_ASKPASS ile verilir: komut satırında görünmez, hiçbir yere yazılmaz."""
+    s = etkin(s)
     pub = await ssh_anahtari_hazirla()
     k = shlex.quote(pub)
     betik = ("umask 077; mkdir -p ~/.ssh && f=~/.ssh/authorized_keys && touch \"$f\" && "
@@ -2524,9 +2574,11 @@ class Tunel:
         self.son_hata = ""
         self._gorev: asyncio.Task | None = None
         self._kapali = False
+        self.yol_ts = False
 
     def _args(self) -> list[str]:
-        s = self.s
+        s = etkin(self.s)
+        self.yol_ts = bool(s.get("_ts"))
         # Kimlik kanalı: sunucudaki köprünün ajanları git/gh ve (girişleri yoksa) Claude anahtarını bu köprüden
         # alır. Sunucu soket iletimine izin vermezse tünel yine açılır (ExitOnForwardFailure=no; -L'yi ac()
         # bağlantıyla doğrular).
@@ -6216,35 +6268,41 @@ class Kopru:
             return True
         return False
 
-    async def sunucu_tailscale_adres(self, ad: str) -> dict:
-        """Sunucunun kaydını Tailscale adresine geçirir: önce o adresle bağlanmayı dener (bu cihaz
-        tailnet'te değilse kayıt değişmez). Atlama sunucusu artık gerekmez, kaldırılır."""
+    async def tailscale_kaydet(self, ad: str, ts: dict | None, port: int | None = None):
+        """Sunucu tailnet'teyse Tailscale adresini kayda yazar (normal adres korunur) ve yolu hemen yoklar.
+        Bağlantı bundan sonra ulaşılabildikçe Tailscale'den gider."""
+        if not ad or not ts or not (ts.get("ip") or ts.get("ad")):
+            return
         hepsi = self.sunucular()
         s = hepsi.get(ad)
         if not s:
-            raise ValueError(_t("sunucu bulunamadı"))
-        d = self._skur.get(ad) or {}
-        ts = d.get("tailscale")
-        if not ts:
-            kod, out, err, bilgi = await sunucu_durumu(s, sure=25)
-            ts = bilgi["tailscale"] if kod == 0 else None
-        host = ts and (ts.get("ad") or ts.get("ip"))
-        if not host or not re.match(r"^[\w.\-:]+$", host):
-            raise RuntimeError(_t("Sunucunun Tailscale adresi bilinmiyor; önce Tailscale'i kur."))
-        yeni = {k: v for k, v in s.items() if not k.startswith("_") and k != "uzerinden"}
-        yeni.update(host=host, port=d.get("ssh_port") or (22 if s.get("uzerinden") else s.get("port") or 22))
-        kod, out, err, _ = await sunucu_durumu(yeni, sure=25)
-        if kod != 0 or "ATOLYE_OK" not in out:
-            raise RuntimeError(_t("{host} adresine bu cihazdan bağlanılamadı; kayıt değiştirilmedi. "
-                                  "Bu cihazın da Tailscale ağında olduğundan emin ol.", host=host))
-        yeni["tailscale_onceki"] = {"host": s["host"], "port": s.get("port") or 22, "uzerinden": s.get("uzerinden")}
-        hepsi[ad] = yeni
-        self.sunuculari_yaz(hepsi)
-        # Eski adresle açık tünel kapanır; uygulama yeniden bağlanırken tünel yeni adresle açılır.
-        t = self.tuneller.pop(ad, None)
-        if t:
-            asyncio.get_running_loop().call_later(1, lambda: asyncio.ensure_future(t.kapat()))
-        return {"sunucu": yeni}
+            return
+        yeni = {"tailscale": ts.get("ad") or ts.get("ip"), "tailscale_ip": ts.get("ip"),
+                "tailscale_port": int(port or s.get("tailscale_port") or 22)}
+        if any(s.get(k) != v for k, v in yeni.items()):
+            s.update({k: v for k, v in yeni.items() if v})
+            self.sunuculari_yaz(hepsi)
+        await self.ts_yol_tazele(s)
+
+    async def ts_yol_tazele(self, s: dict):
+        """Bir sunucunun yolunu yoklar; değiştiyse açık tüneli yeni yolla yeniden açtırır."""
+        eski = TS_YOL.get(s["ad"])
+        yeni = await ts_yokla(s)
+        t = self.tuneller.get(s["ad"])
+        if t and not t._kapali and t.yol_ts != yeni and t.surec and t.surec.returncode is None:
+            t.surec.terminate()  # _izle yeniden açar; _args yolu yeniden seçer
+        if eski != yeni:
+            self.yayinla({"ev": "sunucu_yol", "sunucu": s["ad"], "yol": "tailscale" if yeni else "internet"})
+
+    async def ts_dongusu(self):
+        """Tailscale adresi olan sunucuların yolunu düzenli yoklar (telefonda Tailscale açılıp kapanınca
+        bağlantı kendiliğinden doğru yoldan sürer)."""
+        while True:
+            try:
+                await asyncio.gather(*(self.ts_yol_tazele(s) for s in self.sunucular().values() if ts_hedef(s)))
+            except Exception:
+                pass
+            await asyncio.sleep(20)
 
     async def _sunucu_kur_oku(self, ad: str, durum: dict):
         surec, kalan = durum["surec"], ""
@@ -6284,6 +6342,11 @@ class Kopru:
             elif kod == 4:
                 olay["hata"] = _t("Tailscale'e bağlanılamadı: giriş yapılmadı ya da süre doldu.")
             olay.update({"is": "tailscale", "tailscale": durum.get("tailscale")})
+            if kod == 0 and ad:
+                try:
+                    await self.tailscale_kaydet(ad, durum.get("tailscale"), durum.get("ssh_port"))
+                except Exception:
+                    pass
         self.yayinla(olay)
 
     def sunucu_kur_durum(self, ad: str) -> dict:
@@ -7534,9 +7597,13 @@ class Kopru:
             if not s:
                 raise ValueError(_t("sunucu bulunamadı"))
             uzak = int(m.get("port") or 8765)
+            if ts_hedef(s):
+                await ts_yokla(s)
             t = self.tuneller.get(ad)
-            # Sunucunun adresi değiştiyse (ör. Tailscale adresine geçildi) eski tünel kullanılmaz.
-            ayni = t and all(t.s.get(k) == s.get(k) for k in ("host", "port", "kullanici", "uzerinden"))
+            # Sunucunun adresi ya da yolu (Tailscale/internet) değiştiyse eski tünel kullanılmaz.
+            ayni = (t and all(t.s.get(k) == s.get(k) for k in ("host", "port", "kullanici", "uzerinden",
+                                                                 "tailscale", "tailscale_ip", "tailscale_port"))
+                    and t.yol_ts == bool(etkin(s).get("_ts")))
             if ayni and t.uzak_port == uzak and not t._kapali and await port_acik(t.yerel_port):
                 return {"port": t.yerel_port}
             if t:
@@ -7769,7 +7836,8 @@ class Kopru:
             pub = SSH_ANAHTAR.with_suffix(".pub")
             return {"anahtar": pub.read_text().strip() if pub.exists() else None,
                     "ssh": bool(shutil.which("ssh")),
-                    "sunucular": [{k: v for k, v in x.items() if not k.startswith("_")}
+                    "sunucular": [{**{k: v for k, v in x.items() if not k.startswith("_")},
+                                   "yol": "tailscale" if etkin(x).get("_ts") else "internet"}
                                   for x in self.sunucular().values()]}
         if op == "ssh_anahtar_olustur":
             if SSH_ANAHTAR.exists():
@@ -7809,6 +7877,9 @@ class Kopru:
                          "port": int(m.get("port") or 22), "klasor": (m.get("klasor") or "~").strip()}
             if onceki.get("kimlik") is False:
                 hepsi[ad]["kimlik"] = False
+            for k in ("tailscale", "tailscale_ip", "tailscale_port"):
+                if onceki.get(k):
+                    hepsi[ad][k] = onceki[k]
             if uzerinden:
                 hepsi[ad]["uzerinden"] = uzerinden
             self.sunuculari_yaz(hepsi)
@@ -7837,10 +7908,16 @@ class Kopru:
             s = self.sunucular().get(m.get("ad"))
             if not s:
                 raise ValueError(_t("sunucu bulunamadı"))
+            if ts_hedef(s):
+                await ts_yokla(s)
             kod, out, err, d = await sunucu_durumu(s)
             if kod != 0 or "ATOLYE_OK" not in out:
                 raise await ssh_hatasi(s, err, _t("bağlanılamadı"))
-            return {"tamam": True, **d, "kimlik": s.get("kimlik") is not False}
+            ts = d.get("tailscale") or {}
+            if ts.get("bagli"):  # sunucu tailnet'te: adresi kayda yaz, yol kendiliğinden seçilsin
+                await self.tailscale_kaydet(s["ad"], ts, ts.get("port"))
+            return {"tamam": True, **d, "kimlik": s.get("kimlik") is not False,
+                    "yol": "tailscale" if etkin(s).get("_ts") else "internet"}
         if op == "uzak_kopru_kaldir":
             s = self.sunucular().get(m.get("ad"))
             if not s:
@@ -7901,8 +7978,6 @@ class Kopru:
             return {}
         if op == "tailscale_durum":
             return await yerel_tailscale_durumu()
-        if op == "sunucu_tailscale_adres":
-            return await self.sunucu_tailscale_adres(m.get("ad") or "")
         if op == "uzak_portlar":
             return {"portlar": await self.uzak_portlar(m.get("sunucu") or "")}
         if op == "onizleme_tuneli_ac":
@@ -8766,6 +8841,7 @@ async def ana(port: int, token: str):
     zamanlayici = asyncio.create_task(k.zamanlayici())
     asyncio.get_running_loop().create_task(k.kuyruk_dongusu())
     asyncio.get_running_loop().create_task(k.kimlik_dongusu())
+    asyncio.get_running_loop().create_task(k.ts_dongusu())
     yerel_kimlik_yardimcisi_kur()
     dur = asyncio.get_running_loop().create_future()
     for s in (signal.SIGINT, signal.SIGTERM):
