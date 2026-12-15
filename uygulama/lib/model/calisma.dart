@@ -46,7 +46,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.36.1';
+  static const gerekenKopruSurumu = '0.37.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -820,6 +820,20 @@ class Calisma extends ChangeNotifier {
     notifyListeners();
     try {
       await istemci.iste('sunucu_kur', {'ad': sunucu, 'ajanlar': ajanlar});
+    } catch (e) {
+      d.isle({'tur': 'bitti', 'kod': -1, 'hata': '$e'});
+      notifyListeners();
+    }
+  }
+
+  /// Sunucuya Tailscale kurup tailnet'e bağlar; ilerleme ve giriş adresi
+  /// [sunucuKurulum]'a gelir. sudo parolası gerekirse durum `parola` olur.
+  Future<void> sunucuyaTailscale(String sunucu, {String? parola}) async {
+    final d = sunucuKurulum.putIfAbsent(sunucu, KurulumDurumu.new);
+    d.isle({'tur': 'basladi', 'is': 'tailscale'});
+    notifyListeners();
+    try {
+      await istemci.iste('sunucu_tailscale', {'ad': sunucu, 'parola': ?parola});
     } catch (e) {
       d.isle({'tur': 'bitti', 'kod': -1, 'hata': '$e'});
       notifyListeners();

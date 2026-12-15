@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.36.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.37.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -1947,7 +1947,59 @@ SUNUCU_DENE_BETIK = (
     '[ -n "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && echo "ATOLYE_GIRIS claude"; '
     '[ -n "${OPENAI_API_KEY:-}" ] && echo "ATOLYE_GIRIS codex"; '
     '[ -n "${GEMINI_API_KEY:-}" ] && echo "ATOLYE_GIRIS agy"; '
-    '[ -n "${ANTHROPIC_API_KEY:-}${OPENAI_API_KEY:-}${OPENROUTER_API_KEY:-}" ] && echo "ATOLYE_GIRIS opencode"; true')
+    '[ -n "${ANTHROPIC_API_KEY:-}${OPENAI_API_KEY:-}${OPENROUTER_API_KEY:-}" ] && echo "ATOLYE_GIRIS opencode"; '
+    # Tailscale: kurulu mu, bağlı mı (BackendState), makinenin tailnet adı ve adresi
+    'if command -v tailscale >/dev/null 2>&1; then j="$(tailscale status --json 2>/dev/null)"; '
+    'echo "ATOLYE_TS $(printf %s "$j" | grep -o \'"BackendState": *"[A-Za-z]*"\' | head -1 | sed \'s/.*: *"//; s/"$//\')'
+    '|$(printf %s "$j" | grep -o \'"DNSName": *"[^"]*"\' | head -1 | sed \'s/.*: *"//; s/"$//\')'
+    '|$(tailscale ip -4 2>/dev/null | head -1)"; fi; true')
+
+
+# Sunucuya Tailscale kurup tailnet'e bağlar (root olarak çalışır). `tailscale up` hesap girişi için
+# bir adres yazar; köprü onu yakalayıp uygulamaya iletir, giriş tarayıcıda yapılır.
+TAILSCALE_BETIK = r"""
+K="${ATOLYE_KULLANICI:-}"
+durum() { tailscale status --json 2>/dev/null | grep -o '"BackendState": *"[A-Za-z]*"' | head -1 | sed 's/.*: *"//; s/"$//'; }
+if ! command -v tailscale >/dev/null 2>&1; then
+  echo "==> Tailscale kuruluyor"
+  if command -v curl >/dev/null 2>&1; then curl -fsSL https://tailscale.com/install.sh | sh
+  elif command -v wget >/dev/null 2>&1; then wget -qO- https://tailscale.com/install.sh | sh
+  else echo "! curl ya da wget yok"; exit 3; fi
+  command -v tailscale >/dev/null 2>&1 || { echo "! Tailscale kurulamadı"; exit 3; }
+fi
+echo "✓ Tailscale kurulu"
+tailscale version 2>/dev/null | head -1
+if command -v systemctl >/dev/null 2>&1; then systemctl enable --now tailscaled >/dev/null 2>&1 || true; fi
+if [ "$(durum)" = Running ]; then
+  echo "✓ Zaten Tailscale ağına bağlı"
+else
+  echo "==> Tailscale hesabına giriş bekleniyor"
+  tailscale up --timeout=15m 2>&1 || { echo "! Tailscale'e bağlanılamadı"; exit 4; }
+  echo "✓ Tailscale ağına bağlandı"
+fi
+# tailscale komutları bundan sonra sudo'suz da çalışsın
+if [ -n "$K" ] && [ "$K" != root ]; then tailscale set --operator="$K" >/dev/null 2>&1 || true; fi
+echo "ATOLYE_TS $(durum)|$(tailscale status --json 2>/dev/null | grep -o '"DNSName": *"[^"]*"' | head -1 | sed 's/.*: *"//; s/"$//')|$(tailscale ip -4 2>/dev/null | head -1)"
+"""
+
+
+def tailscale_uzak_komut() -> str:
+    """Betiği root olarak çalıştıran uzak komut. Parola (varsa) stdin'in ilk satırıdır; komut satırına
+    yazılmaz. root ya da parolasız sudo ise parola gerekmez; gerekip verilmediyse ATOLYE_PAROLA_GEREK."""
+    b64 = base64.b64encode(TAILSCALE_BETIK.encode()).decode()
+    return ('IFS= read -r P; B="$(printf %s ' + b64 + ' | base64 -d)"; U="$(id -un)"; '
+            'echo "ATOLYE_SSHPORT ${SSH_CONNECTION##* }"; '
+            'if [ "$(id -u)" = 0 ]; then exec bash -c "$B"; fi; '
+            'if sudo -n true 2>/dev/null; then exec sudo -n env ATOLYE_KULLANICI="$U" bash -c "$B"; fi; '
+            '[ -n "$P" ] || { echo ATOLYE_PAROLA_GEREK; exit 5; }; '
+            'printf "%s\\n" "$P" | sudo -S -p "" env ATOLYE_KULLANICI="$U" bash -c "$B"')
+
+
+def tailscale_satiri(satir: str) -> dict:
+    """"ATOLYE_TS durum|ad|ip" satırı → {"durum", "ad", "ip"} (ad sonundaki nokta olmadan)."""
+    p = (satir.split(" ", 1)[1] if " " in satir else "").split("|")
+    p += [""] * (3 - len(p))
+    return {"durum": p[0].strip() or None, "ad": p[1].strip().rstrip(".") or None, "ip": p[2].strip() or None}
 
 
 async def sunucu_durumu(s: dict, sure: float = 25) -> tuple[int, str, str, dict]:
@@ -1959,7 +2011,10 @@ async def sunucu_durumu(s: dict, sure: float = 25) -> tuple[int, str, str, dict]
     ajanlar = [{"ad": a, "kurulu": a in araclar, "giris": a in girisli or (a == "opencode" and a in araclar)}
                for a in SUNUCU_AJANLARI]
     github = {"kurulu": "gh" in araclar, "giris": "github" in girisli}
-    return kod, out, err, {"araclar": araclar, "ajanlar": ajanlar, "github": github}
+    ts = next((tailscale_satiri(x) for x in out.splitlines() if x.startswith("ATOLYE_TS ")), None)
+    tailscale = {"kurulu": ts is not None, "bagli": bool(ts and ts["durum"] == "Running"),
+                 "ad": ts and ts["ad"], "ip": ts and ts["ip"]}
+    return kod, out, err, {"araclar": araclar, "ajanlar": ajanlar, "github": github, "tailscale": tailscale}
 
 
 async def uzak_giris_var(s: dict, ajan: str) -> bool:
@@ -6081,6 +6136,74 @@ class Kopru:
         surec.stdin.close()
         asyncio.create_task(self._sunucu_kur_oku(ad, durum))
 
+    async def sunucu_tailscale(self, ad: str, parola: str | None = None):
+        """Sunucuya Tailscale kurar ve bağlar; ilerleme "sunucu_kurulum" olayıyla (is=tailscale) akar,
+        giriş adresi tur=url olarak gelir. sudo parolası gerekirse bitti olayında parola=True döner."""
+        s = self._sunucu(ad)
+        d = self._skur.get(ad)
+        if d and not d["bitti"]:
+            raise ValueError(_t("Bu sunucuda bir kurulum zaten sürüyor."))
+        if parola and ("\n" in parola or len(parola) > 500):
+            raise ValueError(_t("geçersiz parola"))
+        surec = await asyncio.create_subprocess_exec(
+            *ssh_hedef(s), "--", uzak_bash(tailscale_uzak_komut()), stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            env={**os.environ, **KOMUT_ORTAMI}, start_new_session=True, limit=16 * 1024 * 1024)
+        durum = {"surec": surec, "satirlar": deque(maxlen=200), "adim": "", "bitti": False, "kod": None,
+                 "ajanlar": [], "is": "tailscale", "url": None, "tailscale": None}
+        self._skur[ad] = durum
+        self.yayinla({"ev": "sunucu_kurulum", "sunucu": ad, "tur": "basladi", "ajanlar": [], "is": "tailscale"})
+        surec.stdin.write(((parola or "") + "\n").encode())
+        await surec.stdin.drain()
+        surec.stdin.close()
+        asyncio.create_task(self._sunucu_kur_oku(ad, durum))
+
+    def _tailscale_satiri(self, ad: str, durum: dict, satir: str) -> bool:
+        """Tailscale kurulumunun özel satırları; işlendiyse True (ekranda gösterilmez)."""
+        if satir.startswith("ATOLYE_TS "):
+            durum["tailscale"] = tailscale_satiri(satir)
+            return True
+        if satir.startswith("ATOLYE_SSHPORT "):
+            durum["ssh_port"] = int(satir.split()[1]) if satir.split()[1:] and satir.split()[1].isdigit() else None
+            return True
+        if satir.strip() == "ATOLYE_PAROLA_GEREK":
+            durum["parola"] = "gerek"
+            return True
+        if "incorrect password" in satir or "Sorry, try again" in satir or "no password was provided" in satir:
+            durum["parola"] = "yanlis"
+            return True
+        if durum["url"] is None and (m := re.search(r"https://\S+/a/\S+|https://login\.tailscale\.com/\S+", satir)):
+            durum["url"] = m.group(0)
+            self.yayinla({"ev": "sunucu_kurulum", "sunucu": ad, "tur": "url", "url": durum["url"]})
+            return True
+        return False
+
+    async def sunucu_tailscale_adres(self, ad: str) -> dict:
+        """Sunucunun kaydını Tailscale adresine geçirir: önce o adresle bağlanmayı dener (bu cihaz
+        tailnet'te değilse kayıt değişmez). Atlama sunucusu artık gerekmez, kaldırılır."""
+        hepsi = self.sunucular()
+        s = hepsi.get(ad)
+        if not s:
+            raise ValueError(_t("sunucu bulunamadı"))
+        d = self._skur.get(ad) or {}
+        ts = d.get("tailscale")
+        if not ts:
+            kod, out, err, bilgi = await sunucu_durumu(s, sure=25)
+            ts = bilgi["tailscale"] if kod == 0 else None
+        host = ts and (ts.get("ad") or ts.get("ip"))
+        if not host or not re.match(r"^[\w.\-:]+$", host):
+            raise RuntimeError(_t("Sunucunun Tailscale adresi bilinmiyor; önce Tailscale'i kur."))
+        yeni = {k: v for k, v in s.items() if not k.startswith("_") and k != "uzerinden"}
+        yeni.update(host=host, port=d.get("ssh_port") or (22 if s.get("uzerinden") else s.get("port") or 22))
+        kod, out, err, _ = await sunucu_durumu(yeni, sure=25)
+        if kod != 0 or "ATOLYE_OK" not in out:
+            raise RuntimeError(_t("{host} adresine bu cihazdan bağlanılamadı; kayıt değiştirilmedi. "
+                                  "Bu cihazın da Tailscale ağında olduğundan emin ol.", host=host))
+        yeni["tailscale_onceki"] = {"host": s["host"], "port": s.get("port") or 22, "uzerinden": s.get("uzerinden")}
+        hepsi[ad] = yeni
+        self.sunuculari_yaz(hepsi)
+        return {"sunucu": yeni}
+
     async def _sunucu_kur_oku(self, ad: str, durum: dict):
         surec, kalan = durum["surec"], ""
         while True:
@@ -6096,24 +6219,38 @@ class Kopru:
                 satir = temiz(ham).rstrip()[:400]
                 if not satir.strip() or set(satir.strip()) <= set("#=-. %0123456789"):
                     continue  # boş ve yalnız ilerleme çubuğu olan satırlar
+                if durum.get("is") == "tailscale" and self._tailscale_satiri(ad, durum, satir):
+                    continue
                 tur = olay_turu(satir)
                 metin = satir[4:] if tur == "adim" else satir[2:] if tur in ("tamam", "uyari") else satir
+                if durum.get("is") == "tailscale" and tur != "satir":
+                    metin = _t(metin)
                 if tur == "adim":
                     durum["adim"] = metin
                 durum["satirlar"].append({"tur": tur, "metin": metin})
                 self.yayinla({"ev": "sunucu_kurulum", "sunucu": ad, "tur": tur, "metin": metin})
         kod = await surec.wait()
         durum["bitti"], durum["kod"] = True, kod
-        self.yayinla({"ev": "sunucu_kurulum", "sunucu": ad, "tur": "bitti", "kod": kod,
-                      "hata": None if kod == 0 else _t("İptal edildi.") if durum.get("iptal") else
-                      _t("SSH bağlantısı kurulamadı.") if kod == 255 else _t("Kurulum tamamlanamadı.")})
+        hata = (None if kod == 0 else _t("İptal edildi.") if durum.get("iptal") else
+                _t("SSH bağlantısı kurulamadı.") if kod == 255 else _t("Kurulum tamamlanamadı."))
+        olay = {"ev": "sunucu_kurulum", "sunucu": ad, "tur": "bitti", "kod": kod, "hata": hata}
+        if durum.get("is") == "tailscale":
+            if kod != 0 and durum.get("parola"):
+                olay["parola"] = True
+                olay["hata"] = (_t("Sunucuda sudo parolası gerekiyor.") if durum["parola"] == "gerek"
+                                else _t("sudo parolası yanlış."))
+            elif kod == 4:
+                olay["hata"] = _t("Tailscale'e bağlanılamadı: giriş yapılmadı ya da süre doldu.")
+            olay.update({"is": "tailscale", "tailscale": durum.get("tailscale")})
+        self.yayinla(olay)
 
     def sunucu_kur_durum(self, ad: str) -> dict:
         d = self._skur.get(ad)
         if not d:
             return {"var": False}
         return {"var": True, "calisiyor": not d["bitti"], "kod": d["kod"], "adim": d["adim"],
-                "satirlar": list(d["satirlar"])[-80:], "ajanlar": d["ajanlar"]}
+                "satirlar": list(d["satirlar"])[-80:], "ajanlar": d["ajanlar"], "is": d.get("is"),
+                "url": d.get("url"), "tailscale": d.get("tailscale")}
 
     def sunucu_kur_iptal(self, ad: str):
         d = self._skur.get(ad)
@@ -7712,6 +7849,11 @@ class Kopru:
         if op == "sunucu_kur":
             await self.sunucu_kur(m.get("ad") or "", list(m.get("ajanlar") or []))
             return {}
+        if op == "sunucu_tailscale":
+            await self.sunucu_tailscale(m.get("ad") or "", str(m.get("parola") or "") or None)
+            return {}
+        if op == "sunucu_tailscale_adres":
+            return await self.sunucu_tailscale_adres(m.get("ad") or "")
         if op == "uzak_portlar":
             return {"portlar": await self.uzak_portlar(m.get("sunucu") or "")}
         if op == "onizleme_tuneli_ac":
@@ -9989,6 +10131,20 @@ EN = {
     "İptal edildi.": "Cancelled.",
     "SSH bağlantısı kurulamadı.": "Couldn't establish the SSH connection.",
     "Kurulum tamamlanamadı.": "The installation couldn't be completed.",
+    "Tailscale kuruluyor": "Installing Tailscale",
+    "Tailscale kurulu": "Tailscale is installed",
+    "Tailscale kurulamadı": "Tailscale couldn't be installed",
+    "curl ya da wget yok": "Neither curl nor wget is available",
+    "Zaten Tailscale ağına bağlı": "Already connected to the Tailscale network",
+    "Tailscale hesabına giriş bekleniyor": "Waiting for the Tailscale account sign-in",
+    "Tailscale ağına bağlandı": "Connected to the Tailscale network",
+    "Tailscale'e bağlanılamadı": "Couldn't connect to Tailscale",
+    "Sunucuda sudo parolası gerekiyor.": "The server needs your sudo password.",
+    "sudo parolası yanlış.": "The sudo password is wrong.",
+    "Tailscale'e bağlanılamadı: giriş yapılmadı ya da süre doldu.": "Couldn't connect to Tailscale: the sign-in wasn't completed or it timed out.",
+    "geçersiz parola": "invalid password",
+    "Sunucunun Tailscale adresi bilinmiyor; önce Tailscale'i kur.": "The server's Tailscale address is unknown; set up Tailscale first.",
+    "{host} adresine bu cihazdan bağlanılamadı; kayıt değiştirilmedi. Bu cihazın da Tailscale ağında olduğundan emin ol.": "Couldn't connect to {host} from this device; the entry wasn't changed. Make sure this device is on the Tailscale network too.",
     "bu ajanın sunucuda girişi yok": "this agent isn't signed in on the server",
     "{ajan} kurulu değil; önce kur.": "{ajan} is not installed; install it first.",
     "Kod kabul edilmedi (eksik ya da eski kod). Yeniden dene; yeni adresin kodunu yapıştır.":

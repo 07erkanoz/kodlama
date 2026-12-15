@@ -467,4 +467,33 @@ const Map<String, String> enAyarlar = {
   'npx -y @modelcontextprotocol/server-filesystem ~/projeler':
       'npx -y @modelcontextprotocol/server-filesystem ~/projects',
   'Araçlar': 'Tools',
+  // Tailscale
+  'Tarayıcı açılamadı; adres panoya kopyalandı.':
+      'Couldn\'t open the browser; the address was copied to the clipboard.',
+  'Tailscale ağına bağlandı{x}': 'Connected to the Tailscale network{x}',
+  'Giriş sayfasını aç': 'Open the sign-in page',
+  'Tailscale hesabınla gir; bitince burası kendiliğinden ilerler.': 'Sign in with your Tailscale account; this continues on its own when you are done.',
+  'Bağla': 'Connect',
+  'Kur ve bağla': 'Install and connect',
+  'Bağlantı adresini Tailscale yap': 'Use the Tailscale address',
+  '{ad}: sudo parolası': '{ad}: sudo password',
+  'Parola yanlıştı. Yeniden dene.': 'The password was wrong. Try again.',
+  'Tailscale\'i kurmak için sunucudaki hesabının sudo parolası gerekiyor. Yalnız bu kurulumda kullanılır, kaydedilmez.': 'Installing Tailscale needs the sudo password of your account on the server. It is used only for this installation and isn\'t saved.',
+  'Tailscale adresine geçilsin mi?': 'Switch to the Tailscale address?',
+  '{ad} artık Tailscale ağında: {ts}. Atölye bu sunucuya bundan sonra bu adresle bağlansın mı? Bu cihazın da Tailscale ağında olması gerekir; bağlanılamazsa kayıt değişmez.': '{ad} is now on the Tailscale network: {ts}. Should Atölye connect to this server with this address from now on? This device must be on the Tailscale network too; if it can\'t connect, the entry stays unchanged.',
+  'Şimdi değil': 'Not now',
+  'Geç': 'Switch',
+  '{ad} artık {ts} adresiyle bağlanıyor.': '{ad} now connects via {ts}.',
+  'Atölye\'ye "bilinmeyen uygulamaları yükleme" izni ver, sonra yeniden dene.':
+      'Allow Atölye to "install unknown apps", then try again.',
+  'Bu telefonda Tailscale': 'Tailscale on this phone',
+  'Sunuculara evin ya da ofisin dışından ulaşmak için. Tailscale telefonda VPN olarak çalışır; köprü de onun üzerinden bağlanır. Sunucuları aynı hesapla bağlamak için sunucu satırındaki "Tailscale"i kullan.': 'To reach your servers from outside home or the office. Tailscale runs as a VPN on the phone and the bridge connects through it. To join servers with the same account, use "Tailscale" in the server row.',
+  'Bakılıyor…': 'Checking…',
+  'Kurulu. Açıp hesabınla gir ve bağlan.':
+      'Installed. Open it, sign in with your account and connect.',
+  'Kurulu değil.': 'Not installed.',
+  'Tailscale\'i aç': 'Open Tailscale',
+  'Play Store': 'Play Store',
+  '• En kolayı: sunucuyu kaydedip "Dene" de, sonra Tailscale satırında "Kur ve bağla". Ya da makinede elle kur ve aç:': '• Easiest: save the server, tap "Test", then "Install and connect" in the Tailscale row. Or install and start it by hand on the machine:',
+  '• Telefona Tailscale uygulamasını kur (aşağıdaki "Bu telefonda Tailscale" bölümünden), aynı hesapla gir. Termux\'a ayrıca bir şey kurmak gerekmez: Tailscale Android\'de VPN olarak çalışır, Termux\'un bağlantıları da onun üzerinden gider.': '• Install the Tailscale app on the phone (from the "Tailscale on this phone" section below) and sign in with the same account. Nothing else is needed in Termux: Tailscale runs as a VPN on Android and Termux\'s connections go through it too.',
 };

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../arayuz/ajan_ayarlari.dart';
 import '../arayuz/inceleme_kartlari.dart' show ajanaYonelme;
@@ -15,6 +16,7 @@ import '../model/istemler.dart';
 import '../servis/bildirim.dart';
 import '../servis/guncelleme.dart';
 import '../servis/masaustu_kopru.dart';
+import '../servis/tailscale.dart';
 import '../servis/termux.dart';
 import 'giris_penceresi.dart';
 import 'gorev_kuyrugu.dart';
@@ -62,6 +64,9 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   final _sunucuKimlik = <String, bool>{}; // sunucu → kimlik kanalı açık mı
   Map<String, dynamic>? _kimlik; // köprüde taşınan kimlikler (değerler değil)
   final _kurIzlenen = <String>{}; // kurulumu süren sunucular (bitince denenir)
+  final _sunucuTs =
+      <String, Map<String, dynamic>>{}; // sunucu → Tailscale durumu
+  final _tsAcilan = <String>{}; // tarayıcıda açılmış Tailscale giriş adresleri
   String? _calisan;
 
   Calisma get c => widget.calisma;
@@ -173,12 +178,37 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   void _ciz() {
     // Sunucu kurulumu bittiyse ajanların yeni durumunu oku.
     for (final ad in _kurIzlenen.toList()) {
-      if (c.sunucuKurulum[ad]?.bitti == true) {
+      final k = c.sunucuKurulum[ad];
+      // Tailscale girişinin adresi gelince tarayıcıda bir kez kendiliğinden açılır.
+      final url = k?.url;
+      if (k != null && k.tur == 'tailscale' && url != null) {
+        if (_tsAcilan.add(url)) Future.microtask(() => _adresAc(url));
+      }
+      if (k?.bitti == true) {
         _kurIzlenen.remove(ad);
-        Future.microtask(() => _sunucuDene(ad));
+        Future.microtask(() async {
+          await _sunucuDene(ad);
+          if (!mounted || k!.tur != 'tailscale') return;
+          if (k.parola) {
+            await _tailscaleKur(ad, parolaSor: true, yanlis: k.kod != 5);
+          } else if (k.basarili) {
+            await _tailscaleAdresTeklif(ad);
+          }
+        });
       }
     }
     if (mounted) setState(() {});
+  }
+
+  Future<void> _adresAc(String url) async {
+    final ok = await launchUrl(
+      Uri.parse(url),
+      mode: LaunchMode.externalApplication,
+    ).catchError((_) => false);
+    if (!ok) {
+      await Clipboard.setData(ClipboardData(text: url));
+      _bildir(tx('Tarayıcı açılamadı; adres panoya kopyalandı.'));
+    }
   }
 
   @override
@@ -478,6 +508,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                               ],
                             ),
                     ),
+                  if (_k('baglanti') && TailscaleUygulama.destekleniyor)
+                    const _TailscaleTelefonBolumu(),
                   if (_k('otomasyon')) _IstemlerBolumu(calisma: c),
                   if (_k('ajanlar') && c.yetenek('proje_izni'))
                     _ProjeIzinleriBolumu(calisma: c),
@@ -1577,6 +1609,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
           for (final a in ajanlar) satir(a),
           if (c.yetenek('kimlik_kanali') && c.profil == null)
             _sunucuKimlikSatiri(t, ad, _sunucuGh[ad], mesgul),
+          if (c.yetenek('tailscale') && _sunucuTs.containsKey(ad))
+            _sunucuTailscaleSatiri(t, ad, _sunucuTs[ad]!, mesgul),
           if (eksik.length > 1 && !kuruluyor)
             Align(
               alignment: Alignment.centerLeft,
@@ -1876,7 +1910,13 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         : k.basarili
         ? (
             Icons.check_circle,
-            tx('Kurulum tamamlandı'),
+            k.tur == 'tailscale'
+                ? tx('Tailscale ağına bağlandı{x}', {
+                    'x': k.tailscale?['ad'] != null
+                        ? ' · ${k.tailscale!['ad']}'
+                        : '',
+                  })
+                : tx('Kurulum tamamlandı'),
             const Color(0xFF22C55E),
           )
         : (
@@ -1910,6 +1950,29 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
               ),
             ],
           ),
+          if (k.tur == 'tailscale' && k.calisiyor && k.url != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 14, top: 4),
+              child: Wrap(
+                spacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: () => _adresAc(k.url!),
+                    icon: const Icon(Icons.open_in_browser, size: 18),
+                    label: Text(tx('Giriş sayfasını aç')),
+                  ),
+                  Text(
+                    tx(
+                      'Tailscale hesabınla gir; bitince burası kendiliğinden ilerler.',
+                    ),
+                    style: t.textTheme.bodySmall?.copyWith(
+                      color: r.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           for (final s in son)
             if (s.tur != 'adim')
               Padding(
@@ -1928,6 +1991,200 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         ],
       ),
     );
+  }
+
+  /// Sunucudaki Tailscale: kurulu mu, tailnet'e bağlı mı; kurma/bağlama düğmesi.
+  Widget _sunucuTailscaleSatiri(
+    ThemeData t,
+    String ad,
+    Map<String, dynamic> ts,
+    bool mesgul,
+  ) {
+    final r = t.colorScheme;
+    final kurulu = ts['kurulu'] == true;
+    final bagli = ts['bagli'] == true;
+    final tsAd = (ts['ad'] ?? ts['ip']) as String?;
+    final host = _sunucuKaydi(ad)?['host'] as String?;
+    final (durum, renk) = !kurulu
+        ? (tx('kurulu değil'), r.onSurfaceVariant)
+        : bagli
+        ? (tsAd ?? tx('bağlı'), const Color(0xFF22C55E))
+        : (tx('bağlı değil'), r.error);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          const Icon(Icons.hub_outlined, size: 18),
+          const SizedBox(width: 10),
+          const SizedBox(width: 96, child: Text('Tailscale')),
+          Expanded(
+            child: Text(
+              durum,
+              overflow: TextOverflow.ellipsis,
+              style: t.textTheme.bodySmall?.copyWith(color: renk),
+            ),
+          ),
+          if (!bagli)
+            FilledButton.tonal(
+              onPressed: mesgul ? null : () => _tailscaleKur(ad),
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+              child: Text(kurulu ? tx('Bağla') : tx('Kur ve bağla')),
+            ),
+          if (bagli)
+            PopupMenuButton<String>(
+              enabled: !mesgul,
+              tooltip: tx('Diğer'),
+              icon: const Icon(Icons.more_vert, size: 18),
+              onSelected: (s) => switch (s) {
+                'adres' => _tailscaleAdresTeklif(ad, sor: false),
+                _ => _tailscaleKur(ad),
+              },
+              itemBuilder: (_) => [
+                if (tsAd != null && host != tsAd && host != ts['ip'])
+                  PopupMenuItem(
+                    value: 'adres',
+                    child: Text(tx('Bağlantı adresini Tailscale yap')),
+                  ),
+                PopupMenuItem(value: 'kur', child: Text(tx('Güncelle'))),
+              ],
+            )
+          else
+            const SizedBox(width: 8),
+        ],
+      ),
+    );
+  }
+
+  Map<String, dynamic>? _sunucuKaydi(String ad) {
+    final l = (_ssh?['sunucular'] as List?) ?? const [];
+    for (final s in l) {
+      if (s is Map && s['ad'] == ad) return s.cast<String, dynamic>();
+    }
+    return null;
+  }
+
+  /// Sunucuya Tailscale kurar ve bağlar. Giriş adresi gelince tarayıcıda açılır
+  /// ([_ciz]); sudo parolası gerekirse sorulur ve yeniden başlatılır.
+  Future<void> _tailscaleKur(
+    String ad, {
+    bool parolaSor = false,
+    bool yanlis = false,
+  }) async {
+    String? parola;
+    if (parolaSor) {
+      parola = await _sudoParolasi(ad, yanlis: yanlis);
+      if (parola == null || parola.isEmpty) return;
+    }
+    _kurIzlenen.add(ad);
+    await c.sunucuyaTailscale(ad, parola: parola);
+  }
+
+  Future<String?> _sudoParolasi(String ad, {bool yanlis = false}) async {
+    final kutu = TextEditingController();
+    var gizli = true;
+    final tamam = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, yenile) => AlertDialog(
+          title: Text(tx('{ad}: sudo parolası', {'ad': ad})),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  yanlis
+                      ? tx('Parola yanlıştı. Yeniden dene.')
+                      : tx(
+                          'Tailscale\'i kurmak için sunucudaki hesabının sudo '
+                          'parolası gerekiyor. Yalnız bu kurulumda kullanılır, '
+                          'kaydedilmez.',
+                        ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: kutu,
+                  autofocus: true,
+                  obscureText: gizli,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    labelText: tx('Parola'),
+                    suffixIcon: IconButton(
+                      tooltip: gizli ? tx('Göster') : tx('Gizle'),
+                      onPressed: () => yenile(() => gizli = !gizli),
+                      icon: Icon(
+                        gizli ? Icons.visibility : Icons.visibility_off,
+                      ),
+                    ),
+                  ),
+                  onSubmitted: (_) => Navigator.pop(context, true),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tx('Vazgeç')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tx('Devam')),
+            ),
+          ],
+        ),
+      ),
+    );
+    final p = kutu.text;
+    kutu.dispose();
+    return tamam == true ? p : null;
+  }
+
+  /// Sunucu tailnet'e bağlandıktan sonra: kaydın adresi Tailscale adına
+  /// geçirilsin mi? Köprü önce o adresle bağlanmayı dener; olmazsa değiştirmez.
+  Future<void> _tailscaleAdresTeklif(String ad, {bool sor = true}) async {
+    final ts = _sunucuTs[ad];
+    final tsAd = (ts?['ad'] ?? ts?['ip']) as String?;
+    final host = _sunucuKaydi(ad)?['host'];
+    if (tsAd == null || host == tsAd || host == ts?['ip']) return;
+    if (sor) {
+      final evet = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(tx('Tailscale adresine geçilsin mi?')),
+          content: Text(
+            tx(
+              '{ad} artık Tailscale ağında: {ts}. Atölye bu sunucuya bundan sonra '
+              'bu adresle bağlansın mı? Bu cihazın da Tailscale ağında olması '
+              'gerekir; bağlanılamazsa kayıt değişmez.',
+              {'ad': ad, 'ts': tsAd},
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tx('Şimdi değil')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tx('Geç')),
+            ),
+          ],
+        ),
+      );
+      if (evet != true) return;
+    }
+    await _yap('tsadres:$ad', () async {
+      await c.istemci.iste('sunucu_tailscale_adres', {'ad': ad});
+      _bildir(
+        tx('{ad} artık {ts} adresiyle bağlanıyor.', {'ad': ad, 'ts': tsAd}),
+      );
+    });
+    if (mounted) await _sunucuDene(ad);
   }
 
   Future<void> _sunucuyaKur(String ad, List<String> ajanlar) async {
@@ -1954,6 +2211,12 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
             .toList();
       }
       if (r['kimlik'] is bool) _sunucuKimlik[ad] = r['kimlik'] as bool;
+      final ts = r['tailscale'];
+      if (ts is Map) {
+        _sunucuTs[ad] = ts.cast<String, dynamic>();
+      } else {
+        _sunucuTs.remove(ad);
+      }
       final gh = r['github'];
       if (gh is Map) {
         _sunucuGh[ad] = gh.cast<String, dynamic>();
@@ -2210,6 +2473,160 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   }
 }
 
+/// Bu telefondaki Tailscale uygulaması: kurulu mu; Atölye içinden indirip
+/// kurma, Play Store'dan kurma ve açma. Tailscale Android'de VPN olarak çalışır,
+/// Termux'taki köprü de sunuculara onun üzerinden ulaşır.
+class _TailscaleTelefonBolumu extends StatefulWidget {
+  const _TailscaleTelefonBolumu();
+
+  @override
+  State<_TailscaleTelefonBolumu> createState() =>
+      _TailscaleTelefonBolumuState();
+}
+
+class _TailscaleTelefonBolumuState extends State<_TailscaleTelefonBolumu> {
+  bool? _kurulu;
+  TailscaleIndirici? _indirici;
+  String? _hata;
+
+  /// Kurulum ekranından ya da Tailscale'den dönünce durum tazelenir.
+  late final _yasam = AppLifecycleListener(onResume: _bak);
+
+  @override
+  void initState() {
+    super.initState();
+    _yasam;
+    _bak();
+  }
+
+  @override
+  void dispose() {
+    _yasam.dispose();
+    super.dispose();
+  }
+
+  Future<void> _bak() async {
+    final k = await TailscaleUygulama.kurulu();
+    if (mounted) setState(() => _kurulu = k);
+  }
+
+  Future<void> _indirVeKur() async {
+    if (!await Termux.kurulumIzniVar()) {
+      await Termux.kurulumIzniAc();
+      if (mounted) {
+        setState(
+          () => _hata = tx(
+            'Atölye\'ye "bilinmeyen uygulamaları yükleme" izni ver, sonra yeniden dene.',
+          ),
+        );
+      }
+      return;
+    }
+    final i = TailscaleIndirici();
+    setState(() {
+      _indirici = i;
+      _hata = null;
+    });
+    try {
+      final yol = await i.indir();
+      await Termux.apkKur(yol);
+    } catch (e) {
+      if (mounted) setState(() => _hata = '$e');
+    } finally {
+      if (mounted) setState(() => _indirici = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final r = t.colorScheme;
+    final kucuk = t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant);
+    final i = _indirici;
+    return _Bolum(
+      simge: Icons.hub_outlined,
+      baslik: tx('Bu telefonda Tailscale'),
+      aciklama: tx(
+        'Sunuculara evin ya da ofisin dışından ulaşmak için. Tailscale telefonda VPN '
+        'olarak çalışır; köprü de onun üzerinden bağlanır. Sunucuları aynı '
+        'hesapla bağlamak için sunucu satırındaki "Tailscale"i kullan.',
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                _kurulu == true ? Icons.check_circle : Icons.info_outline,
+                size: 18,
+                color: _kurulu == true
+                    ? const Color(0xFF22C55E)
+                    : r.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _kurulu == null
+                      ? tx('Bakılıyor…')
+                      : _kurulu!
+                      ? tx('Kurulu. Açıp hesabınla gir ve bağlan.')
+                      : tx('Kurulu değil.'),
+                ),
+              ),
+            ],
+          ),
+          if (i != null) ...[
+            const SizedBox(height: 10),
+            ValueListenableBuilder<double?>(
+              valueListenable: i.ilerleme,
+              builder: (_, v, _) => LinearProgressIndicator(value: v),
+            ),
+            const SizedBox(height: 4),
+            ValueListenableBuilder<String>(
+              valueListenable: i.durum,
+              builder: (_, d, _) => Text(d, style: kucuk),
+            ),
+          ],
+          if (_hata != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              _hata!,
+              style: t.textTheme.bodySmall?.copyWith(color: r.error),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (_kurulu == true)
+                FilledButton.icon(
+                  onPressed: () async {
+                    if (!await TailscaleUygulama.ac()) await _bak();
+                  },
+                  icon: const Icon(Icons.open_in_new, size: 18),
+                  label: Text(tx('Tailscale\'i aç')),
+                )
+              else ...[
+                FilledButton.icon(
+                  onPressed: i != null ? null : _indirVeKur,
+                  icon: const Icon(Icons.download_outlined, size: 18),
+                  label: Text(tx('İndir ve kur')),
+                ),
+                OutlinedButton.icon(
+                  onPressed: i != null ? null : TailscaleUygulama.magazadaAc,
+                  icon: const Icon(Icons.shop_outlined, size: 18),
+                  label: Text(tx('Play Store')),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _Bolum extends StatelessWidget {
   const _Bolum({
     required this.simge,
@@ -2359,14 +2776,21 @@ class _BaglantiRehberi extends StatelessWidget {
           style: kucuk,
         ),
         const SizedBox(height: 4),
-        Text(tx('• Makinede Tailscale\'i kur ve aç:'), style: kucuk),
+        Text(
+          tx(
+            '• En kolayı: sunucuyu kaydedip "Dene" de, sonra Tailscale satırında '
+            '"Kur ve bağla". Ya da makinede elle kur ve aç:',
+          ),
+          style: kucuk,
+        ),
         komut('curl -fsSL https://tailscale.com/install.sh | sh'),
         komut('sudo tailscale up'),
         Text(
           tx(
-            '• Telefona Play Store\'dan Tailscale uygulamasını kur, aynı hesapla '
-            'gir. Termux\'a ayrıca bir şey kurmak gerekmez: Tailscale Android\'de '
-            'VPN olarak çalışır, Termux\'un bağlantıları da onun üzerinden gider.',
+            '• Telefona Tailscale uygulamasını kur (aşağıdaki "Bu telefonda Tailscale" '
+            'bölümünden), aynı hesapla gir. Termux\'a ayrıca bir şey kurmak gerekmez: '
+            'Tailscale Android\'de VPN olarak çalışır, Termux\'un bağlantıları da '
+            'onun üzerinden gider.',
           ),
           style: kucuk,
         ),

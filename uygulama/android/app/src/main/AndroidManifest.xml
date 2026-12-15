@@ -145,6 +145,8 @@
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
         <package android:name="com.termux"/>
+        <package android:name="com.tailscale.ipn"/>
+        <package android:name="com.android.vending"/>
         <intent>
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="https"/>

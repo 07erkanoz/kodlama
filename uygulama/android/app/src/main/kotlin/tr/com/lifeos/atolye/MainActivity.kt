@@ -198,6 +198,17 @@ class MainActivity : FlutterActivity() {
                             result.success(null)
                         }
                     }
+                    // Başka bir uygulama (ör. Tailscale): kurulu mu, aç
+                    "paketKurulu" -> result.success(paketKurulu(call.argument<String>("paket") ?: ""))
+                    "paketAc" -> {
+                        val niyet = packageManager.getLaunchIntentForPackage(call.argument<String>("paket") ?: "")
+                        if (niyet == null) {
+                            result.success(false)
+                        } else {
+                            startActivity(niyet.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            result.success(true)
+                        }
+                    }
                     "izinVar" -> result.success(izinVar())
                     "abiler" -> result.success(Build.SUPPORTED_ABIS.toList())
                     "surum" -> {
@@ -273,6 +284,13 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun paketKurulu(paket: String): Boolean = paket.isNotEmpty() && try {
+        packageManager.getPackageInfo(paket, 0)
+        true
+    } catch (e: PackageManager.NameNotFoundException) {
+        false
     }
 
     private fun kurulu(): Boolean = try {

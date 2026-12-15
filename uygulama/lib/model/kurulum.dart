@@ -25,6 +25,18 @@ class KurulumDurumu extends ChangeNotifier {
   String asama = '';
   final satirlar = <KurulumSatiri>[];
 
+  /// Sunucu kurulumunun türü: ajan kurulumu ('') ya da 'tailscale'.
+  String tur = '';
+
+  /// Tailscale girişi için tarayıcıda açılacak adres (gelince).
+  String? url;
+
+  /// Tailscale kurulumu bitince sunucunun tailnet bilgisi: durum, ad, ip.
+  Map<String, dynamic>? tailscale;
+
+  /// Bitti ama sudo parolası gerekiyor (ya da yanlıştı).
+  bool parola = false;
+
   bool get basarili => bitti && kod == 0;
   bool get basarisiz => bitti && kod != 0;
 
@@ -39,6 +51,10 @@ class KurulumDurumu extends ChangeNotifier {
     ajanlar = [];
     asama = '';
     satirlar.clear();
+    tur = '';
+    url = null;
+    tailscale = null;
+    parola = false;
     notifyListeners();
   }
 
@@ -56,6 +72,9 @@ class KurulumDurumu extends ChangeNotifier {
         calisiyor = true;
         ajanlar = ((e['ajanlar'] as List?) ?? const []).cast<String>();
         asama = e['asama'] as String? ?? '';
+        tur = e['is'] as String? ?? '';
+      case 'url':
+        url = e['url'] as String?;
       case 'adim':
         adim = metin;
         adimlar = [...adimlar, metin];
@@ -67,6 +86,9 @@ class KurulumDurumu extends ChangeNotifier {
         bitti = true;
         kod = (e['kod'] as num?)?.toInt();
         hata = e['hata'] as String?;
+        parola = e['parola'] == true;
+        final ts = e['tailscale'];
+        tailscale = ts is Map ? ts.cast<String, dynamic>() : null;
       default:
         return;
     }
