@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.38.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.38.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel"]
@@ -1962,7 +1962,10 @@ K="${ATOLYE_KULLANICI:-}"
 durum() { tailscale status --json 2>/dev/null | grep -o '"BackendState": *"[A-Za-z]*"' | head -1 | sed 's/.*: *"//; s/"$//'; }
 if ! command -v tailscale >/dev/null 2>&1; then
   echo "==> Tailscale kuruluyor"
-  if command -v curl >/dev/null 2>&1; then curl -fsSL https://tailscale.com/install.sh | sh
+  # Arch ve türevleri (LifeOS, Manjaro, EndeavourOS…): paket resmi depoda. Tailscale'in betiği
+  # yalnız tanıdığı dağıtım adlarında çalışır (ID=lifeos'u tanımaz), o yüzden önce pacman.
+  if command -v pacman >/dev/null 2>&1; then pacman -S --noconfirm --needed tailscale
+  elif command -v curl >/dev/null 2>&1; then curl -fsSL https://tailscale.com/install.sh | sh
   elif command -v wget >/dev/null 2>&1; then wget -qO- https://tailscale.com/install.sh | sh
   else echo "! curl ya da wget yok"; exit 3; fi
   command -v tailscale >/dev/null 2>&1 || { echo "! Tailscale kurulamadı"; exit 3; }
