@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.38.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.38.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel"]
@@ -1949,7 +1949,7 @@ SUNUCU_DENE_BETIK = (
     '[ -n "${GEMINI_API_KEY:-}" ] && echo "ATOLYE_GIRIS agy"; '
     '[ -n "${ANTHROPIC_API_KEY:-}${OPENAI_API_KEY:-}${OPENROUTER_API_KEY:-}" ] && echo "ATOLYE_GIRIS opencode"; '
     # Tailscale: kurulu mu, bağlı mı (BackendState), makinenin tailnet adı ve adresi
-    'if command -v tailscale >/dev/null 2>&1; then j="$(tailscale status --json 2>/dev/null)"; '
+    'if command -v tailscale >/dev/null 2>&1; then j="$(tailscale status --json 2>/dev/null)"; export LC_ALL=C; '
     'echo "ATOLYE_TS $(printf %s "$j" | grep -o \'"BackendState": *"[A-Za-z]*"\' | head -1 | sed \'s/.*: *"//; s/"$//\')'
     '|$(printf %s "$j" | grep -o \'"DNSName": *"[^"]*"\' | head -1 | sed \'s/.*: *"//; s/"$//\')'
     '|$(tailscale ip -4 2>/dev/null | head -1)"; fi; true')
@@ -1958,6 +1958,8 @@ SUNUCU_DENE_BETIK = (
 # Sunucuya Tailscale kurup tailnet'e bağlar (root olarak çalışır). `tailscale up` hesap girişi için
 # bir adres yazar; köprü onu yakalayıp uygulamaya iletir, giriş tarayıcıda yapılır.
 TAILSCALE_BETIK = r"""
+# Türkçe yerel ayarda grep/sed'in [A-Za-z] aralığı "Running"i eşleştirmiyor: C yerelinde çalış.
+export LC_ALL=C
 K="${ATOLYE_KULLANICI:-}"
 durum() { tailscale status --json 2>/dev/null | grep -o '"BackendState": *"[A-Za-z]*"' | head -1 | sed 's/.*: *"//; s/"$//'; }
 if ! command -v tailscale >/dev/null 2>&1; then
@@ -1977,7 +1979,8 @@ if [ "$(durum)" = Running ]; then
   echo "✓ Zaten Tailscale ağına bağlı"
 else
   echo "==> Tailscale hesabına giriş bekleniyor"
-  tailscale up --timeout=15m 2>&1 || { echo "! Tailscale'e bağlanılamadı"; exit 4; }
+  op=""; if [ -n "$K" ] && [ "$K" != root ]; then op="--operator=$K"; fi
+  tailscale up --timeout=15m $op 2>&1 || { echo "! Tailscale'e bağlanılamadı"; exit 4; }
   echo "✓ Tailscale ağına bağlandı"
 fi
 # tailscale komutları bundan sonra sudo'suz da çalışsın
