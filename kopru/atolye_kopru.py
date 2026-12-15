@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.38.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.38.3"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel"]
@@ -6240,6 +6240,10 @@ class Kopru:
         yeni["tailscale_onceki"] = {"host": s["host"], "port": s.get("port") or 22, "uzerinden": s.get("uzerinden")}
         hepsi[ad] = yeni
         self.sunuculari_yaz(hepsi)
+        # Eski adresle açık tünel kapanır; uygulama yeniden bağlanırken tünel yeni adresle açılır.
+        t = self.tuneller.pop(ad, None)
+        if t:
+            asyncio.get_running_loop().call_later(1, lambda: asyncio.ensure_future(t.kapat()))
         return {"sunucu": yeni}
 
     async def _sunucu_kur_oku(self, ad: str, durum: dict):
@@ -7531,7 +7535,9 @@ class Kopru:
                 raise ValueError(_t("sunucu bulunamadı"))
             uzak = int(m.get("port") or 8765)
             t = self.tuneller.get(ad)
-            if t and t.uzak_port == uzak and not t._kapali and await port_acik(t.yerel_port):
+            # Sunucunun adresi değiştiyse (ör. Tailscale adresine geçildi) eski tünel kullanılmaz.
+            ayni = t and all(t.s.get(k) == s.get(k) for k in ("host", "port", "kullanici", "uzerinden"))
+            if ayni and t.uzak_port == uzak and not t._kapali and await port_acik(t.yerel_port):
                 return {"port": t.yerel_port}
             if t:
                 await t.kapat()
