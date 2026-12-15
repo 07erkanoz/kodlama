@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.39.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.39.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol"]
@@ -1997,10 +1997,11 @@ SUNUCU_DENE_BETIK = (
     '[ -n "${GEMINI_API_KEY:-}" ] && echo "ATOLYE_GIRIS agy"; '
     '[ -n "${ANTHROPIC_API_KEY:-}${OPENAI_API_KEY:-}${OPENROUTER_API_KEY:-}" ] && echo "ATOLYE_GIRIS opencode"; '
     # Tailscale: kurulu mu, bağlı mı (BackendState), makinenin tailnet adı ve adresi
-    'if command -v tailscale >/dev/null 2>&1; then j="$(tailscale status --json 2>/dev/null)"; export LC_ALL=C; '
+    'if command -v tailscale >/dev/null 2>&1; then j="$(tailscale status --json --peers=false 2>/dev/null)"; export LC_ALL=C; '
     'echo "ATOLYE_TS $(printf %s "$j" | grep -o \'"BackendState": *"[A-Za-z]*"\' | head -1 | sed \'s/.*: *"//; s/"$//\')'
     '|$(printf %s "$j" | grep -o \'"DNSName": *"[^"]*"\' | head -1 | sed \'s/.*: *"//; s/"$//\')'
-    '|$(tailscale ip -4 2>/dev/null | head -1)"; fi; true')
+    '|$(tailscale ip -4 2>/dev/null | head -1)'
+    '|$(printf %s "$j" | grep -o \'"KeyExpiry": *"[^"]*"\' | head -1 | sed \'s/.*: *"//; s/"$//\')"; fi; true')
 
 
 # Sunucuya Tailscale kurup tailnet'e bağlar (root olarak çalışır). `tailscale up` hesap girişi için
@@ -2033,7 +2034,8 @@ else
 fi
 # tailscale komutları bundan sonra sudo'suz da çalışsın
 if [ -n "$K" ] && [ "$K" != root ]; then tailscale set --operator="$K" >/dev/null 2>&1 || true; fi
-echo "ATOLYE_TS $(durum)|$(tailscale status --json 2>/dev/null | grep -o '"DNSName": *"[^"]*"' | head -1 | sed 's/.*: *"//; s/"$//')|$(tailscale ip -4 2>/dev/null | head -1)"
+j="$(tailscale status --json --peers=false 2>/dev/null)"
+echo "ATOLYE_TS $(durum)|$(printf %s "$j" | grep -o '"DNSName": *"[^"]*"' | head -1 | sed 's/.*: *"//; s/"$//')|$(tailscale ip -4 2>/dev/null | head -1)|$(printf %s "$j" | grep -o '"KeyExpiry": *"[^"]*"' | head -1 | sed 's/.*: *"//; s/"$//')"
 """
 
 
@@ -2058,28 +2060,32 @@ def yerel_tailscale_destek() -> bool:
 async def yerel_tailscale_durumu() -> dict:
     """Köprünün makinesindeki Tailscale: kurulu mu, bağlı mı, tailnet adı ve adresi."""
     d = {"destek": yerel_tailscale_destek(), "makine": socket.gethostname(), "kurulu": False,
-         "bagli": False, "ad": None, "ip": None}
+         "bagli": False, "durum": None, "ad": None, "ip": None, "bitis": None}
     yol = shutil.which("tailscale") if d["destek"] else None
     if not yol:
         return d
     d["kurulu"] = True
-    kod, out, _ = await calistir([yol, "status", "--json"], sure=10)
+    kod, out, _ = await calistir([yol, "status", "--json", "--peers=false"], sure=10)
     try:
         j = json.loads(out)
     except ValueError:
         return d
-    d["bagli"] = j.get("BackendState") == "Running"
+    d["durum"] = j.get("BackendState")
+    d["bagli"] = d["durum"] == "Running"
     kendi = j.get("Self") or {}
+    d["bitis"] = kendi.get("KeyExpiry") or None
     d["ad"] = (kendi.get("DNSName") or "").rstrip(".") or None
     d["ip"] = next((x for x in (j.get("TailscaleIPs") or kendi.get("TailscaleIPs") or []) if "." in x), None)
     return d
 
 
 def tailscale_satiri(satir: str) -> dict:
-    """"ATOLYE_TS durum|ad|ip" satırı → {"durum", "ad", "ip"} (ad sonundaki nokta olmadan)."""
+    """"ATOLYE_TS durum|ad|ip|bitis" satırı → {"durum", "ad", "ip", "bitis"} (ad sonundaki nokta olmadan;
+    bitis: girişin (anahtarın) sona ereceği an, ISO; süre kapatıldıysa None)."""
     p = (satir.split(" ", 1)[1] if " " in satir else "").split("|")
-    p += [""] * (3 - len(p))
-    return {"durum": p[0].strip() or None, "ad": p[1].strip().rstrip(".") or None, "ip": p[2].strip() or None}
+    p += [""] * (4 - len(p))
+    return {"durum": p[0].strip() or None, "ad": p[1].strip().rstrip(".") or None, "ip": p[2].strip() or None,
+            "bitis": p[3].strip() or None}
 
 
 async def sunucu_durumu(s: dict, sure: float = 25) -> tuple[int, str, str, dict]:
@@ -2094,7 +2100,8 @@ async def sunucu_durumu(s: dict, sure: float = 25) -> tuple[int, str, str, dict]
     ts = next((tailscale_satiri(x) for x in out.splitlines() if x.startswith("ATOLYE_TS ")), None)
     port = next((x.split()[1] for x in out.splitlines() if x.startswith("ATOLYE_SSHPORT ") and len(x.split()) > 1), "")
     tailscale = {"kurulu": ts is not None, "bagli": bool(ts and ts["durum"] == "Running"),
-                 "ad": ts and ts["ad"], "ip": ts and ts["ip"], "port": int(port) if port.isdigit() else None}
+                 "durum": ts and ts["durum"], "ad": ts and ts["ad"], "ip": ts and ts["ip"],
+                 "bitis": ts and ts["bitis"], "port": int(port) if port.isdigit() else None}
     return kod, out, err, {"araclar": araclar, "ajanlar": ajanlar, "github": github, "tailscale": tailscale}
 
 

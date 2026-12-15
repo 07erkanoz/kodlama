@@ -1370,6 +1370,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                       '${s['kullanici'] != null ? '${s['kullanici']}@' : ''}${s['host']}:${s['port']}'
                       '${(c.sunucuYol[ad] ?? s['yol']) == 'tailscale'
                           ? tx('  ·  Tailscale ile')
+                          : s['tailscale'] != null
+                          ? tx('  ·  Tailscale\'e ulaşılamıyor, internetten')
                           : s['uzerinden'] != null
                           ? tx('  ·  {x} üzerinden', {'x': s['uzerinden']})
                           : ''}',
@@ -2019,41 +2021,106 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         ? (tx('kurulu değil'), r.onSurfaceVariant)
         : bagli
         ? (tsAd ?? tx('bağlı'), const Color(0xFF22C55E))
+        : ts['durum'] == 'NeedsLogin'
+        ? (tx('giriş süresi doldu'), r.error)
         : (tx('bağlı değil'), r.error);
+    final uyari = _tsUyari(t, ts, ad);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.hub_outlined, size: 18),
-          const SizedBox(width: 10),
-          const SizedBox(width: 96, child: Text('Tailscale')),
-          Expanded(
-            child: Text(
-              durum,
-              overflow: TextOverflow.ellipsis,
-              style: t.textTheme.bodySmall?.copyWith(color: renk),
-            ),
-          ),
-          if (!bagli)
-            FilledButton.tonal(
-              onPressed: mesgul ? null : () => _tailscaleKur(ad),
-              style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.compact,
+          Row(
+            children: [
+              const Icon(Icons.hub_outlined, size: 18),
+              const SizedBox(width: 10),
+              const SizedBox(width: 96, child: Text('Tailscale')),
+              Expanded(
+                child: Text(
+                  durum,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.textTheme.bodySmall?.copyWith(color: renk),
+                ),
               ),
-              child: Text(kurulu ? tx('Bağla') : tx('Kur ve bağla')),
-            ),
-          if (bagli)
-            PopupMenuButton<String>(
-              enabled: !mesgul,
-              tooltip: tx('Diğer'),
-              icon: const Icon(Icons.more_vert, size: 18),
-              onSelected: (_) => _tailscaleKur(ad),
-              itemBuilder: (_) => [
-                PopupMenuItem(value: 'kur', child: Text(tx('Güncelle'))),
-              ],
+              if (!bagli)
+                FilledButton.tonal(
+                  onPressed: mesgul ? null : () => _tailscaleKur(ad),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  child: Text(kurulu ? tx('Bağla') : tx('Kur ve bağla')),
+                ),
+              if (bagli)
+                PopupMenuButton<String>(
+                  enabled: !mesgul,
+                  tooltip: tx('Diğer'),
+                  icon: const Icon(Icons.more_vert, size: 18),
+                  onSelected: (_) => _tailscaleKur(ad),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(value: 'kur', child: Text(tx('Güncelle'))),
+                  ],
+                )
+              else
+                const SizedBox(width: 8),
+            ],
+          ),
+          ?uyari,
+        ],
+      ),
+    );
+  }
+
+  /// Tailscale girişinin (anahtarın) süresi: Tailscale varsayılan olarak 180
+  /// günde bir yeniden giriş ister; süre dolunca makine ağdan düşer. Süre
+  /// yaklaşınca uyarır, dolduysa yeniden girişi söyler; süre yönetim panelinde
+  /// kapatılabilir ("Disable key expiry"). [ad] boşsa köprünün makinesi.
+  Widget? _tsUyari(ThemeData t, Map<String, dynamic> ts, String ad) {
+    final r = t.colorScheme;
+    final makine = ad.isEmpty
+        ? (ts['makine'] as String? ?? tx('bu makine'))
+        : ad;
+    String metin;
+    Color renk;
+    if (ts['durum'] == 'NeedsLogin') {
+      metin = tx(
+        '{m} Tailscale ağından düştü: girişin süresi doldu. "Bağla" ile yeniden gir; '
+        'bir daha olmaması için yönetim panelinde süreyi kapat.',
+        {'m': makine},
+      );
+      renk = r.error;
+    } else {
+      final b = DateTime.tryParse(ts['bitis'] as String? ?? '');
+      if (ts['bagli'] != true || b == null) return null;
+      final gun = b.difference(DateTime.now()).inDays;
+      metin = gun <= 30
+          ? tx(
+              '{m} için Tailscale girişi {n} gün sonra bitiyor; bitince makine ağdan '
+              'düşer. Sürekli açık bir makine için süreyi kapat.',
+              {'m': makine, 'n': gun < 0 ? 0 : gun},
             )
-          else
-            const SizedBox(width: 8),
+          : tx(
+              'Tailscale girişi {n} gün sonra yenilenmeli. Sürekli açık bir makine '
+              'için süreyi kapatmak daha iyi.',
+              {'n': gun},
+            );
+      renk = gun <= 30 ? const Color(0xFFF59E0B) : r.onSurfaceVariant;
+    }
+    return Padding(
+      padding: const EdgeInsets.only(left: 28, top: 2),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 4,
+        children: [
+          Text(metin, style: t.textTheme.bodySmall?.copyWith(color: renk)),
+          TextButton(
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+            ),
+            onPressed: () =>
+                _adresAc('https://login.tailscale.com/admin/machines'),
+            child: Text(tx('Süreyi kapat')),
+          ),
         ],
       ),
     );
@@ -2100,6 +2167,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 child: Text(
                   bagli
                       ? tx('Bağlı · {a}', {'a': tsAd ?? ''})
+                      : ts['durum'] == 'NeedsLogin'
+                      ? tx('Giriş süresi doldu.')
                       : kurulu
                       ? tx('Kurulu ama bağlı değil.')
                       : tx('Kurulu değil.'),
@@ -2114,6 +2183,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 ),
             ],
           ),
+          ?_tsUyari(t, ts, ''),
           if (kur != null && kur.basladi) _sunucuKurulumDurumu(t, kur),
         ],
       ),

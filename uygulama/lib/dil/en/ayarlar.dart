@@ -502,4 +502,12 @@ const Map<String, String> enAyarlar = {
   'Bağlı · {a}': 'Connected · {a}',
   'Kurulu ama bağlı değil.': 'Installed but not connected.',
   '  ·  Tailscale ile': '  ·  via Tailscale',
+  'giriş süresi doldu': 'sign-in expired',
+  'Giriş süresi doldu.': 'Sign-in expired.',
+  '{m} Tailscale ağından düştü: girişin süresi doldu. "Bağla" ile yeniden gir; bir daha olmaması için yönetim panelinde süreyi kapat.': '{m} dropped off the Tailscale network: its sign-in expired. Sign in again with "Connect"; to avoid this, turn off expiry in the admin console.',
+  '{m} için Tailscale girişi {n} gün sonra bitiyor; bitince makine ağdan düşer. Sürekli açık bir makine için süreyi kapat.': 'The Tailscale sign-in for {m} expires in {n} days; then the machine drops off the network. For an always-on machine, turn off expiry.',
+  'Tailscale girişi {n} gün sonra yenilenmeli. Sürekli açık bir makine için süreyi kapatmak daha iyi.': 'The Tailscale sign-in needs renewing in {n} days. For an always-on machine, it is better to turn off expiry.',
+  'Süreyi kapat': 'Turn off expiry',
+  '  ·  Tailscale\'e ulaşılamıyor, internetten':
+      '  ·  Tailscale unreachable, via the internet',
 };
