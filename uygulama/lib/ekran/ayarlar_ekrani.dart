@@ -67,6 +67,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   final _sunucuTs =
       <String, Map<String, dynamic>>{}; // sunucu → Tailscale durumu
   final _tsAcilan = <String>{}; // tarayıcıda açılmış Tailscale giriş adresleri
+  Map<String, dynamic>? _kopruTs; // köprünün kendi makinesindeki Tailscale
   String? _calisan;
 
   Calisma get c => widget.calisma;
@@ -187,11 +188,15 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       if (k?.bitti == true) {
         _kurIzlenen.remove(ad);
         Future.microtask(() async {
-          await _sunucuDene(ad);
+          if (ad.isEmpty) {
+            await _kopruTsYenile();
+          } else {
+            await _sunucuDene(ad);
+          }
           if (!mounted || k!.tur != 'tailscale') return;
           if (k.parola) {
             await _tailscaleKur(ad, parolaSor: true, yanlis: k.kod != 5);
-          } else if (k.basarili) {
+          } else if (k.basarili && ad.isNotEmpty) {
             await _tailscaleAdresTeklif(ad);
           }
         });
@@ -252,6 +257,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       if (k == null || k == 'baglanti') yukle('ssh_durum', (r) => _ssh = r),
       if ((k == null || k == 'baglanti') && c.yetenek('kimlik_kanali'))
         yukle('kimlik_durum', (r) => _kimlik = r),
+      if ((k == null || k == 'baglanti') && c.yetenek('tailscale_yerel'))
+        yukle('tailscale_durum', (r) => _kopruTs = r),
       if (k == null || k == 'termux') yukle('araclar', (r) => _araclar = r),
       c.yenile(),
     ]);
@@ -508,6 +515,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                               ],
                             ),
                     ),
+                  if (_k('baglanti') && _kopruTs?['destek'] == true)
+                    _kopruTailscaleBolumu(t),
                   if (_k('baglanti') && TailscaleUygulama.destekleniyor)
                     const _TailscaleTelefonBolumu(),
                   if (_k('otomasyon')) _IstemlerBolumu(calisma: c),
@@ -2057,6 +2066,67 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     );
   }
 
+  Future<void> _kopruTsYenile() async {
+    try {
+      final r = await c.istemci.iste('tailscale_durum');
+      if (mounted) setState(() => _kopruTs = r);
+    } catch (_) {}
+  }
+
+  /// Köprünün çalıştığı makine (ör. ofis PC'si): Tailscale'i SSH'sız, köprünün
+  /// kendisi kurar. Telefon köprüsünde (Termux) görünmez; orada uygulama var.
+  Widget _kopruTailscaleBolumu(ThemeData t) {
+    final r = t.colorScheme;
+    final ts = _kopruTs!;
+    final kur = c.sunucuKurulum[''];
+    final kuruluyor = kur?.calisiyor == true;
+    final bagli = ts['bagli'] == true;
+    final kurulu = ts['kurulu'] == true;
+    final makine = (ts['makine'] as String?) ?? tx('bu makine');
+    final tsAd = (ts['ad'] ?? ts['ip']) as String?;
+    return _Bolum(
+      simge: Icons.hub_outlined,
+      baslik: tx('{m} makinesinde Tailscale', {'m': makine}),
+      aciklama: tx(
+        'Köprünün çalıştığı bu makineyi Tailscale ağına kat: sabit IP ya da port '
+        'yönlendirmesi olmadan her yerden ulaşılır. Kurulumu köprü yapar; sudo '
+        'parolası gerekirse sorulur.',
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                bagli ? Icons.check_circle : Icons.info_outline,
+                size: 18,
+                color: bagli ? const Color(0xFF22C55E) : r.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  bagli
+                      ? tx('Bağlı · {a}', {'a': tsAd ?? ''})
+                      : kurulu
+                      ? tx('Kurulu ama bağlı değil.')
+                      : tx('Kurulu değil.'),
+                ),
+              ),
+              if (!bagli)
+                FilledButton.tonal(
+                  onPressed: kuruluyor || _calisan != null
+                      ? null
+                      : () => _tailscaleKur(''),
+                  child: Text(kurulu ? tx('Bağla') : tx('Kur ve bağla')),
+                ),
+            ],
+          ),
+          if (kur != null && kur.basladi) _sunucuKurulumDurumu(t, kur),
+        ],
+      ),
+    );
+  }
+
   Map<String, dynamic>? _sunucuKaydi(String ad) {
     final l = (_ssh?['sunucular'] as List?) ?? const [];
     for (final s in l) {
@@ -2088,7 +2158,11 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, yenile) => AlertDialog(
-          title: Text(tx('{ad}: sudo parolası', {'ad': ad})),
+          title: Text(
+            tx('{ad}: sudo parolası', {
+              'ad': ad.isEmpty ? (_kopruTs?['makine'] ?? tx('bu makine')) : ad,
+            }),
+          ),
           content: SizedBox(
             width: 420,
             child: Column(

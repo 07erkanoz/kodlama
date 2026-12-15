@@ -496,4 +496,9 @@ const Map<String, String> enAyarlar = {
   'Play Store': 'Play Store',
   '• En kolayı: sunucuyu kaydedip "Dene" de, sonra Tailscale satırında "Kur ve bağla". Ya da makinede elle kur ve aç:': '• Easiest: save the server, tap "Test", then "Install and connect" in the Tailscale row. Or install and start it by hand on the machine:',
   '• Telefona Tailscale uygulamasını kur (aşağıdaki "Bu telefonda Tailscale" bölümünden), aynı hesapla gir. Termux\'a ayrıca bir şey kurmak gerekmez: Tailscale Android\'de VPN olarak çalışır, Termux\'un bağlantıları da onun üzerinden gider.': '• Install the Tailscale app on the phone (from the "Tailscale on this phone" section below) and sign in with the same account. Nothing else is needed in Termux: Tailscale runs as a VPN on Android and Termux\'s connections go through it too.',
+  'bu makine': 'this machine',
+  '{m} makinesinde Tailscale': 'Tailscale on {m}',
+  'Köprünün çalıştığı bu makineyi Tailscale ağına kat: sabit IP ya da port yönlendirmesi olmadan her yerden ulaşılır. Kurulumu köprü yapar; sudo parolası gerekirse sorulur.': 'Add the machine running this bridge to your Tailscale network: it becomes reachable from anywhere without a static IP or port forwarding. The bridge does the installation; it asks for the sudo password if needed.',
+  'Bağlı · {a}': 'Connected · {a}',
+  'Kurulu ama bağlı değil.': 'Installed but not connected.',
 };
