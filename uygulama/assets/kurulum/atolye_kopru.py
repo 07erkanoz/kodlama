@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.39.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.39.3"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol"]
@@ -586,6 +586,33 @@ async def calistir(args: list[str], cwd: Path | str | None = None, sure: float =
         await grubu_kapat(p)
         return 124, "", _t("zaman aşımı ({sure} sn)", sure=int(sure))
     return p.returncode, o.decode(errors="replace"), e.decode(errors="replace")
+
+
+def _grup_uyeleri(pgid: int, oturum: str) -> list[int]:
+    """[pgid] grubunda, ortamında ATOLYE_OTURUM=[oturum] olan süreçler. Grubun eski üyeleri ölmüşse numara
+    başka bir sürece verilmiş olabilir: yalnız bu oturumdan doğduğu doğrulananlar döner."""
+    imza = f"ATOLYE_OTURUM={oturum}".encode()
+    out = []
+    for d in Path("/proc").iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            stat = (d / "stat").read_text()
+            alanlar = stat[stat.rindex(")") + 2:].split()
+            if int(alanlar[2]) != pgid or alanlar[0] == "Z":
+                continue
+            if imza in (d / "environ").read_bytes().split(b"\0"):
+                out.append(int(d.name))
+        except (OSError, ValueError, IndexError):
+            continue
+    return out
+
+
+def _surece_sinyal(pid: int, sig: int):
+    try:
+        os.kill(pid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
 
 
 def _grup_sinyal(pid: int, sig: int) -> bool:
@@ -2966,6 +2993,7 @@ class Oturum:
         env = dict(os.environ)
         env.setdefault("TERM", "dumb")
         env["DEBIAN_FRONTEND"] = "noninteractive"  # ajanın apt/pkg kurulumları soru sormasın
+        env["ATOLYE_OTURUM"] = self.id  # süreç grubunun bu oturuma ait olduğu buradan doğrulanır
         if self.sunucu:
             s = self.k.sunucular().get(self.sunucu)
             if not s:
@@ -3036,11 +3064,40 @@ class Oturum:
         self.surec.stdin.write((json.dumps(nesne, ensure_ascii=False) + "\n").encode())
         await self.surec.stdin.drain()
 
-    async def kapat(self):
+    async def kapat(self, tam: bool = True):
+        """Ajanı kapatır. tam=True (oturum silinince, köprü kapanırken): ajanın başlattığı her şey
+        (MCP sunucuları, arka plana atılmış komutlar) birlikte kapanır. tam=False (ayar değişti, aynı
+        oturum yeniden açılacak): yalnız ajan kapanır; ajanın arka planda başlattığı geliştirme sunucusu
+        gibi süreçler yaşamaya devam eder (stdio MCP'ler girdileri kapanınca kendileri çıkar)."""
         s = self.surec
         self.surec = None
-        if s:
+        eski = getattr(self, "_eski_gruplar", [])
+        if tam:
+            # Ayar değişikliklerinde yaşatılan önceki grupların artıkları da (ör. geliştirme sunucusu).
+            self._eski_gruplar = []
+            for pid in eski:
+                uyeler = _grup_uyeleri(pid, self.id)
+                for u in uyeler:
+                    _surece_sinyal(u, signal.SIGTERM)
+                if uyeler:
+                    await asyncio.sleep(0.5)
+                    for u in _grup_uyeleri(pid, self.id):
+                        _surece_sinyal(u, signal.SIGKILL)
+        if not s:
+            return
+        if tam:
             await grubu_kapat(s)
+            return
+        self._eski_gruplar = [*eski, s.pid][-20:]
+        if s.returncode is None:
+            try:
+                s.terminate()
+                await asyncio.wait_for(s.wait(), 5)
+            except (ProcessLookupError, asyncio.TimeoutError):
+                try:
+                    s.kill()
+                except ProcessLookupError:
+                    pass
 
     def onay_kapandi(self, rid: str):
         if self.onaylar.pop(rid, None) is not None:
@@ -3486,7 +3543,7 @@ class ClaudeOturum(Oturum):
             if self._sonra_kapat:
                 # Canlı değişmeyen ayar (effort ya da eski Claude): oturumu sürdürerek yeni ayarla aç.
                 self._sonra_kapat = False
-                asyncio.create_task(self.kapat())
+                asyncio.create_task(self.kapat(tam=False))
 
 
 # ---------------------------------------------------------------- Asistan
@@ -4162,11 +4219,11 @@ class CodexOturum(Oturum):
             except RuntimeError:
                 pass
 
-    async def kapat(self):
+    async def kapat(self, tam: bool = True):
         if self.yardimci:
-            await self.yardimci.kapat()
+            await self.yardimci.kapat(tam)
             self.yardimci = None
-        await super().kapat()
+        await super().kapat(tam)
 
     def _cihaz_notu(self) -> str:
         """Ajan hangi makinelere ulaşabildiğini bilsin: kayıtlı bütün makineler ve (seçildiyse) denetlenen cihaz."""
@@ -4998,10 +5055,10 @@ class AcpOturum(Oturum):
         elif "id" in j:
             await self.yaz({"jsonrpc": "2.0", "id": j["id"], "error": {"code": -32601, "message": "desteklenmiyor"}})
 
-    async def kapat(self):
+    async def kapat(self, tam: bool = True):
         if self._tur_gorevi and not self._tur_gorevi.done():
             self._tur_gorevi.cancel()
-        await super().kapat()
+        await super().kapat(tam)
 
 
 AgyOturum = AcpOturum  # Antigravity: tabanın kendi davranışı
@@ -7576,11 +7633,11 @@ class Kopru:
                 if o.ses:
                     o.ses = False
                     o.yay({"ev": "ses", "tur": "kapandi", "neden": _t("işi yapan değişti")}, kaydet=False)
-                await o.kapat()
+                await o.kapat(tam=False)
                 o.isci_notu = True  # eski konuşma Codex'i yanıltmasın: sonraki mesaja not düşülür
                 o.yay({"ev": "uyari", "bilgi": True, "metin": _t("İşi yapan: ") + ("Claude" if o.isci == "claude" else "Codex")})
             if o.yardimci:  # yeni model bir sonraki işte; Claude sohbeti --resume ile sürer
-                await o.yardimci.kapat()
+                await o.yardimci.kapat(tam=False)
                 o.yardimci = None
             self.oturumlari_kaydet()
             self.yayinla({"ev": "oturum", "oturum": o.id, "ozet": o.ozet()})
@@ -7706,7 +7763,7 @@ class Kopru:
             # sürdürerek yeniden açılır.
             canli = getattr(o, "canli_ayar", None)
             if degisen and not (canli and await canli(degisen)):
-                await o.kapat()
+                await o.kapat(tam=False)
             self.oturumlari_kaydet()
             ozet = o.ozet()
             self.yayinla({"ev": "oturum", "oturum": o.id, "ozet": ozet})
