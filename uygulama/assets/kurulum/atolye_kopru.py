@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.39.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.39.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol"]
@@ -577,15 +577,50 @@ async def calistir(args: list[str], cwd: Path | str | None = None, sure: float =
         p = await asyncio.create_subprocess_exec(
             *args, cwd=str(cwd) if cwd else None, env={**os.environ, **KOMUT_ORTAMI, **(ortam or {})},
             stdin=asyncio.subprocess.PIPE if girdi is not None else asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, start_new_session=True)
     except FileNotFoundError:
         return 127, "", _t("{args} kurulu değil", args=args[0])
     try:
         o, e = await asyncio.wait_for(p.communicate(girdi), sure)
     except asyncio.TimeoutError:
-        p.kill()
+        await grubu_kapat(p)
         return 124, "", _t("zaman aşımı ({sure} sn)", sure=int(sure))
     return p.returncode, o.decode(errors="replace"), e.decode(errors="replace")
+
+
+def _grup_sinyal(pid: int, sig: int) -> bool:
+    """Süreç grubuna sinyal; grup yoksa (boşaldıysa) False."""
+    try:
+        os.killpg(pid, sig)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+async def grubu_kapat(p: asyncio.subprocess.Process | None, sure: float = 5.0):
+    """[p]'yi ve onun başlattığı her şeyi kapatır: ajanın stdio MCP sunucuları, uvx'in altındaki
+    python, node alt süreçleri. Yalnız p.kill() bunları sahipsiz bırakıyordu (systemd'ye geçip
+    yaşamaya devam ediyor, günlerce birikip sunucunun belleğini bitiriyordu).
+    p start_new_session=True ile başlatılmış olmalı: süreç grubunun numarası p.pid'dir; lider çoktan
+    çıkmış olsa da gruptaki artıklar bu numarayla bulunur. Önce SIGTERM, grup [sure] içinde
+    boşalmazsa SIGKILL; sonunda lider beklenip toplanır (zombi kalmaz)."""
+    if p is None:
+        return
+    if _grup_sinyal(p.pid, signal.SIGTERM):
+        son = time.monotonic() + sure
+        while time.monotonic() < son and _grup_sinyal(p.pid, 0):
+            await asyncio.sleep(0.1)
+        _grup_sinyal(p.pid, signal.SIGKILL)
+    elif p.returncode is None:
+        try:
+            p.kill()
+        except ProcessLookupError:
+            pass
+    if p.returncode is None:
+        try:
+            await asyncio.wait_for(p.wait(), sure)
+        except asyncio.TimeoutError:
+            pass
 
 
 def _sonuc(kod, out, err, ok_mesaj=""):
@@ -2942,7 +2977,7 @@ class Oturum:
         self.surec = await asyncio.create_subprocess_exec(
             *args, cwd=str(self.cwd), env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-            limit=64 * 1024 * 1024,
+            limit=64 * 1024 * 1024, start_new_session=True,  # kapanırken MCP'leriyle birlikte kapansın
         )
         self._okuyucu = asyncio.create_task(self._oku())
         asyncio.create_task(self._hata_oku(self.surec))
@@ -3004,15 +3039,8 @@ class Oturum:
     async def kapat(self):
         s = self.surec
         self.surec = None
-        if s and s.returncode is None:
-            try:
-                s.terminate()
-                await asyncio.wait_for(s.wait(), 5)
-            except (ProcessLookupError, asyncio.TimeoutError):
-                try:
-                    s.kill()
-                except ProcessLookupError:
-                    pass
+        if s:
+            await grubu_kapat(s)
 
     def onay_kapandi(self, rid: str):
         if self.onaylar.pop(rid, None) is not None:
@@ -5063,7 +5091,7 @@ async def opencode_varsayilani() -> str | None:
         return None
     p = await asyncio.create_subprocess_exec(yol, "acp", cwd=str(Path.home()), stdin=asyncio.subprocess.PIPE,
                                              stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-                                             limit=16 * 1024 * 1024)
+                                             limit=16 * 1024 * 1024, start_new_session=True)
     try:
         async def rpc(no, yontem, prm):
             p.stdin.write((json.dumps({"jsonrpc": "2.0", "id": no, "method": yontem, "params": prm}) + "\n").encode())
@@ -5083,8 +5111,7 @@ async def opencode_varsayilani() -> str | None:
     except (asyncio.TimeoutError, ValueError, OSError):
         return None
     finally:
-        if p.returncode is None:
-            p.kill()
+        await grubu_kapat(p)
 
 
 class OpencodeGiris:
@@ -5130,7 +5157,8 @@ class OpencodeGiris:
         self.surec = await asyncio.create_subprocess_exec(
             yol, "serve", "--hostname", "127.0.0.1", "--port", str(self.port), cwd=str(Path.home()),
             env={**os.environ, "OPENCODE_SERVER_PASSWORD": self.parola},
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True)
         for _ in range(120):  # ilk açılış sağlayıcı kataloğunu da yükler
             await asyncio.sleep(0.5)
             if self.surec.returncode is not None:
@@ -5155,15 +5183,8 @@ class OpencodeGiris:
 
     async def kapat(self):
         s, self.surec = self.surec, None
-        if s and s.returncode is None:
-            try:
-                s.terminate()
-                await asyncio.wait_for(s.wait(), 5)
-            except (ProcessLookupError, asyncio.TimeoutError):
-                try:
-                    s.kill()
-                except ProcessLookupError:
-                    pass
+        if s:
+            await grubu_kapat(s)
 
     async def _api(self, yontem: str, yol: str, govde=None) -> dict:
         await self.hazir()
@@ -6089,7 +6110,8 @@ class Kopru:
         if not yol:
             return
         p = await asyncio.create_subprocess_exec(yol, "app-server", stdin=asyncio.subprocess.PIPE,
-                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                                                 start_new_session=True)
 
         async def yaz(o):
             p.stdin.write((json.dumps(o) + "\n").encode())
@@ -6115,10 +6137,7 @@ class Kopru:
             await yaz({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read"})
             yanit = await asyncio.wait_for(bekle(2), 30)
         finally:
-            try:
-                p.kill()
-            except ProcessLookupError:
-                pass
+            await grubu_kapat(p)
         pencereler = codex_kota_pencereleri((yanit.get("result") or {}).get("rateLimits") or {})
         if pencereler:
             self.kota_ver("codex", pencereler)
@@ -6941,7 +6960,8 @@ class Kopru:
         if not yol:
             return []
         p = await asyncio.create_subprocess_exec(yol, "app-server", stdin=asyncio.subprocess.PIPE,
-                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                                                 start_new_session=True)
 
         async def yaz(o):
             p.stdin.write((json.dumps(o) + "\n").encode())
@@ -6967,10 +6987,7 @@ class Kopru:
             await yaz({"jsonrpc": "2.0", "id": 2, "method": "model/list", "params": {}})
             yanit = await asyncio.wait_for(bekle(2), 30)
         finally:
-            try:
-                p.kill()
-            except ProcessLookupError:
-                pass
+            await grubu_kapat(p)
         out = []
         for m in (yanit.get("result") or {}).get("data") or []:
             if m.get("hidden"):
@@ -9090,7 +9107,8 @@ def uzak_mcp_istek(s: dict, komut: list[str], yontem: str, prm: dict, sure: floa
     finally:
         try:
             p.kill()
-        except OSError:
+            p.wait(timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
             pass
 
 
@@ -9245,10 +9263,12 @@ _MCP_SALT: dict[str, dict[str, bool]] = {}
 async def mcp_salt_tazele():
     """Ayarlardaki MCP'lere kısa bir tools/list sorar; okuma beyanlarını belleğe alır."""
     for ad, t in cli_mcp_sunuculari().items():
+        p = None
         try:
             p = await asyncio.create_subprocess_exec(
                 t["command"], *t["args"], env={**os.environ, **t.get("env", {})},
-                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                start_new_session=True)
             istek = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
                          "protocolVersion": "2025-06-18", "capabilities": {},
                          "clientInfo": {"name": "atolye", "version": SURUM}}},
@@ -9276,10 +9296,7 @@ async def mcp_salt_tazele():
         except Exception:
             pass
         finally:
-            try:
-                p.kill()
-            except Exception:
-                pass
+            await grubu_kapat(p)
 
 
 def kopru_onayi_iste(port: int, oturum: str, ev: Path, arac: str, ozet: str, girdi, tur: str = "") -> str:
