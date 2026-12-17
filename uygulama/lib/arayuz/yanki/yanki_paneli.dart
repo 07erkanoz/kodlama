@@ -109,11 +109,15 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
   late final _sesModeli = TextEditingController(
     text: widget.calisma.ayarlar.sesModeli,
   );
+  late final _geminiModeli = TextEditingController(
+    text: widget.calisma.ayarlar.geminiModeli,
+  );
   bool _yaziyor = false;
 
   @override
   void dispose() {
     _sesModeli.dispose();
+    _geminiModeli.dispose();
     super.dispose();
   }
 
@@ -154,8 +158,13 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
         ? 'codex'
         : s.isci == 'claude' && s.yazili == 'claude'
         ? 'claude'
+        : s.isci == 'opencode' && s.yazili == 'codex'
+        ? 'opencode'
         : 'karisik';
-    final claudeVar = s.isci == 'claude' || s.yazili == 'claude';
+    final claudeVar = s.isci == 'claude';
+    final geminiVar = c.yetenek('gemini_ses');
+    final gemini = geminiVar && a.sesKaynagi == 'gemini';
+    final acpVar = c.yetenek('isci_acp');
 
     Widget baslik(String ad) => Padding(
       padding: const EdgeInsets.only(top: 22, bottom: 8),
@@ -248,7 +257,14 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
           onSelectionChanged: etkin ? (v) => sec(v.first) : null,
         );
 
+    // İşi yapanı değiştirince önceki ajanın modeli yenisine geçmesin.
+    YankiSecimi isciyle(String v) =>
+        s.kopya(isci: v, claudeModel: () => null, claudeEffort: () => null);
+
     final akis = switch (duzen) {
+      'opencode' => tx(
+        'Sen konuşursun → Codex dinler → OpenCode yapar (ücretsiz modeller de) → Codex söyler.',
+      ),
       'codex' => tx('Sen konuşursun → Codex dinler, işi yapar, söyler.'),
       'claude' => tx(
         'Sen konuşursun → Codex dinler → Claude yapar → Codex söyler. Yazdıkların doğrudan Claude\'a gider.',
@@ -288,6 +304,33 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
               child: Text(widget.altBaslik!, style: kucuk),
             ),
         ],
+        if (geminiVar) ...[
+          baslik(tx('Sesi kim taşısın')),
+          SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(value: 'codex', label: Text(tx('Codex sesi'))),
+              const ButtonSegment(value: 'gemini', label: Text('Gemini Live')),
+            ],
+            selected: {gemini ? 'gemini' : 'codex'},
+            onSelectionChanged: (v) => setState(() => a.sesKaynagi = v.first),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            gemini
+                ? tx(
+                    'Gemini dinler ve konuşur, işi bu sohbetin ajanına verir, '
+                    'bitince sonucu söyler. Her sohbette çalışır. Anahtar: '
+                    'Ayarlar › Kimlikler › GEMINI_API_KEY (ücretsiz katmanı var). '
+                    'Sen susarken ses gönderilmez.',
+                  )
+                : tx(
+                    'Codex\'in sesi ChatGPT aboneliğinden düşer; yalnız Codex '
+                    'sohbetlerinde ve Yankı\'da çalışır.',
+                  ),
+            style: kucuk,
+          ),
+        ],
         baslik(tx('Kim ne yapsın')),
         kart(
           'codex',
@@ -317,6 +360,22 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
             ),
           ),
         ),
+        if (acpVar)
+          kart(
+            'opencode',
+            Icons.savings_outlined,
+            tx('Codex konuşur, OpenCode çalışır'),
+            tx(
+              'İşi OpenCode\'un seçtiğin modeli yapar; ücretsiz modeller de olur (ör. DeepSeek Flash).',
+            ),
+            () => _degis(
+              isciyle('opencode').kopya(
+                yazili: 'codex',
+                yaziliModel: () => null,
+                yaziliEffort: () => null,
+              ),
+            ),
+          ),
         if (duzen == 'karisik')
           kart(
             'karisik',
@@ -331,7 +390,11 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
           'Codex',
           duzen == 'codex'
               ? tx('Dinler, konuşur ve işi yapar')
-              : tx('Dinler ve işi Claude\'a anlatır; düşük güç yeter'),
+              : tx('Dinler ve işi {a} anlatır; düşük güç yeter', {
+                  'a': s.isci == 'claude'
+                      ? tx('Claude\'a')
+                      : tx('{a} ajanına', {'a': isciAdi(s.isci)}),
+                }),
           modelCipi(
             calisma: c,
             ajan: 'codex',
@@ -358,24 +421,60 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
                   _degis(s.kopya(claudeModel: () => m, claudeEffort: () => e)),
             ),
           ),
-        baslik(tx('Ses ve görünüm')),
-        DropdownButtonFormField<String>(
-          initialValue: gecerliSes(a.sesSesi) ?? '',
-          isExpanded: true,
-          decoration: InputDecoration(labelText: tx('Ses')),
-          items: [
-            DropdownMenuItem(
-              value: '',
-              child: Text(tx('Codex\'in varsayılanı')),
+        if (s.isci == 'opencode' || s.isci == 'agy')
+          modelSatiri(
+            isciAdi(s.isci),
+            tx('İşi yapar: düzenler, üretir, bilgisayarı ve telefonu kullanır'),
+            modelCipi(
+              calisma: c,
+              ajan: s.isci,
+              model: s.claudeModel,
+              effort: s.claudeEffort,
+              altBaslik: 'Yankı · ${isciAdi(s.isci)}',
+              etkin: etkin,
+              sec: (m, e) =>
+                  _degis(s.kopya(claudeModel: () => m, claudeEffort: () => e)),
             ),
-            for (final v in codexSesleri)
+          ),
+        baslik(tx('Ses ve görünüm')),
+        if (gemini)
+          DropdownButtonFormField<String>(
+            key: const ValueKey('gemini_sesi'),
+            initialValue: gecerliGeminiSesi(a.geminiSesi) ?? '',
+            isExpanded: true,
+            decoration: InputDecoration(labelText: tx('Ses')),
+            items: [
               DropdownMenuItem(
-                value: v.$1,
-                child: Text(v.$2.isEmpty ? v.$1 : '${v.$1} · ${tx(v.$2)}'),
+                value: '',
+                child: Text(tx('Gemini\'nin varsayılanı')),
               ),
-          ],
-          onChanged: (v) => setState(() => a.sesSesi = v ?? ''),
-        ),
+              for (final v in geminiSesleri)
+                DropdownMenuItem(
+                  value: v.$1,
+                  child: Text('${v.$1} · ${tx(v.$2)}'),
+                ),
+            ],
+            onChanged: (v) => setState(() => a.geminiSesi = v ?? ''),
+          )
+        else
+          DropdownButtonFormField<String>(
+            key: const ValueKey('codex_sesi'),
+            initialValue: gecerliSes(a.sesSesi) ?? '',
+            isExpanded: true,
+            decoration: InputDecoration(labelText: tx('Ses')),
+            items: [
+              DropdownMenuItem(
+                value: '',
+                child: Text(tx('Codex\'in varsayılanı')),
+              ),
+              for (final v in codexSesleri)
+                DropdownMenuItem(
+                  value: v.$1,
+                  child: Text(v.$2.isEmpty ? v.$1 : '${v.$1} · ${tx(v.$2)}'),
+                ),
+            ],
+            onChanged: (v) => setState(() => a.sesSesi = v ?? ''),
+          ),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           initialValue: a.sesDili,
@@ -448,7 +547,18 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
                 style: t.textTheme.bodyMedium,
               ),
               const SizedBox(height: 6),
-              ikili(s.isci, (v) => _degis(s.kopya(isci: v))),
+              SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: [
+                  for (final i in yankiIscileri)
+                    if (acpVar || i == 'codex' || i == 'claude')
+                      ButtonSegment(value: i, label: Text(isciAdi(i))),
+                ],
+                selected: {s.isci},
+                onSelectionChanged: etkin
+                    ? (v) => _degis(isciyle(v.first))
+                    : null,
+              ),
               const SizedBox(height: 16),
               Text(
                 tx('Yazdıklarını kim yanıtlasın'),
@@ -521,6 +631,16 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
                 ),
                 onChanged: (v) => a.sesModeli = v.trim(),
               ),
+              if (geminiVar)
+                TextField(
+                  controller: _geminiModeli,
+                  decoration: InputDecoration(
+                    labelText: tx('Gemini Live modeli'),
+                    hintText: tx('Boş: köprünün varsayılanı'),
+                    helperText: tx('Ör. gemini-live-1.'),
+                  ),
+                  onChanged: (v) => a.geminiModeli = v.trim(),
+                ),
             ],
           ),
         ),

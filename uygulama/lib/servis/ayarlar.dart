@@ -129,7 +129,7 @@ class Ayarlar {
   set sesGorunumu(String v) => _p.setString('sesGorunumu', v);
 
   /// Yankı modu son seçimleri: yeni Yankı ve Asistan oturumları bunlarla
-  /// başlar. İşi yapan 'claude' ya da 'codex'.
+  /// başlar. İşi yapan 'claude', 'codex', 'opencode' ya da 'agy'.
   /// Sesli konuşmada bekleyen onay "onayla / hep onayla / reddet" diye verilebilir.
   bool get sesleOnay => _p.getBool('sesleOnay') ?? true;
   set sesleOnay(bool v) => _p.setBool('sesleOnay', v);
@@ -187,6 +187,19 @@ class Ayarlar {
 
   String get sesModeli => _p.getString('sesModeli') ?? '';
   set sesModeli(String v) => _p.setString('sesModeli', v);
+
+  /// Sesi taşıyan: 'codex' (Codex'in realtime sesi, ChatGPT aboneliği) ya da
+  /// 'gemini' (Gemini Live; anahtar köprüde, ücretsiz katmanı var). Gemini
+  /// her sohbette çalışır, işi sohbetin ajanına verir.
+  String get sesKaynagi => _p.getString('sesKaynagi') ?? 'codex';
+  set sesKaynagi(String v) => _p.setString('sesKaynagi', v);
+
+  /// Gemini'nin hazır seslerinden biri (boşsa Gemini'nin varsayılanı) ve
+  /// Live modeli (boşsa köprünün varsayılanı).
+  String get geminiSesi => _p.getString('geminiSesi') ?? '';
+  set geminiSesi(String v) => _p.setString('geminiSesi', v);
+  String get geminiModeli => _p.getString('geminiModeli') ?? '';
+  set geminiModeli(String v) => _p.setString('geminiModeli', v);
 
   /// Son otomatik güncelleme denetimi (ms, epoch); 0: hiç.
   int get sonGuncellemeDenetimi => _p.getInt('sonGuncellemeDenetimi') ?? 0;

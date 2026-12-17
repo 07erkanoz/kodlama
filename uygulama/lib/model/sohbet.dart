@@ -381,10 +381,28 @@ class Sohbet extends ChangeNotifier {
   }
 
   /// Bu sohbetin sesli konuşması (Codex oturumlarında; uzak sunucuda da).
-  SesliKonusma get ses =>
-      _ses ??= SesliKonusma(istemci, id, ajanCalisiyor: () => calisiyor);
+  SesliKonusma get ses => _ses ??= SesliKonusma(
+    istemci,
+    id,
+    ajanCalisiyor: () => calisiyor,
+    isVer: gonder,
+    isiDurdur: durdur,
+    bekleyenOnay: () {
+      for (final o in ogeler.reversed) {
+        if (o is OnayOge && !o.kapandi) return (rid: o.rid);
+      }
+      return null;
+    },
+    onayVer: (rid, karar) async {
+      final o = _onaylar[rid];
+      if (o != null && !o.kapandi) await onayla(o, karar);
+    },
+  );
   SesliKonusma? _ses;
-  bool get sesDestekleniyor => ajan == 'codex';
+
+  /// Ses bu sohbette açılabilir mi: Gemini her sohbette, Codex'in sesi
+  /// yalnız Codex oturumlarında.
+  bool sesDestekleniyor(String kaynak) => kaynak == 'gemini' || ajan == 'codex';
 
   /// Bu oturumda değişen ya da üretilen dosyalar, en yenisi önce.
   /// Sağ paneldeki Çıktılar: ajanın gönderdiği ve derlediği paketler, ürettiği

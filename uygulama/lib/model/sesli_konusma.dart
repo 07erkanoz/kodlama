@@ -1,11 +1,20 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_recorder/flutter_recorder.dart';
+import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 import '../dil/dil.dart';
 import '../servis/kopru_istemci.dart';
+
+part 'gemini_ses.dart';
 
 enum SesDurumu { kapali, baglaniyor, dinliyor, konusuyor, calisiyor }
 
@@ -25,11 +34,36 @@ class SesSatiri {
 /// projede çalışır; araçlar ve onaylar sohbette her zamanki gibi görünür.
 /// Onaylar yalnızca dokunarak verilir.
 class SesliKonusma extends ChangeNotifier {
-  SesliKonusma(this.istemci, this.oturum, {required this.ajanCalisiyor}) {
+  SesliKonusma(
+    this.istemci,
+    this.oturum, {
+    required this.ajanCalisiyor,
+    this.isVer,
+    this.isiDurdur,
+    this.bekleyenOnay,
+    this.onayVer,
+  }) {
     _abone = istemci.olaylar.listen((e) {
-      if (e['oturum'] == oturum && e['ev'] == 'ses') _olay(e);
+      if (e['oturum'] != oturum) return;
+      if (e['ev'] == 'ses') {
+        _olay(e);
+      } else {
+        _gemini?.oturumOlayi(e);
+      }
     });
   }
+
+  /// Gemini sesi için sohbetin kendisi: işi ajana ver, durdur, onayla.
+  final Future<void> Function(String istek)? isVer;
+  final Future<void> Function()? isiDurdur;
+  final ({String rid})? Function()? bekleyenOnay;
+  final Future<void> Function(String rid, String karar)? onayVer;
+
+  /// Açık konuşmayı Gemini taşıyorsa (yoksa Codex).
+  _GeminiSes? _gemini;
+  bool get gemini => _gemini != null;
+
+  void _bildir() => notifyListeners();
 
   final KopruIstemci istemci;
   final String oturum;
@@ -84,11 +118,16 @@ class SesliKonusma extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// [kaynak] 'gemini' ise Gemini Live ([geminiSes], [geminiModel]),
+  /// yoksa Codex'in realtime sesi ([ses], [model]).
   Future<void> baslat({
     String? ses,
     String? dil,
     String? model,
     bool sesleOnay = false,
+    String kaynak = 'codex',
+    String? geminiSes,
+    String? geminiModel,
   }) async {
     if (acik) return;
     hata = null;
@@ -96,6 +135,25 @@ class SesliKonusma extends ChangeNotifier {
     satirlar.clear();
     _duyulan = _soylenen = null;
     _ver(SesDurumu.baglaniyor);
+    if (kaynak == 'gemini') {
+      final g = _gemini = _GeminiSes(
+        this,
+        ses: geminiSes,
+        dil: dil,
+        model: geminiModel,
+        sesleOnay: sesleOnay,
+      );
+      try {
+        await g.baslat();
+      } catch (e) {
+        final s = '$e';
+        hata ??= s.contains('Permission') || s.contains('NotAllowed')
+            ? tx('Mikrofon izni verilmedi.')
+            : tx('Sesli konuşma açılamadı: {e}', {'e': s});
+        await bitir();
+      }
+      return;
+    }
     try {
       _mikrofon = await navigator.mediaDevices.getUserMedia({
         'audio': {
@@ -202,6 +260,10 @@ class SesliKonusma extends ChangeNotifier {
   /// Mikrofonu kapat/aç (konuşma sürer, sen duyulmazsın).
   void sessizeAl() {
     sessiz = !sessiz;
+    if (gemini) {
+      notifyListeners();
+      return;
+    }
     for (final t in _mikrofon?.getAudioTracks() ?? const <MediaStreamTrack>[]) {
       t.enabled = !sessiz;
     }
@@ -209,12 +271,25 @@ class SesliKonusma extends ChangeNotifier {
   }
 
   /// Konuşmaya yazıyla bir şey ekle (ses okur, gerekirse işi devreder).
-  Future<void> yaz(String metin) =>
-      istemci.iste('ses_metin', {'oturum': oturum, 'metin': metin});
+  Future<void> yaz(String metin) async {
+    if (_gemini case final g?) return g.yaz(metin);
+    await istemci.iste('ses_metin', {'oturum': oturum, 'metin': metin});
+  }
 
   Future<void> bitir() async {
     if (_kapaniyor) return;
     _kapaniyor = true;
+    if (_gemini case final g?) {
+      _gemini = null;
+      try {
+        await g.kapat();
+      } catch (_) {}
+      seviye.value = 0;
+      _kapaniyor = false;
+      _ver(SesDurumu.kapali);
+      notifyListeners();
+      return;
+    }
     final pc = _pc, kanal = _kanal, mik = _mikrofon;
     _pc = _kanal = null;
     _mikrofon = null;

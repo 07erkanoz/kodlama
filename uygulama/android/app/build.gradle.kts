@@ -52,6 +52,16 @@ android {
         }
     }
 
+    // Yalnız arm64 istenen derlemede (yayımlanan APK) eklentilerin (mpv, WebRTC, onnxruntime) öteki
+    // mimarilere ait kütüphaneleri pakete girmesin; Flutter --target-platform'u bu özellikle verir.
+    if (project.findProperty("target-platform")?.toString() == "android-arm64") {
+        packaging {
+            jniLibs {
+                excludes += listOf("lib/x86_64/**", "lib/x86/**", "lib/armeabi-v7a/**")
+            }
+        }
+    }
+
     buildTypes {
         release {
             signingConfig =

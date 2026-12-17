@@ -56,10 +56,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.44.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.45.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -2249,7 +2249,7 @@ def ekran_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
     """Ekran araçları (ekran MCP'si): bu makinede yapılabiliyorsa (telefonda her zaman; uygulama sonradan
     bağlanabilir) ana oturumlara verilir. Ayarın açık olduğu ve onay her çağrıda denetlenir: kullanıcı ayarı
     açınca yeni sohbet başlatmadan çalışır; kapalıyken ajan neyin açılması gerektiğini söyler."""
-    if (o.sunucu or o.istemci or isinstance(o, ClaudeYardimci) or not o.k.port
+    if (o.sunucu or o.istemci or isinstance(o, Yardimci) or not o.k.port
             or not (TERMUX or ekran_destegi())):
         return {}
     return {"ekran": {"command": sys.executable,
@@ -4566,8 +4566,8 @@ class Oturum:
         self.yanki: bool = self.asistan or bool(veri.get("yanki"))
         self.claude_model: str | None = veri.get("claude_model")  # Yankı'daki Claude'un modeli (yoksa opus)
         self.claude_effort: str | None = veri.get("claude_effort")
-        # Yankı'da işi yapan: "claude" (claude_sor ile) ya da "codex" (Codex kendisi)
-        self.isci: str = veri.get("isci") or "claude"
+        # Yankı'da işi yapan: "codex" (Codex kendisi) ya da claude_sor ile "claude", "opencode", "agy"
+        self.isci: str = veri.get("isci") if veri.get("isci") in ISCILER else "claude"
         # Yazılı mesajları kim yanıtlar: "codex" (ses ajanının thread'i) ya da "claude" (doğrudan)
         self.yazili: str = veri.get("yazili") or "codex"
         self.yazili_model: str | None = veri.get("yazili_model")
@@ -4575,6 +4575,7 @@ class Oturum:
         # Ses açıkken Claude'un durumu sese bildirilsin mi: kapali | onemli | hepsi
         self.durum_notu: str = veri.get("durum_notu") or "onemli"
         self.claude_sid: str | None = veri.get("claude_sid")  # Asistan'ın "Claude'a sor" sohbeti
+        self.isci_sidleri: dict[str, str] = veri.get("isci_sidleri") or {}  # OpenCode/agy işçisinin sohbeti
         self.cihaz: str | None = veri.get("cihaz")  # Asistan'ın denetlediği kayıtlı sunucu
         self.cihaz_mcp: dict[str, list[str]] = veri.get("cihaz_mcp") or {}  # ad → o cihazdaki komut
         # Başka bir uygulamanın (ör. Folio) açtığı oturum: o uygulamanın paket adı. Atölye'de görünmez,
@@ -4619,6 +4620,7 @@ class Oturum:
             "olusturma": self.olusturma, "guncelleme": self.guncelleme,
             "sunucu": self.sunucu, "uzak_klasor": self.uzak_klasor,
             "asistan": self.asistan, "yanki": self.yanki, "claude_sid": self.claude_sid,
+            "isci_sidleri": self.isci_sidleri,
             "claude_model": self.claude_model, "claude_effort": self.claude_effort, "isci": self.isci,
             "yazili": self.yazili, "yazili_model": self.yazili_model, "yazili_effort": self.yazili_effort,
             "durum_notu": self.durum_notu,
@@ -5038,7 +5040,7 @@ class ClaudeOturum(Oturum):
             # Seçilen model meşgulse iş hata vermesin, yedekle sürsün (her turda önce asıl model denenir).
             a += ["--fallback-model", claude_yedek_modeli(self.model)]
         if (self.mod != "inceleme" and not self.incelenen and "--prompt-suggestions" in self._bayrak
-                and not isinstance(self, ClaudeYardimci)):
+                and not isinstance(self, Yardimci)):
             a += ["--prompt-suggestions", "true"]  # tur sonunda olası sonraki mesaj (uygulamada çip)
         if self.mod == "inceleme" and "--json-schema" in self._bayrak:
             # İnceleme kararı metinden ayıklanmaz: Claude onu şemaya uyan bir nesne olarak verir.
@@ -5558,7 +5560,7 @@ ATOLYE_UZAK_NOTU = (
 
 def atolye_notu(o: "Oturum") -> str:
     """Kodlama oturumunun ajanına Atölye ortamı: kullanıcı neyi görür, çıktılar ona nasıl ulaşır."""
-    if o.asistan or o.yanki or o.incelenen or o.istemci or isinstance(o, ClaudeYardimci) or o.mod == "inceleme":
+    if o.asistan or o.yanki or o.incelenen or o.istemci or isinstance(o, Yardimci) or o.mod == "inceleme":
         return ""
     return _t(ATOLYE_UZAK_NOTU if o.sunucu else ATOLYE_NOTU)
 
@@ -5566,7 +5568,7 @@ def atolye_notu(o: "Oturum") -> str:
 def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
     """Bu cihazdaki ana oturumlara yan oturum açma aracı (oturumlar MCP'si). Yan oturumlar, uzak
     oturumlar, başka uygulamaların oturumları ve Asistan'ın Claude yardımcısı almaz (iç içe açılmasın)."""
-    if o.sunucu or o.istemci or o.ana_oturum or o.incelenen or isinstance(o, ClaudeYardimci) or not o.k.port:
+    if o.sunucu or o.istemci or o.ana_oturum or o.incelenen or isinstance(o, Yardimci) or not o.k.port:
         return {}
     return {"oturumlar": {"command": sys.executable,
                           "args": [str(Path(__file__).resolve()), "--oturumlar-mcp", str(EV.resolve()),
@@ -5576,7 +5578,7 @@ def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
 def makine_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
     """Bu cihazdaki kodlama oturumları da kayıtlı makinelere (Ayarlar > Sunucular) ulaşsın. Uzak oturum (ajan
     sunucunun kendisinde), başka uygulamanın oturumu ve Asistan'ın Claude yardımcısı almaz."""
-    if o.sunucu or o.istemci or isinstance(o, ClaudeYardimci) or not o.k.sunucular():
+    if o.sunucu or o.istemci or isinstance(o, Yardimci) or not o.k.sunucular():
         return {}
     return {"makineler": {"command": sys.executable,
                           "args": [str(Path(__file__).resolve()), "--makineler-mcp", str(EV.resolve()),
@@ -5678,49 +5680,46 @@ CLAUDE_YANKI_REHBERI = (
 )
 
 
-class ClaudeYardimci(ClaudeOturum):
-    """Asistan'ın "Claude'a sor" aracı: bir Asistan oturumunun içinde çalışan
-    Claude Code. Olayları (araçlar, onaylar) aynı sohbete yayılır; metinleri
-    yayılmaz, son metni aracın sonucudur. Durum Asistan'ındır."""
+class Yardimci:
+    """Yankı'da ve Asistan'da sesle ya da yazıyla istenen işi yapan ajan ("claude_sor" aracı): bir Codex
+    sohbetinin içinde çalışır. Olayları (araçlar, onaylar) aynı sohbete yayılır; metinleri yayılmaz, son
+    metni aracın sonucudur. Durum ana sohbetindir. Claude Code, OpenCode ya da Antigravity olabilir."""
 
-    def __init__(self, ana: "CodexOturum"):
-        super().__init__(ana.k, {"id": ana.id, "ajan": "claude", "cwd": str(ana.cwd), "mod": ana.mod,
-                                 "model": ana.claude_model or ASISTAN_CLAUDE_MODELI,
-                                 "effort": ana.claude_effort, "sid": ana.claude_sid,
-                                 "sunucu": ana.sunucu, "uzak_klasor": ana.uzak_klasor})
+    ana: "CodexOturum"
+
+    def _yardimci_kur(self, ana: "CodexOturum"):
         self.ana = ana
         self._son = ""
         self._bekle: asyncio.Future | None = None
-        self.dogrudan = False  # yazılı mesaj doğrudan Claude'a: metinleri sohbette görünsün
+        self.dogrudan = False  # yazılı mesaj doğrudan işçiye: metinleri sohbette görünsün
         self._son_not = 0.0
 
-    def rehber(self):
-        if self.ana.asistan:
-            return _t(CLAUDE_ASISTAN_REHBERI)
-        yerel = None if self.sunucu else ajan_rehberi()
-        return _t(CLAUDE_YANKI_REHBERI) + (f"\n\n{yerel}" if yerel else "")
+    @property
+    def ad(self) -> str:
+        return ajanin_adi(self.ajan)
 
     def tur_basi(self):
-        # Claude Codex'in turunun içinde çalışır: değişen dosyaları Codex'in tur sonu bildirir.
+        # İşçi Codex'in turunun içinde çalışır: değişen dosyaları Codex'in tur sonu bildirir.
         self.goruntu = None
 
     def _altlari_yay(self):
-        pass  # kimliği Asistan'ınki: özeti yayınlamak Asistan sohbetinin özetini ezer
-
-    def _args(self):
-        a = super()._args()
-        tanim = {} if self.sunucu else cihaz_mcp_tanimlari(self.ana)
-        if tanim:
-            a += ["--mcp-config", json.dumps({"mcpServers": {
-                ad: {"type": "stdio", **t} for ad, t in tanim.items()}}, ensure_ascii=False),
-                  "--allowedTools", *(f"mcp__{ad}" for ad in tanim)]
-        return a
+        pass  # kimliği ana sohbetinki: özeti yayınlamak ana sohbetin özetini ezer
 
     def durum_ver(self, durum: str):
-        self.durum = durum  # yayılmaz: sohbetin durumu Asistan'ın
+        self.durum = durum  # yayılmaz: sohbetin durumu ana sohbetin
+
+    def _sid_sakla(self):
+        a = self.ana
+        if isinstance(self, ClaudeYardimci):
+            if self.sid and self.sid != a.claude_sid:
+                a.claude_sid = self.sid
+                self.k.oturumlari_kaydet()
+        elif self.sid and a.isci_sidleri.get(self.ajan) != self.sid:
+            a.isci_sidleri[self.ajan] = self.sid
+            self.k.oturumlari_kaydet()
 
     def _sese_bildir(self, metin: str, hep: bool = False):
-        """Ses açıkken Claude'un durumunu sese ilet (ayara göre)."""
+        """Ses açıkken işçinin durumunu sese ilet (ayara göre)."""
         a = self.ana
         if not a.ses or a.durum_notu == "kapali" or (hep and a.durum_notu != "hepsi"):
             return
@@ -5733,9 +5732,10 @@ class ClaudeYardimci(ClaudeOturum):
     def yay(self, olay: dict, kaydet: bool = True):
         ev = olay.get("ev")
         if ev == "onay":
-            self.ana.onayi_sese(olay, "Claude")
+            self.ana.onayi_sese(olay, self.ad)
         elif ev == "arac":
-            self._sese_bildir(_t("Claude şimdi: {ad} {ozet}", ad=olay.get('ad'), ozet=kisa(olay.get('ozet') or '', 100)), hep=True)
+            self._sese_bildir(_t("{isci} şimdi: {ad} {ozet}", isci=self.ad, ad=olay.get('ad'),
+                                 ozet=kisa(olay.get('ozet') or '', 100)), hep=True)
         if ev == "metin":
             if (olay.get("metin") or "").strip():
                 self._son = olay["metin"]
@@ -5745,16 +5745,14 @@ class ClaudeYardimci(ClaudeOturum):
             return
         if ev == "bilgi":
             return
-        olay = {**olay, "kaynak": "claude"}  # sohbette Claude başlığıyla görünsün
+        olay = {**olay, "kaynak": self.ajan}  # sohbette işçinin başlığıyla görünsün
         if ev == "bitti":
             # Sohbette ayrı bir "bitti" görünmez, ama tüketim kullanım ekranına girsin.
             if olay.get("jeton") or olay.get("maliyet"):
                 self.k.kayda_yaz(self.ana.id, {
-                    "oturum": self.ana.id, "zaman": simdi(), "ev": "kullanim", "kaynak": "claude", "rol": "yanki",
+                    "oturum": self.ana.id, "zaman": simdi(), "ev": "kullanim", "kaynak": self.ajan, "rol": "yanki",
                     **{k: olay.get(k) for k in ("jeton", "jetonlar", "maliyet", "sure") if olay.get(k) is not None}})
-            if self.sid and self.sid != self.ana.claude_sid:
-                self.ana.claude_sid = self.sid
-                self.k.oturumlari_kaydet()
+            self._sid_sakla()
             f = self._bekle
             if f and not f.done():
                 f.set_result((olay.get("hata"), self._son))
@@ -5763,14 +5761,50 @@ class ClaudeYardimci(ClaudeOturum):
 
     async def sor(self, soru: str) -> str:
         if self._bekle and not self._bekle.done():
-            raise RuntimeError(_t("Claude önceki işi yapıyor"))
+            raise RuntimeError(_t("{ad} önceki işi yapıyor", ad=self.ad))
         self._son = ""
         self._bekle = asyncio.get_running_loop().create_future()
         await self.gonder(soru, [])
         hata, metin = await self._bekle
         if hata and not metin.strip():
             raise RuntimeError(hata)
-        return metin.strip() or _t("Claude bir cevap yazmadı.")
+        return metin.strip() or _t("{ad} bir cevap yazmadı.", ad=self.ad)
+
+
+class ClaudeYardimci(Yardimci, ClaudeOturum):
+    def __init__(self, ana: "CodexOturum"):
+        super().__init__(ana.k, {"id": ana.id, "ajan": "claude", "cwd": str(ana.cwd), "mod": ana.mod,
+                                 "model": ana.claude_model or ASISTAN_CLAUDE_MODELI,
+                                 "effort": ana.claude_effort, "sid": ana.claude_sid,
+                                 "sunucu": ana.sunucu, "uzak_klasor": ana.uzak_klasor})
+        self._yardimci_kur(ana)
+
+    def rehber(self):
+        if self.ana.asistan:
+            return _t(CLAUDE_ASISTAN_REHBERI)
+        yerel = None if self.sunucu else ajan_rehberi()
+        return _t(CLAUDE_YANKI_REHBERI) + (f"\n\n{yerel}" if yerel else "")
+
+    def _args(self):
+        a = super()._args()
+        tanim = {} if self.sunucu else {**cihaz_mcp_tanimlari(self.ana), **ekran_mcp_tanimi(self.ana)}
+        if tanim:
+            a += ["--mcp-config", json.dumps({"mcpServers": {
+                ad: {"type": "stdio", **t} for ad, t in tanim.items()}}, ensure_ascii=False),
+                  "--allowedTools", *(f"mcp__{ad}" for ad in tanim)]
+        return a
+
+
+def isci_adi(o: "Oturum") -> str:
+    return ajanin_adi(o.isci)
+
+
+def isciye_gore(metin: str, o: "Oturum") -> str:
+    """Claude'u anan Yankı yönergesi: işi yapan başka bir ajansa onun adıyla."""
+    if o.isci in ("claude", "codex"):
+        return metin
+    ad = isci_adi(o)
+    return metin.replace("Claude Code", ad).replace("Claude", ad)
 
 
 # ---------------------------------------------------------------- Codex
@@ -5786,7 +5820,7 @@ class CodexOturum(Oturum):
         self.tur: str | None = None
         self._ogeler: dict[str, dict] = {}
         self.ses = False  # sesli konuşma açık mı (thread/realtime)
-        self.yardimci: ClaudeYardimci | None = None  # Asistan'ın Claude'u
+        self.yardimci: Yardimci | None = None  # Yankı'nın ve Asistan'ın işçisi (Claude, OpenCode, agy)
         self.isci_notu = False
         self._geri_al = False  # yazılı turun modeli bitince ses ajanınınkine dön
         self.sesle_onay = False  # sesli konuşmada "onayla / reddet" sözleri bekleyen onaya uygulanır
@@ -5885,13 +5919,13 @@ class CodexOturum(Oturum):
         if self.model:
             prm["model"] = self.model
         if self.asistan:
-            prm["developerInstructions"] = _t(ASISTAN_REHBERI)
+            prm["developerInstructions"] = isciye_gore(_t(ASISTAN_REHBERI), self)
             prm["config"] = {"web_search": "live"}
         elif self.yanki:
             yerel = None if self.sunucu else ajan_rehberi()
-            ana = _t(YANKI_REHBERI if self.isci == "claude" else YANKI_CODEX_REHBERI)
+            ana = isciye_gore(_t(YANKI_CODEX_REHBERI if self.isci == "codex" else YANKI_REHBERI), self)
             prm["developerInstructions"] = ana + (f"\n\n{yerel}" if yerel else "")
-        if self.asistan and self.isci != "claude":
+        if self.asistan and self.isci == "codex":
             prm["developerInstructions"] += _t(" Bu sohbette claude_sor kapalı: işleri kendin yap.")
         if self.yanki:
             prm["developerInstructions"] += "\n\n" + self._cihaz_notu()
@@ -5951,7 +5985,7 @@ class CodexOturum(Oturum):
         if self.isci_notu and self.yanki:
             self.isci_notu = False
             metin = (_t("[Atölye notu: işi yapan değişti. ") + (
-                _t("Bundan sonra işleri claude_sor ile Claude'a ver.") if self.isci == "claude"
+                isciye_gore(_t("Bundan sonra işleri claude_sor ile Claude'a ver."), self) if self.isci != "codex"
                 else _t("Bundan sonra işi sen yapıyorsun; claude_sor kapalı, Claude çalışmıyor.")) + "]\n\n" + metin)
         girdi = [{"type": "text", "text": metin}]
         for e in ekler:
@@ -6015,7 +6049,7 @@ class CodexOturum(Oturum):
                "codexResponseHandoffMode": "bemTags", "includeStartupContext": True,
                "clientManagedHandoffs": False,
                "initialItems": [{"role": "developer",
-                                 "text": ses_tanitimi(dil, self.asistan, self.yanki, sesle_onay)}]}
+                                 "text": isciye_gore(ses_tanitimi(dil, self.asistan, self.yanki, sesle_onay), self)}]}
         if ses:
             prm["voice"] = ses
         if model:
@@ -6122,15 +6156,22 @@ class CodexOturum(Oturum):
     def bekleyen_onaylar(self) -> list[str]:
         return list(self.onaylar) + (list(self.yardimci.onaylar) if self.yardimci else [])
 
-    async def _yardimci_al(self, model: str | None, effort: str | None) -> "ClaudeYardimci":
-        """Bu sohbetin Claude'u, istenen model ve güçle. Değiştiyse süreç yeniden başlar,
-        Claude'un sohbeti --resume ile sürer (sesle ve yazıyla verilen işler aynı sohbette)."""
-        model = model or ASISTAN_CLAUDE_MODELI
-        if not self.yardimci:
-            self.yardimci = ClaudeYardimci(self)
+    async def _yardimci_al(self, model: str | None, effort: str | None, ajan: str | None = None) -> "Yardimci":
+        """Bu sohbetin işçisi (Claude, OpenCode ya da agy), istenen model ve güçle. Değiştiyse süreç yeniden
+        başlar, işçinin sohbeti kaldığı yerden sürer (sesle ve yazıyla verilen işler aynı sohbette)."""
+        ajan = ajan or (self.isci if self.isci in YARDIMCI_SINIFLARI else "claude")
+        if ajan == "claude":
+            model = model or ASISTAN_CLAUDE_MODELI
         y = self.yardimci
+        if y and y.ajan != ajan:
+            if y.durum == "calisiyor":
+                raise RuntimeError(_t("{ad} önceki işi yapıyor", ad=y.ad))
+            await y.kapat(tam=False)
+            self.yardimci = y = None
+        if not y:
+            self.yardimci = y = YARDIMCI_SINIFLARI[ajan](self)
         if (y.model, y.effort) != (model, effort):
-            await y.kapat()
+            await y.kapat(tam=False)
             y.model, y.effort = model, effort
         return y
 
@@ -6140,9 +6181,11 @@ class CodexOturum(Oturum):
         hata = None
         try:
             # seçilmediyse işi yapan Claude'un modeli ve gücü
-            y = await self._yardimci_al(self.yazili_model or self.claude_model,
+            isci_claude = self.isci == "claude"  # işçinin modeli yalnız işçi de Claude'sa geçerli
+            y = await self._yardimci_al(self.yazili_model or (self.claude_model if isci_claude else None),
                                         self.yazili_effort if self.yazili_model else
-                                        (self.yazili_effort or self.claude_effort))
+                                        (self.yazili_effort or (self.claude_effort if isci_claude else None)),
+                                        ajan="claude")
             if ekler:
                 metin += _t("\n\nEkler (Read aracıyla bakabilirsin):\n") + "\n".join(f"- {e}" for e in ekler)
             y.dogrudan = True
@@ -6164,13 +6207,13 @@ class CodexOturum(Oturum):
         try:
             if prm.get("tool") != CLAUDE_SOR or not self.yanki:
                 raise RuntimeError(_t("bilinmeyen araç: {tool}", tool=prm.get('tool')))
-            if self.isci != "claude":
-                raise RuntimeError(_t("Claude bu sohbette kapalı; işi kendin yap"))
+            if self.isci not in YARDIMCI_SINIFLARI:
+                raise RuntimeError(_t("Bu sohbette işi sen yapıyorsun; claude_sor kapalı"))
             soru = str((prm.get("arguments") or {}).get("soru") or "").strip()
             if not soru:
                 raise RuntimeError(_t("soru boş"))
-            if not self.sunucu and not shutil.which("claude"):
-                raise RuntimeError(_t("Claude Code kurulu değil"))
+            if not self.sunucu and not shutil.which(self.komut(self.isci)):
+                raise RuntimeError(_t("{ad} kurulu değil", ad=isci_adi(self)))
             y = await self._yardimci_al(self.claude_model, self.claude_effort)
             metin, basari = await y.sor(soru), True
         except Exception as e:
@@ -6368,7 +6411,8 @@ class CodexOturum(Oturum):
                           "girdi": kisa({"changes": oge.get("changes")}, 60000)})
             elif tur == "dynamicToolCall" and oge.get("tool") == CLAUDE_SOR:
                 soru = (oge.get("arguments") or {}).get("soru") if isinstance(oge.get("arguments"), dict) else None
-                self.yay({"ev": "arac", "aid": oge.get("id"), "ad": "Claude'a sor",
+                self.yay({"ev": "arac", "aid": oge.get("id"),
+                          "ad": "Claude'a sor" if self.isci == "claude" else _t("İş: {ad}", ad=isci_adi(self)),
                           "ozet": kisa(soru or "", 200), "girdi": kisa(oge.get("arguments"))})
             elif tur in ("mcpToolCall", "webSearch", "dynamicToolCall"):
                 ad = {"mcpToolCall": oge.get("server") or "MCP", "webSearch": "Web araması"}.get(tur, tur)
@@ -7318,6 +7362,101 @@ def _ses_tanitimi(dil: str | None, asistan: bool = False, yanki: bool = False) -
         "Codex'in yaptıkları ekranda sohbette görünür. Onay gereken adımları kullanıcı ekrandan onaylar.")
     )
 
+# --- Gemini Live sesi: Codex'in realtime sesine ücretsiz katmanı olan seçenek. Ses doğrudan uygulamayla
+# Google arasında akar; anahtar köprüde kalır (Ayarlar > Kimlikler, GEMINI_API_KEY). Köprü her oturum için
+# bir kez kullanılan kısa ömürlü bir jeton alır; oturumun bütün ayarı (yönerge, araçlar, ses) jetona kilitlidir.
+# Gemini işi kendisi yapmaz: "ise_ver" ile sohbetin ajanına verir, sonucu Atölye ona yazıyla bildirir.
+
+GEMINI_SES_MODELI = os.environ.get("ATOLYE_GEMINI_SES_MODELI") or "gemini-live-1"
+GEMINI_JETON_ADRESI = "https://generativelanguage.googleapis.com/v1beta/auth_tokens"
+GEMINI_SES_ADRESI = ("wss://generativelanguage.googleapis.com/ws/"
+                     "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained")
+
+
+def gemini_anahtari() -> str | None:
+    return (kimlik_oku().get("anahtarlar") or {}).get("GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY") or None
+
+
+def gemini_tanitimi(o: "Oturum", dil: str | None, sesle_onay: bool) -> str:
+    ajan = ajanin_adi(o.ajan)
+    if o.yanki and o.isci != "codex":
+        ajan = _t("{ajan} (işi {isci} yapar)", ajan=ajan, isci=isci_adi(o))
+    metin = (
+        _t("Adın Yankı. Atölye uygulamasında kullanıcıyla sesli konuşuyorsun. ")
+        + _t(SES_DILLERI.get(dil or "tr", SES_DILLERI["tr"]))
+        + _t(" Kısa ve doğal konuş; kod, dosya yolu ya da uzun çıktı okuma, özetle. Bu sohbetin ajanı {ajan}. "
+             "Kullanıcının istediği her işi (dosya, kod, komut, bilgisayarı ya da telefonu kullanma, makineler, "
+             "sunucular, araştırma, bu projeyle ilgili sorular) ise_ver aracıyla, kullanıcının sözleriyle ve bütün "
+             "ayrıntısıyla ajana ver; kendin yapmaya çalışma, sonuç uydurma. Aracı çağırınca kullanıcıya kısaca "
+             "işi verdiğini söyle. Ajan çalışırken yeni bir iş gelirse onu da ise_ver ile ver, sıraya girer; "
+             "kullanıcı vazgeçerse durdur aracını çağır. Atölye sana \"[Atölye]\" ile başlayan bilgiler yollar: "
+             "işin bittiğini ve sonucunu, onay beklendiğini, hatayı. Bunları kullanıcıya iki üç kısa cümleyle "
+             "söyle; liste ya da kod okuma, gerekirse ayrıntının sohbette olduğunu söyle. Selamlaşma, saat, "
+             "genel sohbet gibi kısa şeyleri kendin cevapla.", ajan=ajan))
+    if sesle_onay:
+        metin += _t(" Onay beklendiğinde ne için istendiğini kısaca söyle ve \"onaylıyor musun?\" diye sor; "
+                    "kullanıcının cevabını onay_ver aracıyla ilet (izin, hep ya da red). Emin değilsen tekrar sor.")
+    else:
+        metin += _t(" Onay gereken adımları kullanıcı ekrandan dokunarak verir; sen onay verme.")
+    return metin
+
+
+def gemini_kurulumu(o: "Oturum", ses: str | None, dil: str | None, sesle_onay: bool, model: str) -> dict:
+    araclar = [
+        {"name": "ise_ver",
+         "description": _t("İşi sohbetin ajanına verir; hemen döner. Sonucu Atölye sonra \"[Atölye]\" iletisiyle "
+                           "bildirir."),
+         "parameters": {"type": "object", "properties": {
+             "istek": {"type": "string", "description": _t("Kullanıcının istediği iş, onun sözleriyle ve bütün "
+                                                           "ayrıntısıyla.")}},
+             "required": ["istek"]}},
+        {"name": "durdur", "description": _t("Ajanın şu an yaptığı işi durdurur."),
+         "parameters": {"type": "object", "properties": {}}},
+    ]
+    if sesle_onay:
+        araclar.append({"name": "onay_ver", "description": _t("Bekleyen onaya kullanıcının cevabını verir."),
+                        "parameters": {"type": "object", "properties": {
+                            "karar": {"type": "string", "enum": ["izin", "hep", "red"]}}, "required": ["karar"]}})
+    gen: dict = {"responseModalities": ["AUDIO"]}
+    if ses:
+        gen["speechConfig"] = {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": ses}}}
+    return {"model": f"models/{model}", "generationConfig": gen,
+            "systemInstruction": {"parts": [{"text": gemini_tanitimi(o, dil, sesle_onay)}]},
+            "tools": [{"functionDeclarations": araclar}],
+            # televizyon ya da odadaki başka bir konuşma soru sayılmasın
+            "realtimeInputConfig": {"automaticActivityDetection": {"startOfSpeechSensitivity": "START_SENSITIVITY_LOW"}},
+            "inputAudioTranscription": {}, "outputAudioTranscription": {}}
+
+
+def _gemini_zaman(saniye: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + saniye))
+
+
+def gemini_jetonu_al(anahtar: str, kurulum: dict) -> str:
+    """Bir kez kullanılan, 30 dakikalık Live jetonu (yeni oturum 2 dakika içinde açılmalı)."""
+    import urllib.error
+    import urllib.request
+    govde = {"uses": 1, "expireTime": _gemini_zaman(30 * 60), "newSessionExpireTime": _gemini_zaman(120),
+             "bidiGenerateContentSetup": kurulum}
+    istek = urllib.request.Request(GEMINI_JETON_ADRESI, data=json.dumps(govde, ensure_ascii=False).encode(),
+                                   method="POST", headers={"x-goog-api-key": anahtar,
+                                                           "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(istek, timeout=20) as y:
+            d = json.loads(y.read().decode())
+    except urllib.error.HTTPError as e:
+        try:
+            ileti = (json.loads(e.read().decode()).get("error") or {}).get("message") or str(e)
+        except ValueError:
+            ileti = str(e)
+        raise RuntimeError(_t("Gemini jeton vermedi: {e}", e=kisa(ileti, 300))) from None
+    except OSError as e:
+        raise RuntimeError(_t("Gemini'ye ulaşılamadı: {e}", e=e)) from None
+    if not d.get("name"):
+        raise RuntimeError(_t("Gemini jeton vermedi"))
+    return d["name"]
+
+
 EFFORT_ADLARI = {"low": "Düşük", "medium": "Orta", "high": "Yüksek", "xhigh": "Çok yüksek",
                  "max": "En yüksek", "ultra": "Ultra", "minimal": "En az", "none": "Yok"}
 
@@ -7334,6 +7473,50 @@ CLAUDE_EFFORTLARI = ["low", "medium", "high", "xhigh", "max"]
 
 
 AKIS_SINIRI = 4 * 1024 * 1024
+
+
+class _AcpYardimci(Yardimci):
+    """ACP konuşan işçi (OpenCode, Antigravity). ACP'de sistem istemi yok: rehber ilk mesajın başına eklenir."""
+
+    def _acp_yardimci_veri(self, ana: "CodexOturum", ajan: str) -> dict:
+        return {"id": ana.id, "ajan": ajan, "cwd": str(ana.cwd), "mod": ana.mod, "model": ana.claude_model,
+                "effort": ana.claude_effort, "sid": ana.isci_sidleri.get(ajan),
+                "sunucu": ana.sunucu, "uzak_klasor": ana.uzak_klasor}
+
+    def rehber(self) -> str:
+        r = _t(CLAUDE_ASISTAN_REHBERI if self.ana.asistan else CLAUDE_YANKI_REHBERI)
+        yerel = None if self.sunucu or self.ana.asistan else ajan_rehberi()
+        return r + (f"\n\n{yerel}" if yerel else "")
+
+    def _mcp(self) -> list[dict]:
+        a = self.ana
+        tanim = {} if self.sunucu else {**cli_mcp_sunuculari(), **cihaz_mcp_tanimlari(a), **ekran_mcp_tanimi(a)}
+        return [{"name": ad, "command": t["command"], "args": t["args"],
+                 "env": [{"name": k, "value": str(v)} for k, v in (t.get("env") or {}).items()]}
+                for ad, t in tanim.items()]
+
+    async def _hazirla(self):
+        yeni = not self.surec and not self.sid
+        await super()._hazirla()
+        if yeni:
+            self._ilk_not = "\n\n".join(p for p in (self.rehber(), getattr(self, "_ilk_not", "")) if p)
+
+
+class OpencodeYardimci(_AcpYardimci, OpencodeOturum):
+    def __init__(self, ana: "CodexOturum"):
+        super().__init__(ana.k, self._acp_yardimci_veri(ana, "opencode"))
+        self._yardimci_kur(ana)
+
+
+class AgyYardimci(_AcpYardimci, AcpOturum):
+    def __init__(self, ana: "CodexOturum"):
+        super().__init__(ana.k, self._acp_yardimci_veri(ana, "agy"))
+        self._yardimci_kur(ana)
+
+
+YARDIMCI_SINIFLARI: dict[str, type] = {"claude": ClaudeYardimci, "opencode": OpencodeYardimci,
+                                       "agy": AgyYardimci}
+ISCILER = ("codex", *YARDIMCI_SINIFLARI)
 
 
 class _BosTasima:
@@ -9859,15 +10042,17 @@ class Kopru:
                 o.yazili = m["yazili"]
             if m.get("durum_notu") in ("kapali", "onemli", "hepsi"):
                 o.durum_notu = m["durum_notu"]
-            if m.get("isci") in ("claude", "codex") and m["isci"] != o.isci:
+            if m.get("isci") in ISCILER and m["isci"] != o.isci:
                 o.isci = m["isci"]
+                if "claude_model" not in m:  # önceki işçinin modeli yenisine geçmesin
+                    o.claude_model = o.claude_effort = None
                 # Codex'in yönergesi değişir: yeniden başlar, thread/resume ile kaldığı yerden sürer
                 if o.ses:
                     o.ses = False
                     o.yay({"ev": "ses", "tur": "kapandi", "neden": _t("işi yapan değişti")}, kaydet=False)
                 await o.kapat(tam=False)
                 o.isci_notu = True  # eski konuşma Codex'i yanıltmasın: sonraki mesaja not düşülür
-                o.yay({"ev": "uyari", "bilgi": True, "metin": _t("İşi yapan: ") + ("Claude" if o.isci == "claude" else "Codex")})
+                o.yay({"ev": "uyari", "bilgi": True, "metin": _t("İşi yapan: ") + isci_adi(o)})
             if o.yardimci:  # yeni model bir sonraki işte; Claude sohbeti --resume ile sürer
                 await o.yardimci.kapat(tam=False)
                 o.yardimci = None
@@ -9881,6 +10066,16 @@ class Kopru:
             mcp = await o.cihaz_sec(m.get("cihaz") or None)
             self.yayinla({"ev": "oturum", "oturum": o.id, "ozet": o.ozet()})
             return {"oturum": o.ozet(), "araclar": list(mcp)}
+        if op == "gemini_jeton":
+            o = self._oturum(m)
+            anahtar = gemini_anahtari()
+            if not anahtar:
+                raise RuntimeError(_t("Gemini API anahtarı yok: Ayarlar > Kimlikler'e GEMINI_API_KEY ekle"))
+            model = (m.get("model") or "").strip() or GEMINI_SES_MODELI
+            kurulum = gemini_kurulumu(o, (m.get("ses") or "").strip() or None, m.get("dil"),
+                                      bool(m.get("sesle_onay")), model)
+            jeton = await asyncio.to_thread(gemini_jetonu_al, anahtar, kurulum)
+            return {"jeton": jeton, "adres": GEMINI_SES_ADRESI, "model": model}
         if op in ("ses_baslat", "ses_metin", "ses_bitir", "ses_sesleri"):
             o = self._oturum(m)
             if not isinstance(o, CodexOturum):
@@ -9984,7 +10179,7 @@ class Kopru:
                     degisen.add("mod")
                 o.mod = m["mod"] or "otomatik"
                 # Oturumda seçilen kip projenin kipi olarak da hatırlanır.
-                if (anahtar := o.proje_anahtari()) and not isinstance(o, ClaudeYardimci):
+                if (anahtar := o.proje_anahtari()) and not isinstance(o, Yardimci):
                     self.proje_izni_guncelle(anahtar, mod=o.mod)
             for k in ("model", "effort"):
                 if k in m:
@@ -12584,6 +12779,52 @@ EN = {
     "Claude şimdi: {ad} {ozet}": "Claude now: {ad} {ozet}",
     "Claude önceki işi yapıyor": "Claude is busy with the previous task",
     "Claude bir cevap yazmadı.": "Claude didn't write an answer.",
+    "{isci} şimdi: {ad} {ozet}": "{isci} now: {ad} {ozet}",
+    "{ad} önceki işi yapıyor": "{ad} is busy with the previous task",
+    "{ad} bir cevap yazmadı.": "{ad} didn't write an answer.",
+    "Bu sohbette işi sen yapıyorsun; claude_sor kapalı": "You do the work in this chat; claude_sor is off",
+    "{ad} kurulu değil": "{ad} is not installed",
+    "İş: {ad}": "Task: {ad}",
+    "{ajan} (işi {isci} yapar)": "{ajan} ({isci} does the work)",
+    "Adın Yankı. Atölye uygulamasında kullanıcıyla sesli konuşuyorsun. ":
+        "Your name is Yankı. You are talking with the user by voice in the Atölye app. ",
+    " Kısa ve doğal konuş; kod, dosya yolu ya da uzun çıktı okuma, özetle. Bu sohbetin ajanı {ajan}. "
+    "Kullanıcının istediği her işi (dosya, kod, komut, bilgisayarı ya da telefonu kullanma, makineler, "
+    "sunucular, araştırma, bu projeyle ilgili sorular) ise_ver aracıyla, kullanıcının sözleriyle ve bütün "
+    "ayrıntısıyla ajana ver; kendin yapmaya çalışma, sonuç uydurma. Aracı çağırınca kullanıcıya kısaca "
+    "işi verdiğini söyle. Ajan çalışırken yeni bir iş gelirse onu da ise_ver ile ver, sıraya girer; "
+    "kullanıcı vazgeçerse durdur aracını çağır. Atölye sana \"[Atölye]\" ile başlayan bilgiler yollar: "
+    "işin bittiğini ve sonucunu, onay beklendiğini, hatayı. Bunları kullanıcıya iki üç kısa cümleyle "
+    "söyle; liste ya da kod okuma, gerekirse ayrıntının sohbette olduğunu söyle. Selamlaşma, saat, "
+    "genel sohbet gibi kısa şeyleri kendin cevapla.":
+        " Speak briefly and naturally; don't read code, file paths or long output aloud, summarise. This chat's "
+        "agent is {ajan}. Hand every task the user asks for (files, code, commands, using the computer or the "
+        "phone, machines, servers, research, questions about this project) to the agent with the ise_ver tool, "
+        "in the user's words and with every detail; don't try to do it yourself and never make up a result. "
+        "After calling the tool, briefly tell the user you handed it over. If a new task comes while the agent "
+        "is working, hand that over too, it queues; if the user changes their mind call the durdur tool. Atölye "
+        "sends you notes starting with \"[Atölye]\": that the task finished and its result, that an approval "
+        "is waiting, an error. Tell the user these in two or three short sentences; don't read lists or code, "
+        "say the details are in the chat if needed. Answer short things like greetings, the time or small talk "
+        "yourself.",
+    " Onay beklendiğinde ne için istendiğini kısaca söyle ve \"onaylıyor musun?\" diye sor; "
+    "kullanıcının cevabını onay_ver aracıyla ilet (izin, hep ya da red). Emin değilsen tekrar sor.":
+        " When an approval is waiting, say briefly what it is for and ask \"do you approve?\"; pass the user's "
+        "answer with the onay_ver tool (izin = allow, hep = always, red = deny). Ask again if unsure.",
+    " Onay gereken adımları kullanıcı ekrandan dokunarak verir; sen onay verme.":
+        " The user approves steps by tapping on the screen; don't approve anything yourself.",
+    "İşi sohbetin ajanına verir; hemen döner. Sonucu Atölye sonra \"[Atölye]\" iletisiyle bildirir.":
+        "Hands the task to the chat's agent; returns at once. Atölye reports the result later in an "
+        "\"[Atölye]\" note.",
+    "Kullanıcının istediği iş, onun sözleriyle ve bütün ayrıntısıyla.":
+        "The task the user asked for, in their words and with every detail.",
+    "Ajanın şu an yaptığı işi durdurur.": "Stops what the agent is doing now.",
+    "Bekleyen onaya kullanıcının cevabını verir.": "Gives the user's answer to the waiting approval.",
+    "Gemini API anahtarı yok: Ayarlar > Kimlikler'e GEMINI_API_KEY ekle":
+        "No Gemini API key: add GEMINI_API_KEY in Settings > Credentials",
+    "Gemini jeton vermedi: {e}": "Gemini refused a token: {e}",
+    "Gemini jeton vermedi": "Gemini refused a token",
+    "Gemini'ye ulaşılamadı: {e}": "Couldn't reach Gemini: {e}",
     "[Atölye: {kim} onay bekliyor: {ne}. Kullanıcıya kısaca ne için olduğunu söyle ve onaylıyor "
     "musun diye sor; onayla, hep onayla ya da reddet diyebilir.]":
         "[Atölye: {kim} is waiting for approval: {ne}. Briefly tell the user what it's for and ask "

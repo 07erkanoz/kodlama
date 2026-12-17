@@ -642,7 +642,9 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     return i < 0 ? cwd : cwd.substring(0, i + '/files/home'.length);
   }
 
-  bool get _sesVar => s.sesDestekleniyor && widget.calisma.yetenek('ses');
+  bool get _sesVar =>
+      s.sesDestekleniyor(widget.calisma.sesKaynagi) &&
+      widget.calisma.yetenek('ses');
 
   void _sesDegistir() {
     final ses = s.ses;
@@ -650,12 +652,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       ses.bitir();
     } else {
       final a = widget.calisma.ayarlar;
-      ses.baslat(
-        ses: gecerliSes(a.sesSesi),
-        dil: a.sesDili,
-        model: a.sesModeli.isEmpty ? null : a.sesModeli,
-        sesleOnay: a.sesleOnay,
-      );
+      widget.calisma.sesiBaslat(s);
       // Yankı görünümünde konuşma doğrudan tam ekran açılır.
       if (a.sesGorunumu != 'sade' && a.sesTamEkran) _yankiEkraniAc();
     }
@@ -2991,7 +2988,10 @@ class _SesPaneli extends StatelessWidget {
         r.primary,
       ),
       SesDurumu.konusuyor => (tx('Konuşuyor'), r.secondary),
-      SesDurumu.calisiyor => (tx('Codex çalışıyor'), r.tertiary),
+      SesDurumu.calisiyor => (
+        ses.gemini ? tx('Ajan çalışıyor') : tx('Codex çalışıyor'),
+        r.tertiary,
+      ),
     };
     final son = ses.satirlar.length > 4
         ? ses.satirlar.sublist(ses.satirlar.length - 4)

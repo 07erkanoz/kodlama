@@ -58,7 +58,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.44.1';
+  static const gerekenKopruSurumu = '0.45.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -1148,19 +1148,31 @@ class Calisma extends ChangeNotifier {
       await s.ses.bitir();
       return;
     }
-    if (s == null || !s.sesDestekleniyor) {
+    if (s == null || !s.sesDestekleniyor(sesKaynagi)) {
       if (!yetenek('asistan')) return;
       await asistanAc();
       s = secili;
       if (s == null) return;
     }
-    await s.ses.baslat(
-      ses: gecerliSes(ayarlar.sesSesi),
-      dil: ayarlar.sesDili,
-      model: ayarlar.sesModeli.isEmpty ? null : ayarlar.sesModeli,
-      sesleOnay: ayarlar.sesleOnay,
-    );
+    await sesiBaslat(s);
   }
+
+  /// Sesi taşıyan: Gemini seçili ve köprü destekliyorsa 'gemini', yoksa 'codex'.
+  String get sesKaynagi =>
+      ayarlar.sesKaynagi == 'gemini' && yetenek('gemini_ses')
+      ? 'gemini'
+      : 'codex';
+
+  /// [s] sohbetinde sesli konuşmayı ayarlardaki seçimlerle başlat.
+  Future<void> sesiBaslat(Sohbet s) => s.ses.baslat(
+    ses: gecerliSes(ayarlar.sesSesi),
+    dil: ayarlar.sesDili,
+    model: ayarlar.sesModeli.isEmpty ? null : ayarlar.sesModeli,
+    sesleOnay: ayarlar.sesleOnay,
+    kaynak: sesKaynagi,
+    geminiSes: ayarlar.geminiSesi.isEmpty ? null : ayarlar.geminiSesi,
+    geminiModel: ayarlar.geminiModeli.isEmpty ? null : ayarlar.geminiModeli,
+  );
 
   void onizle(String? yol) {
     onizlenen = yol;

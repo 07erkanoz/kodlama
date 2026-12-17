@@ -19,7 +19,8 @@ class YankiSecimi {
   /// Ses ajanı: sesin işi devrettiği Codex (oturumun kendi modeli).
   final String? ajanModel, ajanEffort;
 
-  /// Sesle istenen işi yapan: 'codex' (ses ajanı) ya da 'claude'.
+  /// Sesle istenen işi yapan: 'codex' (ses ajanı), 'claude', 'opencode' ya
+  /// da 'agy'. [claudeModel] ve [claudeEffort] işi yapanın modelidir.
   final String isci;
   final String? claudeModel, claudeEffort;
 
@@ -94,5 +95,33 @@ class YankiSecimi {
       ? tx('Yankı · Hepsi Codex')
       : isci == 'claude' && yazili == 'claude'
       ? tx('Yankı · Claude çalışır')
+      : isci == 'opencode' || isci == 'agy'
+      ? tx('Yankı · {a} çalışır', {'a': isciAdi(isci)})
       : tx('Yankı · Karışık');
 }
+
+/// Yankı'da işi yapabilenler.
+const yankiIscileri = ['codex', 'claude', 'opencode', 'agy'];
+
+String isciAdi(String isci) => switch (isci) {
+  'claude' => 'Claude',
+  'opencode' => 'OpenCode',
+  'agy' => 'Antigravity',
+  _ => 'Codex',
+};
+
+/// Gemini Live'ın hazır sesleri (ad, cinsiyet).
+const geminiSesleri = <(String, String)>[
+  ('Kore', 'kadın'),
+  ('Aoede', 'kadın'),
+  ('Leda', 'kadın'),
+  ('Zephyr', 'kadın'),
+  ('Puck', 'erkek'),
+  ('Charon', 'erkek'),
+  ('Fenrir', 'erkek'),
+  ('Orus', 'erkek'),
+];
+
+/// Kayıtlı Gemini sesi listede yoksa Gemini'nin varsayılanı.
+String? gecerliGeminiSesi(String ses) =>
+    geminiSesleri.any((v) => v.$1 == ses) ? ses : null;

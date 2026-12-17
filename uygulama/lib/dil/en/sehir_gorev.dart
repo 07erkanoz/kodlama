@@ -252,4 +252,49 @@ const Map<String, String> enSehirGorev = {
   'Yankı · Hepsi Codex': 'Yankı · All Codex',
   'Yankı · Claude çalışır': 'Yankı · Claude works',
   'Yankı · Karışık': 'Yankı · Mixed',
+  // Gemini Live sesi ve Yankı'nın işçileri
+  'Gemini zamanında cevap vermedi. Biraz sonra yeniden dene.':
+      'Gemini did not answer in time. Try again in a moment.',
+  'Gemini sesi açılamadı: {e}': 'Could not open the Gemini voice: {e}',
+  'bağlantı kapandı ({k})': 'connection closed ({k})',
+  'istek boş': 'empty request',
+  'Ajan önceki işi yapıyor; bu iş sıraya alındı.':
+      'The agent is busy with the previous task; this one is queued.',
+  'İş ajana verildi; bitince bildirilecek.':
+      'Handed to the agent; you will be told when it finishes.',
+  'Durduruldu.': 'Stopped.',
+  'Bekleyen onay yok.': 'No approval is waiting.',
+  'Karar izin, hep ya da red olmalı.': 'The decision must be izin, hep or red.',
+  'Onay iletildi.': 'Approval sent.',
+  'bilinmeyen araç: {ad}': 'unknown tool: {ad}',
+  'Bu sohbete sesle iş verilemiyor.': 'Tasks cannot be given to this chat by voice.',
+  '[Atölye] Onay bekliyor: {a} — {o}. Kullanıcıya kısaca söyle.':
+      '[Atölye] Approval waiting: {a} — {o}. Tell the user briefly.',
+  '[Atölye] İş hatayla bitti: {h}': '[Atölye] The task ended with an error: {h}',
+  '[Atölye] İş bitti. Ajanın son mesajı (kullanıcıya iki üç cümleyle özetle): {m}':
+      "[Atölye] The task is done. The agent's last message (summarise it for the user in two or three sentences): {m}",
+  '[Atölye] Sıradaki iş verilemedi: {e}': '[Atölye] Could not hand over the next task: {e}',
+  'Ajan çalışıyor': 'Agent working',
+  'Yankı · {a} çalışır': 'Yankı · {a} works',
+  'erkek': 'male',
+  'Sesi kim taşısın': 'Who carries the voice',
+  'Codex sesi': 'Codex voice',
+  'Gemini dinler ve konuşur, işi bu sohbetin ajanına verir, bitince sonucu söyler. Her sohbette çalışır. Anahtar: Ayarlar › Kimlikler › GEMINI_API_KEY (ücretsiz katmanı var). Sen susarken ses gönderilmez.':
+      "Gemini listens and talks, hands the work to this chat's agent and tells you the result when it's done. Works in every chat. Key: Settings › Credentials › GEMINI_API_KEY (has a free tier). Nothing is sent while you're silent.",
+  "Codex'in sesi ChatGPT aboneliğinden düşer; yalnız Codex sohbetlerinde ve Yankı'da çalışır.":
+      "Codex's voice counts against your ChatGPT subscription; it works only in Codex chats and Yankı.",
+  'Codex konuşur, OpenCode çalışır': 'Codex talks, OpenCode works',
+  "İşi OpenCode'un seçtiğin modeli yapar; ücretsiz modeller de olur (ör. DeepSeek Flash).":
+      "The model you pick in OpenCode does the work; free models work too (e.g. DeepSeek Flash).",
+  'Sen konuşursun → Codex dinler → OpenCode yapar (ücretsiz modeller de) → Codex söyler.':
+      'You talk → Codex listens → OpenCode does it (free models too) → Codex tells you.',
+  'Dinler ve işi {a} anlatır; düşük güç yeter': 'Listens and explains the task to {a}; low effort is enough',
+  "Claude'a": 'Claude',
+  '{a} ajanına': 'the {a} agent',
+  'İşi yapar: düzenler, üretir, bilgisayarı ve telefonu kullanır':
+      'Does the work: edits, creates, uses the computer and the phone',
+  "Gemini'nin varsayılanı": "Gemini's default",
+  'Gemini Live modeli': 'Gemini Live model',
+  'Boş: köprünün varsayılanı': "Empty: the bridge's default",
+  'Ör. gemini-live-1.': 'E.g. gemini-live-1.',
 };
