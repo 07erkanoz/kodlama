@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show PlatformException, rootBundle;
 
 import '../servis/ayarlar.dart';
 import '../servis/kopru_istemci.dart';
@@ -19,6 +19,7 @@ import 'sesli_konusma.dart';
 import 'sohbet.dart';
 import 'terminal_oturumu.dart';
 import '../dil/dil.dart';
+import '../servis/ekran_hizmeti.dart';
 
 enum ThemeModeSecimi { sistem, acik, koyu }
 
@@ -27,7 +28,11 @@ enum ThemeModeSecimi { sistem, acik, koyu }
 /// değişir ama bu nesne aynı kalır; sohbet yarıda kesilmez.
 class Calisma extends ChangeNotifier {
   Calisma(this.ayarlar)
-    : istemci = KopruIstemci(port: ayarlar.port, token: ayarlar.token) {
+    : istemci = KopruIstemci(
+        port: ayarlar.port,
+        token: ayarlar.token,
+        cihazEkran: EkranHizmeti.destekleniyor,
+      ) {
     istemci.durum.addListener(_durumDegisti);
     _olayAbone = istemci.olaylar.listen(_olay);
   }
@@ -46,7 +51,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.40.0';
+  static const gerekenKopruSurumu = '0.41.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -128,7 +133,12 @@ class Calisma extends ChangeNotifier {
     unawaited(_olayAbone?.cancel());
     secili?.dispose();
     secili = null;
-    istemci = KopruIstemci(port: port, token: token);
+    istemci = KopruIstemci(
+      port: port,
+      token: token,
+      // Yalnız bu telefonun kendi köprüsü telefon kontrolü ister (tünelli profil değil).
+      cihazEkran: EkranHizmeti.destekleniyor && port == ayarlar.port,
+    );
     istemci.durum.addListener(_durumDegisti);
     _olayAbone = istemci.olaylar.listen(_olay);
   }
@@ -391,6 +401,10 @@ class Calisma extends ChangeNotifier {
   }
 
   void _olay(Map<String, dynamic> e) {
+    if (e['ev'] == 'cihaz_istek') {
+      unawaited(_cihazIstegi(e));
+      return;
+    }
     _olayAkisi.add(e);
     // Başka yerden (zamanlayıcı, başka istemci) açılmış bir oturumdan olay:
     // listeyi tazele ki widget ve bildirimler adını, durumunu bilsin.
@@ -936,6 +950,26 @@ class Calisma extends ChangeNotifier {
     (t) => t.name == ayarlar.tema,
     orElse: () => ThemeModeSecimi.sistem,
   );
+
+  /// Köprünün telefon kontrolü isteği: erişilebilirlik hizmetine iletilir,
+  /// sonuç (ya da hata) "cihaz_yanit" ile döner. Onayı köprü zaten aldı.
+  Future<void> _cihazIstegi(Map<String, dynamic> e) async {
+    final rid = e['rid'];
+    final islem = e['islem'] as String? ?? '';
+    final arg = (e['arg'] as Map?)?.cast<String, dynamic>() ?? const {};
+    Map<String, dynamic> yanit;
+    try {
+      final s = await EkranHizmeti.cagir(islem, arg);
+      yanit = {'rid': rid, 'sonuc': s is Map ? s.cast<String, dynamic>() : s};
+    } on PlatformException catch (x) {
+      yanit = {'rid': rid, 'hata': x.message ?? x.code};
+    } catch (x) {
+      yanit = {'rid': rid, 'hata': '$x'};
+    }
+    try {
+      await istemci.iste('cihaz_yanit', yanit);
+    } catch (_) {}
+  }
 
   /// Dil seçimi ('sistem', 'tr', 'en'): ekranlar yeniden çizilir, köprüler
   /// ajan notlarını ve iletilerini yeni dilde yazar.

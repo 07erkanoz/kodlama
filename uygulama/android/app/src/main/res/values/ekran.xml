@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ekran_hizmeti_ad">Atölye telefon kontrolü</string>
+    <string name="ekran_hizmeti_aciklama">Atölye\'deki ajanlar (Claude, Codex…) senin onayınla ekranı görür, öğeleri okur, dokunur, kaydırır ve yazar. Atölye\'de "Bilgisayar kontrolü" kapalıyken ya da sen onay vermeden hiçbir şey yapmaz.</string>
+</resources>

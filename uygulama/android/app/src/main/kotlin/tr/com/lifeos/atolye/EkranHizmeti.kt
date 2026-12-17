@@ -1,0 +1,263 @@
+package tr.com.lifeos.atolye
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.util.Base64
+import android.view.Display
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * Telefon kontrolü: ajanlar (köprü üzerinden) ekranı görür, öğeleri okur, dokunur, kaydırır ve yazar.
+ * Kullanıcı Ayarlar > Erişilebilirlik'ten açar; Atölye'deki "Bilgisayar kontrolü" de açık olmalı ve
+ * her sohbette ilk kullanımda onay kartı çıkar. Hizmet olay dinlemez; yalnız istendiğinde iş yapar.
+ */
+class EkranHizmeti : AccessibilityService() {
+    companion object {
+        @Volatile
+        var etkin: EkranHizmeti? = null
+
+        /** Modele giden görüntünün uzun kenarı (koordinatlar bu ölçeğe göre verilir). */
+        const val EN_UZUN = 1366
+    }
+
+    override fun onServiceConnected() {
+        etkin = this
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        etkin = null
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        etkin = null
+        super.onDestroy()
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onInterrupt() {}
+
+    private fun ekranBoyutu(): Pair<Int, Int> {
+        val m = resources.displayMetrics
+        return m.widthPixels to m.heightPixels
+    }
+
+    /** Ekran px'ini model görüntüsünün ölçeğine çeviren katsayı. */
+    fun olcek(): Double {
+        val (w, h) = ekranBoyutu()
+        return minOf(1.0, EN_UZUN.toDouble() / max(w, h))
+    }
+
+    /** Ekrandaki anlamlı öğeler (görüntü ölçeğinde merkez koordinatlarıyla), en çok 200. */
+    fun agac(): String {
+        val k = olcek()
+        val en = Dil.ingilizce(this)
+        fun e(tr: String, ing: String) = if (en) ing else tr
+        val satirlar = mutableListOf<String>()
+        val kokler = try {
+            windows.mapNotNull { it.root }
+        } catch (_: Exception) {
+            listOfNotNull(rootInActiveWindow)
+        }
+        val r = Rect()
+        fun gez(n: AccessibilityNodeInfo?, derinlik: Int) {
+            if (n == null || satirlar.size >= 200 || derinlik > 40) return
+            if (n.isVisibleToUser) {
+                val metin = (n.text ?: n.contentDescription ?: n.hintText)?.toString()?.trim()?.take(80)
+                val ozellik = buildList {
+                    if (n.isClickable) add(e("tıklanır", "clickable"))
+                    if (n.isEditable) add(e("yazı alanı", "text field"))
+                    if (n.isScrollable) add(e("kaydırılır", "scrollable"))
+                    if (n.isCheckable) add(if (n.isChecked) e("işaretli", "checked") else e("işaretsiz", "unchecked"))
+                    if (n.isFocused) add(e("odakta", "focused"))
+                    if (!n.isEnabled) add(e("kapalı", "disabled"))
+                }
+                if (!metin.isNullOrEmpty() || n.isClickable || n.isEditable || n.isScrollable) {
+                    n.getBoundsInScreen(r)
+                    if (r.width() > 0 && r.height() > 0) {
+                        val tur = n.className?.toString()?.substringAfterLast('.') ?: "?"
+                        val x = (r.centerX() * k).roundToInt()
+                        val y = (r.centerY() * k).roundToInt()
+                        satirlar += "$tur ${if (metin.isNullOrEmpty()) "" else "\"$metin\" "}($x,$y)" +
+                            if (ozellik.isEmpty()) "" else " ${ozellik.joinToString(", ")}"
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) gez(n.getChild(i), derinlik + 1)
+        }
+        kokler.forEach { gez(it, 0) }
+        return satirlar.joinToString("\n")
+    }
+
+    /** Ekran görüntüsü (Android 11+): JPEG, uzun kenarı EN_UZUN. */
+    fun goruntu(sonuc: (Map<String, Any?>?, String?) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            sonuc(null, Dil.m(this, "Ekran görüntüsü Android 11 ve sonrasında alınabilir", "Screenshots need Android 11 or later"))
+            return
+        }
+        takeScreenshot(
+            Display.DEFAULT_DISPLAY, Executors.newSingleThreadExecutor(),
+            object : TakeScreenshotCallback {
+                override fun onSuccess(s: ScreenshotResult) {
+                    try {
+                        val donanim = Bitmap.wrapHardwareBuffer(s.hardwareBuffer, s.colorSpace)
+                            ?: throw IllegalStateException(Dil.m(this@EkranHizmeti, "görüntü okunamadı", "could not read the image"))
+                        val bmp = donanim.copy(Bitmap.Config.ARGB_8888, false)
+                        s.hardwareBuffer.close()
+                        val k = olcek()
+                        val kucuk = if (k < 1.0) Bitmap.createScaledBitmap(
+                            bmp, (bmp.width * k).roundToInt(), (bmp.height * k).roundToInt(), true
+                        ) else bmp
+                        val cikti = ByteArrayOutputStream()
+                        kucuk.compress(Bitmap.CompressFormat.JPEG, 80, cikti)
+                        sonuc(
+                            mapOf(
+                                "veri" to Base64.encodeToString(cikti.toByteArray(), Base64.NO_WRAP),
+                                "tur" to "image/jpeg", "genislik" to kucuk.width, "yukseklik" to kucuk.height,
+                                "ekran_genislik" to bmp.width, "ekran_yukseklik" to bmp.height,
+                            ), null
+                        )
+                    } catch (e: Exception) {
+                        sonuc(null, e.message ?: Dil.m(this@EkranHizmeti, "görüntü hatası", "image error"))
+                    }
+                }
+
+                override fun onFailure(kod: Int) {
+                    sonuc(null, Dil.m(this@EkranHizmeti, "Ekran görüntüsü alınamadı (kod $kod); çok sık istenirse Android reddeder", "Screenshot failed (code $kod); Android refuses if asked too often"))
+                }
+            },
+        )
+    }
+
+    /** Ekran px'inde bir hareket: dokunma (sure kısa), uzun basma ya da kaydırma (dx/dy). Bitiş ekranın içinde
+     *  tutulur (dışarı taşan hareketi Android iptal eder). */
+    fun hareket(x: Float, y: Float, dx: Float, dy: Float, sure: Long, sonuc: (String?) -> Unit) {
+        val (w, h) = ekranBoyutu()
+        val yol = Path().apply {
+            moveTo(x.coerceIn(1f, w - 2f), y.coerceIn(1f, h - 2f))
+            if (dx != 0f || dy != 0f) lineTo((x + dx).coerceIn(1f, w - 2f), (y + dy).coerceIn(1f, h - 2f))
+        }
+        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(yol, 0, sure)).build()
+        val gitti = dispatchGesture(g, object : GestureResultCallback() {
+            override fun onCompleted(d: GestureDescription?) = sonuc(null)
+            override fun onCancelled(d: GestureDescription?) = sonuc(Dil.m(this@EkranHizmeti, "Hareket iptal edildi", "Gesture cancelled"))
+        }, null)
+        if (!gitti) sonuc(Dil.m(this, "Hareket gönderilemedi", "Could not send the gesture"))
+    }
+
+    /** Adı (ya da paket adı) verilen uygulamayı açar; açılanın adını döner. */
+    fun uygulamaAc(ad: String): Pair<String?, String?> {
+        val aranan = ad.trim().lowercase()
+        if (aranan.isEmpty()) return null to Dil.m(this, "Uygulama adı verilmedi", "No app name given")
+        val pm = packageManager
+        val niyet = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val liste = pm.queryIntentActivities(niyet, 0).map { it to it.loadLabel(pm).toString() }
+        val bulunan = liste.firstOrNull { it.second.lowercase() == aranan || it.first.activityInfo.packageName == ad }
+            ?: liste.firstOrNull { it.second.lowercase().contains(aranan) }
+            ?: return null to Dil.m(this, "Bu adla bir uygulama bulunamadı: $ad", "No app found with this name: $ad")
+        val ai = bulunan.first.activityInfo
+        startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setClassName(ai.packageName, ai.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return bulunan.second to null
+    }
+
+    /** Odaktaki yazı alanının sonuna metin ekler. */
+    fun yaz(metin: String): String? {
+        val n = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?: return Dil.m(this, "Odakta yazı alanı yok: önce alana dokun", "No text field has focus: tap the field first")
+        if (!n.isEditable) return Dil.m(this, "Odaktaki öğe yazı alanı değil", "The focused element is not a text field")
+        val eski = if (n.isShowingHintText) "" else (n.text?.toString() ?: "")
+        val b = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, eski + metin)
+        }
+        return if (n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)) null else Dil.m(this, "Metin yazılamadı", "Could not type the text")
+    }
+
+    /** Tuşlar: enter (odaktaki alanın klavye eylemi), geri, ana_ekran, son_uygulamalar, bildirimler. */
+    fun tus(ad: String): String? {
+        val tamam = when (ad.lowercase()) {
+            "enter", "return" -> {
+                val n = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    ?: return Dil.m(this, "Odakta yazı alanı yok", "No text field has focus")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                    n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                else return Dil.m(this, "Enter Android 11 ve sonrasında", "Enter needs Android 11 or later")
+            }
+            "geri", "back", "esc", "escape" -> performGlobalAction(GLOBAL_ACTION_BACK)
+            "ana_ekran", "home" -> performGlobalAction(GLOBAL_ACTION_HOME)
+            "son_uygulamalar", "recents" -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+            "bildirimler", "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+            else -> return Dil.m(this, "Telefonda bu tuş yok: $ad (enter, geri, ana_ekran, son_uygulamalar, bildirimler)", "No such key on the phone: $ad (enter, geri, ana_ekran, son_uygulamalar, bildirimler)")
+        }
+        return if (tamam) null else Dil.m(this, "Tuş uygulanamadı: $ad", "Could not press the key: $ad")
+    }
+}
+
+/** Dart'a "atolye/ekran" kanalı: köprünün telefon kontrolü istekleri buradan hizmete gider. */
+class EkranKanali(private val etkinlik: Activity, haberci: BinaryMessenger) {
+    init {
+        MethodChannel(haberci, "atolye/ekran").setMethodCallHandler { call, result ->
+            fun bitir(deger: Any?, hata: String?) = etkinlik.runOnUiThread {
+                if (hata != null) result.error("ekran", hata, null) else result.success(deger)
+            }
+            if (call.method == "durum") {
+                result.success(mapOf("etkin" to (EkranHizmeti.etkin != null), "surum" to Build.VERSION.SDK_INT))
+                return@setMethodCallHandler
+            }
+            if (call.method == "ayarAc") {
+                etkinlik.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                result.success(true)
+                return@setMethodCallHandler
+            }
+            val h = EkranHizmeti.etkin
+            if (h == null) {
+                result.error("ekran", Dil.m(etkinlik, "Atölye'nin erişilebilirlik hizmeti kapalı: telefonda Ayarlar > " +
+                    "Erişilebilirlik > Atölye telefon kontrolü'nü aç", "Atölye's accessibility service is off: on the " +
+                    "phone, turn on Settings > Accessibility > Atölye phone control"), null)
+                return@setMethodCallHandler
+            }
+            val k = h.olcek()
+            fun px(ad: String) = ((call.argument<Number>(ad)?.toDouble() ?: 0.0) / k).toFloat()
+            when (call.method) {
+                "goruntu" -> h.goruntu { d, hata ->
+                    if (d == null) bitir(null, hata)
+                    else bitir(d + ("agac" to try { h.agac() } catch (e: Exception) { "" }), null)
+                }
+                "agac" -> bitir(h.agac(), null)
+                "dokun" -> h.hareket(px("x"), px("y"), 0f, 0f,
+                    if (call.argument<Boolean>("uzun") == true) 700L else 60L) { bitir(true, it) }
+                "kaydir" -> {
+                    // miktar > 0 (1-10 adım): içerik aşağı kayar, parmak yukarı çekilir; adım ekranın ~%8'i
+                    val miktar = (call.argument<Number>("miktar")?.toFloat() ?: 3f).coerceIn(-10f, 10f)
+                    val dy = -miktar * h.resources.displayMetrics.heightPixels * 0.08f
+                    h.hareket(px("x"), px("y"), 0f, dy, 400L) { bitir(true, it) }
+                }
+                "surukle" -> h.hareket(px("x"), px("y"), px("x2") - px("x"), px("y2") - px("y"), 450L) {
+                    bitir(true, it)
+                }
+                "uygulama_ac" -> {
+                    val (acilan, hata) = h.uygulamaAc(call.argument<String>("ad") ?: "")
+                    bitir(mapOf("acilan" to acilan), hata)
+                }
+                "yaz" -> bitir(true, h.yaz(call.argument<String>("metin") ?: ""))
+                "tus" -> bitir(true, h.tus(call.argument<String>("tus") ?: ""))
+                else -> result.notImplemented()
+            }
+        }
+    }
+}

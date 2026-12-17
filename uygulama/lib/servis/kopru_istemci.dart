@@ -24,10 +24,18 @@ class KopruHatasi implements Exception {
 /// ([olaylar]) her bağlı ekrana gider. Bağlantı koparsa kendiliğinden
 /// yeniden bağlanır.
 class KopruIstemci {
-  KopruIstemci({required this.port, required this.token});
+  KopruIstemci({
+    required this.port,
+    required this.token,
+    this.cihazEkran = false,
+  });
 
   final int port;
   final String token;
+
+  /// Bu telefonun kendi köprüsü (Termux): köprü ekran isteklerini (telefon
+  /// kontrolü) bu istemciye gönderebilir.
+  final bool cihazEkran;
 
   final durum = ValueNotifier(BaglantiDurumu.kapali);
   final _olaylar = StreamController<Map<String, dynamic>>.broadcast();
@@ -111,6 +119,7 @@ class KopruIstemci {
         'dil': Dil.kod,
         if (_kopruKimlik != null) 'kimlik': _kopruKimlik,
         if (_sira != null) 'son': _sira,
+        if (cihazEkran) 'cihaz': ['ekran'],
       }, selam: true);
       if (yanit['hata'] != null) {
         durum.value = BaglantiDurumu.yetkisiz;

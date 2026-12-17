@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.40.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.41.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran"]
@@ -686,6 +686,9 @@ async def grubu_kapat(p: asyncio.subprocess.Process | None, sure: float = 5.0):
 # hatırlanır. Portal oturumunu ayrı bir yardımcı süreç tutar (--ekran-yardimci): DBus/GLib köprüye girmez.
 
 EKRAN_EN = 1366  # modele giden görüntünün en fazla genişliği (koordinatlar geri ölçeklenir)
+# Telefonda (Termux) ekranı Atölye uygulaması yönetir (Android erişilebilirlik hizmeti): bağlanırken "cihaz":
+# ["ekran"] diyen istemciler; değer bağlanma zamanı (en son bağlanan seçilir).
+ANDROID_EKRAN: dict = {}
 EKRAN_BOSTA = 120  # bu kadar saniye eylem olmazsa portal oturumu kapanır (masaüstündeki gösterge söner)
 
 
@@ -716,8 +719,11 @@ def masaustu_ortami() -> dict[str, str]:
 
 
 def ekran_destegi() -> str | None:
-    """Bu makinede ekran denetimi: "portal" (Wayland/X11, KDE ya da GNOME portalı), None: yapılamaz."""
-    if TERMUX or not sys.platform.startswith("linux"):
+    """Bu makinede ekran denetimi: "portal" (Wayland/X11, KDE ya da GNOME portalı), "android" (telefonda
+    Atölye uygulaması bağlı), None: yapılamaz."""
+    if TERMUX:
+        return "android" if ANDROID_EKRAN else None
+    if not sys.platform.startswith("linux"):
         return None
     if masaustu_ortami().get("XDG_SESSION_TYPE") not in ("wayland", "x11"):
         return None
@@ -727,6 +733,36 @@ def ekran_destegi() -> str | None:
     except ImportError:
         return None
     return "portal"
+
+
+def masaustu_uygulamasi(ad: str) -> tuple[str, str] | None:
+    """Adı (ya da adının bir parçası) verilen masaüstü uygulaması: (.desktop yolu, görünen ad)."""
+    aranan = ad.strip().casefold()
+    if not aranan:
+        return None
+    dizinler = [Path.home() / ".local/share/applications", Path("/var/lib/flatpak/exports/share/applications"),
+                Path.home() / ".local/share/flatpak/exports/share/applications"]
+    dizinler += [Path(d) / "applications" for d in
+                 (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if d]
+    adaylar = []
+    for d in dizinler:
+        for f in (d.glob("*.desktop") if d.is_dir() else []):
+            try:
+                metin = f.read_text(errors="replace")
+            except OSError:
+                continue
+            bolum = metin.split("[Desktop Action", 1)[0]
+            if re.search(r"^(NoDisplay|Hidden)=true", bolum, re.M) or "Type=Application" not in bolum:
+                continue
+            adlar = re.findall(r"^(?:Name|Name\[[\w@.-]+\]|GenericName|X-GNOME-FullName)=(.+)$", bolum, re.M)
+            gorunen = (re.search(r"^Name=(.+)$", bolum, re.M) or [None, f.stem])[1]
+            for a in adlar + [f.stem]:
+                a = a.strip().casefold()
+                if a == aranan:
+                    adaylar.append((0, str(f), gorunen))
+                elif aranan in a:
+                    adaylar.append((1, str(f), gorunen))
+    return min(adaylar)[1:] if adaylar else None
 
 
 def ekran_goruntusu_komutu(env: dict, dosya: Path) -> list[str] | None:
@@ -1014,6 +1050,15 @@ def ekran_yardimcisi(ev: Path):
                 time.sleep(0.08)
         elif op == "kaydir":
             rd.NotifyPointerAxisDiscrete(d["oturum"], {}, dbus.UInt32(0), dbus.Int32(int(m.get("miktar") or 3)))
+        elif op == "surukle":
+            tasi(m["x"], m["y"])
+            dugme(272, True)
+            try:
+                for i in range(1, 11):  # yavaş ve adım adım: uygulamalar sürüklemeyi tanısın
+                    tasi(m["x"] + (m["x2"] - m["x"]) * i / 10, m["y"] + (m["y2"] - m["y"]) * i / 10)
+                    time.sleep(0.03)
+            finally:
+                dugme(272, False)
         elif op == "yaz":
             metin = str(m.get("metin") or "")
             tustan = False
@@ -1098,7 +1143,7 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
                            "yazma; ödeme, silme, gönderme gibi geri alınamaz adımlardan önce kullanıcıya sor. "
                            "Komutla yapılabilecek işi (dosya, kurulum) ekranla değil komutla yap."),
          "inputSchema": {"type": "object", "properties": {}}},
-        {"name": "tikla", "description": _t("Ekranda bir noktaya tıklar."),
+        {"name": "tikla", "description": _t("Ekranda bir noktaya tıklar (telefonda dokunur; dugme=sag uzun basar)."),
          "inputSchema": {"type": "object", "properties": {
              **xy, "dugme": {"type": "string", "enum": ["sol", "sag", "orta"]},
              "cift": {"type": "boolean", "description": _t("Çift tıklama")}}, "required": ["x", "y"]}},
@@ -1111,24 +1156,42 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
              "terminal": {"type": "boolean", "description": _t("Odak bir terminaldeyse true (Ctrl+Shift+V ile "
                                                                "yapıştırılır).")}},
              "required": ["metin"]}},
-        {"name": "tus", "description": _t("Tuş ya da kısayol basar, ör. enter, esc, ctrl+c, alt+tab, ctrl+shift+t."),
+        {"name": "tus", "description": _t("Tuş ya da kısayol basar, ör. enter, esc, ctrl+c, alt+tab, ctrl+shift+t. "
+                                          "Telefonda: enter, geri, ana_ekran, son_uygulamalar, bildirimler."),
          "inputSchema": {"type": "object", "properties": {"tuslar": {"type": "string"}}, "required": ["tuslar"]}},
-        {"name": "kaydir", "description": _t("Bir noktanın üzerinde kaydırır; miktar pozitifse aşağı, negatifse yukarı."),
-         "inputSchema": {"type": "object", "properties": {**xy, "miktar": {"type": "integer"}},
+        {"name": "kaydir", "description": _t("Bir noktanın üzerinde içeriği kaydırır: miktar 1-10 adım; pozitifse "
+                                             "aşağı, negatifse yukarı (piksel değil)."),
+         "inputSchema": {"type": "object", "properties": {**xy, "miktar": {"type": "integer", "minimum": -10,
+                                                                          "maximum": 10}},
                          "required": ["x", "y", "miktar"]}},
+        {"name": "surukle", "description": _t("Bir noktadan ötekine sürükler (sürükle-bırak; telefonda parmakla "
+                                              "çekme, ör. uygulama listesini açmak için alttan yukarı)."),
+         "inputSchema": {"type": "object", "properties": {
+             **xy, "x2": {"type": "number", "description": _t("Bitiş noktası (yatay).")},
+             "y2": {"type": "number", "description": _t("Bitiş noktası (dikey).")}},
+             "required": ["x", "y", "x2", "y2"]}},
+        {"name": "uygulama_ac", "description": _t("Bir uygulamayı adıyla doğrudan açar (ör. Chrome, Ayarlar, "
+                                                  "Firefox, Dolphin). Simgesini aramak yerine bunu kullan."),
+         "inputSchema": {"type": "object", "properties": {"ad": {"type": "string"}}, "required": ["ad"]}},
     ]
 
     def calis(ad: str, a: dict) -> list[dict]:
         if ad == "ekran_goruntusu":
             y = asyncio.run(iste({"op": "ekran_goruntusu"}))
-            return [{"type": "image", "data": y["veri"], "mimeType": y["tur"]},
-                    {"type": "text", "text": _t("Görüntü {g}x{y} piksel; koordinatları bu görüntüye göre ver.",
-                                                g=y["genislik"], y=y["yukseklik"])}]
-        eylem = {"tikla": "tikla", "imleci_tasi": "tasi", "yaz": "yaz", "tus": "tus", "kaydir": "kaydir"}.get(ad)
+            icerik = [{"type": "image", "data": y["veri"], "mimeType": y["tur"]},
+                      {"type": "text", "text": _t("Görüntü {g}x{y} piksel; koordinatları bu görüntüye göre ver.",
+                                                  g=y["genislik"], y=y["yukseklik"])}]
+            if y.get("agac"):
+                icerik.append({"type": "text", "text": _t("Ekrandaki öğeler (merkez koordinatlarıyla); dokunurken "
+                                                          "bunları tercih et:") + "\n" + y["agac"]})
+            return icerik
+        eylem = {"tikla": "tikla", "imleci_tasi": "tasi", "yaz": "yaz", "tus": "tus", "kaydir": "kaydir",
+                 "surukle": "surukle", "uygulama_ac": "uygulama_ac"}.get(ad)
         if not eylem:
             raise RuntimeError(_t("bilinmeyen araç"))
-        asyncio.run(iste({"op": "ekran_eylem", "eylem": eylem, **a}))
-        return [{"type": "text", "text": _t("Yapıldı. Sonucu görmek için ekran_goruntusu al.")}]
+        y = asyncio.run(iste({"op": "ekran_eylem", "eylem": eylem, **a}))
+        on = _t("{ad} açıldı. ", ad=y["acilan"]) if y.get("acilan") else ""
+        return [{"type": "text", "text": on + _t("Yapıldı. Sonucu görmek için ekran_goruntusu al.")}]
 
     def yaz(o):
         sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
@@ -6037,6 +6100,7 @@ class Kopru:
         self.tampon: deque[tuple[int, str]] = deque()
         self._tampon_boy = 0
         self._kilitler: dict = {}  # istemci → gönderim kilidi (sıra bozulmasın)
+        self._cihaz_bekleyen: dict[str, asyncio.Future] = {}  # telefon kontrolü: rid → uygulamanın yanıtı
         # Bekleyen onaylar: (oturum, rid) → onay olayı. Uygulama yeniden
         # açılınca ya da bağlanınca bu listeyle bildirimi ve widget'ı tazeler.
         self.acik_onaylar: dict[tuple, dict] = {}
@@ -7424,6 +7488,8 @@ class Kopru:
             if karar not in ("izin", "hep"):
                 raise PermissionError(_t("Kullanıcı bilgisayar kontrolüne izin vermedi; ekranı kullanma."))
             o.ekran_izinli = True
+        if ekran_destegi() == "android":
+            return await self.telefon_ekran(o, op, m)
         if op == "ekran_goruntusu":
             akis = await EKRAN.iste({"op": "baslat"})  # ilk seferde masaüstü izin penceresi
             png, w, h = await ekran_goruntusu_al()
@@ -7435,25 +7501,75 @@ class Kopru:
             raise ValueError(_t("Önce ekran_goruntusu al; koordinatlar ona göre verilir."))
         gw, gy, aw, ay = olcek
         eylem = str(m.get("eylem") or "")
+        if eylem == "uygulama_ac":
+            bulunan = masaustu_uygulamasi(str(m.get("ad") or ""))
+            if not bulunan:
+                raise ValueError(_t("Bu adla bir uygulama bulunamadı: {ad}", ad=m.get("ad")))
+            env = masaustu_ortami()
+            kod, out, err = await calistir(["gio", "launch", bulunan[0]] if shutil.which("gio")
+                                           else ["gtk-launch", Path(bulunan[0]).stem], sure=15,
+                                           ortam={k: env[k] for k in env if os.environ.get(k) != env[k]})
+            if kod != 0:
+                raise RuntimeError(_t("Uygulama açılamadı: {e}", e=kisa((err or out).strip(), 300)))
+            return {"acilan": bulunan[1]}
         istek = {"op": eylem}
-        if eylem in ("tikla", "tasi", "kaydir"):
-            x, y = float(m.get("x")), float(m.get("y"))
+        noktalar = (("x", "y"), ("x2", "y2")) if eylem == "surukle" else (("x", "y"),) \
+            if eylem in ("tikla", "tasi", "kaydir") else ()
+        for kx, ky in noktalar:
+            x, y = float(m.get(kx)), float(m.get(ky))
             if not (0 <= x <= gw and 0 <= y <= gy):
                 raise ValueError(_t("Koordinat görüntünün dışında ({g}x{y})", g=gw, y=gy))
-            istek.update(x=x * aw / gw, y=y * ay / gy)
+            istek.update({kx: x * aw / gw, ky: y * ay / gy})
         if eylem == "tikla":
             istek.update(dugme=m.get("dugme") or "sol", cift=bool(m.get("cift")))
         elif eylem == "kaydir":
-            istek["miktar"] = int(m.get("miktar") or 3)
+            istek["miktar"] = max(-10, min(10, int(m.get("miktar") or 3)))
         elif eylem == "yaz":
             istek["metin"] = str(m.get("metin") or "")[:5000]
             istek["terminal"] = bool(m.get("terminal"))
         elif eylem == "tus":
             tus_keysymleri(str(m.get("tuslar") or ""))  # geçersizse burada hata
             istek["tuslar"] = str(m.get("tuslar") or "")
-        elif eylem != "tasi":
+        elif eylem not in ("tasi", "surukle"):
             raise ValueError(_t("bilinmeyen ekran eylemi"))
         await EKRAN.iste(istek)
+        return {}
+
+    async def telefon_ekran(self, o: "Oturum", op: str, m: dict) -> dict:
+        """Telefonda ekran araçları: Atölye uygulamasının erişilebilirlik hizmeti yapar. Koordinatlar uygulamanın
+        verdiği (küçültülmüş) görüntünün ölçeğinde gider; uygulama ekran pikseline kendisi çevirir."""
+        if op == "ekran_goruntusu":
+            d = await self.cihaz_istegi("goruntu", {}, sure=30)
+            o.ekran_olcek = (d.get("genislik"), d.get("yukseklik"), d.get("genislik"), d.get("yukseklik"))
+            return {k: d.get(k) for k in ("veri", "tur", "genislik", "yukseklik", "agac")}
+        olcek = getattr(o, "ekran_olcek", None)
+        if not olcek:
+            raise ValueError(_t("Önce ekran_goruntusu al; koordinatlar ona göre verilir."))
+        gw, gy = olcek[0], olcek[1]
+        eylem = str(m.get("eylem") or "")
+        if eylem == "uygulama_ac":
+            return await self.cihaz_istegi("uygulama_ac", {"ad": str(m.get("ad") or "")})
+        for kx, ky in ((("x", "y"), ("x2", "y2")) if eylem == "surukle" else (("x", "y"),)
+                       if eylem in ("tikla", "kaydir") else ()):
+            if not (0 <= float(m.get(kx)) <= gw and 0 <= float(m.get(ky)) <= gy):
+                raise ValueError(_t("Koordinat görüntünün dışında ({g}x{y})", g=gw, y=gy))
+        x, y = float(m.get("x") or 0), float(m.get("y") or 0)
+        if eylem == "tikla":
+            for _ in range(2 if m.get("cift") else 1):
+                await self.cihaz_istegi("dokun", {"x": x, "y": y, "uzun": m.get("dugme") == "sag"})
+        elif eylem == "kaydir":
+            await self.cihaz_istegi("kaydir", {"x": x, "y": y,
+                                               "miktar": max(-10, min(10, int(m.get("miktar") or 3)))})
+        elif eylem == "surukle":
+            await self.cihaz_istegi("surukle", {"x": x, "y": y, "x2": float(m.get("x2")), "y2": float(m.get("y2"))})
+        elif eylem == "yaz":
+            await self.cihaz_istegi("yaz", {"metin": str(m.get("metin") or "")[:5000]})
+        elif eylem == "tus":
+            await self.cihaz_istegi("tus", {"tus": str(m.get("tuslar") or "")})
+        elif eylem == "tasi":
+            raise ValueError(_t("Telefonda imleç yok: dokunmak için tikla kullan."))
+        else:
+            raise ValueError(_t("bilinmeyen ekran eylemi"))
         return {}
 
     async def kullaniciya_gonder(self, o: "Oturum", yol: str, aciklama: str, makine: str) -> dict:
@@ -8243,6 +8359,11 @@ class Kopru:
             return {}
         if op in ("ekran_goruntusu", "ekran_eylem"):
             return await self.ekran_istegi(op, m)
+        if op == "cihaz_yanit":
+            f = self._cihaz_bekleyen.get(str(m.get("rid") or ""))
+            if f and not f.done():
+                f.set_result(m)
+            return {}
         if op == "ekran_durum":
             return {"acik": bool(ekran_ayari().get("acik")), "destek": ekran_destegi()}
         if op == "ekran_ayar":
@@ -8871,6 +8992,8 @@ class Kopru:
         async with kilit:
             kacan = self.kacanlar(ilk.get("kimlik"), ilk.get("son"))
             self.istemciler.add(ws)
+            if TERMUX and "ekran" in (ilk.get("cihaz") or []):
+                ANDROID_EKRAN[ws] = time.monotonic()
             try:
                 await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {
                     "surum": SURUM, "kimlik": self.kimlik, "sira": self.sira,
@@ -8883,6 +9006,7 @@ class Kopru:
             except ConnectionClosed:
                 self.istemciler.discard(ws)
                 self._kilitler.pop(ws, None)
+                ANDROID_EKRAN.pop(ws, None)
                 return
         try:
             async for ham in ws:
@@ -8896,6 +9020,31 @@ class Kopru:
         finally:
             self.istemciler.discard(ws)
             self._kilitler.pop(ws, None)
+            ANDROID_EKRAN.pop(ws, None)
+
+    async def cihaz_istegi(self, islem: str, arg: dict, sure: float = 30) -> dict:
+        """Telefondaki Atölye uygulamasına iş (telefon kontrolü): olay olarak gider, uygulama "cihaz_yanit"
+        ile döner."""
+        if not ANDROID_EKRAN:
+            raise RuntimeError(_t("Atölye uygulaması bu telefonda açık değil"))
+        ws = max(ANDROID_EKRAN, key=ANDROID_EKRAN.get)
+        rid = uuid.uuid4().hex[:12]
+        f = asyncio.get_running_loop().create_future()
+        self._cihaz_bekleyen[rid] = f
+        try:
+            async with self._kilitler.get(ws) or asyncio.Lock():
+                await ws.send(json.dumps({"ev": "cihaz_istek", "rid": rid, "islem": islem, "arg": arg},
+                                         ensure_ascii=False))
+            y = await asyncio.wait_for(f, sure)
+        except asyncio.TimeoutError:
+            raise RuntimeError(_t("Telefon yanıt vermedi"))
+        except ConnectionClosed:
+            raise RuntimeError(_t("Atölye uygulamasıyla bağlantı koptu"))
+        finally:
+            self._cihaz_bekleyen.pop(rid, None)
+        if y.get("hata"):
+            raise RuntimeError(str(y["hata"]))
+        return y.get("sonuc") if isinstance(y.get("sonuc"), dict) else {"sonuc": y.get("sonuc")}
 
     # --- yan oturumlar: bir oturumun ajanı (oturumlar MCP'siyle) başka bir oturum açar; o bitince ana oturuma
     # rapor gider. Ana oturum o an çalışıyorsa rapor bekler, turu bitince iletilir.
@@ -10451,6 +10600,36 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    'Bu adla bir uygulama bulunamadı: {ad}':
+        'No app found with this name: {ad}',
+    'Uygulama açılamadı: {e}':
+        'Could not open the app: {e}',
+    'Bir noktanın üzerinde içeriği kaydırır: miktar 1-10 adım; pozitifse aşağı, negatifse yukarı (piksel değil).':
+        'Scrolls the content over a point: amount is 1-10 steps; positive scrolls down, negative up (not pixels).',
+    'Bir noktadan ötekine sürükler (sürükle-bırak; telefonda parmakla çekme, ör. uygulama listesini açmak için alttan yukarı).':
+        'Drags from one point to another (drag and drop; on a phone a finger swipe, e.g. from the bottom upwards to open the app list).',
+    'Bitiş noktası (yatay).':
+        'End point (horizontal).',
+    'Bitiş noktası (dikey).':
+        'End point (vertical).',
+    'Bir uygulamayı adıyla doğrudan açar (ör. Chrome, Ayarlar, Firefox, Dolphin). Simgesini aramak yerine bunu kullan.':
+        'Opens an app directly by name (e.g. Chrome, Settings, Firefox, Dolphin). Use this instead of looking for its icon.',
+    '{ad} açıldı. ':
+        '{ad} opened. ',
+    'Atölye uygulaması bu telefonda açık değil':
+        'The Atölye app is not open on this phone',
+    'Telefon yanıt vermedi':
+        'The phone did not respond',
+    'Atölye uygulamasıyla bağlantı koptu':
+        'Lost the connection to the Atölye app',
+    'Telefonda imleç yok: dokunmak için tikla kullan.':
+        'There is no pointer on a phone: use tikla to tap.',
+    'Ekrandaki öğeler (merkez koordinatlarıyla); dokunurken bunları tercih et:':
+        'Elements on screen (with center coordinates); prefer these when tapping:',
+    'Ekranda bir noktaya tıklar (telefonda dokunur; dugme=sag uzun basar).':
+        'Clicks a point on the screen (on a phone it taps; dugme=sag long-presses).',
+    'Tuş ya da kısayol basar, ör. enter, esc, ctrl+c, alt+tab, ctrl+shift+t. Telefonda: enter, geri, ana_ekran, son_uygulamalar, bildirimler.':
+        'Presses a key or shortcut, e.g. enter, esc, ctrl+c, alt+tab, ctrl+shift+t. On a phone: enter, geri (back), ana_ekran (home), son_uygulamalar (recents), bildirimler (notifications).',
     'Bu masaüstünde ekran görüntüsü alınamıyor: spectacle (KDE), grim ya da ImageMagick gerekli.':
         "Can't take screenshots on this desktop: spectacle (KDE), grim or ImageMagick is needed.",
     'Ekran görüntüsü alınamadı: {e}':

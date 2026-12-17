@@ -55,6 +55,7 @@ class MainActivity : FlutterActivity() {
         acilisEylem = eylemAdi(intent)
         paylasim = Paylasim(this, flutterEngine.dartExecutor.binaryMessenger).also { it.isle(intent) }
         Pano(this, flutterEngine.dartExecutor.binaryMessenger)
+        EkranKanali(this, flutterEngine.dartExecutor.binaryMessenger)
         bildirimKanali = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "atolye/bildirim").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {

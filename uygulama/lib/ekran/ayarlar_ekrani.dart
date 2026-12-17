@@ -26,6 +26,7 @@ import 'terminal_sayfasi.dart';
 import 'widget_ayarlari.dart';
 import 'zamanlanmis_isler.dart';
 import '../dil/dil.dart';
+import '../servis/ekran_hizmeti.dart';
 
 /// Ayarlar: GitHub hesabı, SSH anahtarı, uzak sunucular, görünüm ve bağlantı.
 /// Giriş işlemleri her aracın kendi akışıyla Termux'ta yapılır.
@@ -3410,8 +3411,13 @@ class _BilgisayarKontroluBolumu extends StatefulWidget {
 
 class _BilgisayarKontroluBolumuState extends State<_BilgisayarKontroluBolumu> {
   Map<String, dynamic>? _d;
+  Map<String, dynamic>? _hizmet;
   String? _hata;
   bool _yaziliyor = false;
+
+  /// Bu telefonun kendi köprüsü: ekranı Atölye'nin erişilebilirlik hizmeti yönetir.
+  bool get _telefon =>
+      EkranHizmeti.destekleniyor && widget.calisma.profil == null;
 
   @override
   void initState() {
@@ -3425,9 +3431,11 @@ class _BilgisayarKontroluBolumuState extends State<_BilgisayarKontroluBolumu> {
         istek == null ? 'ekran_durum' : 'ekran_ayar',
         istek ?? {},
       );
+      final h = _telefon ? await EkranHizmeti.durum() : null;
       if (mounted) {
         setState(() {
           _d = r;
+          _hizmet = h;
           _hata = null;
         });
       }
@@ -3441,14 +3449,26 @@ class _BilgisayarKontroluBolumuState extends State<_BilgisayarKontroluBolumu> {
     final t = Theme.of(context);
     final d = _d;
     final destek = d?['destek'] != null;
+    final hizmetAcik = _hizmet?['etkin'] == true;
     return _Bolum(
-      simge: Icons.mouse_outlined,
-      baslik: tx('Bilgisayar kontrolü'),
-      aciklama: tx(
-        'Açıkken Claude, Codex ve diğer ajanlar köprünün makinesinin ekranını görür, '
-        'fareyi ve klavyeyi kullanır (ör. bir uygulamada iş yapar, bir ayarı değiştirir). '
-        'Her sohbette ilk kullanımda onayın sorulur; ilk seferde masaüstü de bir izin '
-        'penceresi açar. "Durdur" izni geri alır. Yeni başlayan sohbetlerde geçerlidir.',
+      simge: _telefon ? Icons.touch_app_outlined : Icons.mouse_outlined,
+      baslik: _telefon ? tx('Telefon kontrolü') : tx('Bilgisayar kontrolü'),
+      aciklama: _telefon
+          ? tx(
+              'Açıkken Claude, Codex ve diğer ajanlar bu telefonun ekranını görür, öğelerini '
+              'okur, dokunur, kaydırır ve yazar. Her sohbette ilk kullanımda onayın sorulur. '
+              '"Durdur" izni geri alır. Yeni başlayan sohbetlerde geçerlidir.',
+            )
+          : tx(
+              'Açıkken Claude, Codex ve diğer ajanlar köprünün makinesinin ekranını görür, '
+              'fareyi ve klavyeyi kullanır (ör. bir uygulamada iş yapar, bir ayarı değiştirir). '
+              'Her sohbette ilk kullanımda onayın sorulur; ilk seferde masaüstü de bir izin '
+              'penceresi açar. "Durdur" izni geri alır. Yeni başlayan sohbetlerde geçerlidir.',
+            ),
+      sag: IconButton(
+        tooltip: tx('Yenile'),
+        onPressed: _yukle,
+        icon: const Icon(Icons.refresh, size: 18),
       ),
       child: _hata != null
           ? Text(_hata!, style: TextStyle(color: t.colorScheme.error))
@@ -3462,18 +3482,61 @@ class _BilgisayarKontroluBolumuState extends State<_BilgisayarKontroluBolumu> {
               ),
               style: t.textTheme.bodySmall,
             )
-          : SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(tx('Ajanlar bilgisayarı kullanabilsin')),
-              subtitle: Text(widget.calisma.kopruEtiketi),
-              value: d['acik'] == true,
-              onChanged: _yaziliyor
-                  ? null
-                  : (v) async {
-                      setState(() => _yaziliyor = true);
-                      await _yukle({'acik': v});
-                      if (mounted) setState(() => _yaziliyor = false);
-                    },
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    _telefon
+                        ? tx('Ajanlar telefonu kullanabilsin')
+                        : tx('Ajanlar bilgisayarı kullanabilsin'),
+                  ),
+                  subtitle: Text(widget.calisma.kopruEtiketi),
+                  value: d['acik'] == true,
+                  onChanged: _yaziliyor
+                      ? null
+                      : (v) async {
+                          setState(() => _yaziliyor = true);
+                          await _yukle({'acik': v});
+                          if (mounted) setState(() => _yaziliyor = false);
+                        },
+                ),
+                if (_telefon) ...[
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      hizmetAcik ? Icons.check_circle : Icons.error_outline,
+                      color: hizmetAcik
+                          ? const Color(0xFF22C55E)
+                          : t.colorScheme.error,
+                    ),
+                    title: Text(
+                      hizmetAcik
+                          ? tx('Erişilebilirlik hizmeti açık')
+                          : tx('Erişilebilirlik hizmeti kapalı'),
+                    ),
+                    subtitle: hizmetAcik
+                        ? null
+                        : Text(
+                            tx(
+                              'Ayarlar › Erişilebilirlik › Atölye telefon kontrolü\'nü aç. '
+                              'Açılmıyorsa önce Atölye\'nin uygulama bilgisinde ⋮ › '
+                              '"Kısıtlı ayarlara izin ver"i seç (GitHub\'dan kurulan '
+                              'uygulamalarda Android ister).',
+                            ),
+                          ),
+                    trailing: hizmetAcik
+                        ? null
+                        : FilledButton.tonal(
+                            onPressed: () async {
+                              await EkranHizmeti.ayarAc();
+                            },
+                            child: Text(tx('Aç')),
+                          ),
+                  ),
+                ],
+              ],
             ),
     );
   }

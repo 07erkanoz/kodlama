@@ -25,6 +25,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <!-- Kullanıcı isterse pil kısıtlamasından muaf tutulmak için sistemin sorusunu açar. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+    <!-- Telefon kontrolü: ajan bir uygulamayı adıyla açabilsin (Android 11+ diğer uygulamaları ancak böyle görür). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+    </queries>
     <application
         android:label="Atölye"
         android:name="${applicationName}"
@@ -132,6 +139,19 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/dosya_yollari"/>
         </provider>
+        <!-- Telefon kontrolü (Ayarlar > Erişilebilirlik > Atölye): ajanlar onayla ekranı okur ve dokunur. -->
+        <service
+            android:name=".EkranHizmeti"
+            android:label="@string/ekran_hizmeti_ad"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/ekran_hizmeti"/>
+        </service>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

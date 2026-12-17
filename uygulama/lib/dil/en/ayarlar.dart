@@ -519,4 +519,10 @@ const Map<String, String> enAyarlar = {
   'Açıkken Claude, Codex ve diğer ajanlar köprünün makinesinin ekranını görür, fareyi ve klavyeyi kullanır (ör. bir uygulamada iş yapar, bir ayarı değiştirir). Her sohbette ilk kullanımda onayın sorulur; ilk seferde masaüstü de bir izin penceresi açar. "Durdur" izni geri alır. Yeni başlayan sohbetlerde geçerlidir.': 'When on, Claude, Codex and other agents can see the screen of the bridge\'s machine and use its mouse and keyboard (e.g. do something in an app, change a setting). You are asked to approve the first use in each chat; the first time, the desktop also shows a permission dialog. "Stop" revokes the permission. Applies to chats started after turning it on.',
   'Bu makinede kullanılamaz: Wayland ya da X11 masaüstü ve python-dbus gerekli (telefonda ve sunucuda yok).': 'Not available on this machine: needs a Wayland or X11 desktop and python-dbus (not on phones or servers).',
   'Ajanlar bilgisayarı kullanabilsin': 'Let agents use the computer',
+  'Telefon kontrolü': 'Phone control',
+  'Açıkken Claude, Codex ve diğer ajanlar bu telefonun ekranını görür, öğelerini okur, dokunur, kaydırır ve yazar. Her sohbette ilk kullanımda onayın sorulur. "Durdur" izni geri alır. Yeni başlayan sohbetlerde geçerlidir.': 'When on, Claude, Codex and other agents can see this phone\'s screen, read its elements, tap, scroll and type. You are asked to approve the first use in each chat. "Stop" revokes the permission. Applies to chats started after turning it on.',
+  'Ajanlar telefonu kullanabilsin': 'Let agents use the phone',
+  'Erişilebilirlik hizmeti açık': 'Accessibility service is on',
+  'Erişilebilirlik hizmeti kapalı': 'Accessibility service is off',
+  'Ayarlar › Erişilebilirlik › Atölye telefon kontrolü\'nü aç. Açılmıyorsa önce Atölye\'nin uygulama bilgisinde ⋮ › "Kısıtlı ayarlara izin ver"i seç (GitHub\'dan kurulan uygulamalarda Android ister).': 'Turn on Settings › Accessibility › Atölye phone control. If it can\'t be turned on, first choose ⋮ › "Allow restricted settings" in Atölye\'s app info (Android requires this for apps installed from GitHub).',
 };
