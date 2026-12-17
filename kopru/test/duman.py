@@ -156,6 +156,61 @@ def ekran_dene(k):
     bulunan = k.windows_uygulamasi("notepad")
     print(f"   uygulama arama (notepad): {bulunan}", flush=True)
     assert bulunan, "notepad bulunamadı"
+    ogeler_dene(k)
+
+
+def ogeler_dene(k):
+    """UI Automation: Not Defteri'nin öğeleri okunur, yazı alanına numarasıyla yazılır."""
+    adim("Ekran öğeleri (UI Automation)")
+    notepad = subprocess.Popen(["notepad.exe"])
+    p = subprocess.Popen([sys.executable, str(KOPRU), "--ekran-yardimci", tempfile.gettempdir()],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+
+    def iste(m):
+        p.stdin.write(json.dumps(m, ensure_ascii=False) + "\n")
+        p.stdin.flush()
+        y = json.loads(p.stdout.readline())
+        assert not y.get("hata"), (m, y)
+        return y
+    try:
+        liste = {}
+        for _ in range(20):  # pencere öne gelsin
+            time.sleep(1)
+            t = time.monotonic()
+            liste = iste({"op": "ogeler"})["liste"]
+            sure = time.monotonic() - t
+            if "notepad" in (liste.get("pencere") or "").lower() or "not defteri" in (liste.get("pencere") or "").lower():
+                break
+        metin = k.ogeleri_yaz(liste, None)
+        print("   " + metin.replace("\n", "\n   ")[:2500], flush=True)
+        print(f"   ✓ {len(liste.get('ogeler') or [])} öğe, {sure:.2f} sn", flush=True)
+        assert "notepad" in liste.get("pencere", "").lower(), liste.get("pencere")
+        alan = next((o for o in liste["ogeler"] if o["tur"] in ("Belge", "Yazı alanı")), None)
+        assert alan, "yazı alanı bulunamadı"
+        iste({"op": "yaz", "no": alan["no"], "metin": "Atölye öğeyle yazdı ğüşıöç"})
+        time.sleep(1)
+        sonra = iste({"op": "ogeler"})["liste"]
+        print(f"   pencere: {sonra.get('pencere')}", flush=True)
+        degerler = " ".join(" ".join(o["ozellik"]) for o in sonra["ogeler"])
+        assert sonra.get("pencere", "").startswith("*") or "Atölye öğeyle" in degerler, (sonra.get("pencere"), degerler)
+        print("   ✓ öğe numarasıyla yazıldı", flush=True)
+        dosya = next((o for o in sonra["ogeler"] if o["ad"] in ("File", "Dosya")), None)
+        if dosya:  # menüyü öğenin kendi eylemiyle aç: alt öğeler görünmeli
+            once = len(sonra["ogeler"])
+            iste({"op": "oge_tikla", "no": dosya["no"]})
+            time.sleep(1)
+            menu = iste({"op": "ogeler"})["liste"]
+            adlar = [o["ad"] for o in menu["ogeler"]]
+            print(f"   {dosya['tur']} \"{dosya['ad']}\" tıklandı: {once} → {len(adlar)} öğe; "
+                  f"{[a for a in adlar if a][:12]}", flush=True)
+            iste({"op": "tus", "tuslar": "esc"})
+        else:
+            print("   (Dosya menüsü bulunamadı; tıklama denemesi atlandı)", flush=True)
+    finally:
+        p.stdin.close()
+        p.wait(10)
+        subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
+        notepad.wait(10)
 
 
 def mcp_dene(ev: Path):

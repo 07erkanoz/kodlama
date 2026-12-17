@@ -37,7 +37,7 @@ jobs:
           python-version: ${{ env.PYTHON_SURUM }}
 
       - name: Köprü bağımlılıkları
-        run: python -m pip install --disable-pip-version-check websockets pywinpty pillow tzdata
+        run: python -m pip install --disable-pip-version-check websockets pywinpty pillow tzdata comtypes
 
       - name: Köprü duman testi (sistem Python'u)
         env:
@@ -69,7 +69,11 @@ jobs:
           Set-Content $pth.FullName $satirlar -Encoding ascii
           python -m pip install --disable-pip-version-check --no-compile --only-binary=:all: `
             --target "$hedef/Lib/site-packages" websockets pywinpty pillow tzdata
-          & "$hedef/python.exe" -c "import websockets, winpty, PIL, zoneinfo; print('gomulu python tamam')"
+          # comtypes saf Python (tekerleği "none-any"): --only-binary ile de gelir
+          python -m pip install --disable-pip-version-check --no-compile --target "$hedef/Lib/site-packages" comtypes
+          # UI Automation sarmalayıcısı önceden üretilir (kullanıcının makinesinde ilk açılışı beklemesin)
+          & "$hedef/python.exe" -c "import comtypes.client as c; c.GetModule('UIAutomationCore.dll'); print('uia tamam')"
+          & "$hedef/python.exe" -c "import websockets, winpty, PIL, zoneinfo, comtypes; print('gomulu python tamam')"
 
       - name: Köprü duman testi (gömülü Python)
         env:

@@ -56,7 +56,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.43.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.44.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota"]
@@ -576,9 +576,12 @@ KOMUT_ORTAMI = {"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1", "NO_COLOR
 
 async def calistir(args: list[str], cwd: Path | str | None = None, sure: float = 120,
                    girdi: bytes | None = None, ortam: dict | None = None) -> tuple[int, str, str]:
+    env = {**os.environ, **KOMUT_ORTAMI, **(ortam or {})}
+    for k in [k for k, v in env.items() if v is None]:  # ortam'da None: değişken kaldırılır
+        env.pop(k)
     try:
         p = await asyncio.create_subprocess_exec(
-            *args, cwd=str(cwd) if cwd else None, env={**os.environ, **KOMUT_ORTAMI, **(ortam or {})},
+            *args, cwd=str(cwd) if cwd else None, env=env,
             stdin=asyncio.subprocess.PIPE if girdi is not None else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, start_new_session=True)
     except FileNotFoundError:
@@ -1344,11 +1347,35 @@ def ekran_yardimcisi_windows():
     """--ekran-yardimci (Windows): portalın yerine doğrudan SendInput. İzin penceresi yok; Atölye'nin onay kartı
     ve Ayarlar'daki anahtar yeter."""
     g = WinGirdi()
+    og: list = []  # WinOgeler (ilk istekte; COM bu iş parçacığında)
+
+    def ogeler():
+        if not og:
+            og.append(WinOgeler())
+        return og[0]
+
+    def oge_tikla(m: dict):
+        """Öğeyi kendi eylemiyle tıklar; olmazsa (ya da sağ/çift tık) merkezine fareyle."""
+        no = int(m["no"])
+        if not m.get("cift") and (m.get("dugme") or "sol") == "sol" and ogeler().eylem(no, "tikla"):
+            return
+        m.update(zip(("x", "y"), ogeler().merkez(no)))
+        m["op"] = "tikla"
+        uygula(m)
 
     def uygula(m: dict):
         op = m.get("op")
         if op == "baslat":
             return
+        if op == "ogeler":
+            return {"liste": ogeler().listele()}
+        if op == "oge_tikla":
+            oge_tikla(m)
+            return
+        if op == "yaz" and m.get("no") is not None:  # önce öğeye odaklan (olmazsa tıkla)
+            if not ogeler().eylem(int(m["no"]), "odak"):
+                oge_tikla({"no": m["no"]})
+            time.sleep(0.05)
         if op in ("tasi", "tikla", "kaydir"):
             g.tasi(m["x"], m["y"])
             time.sleep(0.02)
@@ -1388,9 +1415,9 @@ def ekran_yardimcisi_windows():
         except ValueError:
             continue
         try:
-            uygula(m)
+            ek = uygula(m) or {}
             w, h = g.boyut()
-            y = {"tamam": True, "genislik": w, "yukseklik": h}
+            y = {"tamam": True, "genislik": w, "yukseklik": h, **ek}
         except Exception as e:  # noqa: BLE001
             y = {"hata": str(e) or type(e).__name__}
         sys.stdout.write(json.dumps(y, ensure_ascii=False) + "\n")
@@ -1482,6 +1509,352 @@ def windows_uygulamasi(ad: str) -> tuple[str, str] | None:
     if y := _win_bul(ad.strip()):  # notepad, calc, mspaint…
         return y, Path(y).stem
     return None
+
+
+# --- Ekran öğeleri: ekranın resmi yerine düğme, alan, menü gibi öğeleri metin olarak okumak (Windows'ta UI
+# Automation, Linux'ta AT-SPI). Model "[12] Düğme "Kaydet"" görür ve 12'yi tıklar: koordinat tahmini yok, resim
+# gitmediği için hızlı. Numara son listeye göredir; yardımcı süreç öğeleri o listeyle saklar.
+OGE_SINIRI = 250
+_UIA_TUR = {
+    50000: "Düğme", 50001: "Takvim", 50002: "Onay kutusu", 50003: "Açılır liste", 50004: "Yazı alanı",
+    50005: "Bağlantı", 50006: "Resim", 50007: "Liste öğesi", 50008: "Liste", 50009: "Menü", 50010: "Menü çubuğu",
+    50011: "Menü öğesi", 50012: "İlerleme", 50013: "Seçenek düğmesi", 50014: "Kaydırma çubuğu", 50015: "Kaydırıcı",
+    50016: "Sayı kutusu", 50017: "Durum çubuğu", 50018: "Sekmeler", 50019: "Sekme", 50020: "Metin",
+    50021: "Araç çubuğu", 50022: "İpucu", 50023: "Ağaç", 50024: "Ağaç öğesi", 50025: "Özel", 50026: "Grup",
+    50027: "Tutamak", 50028: "Tablo", 50029: "Tablo öğesi", 50030: "Belge", 50031: "Bölünmüş düğme",
+    50032: "Pencere", 50033: "Bölme", 50034: "Başlık", 50035: "Başlık öğesi", 50036: "Tablo", 50037: "Başlık çubuğu",
+    50038: "Ayırıcı", 50039: "Yakınlaştırma", 50040: "Uygulama çubuğu",
+}
+_UIA_ATLA = {50014, 50027, 50038, 50022}  # kaydırma çubuğu, tutamak, ayırıcı, ipucu
+_UIA_KAP = {50026, 50033, 50025, 50032, 50021, 50010}  # adsızsa gösterilmeyen kaplar
+
+
+class WinOgeler:
+    """UI Automation (comtypes) ile önde duran pencerenin öğeleri ve onlara eylem."""
+
+    def __init__(self):
+        import comtypes
+        import comtypes.client
+        comtypes.CoInitialize()
+        self.UIA = comtypes.client.GetModule("UIAutomationCore.dll")
+        self.uia = comtypes.client.CreateObject(self.UIA.CUIAutomation, interface=self.UIA.IUIAutomation)
+        self.son: dict[int, object] = {}
+        self.istek = self.uia.CreateCacheRequest()
+        # ad, tür, dikdörtgen, odak, odaklanır, etkin, ekran dışı, değer; Invoke/Toggle/Value/ExpandCollapse/
+        # SelectionItem/Scroll örüntüleri var mı; işaret durumu
+        for pid in (30005, 30003, 30001, 30008, 30009, 30010, 30022, 30045, 30031, 30041, 30043, 30028, 30036,
+                    30034, 30086):
+            self.istek.AddProperty(pid)
+
+    def _deger(self, e, pid):
+        try:
+            return e.GetCachedPropertyValue(pid)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def listele(self) -> dict:
+        import ctypes
+        hwnd = ctypes.windll.user32.GetForegroundWindow()
+        kok = self.uia.ElementFromHandleBuildCache(hwnd, self.istek) if hwnd else self.uia.GetRootElement()
+        pencere = (self._deger(kok, 30005) or "").strip()
+        dizi = kok.FindAllBuildCache(4, self.uia.ControlViewCondition, self.istek)  # TreeScope_Descendants
+        self.son, ogeler = {}, []
+        for i in range(dizi.Length):
+            if len(ogeler) >= OGE_SINIRI:
+                break
+            e = dizi.GetElement(i)
+            tur = self._deger(e, 30003) or 0
+            if tur in _UIA_ATLA or self._deger(e, 30022):
+                continue
+            r = self._deger(e, 30001)
+            try:
+                x, y, w, h = int(r[0]), int(r[1]), int(r[2]), int(r[3])
+            except (TypeError, IndexError, ValueError):
+                x = y = w = h = 0
+            if w <= 0 or h <= 0:
+                continue
+            ad = " ".join(str(self._deger(e, 30005) or "").split())[:80]
+            tiklanir = bool(self._deger(e, 30031) or self._deger(e, 30036) or self._deger(e, 30028))
+            isaretli = self._deger(e, 30041)
+            yazilir = bool(self._deger(e, 30043)) and tur in (50004, 50003, 50030)
+            if not ad and tur in _UIA_KAP:
+                continue
+            if not ad and not (tiklanir or isaretli or yazilir):
+                continue
+            ozellik = []
+            if tiklanir:
+                ozellik.append("tıklanır")
+            if yazilir:
+                ozellik.append("yazı alanı")
+                deger = " ".join(str(self._deger(e, 30045) or "").split())[:60]
+                if deger and deger != ad:
+                    ozellik.append(f'değer: "{deger}"')
+            if isaretli:
+                ozellik.append("işaretli" if self._deger(e, 30086) == 1 else "işaretsiz")
+            if self._deger(e, 30034):
+                ozellik.append("kaydırılır")
+            if self._deger(e, 30008):
+                ozellik.append("odakta")
+            if self._deger(e, 30010) is False:
+                ozellik.append("kapalı")
+            no = len(ogeler) + 1
+            self.son[no] = e
+            ogeler.append({"no": no, "tur": _UIA_TUR.get(tur, "Öğe"), "ad": ad, "x": x, "y": y, "g": w, "y2": h,
+                           "ozellik": ozellik})
+        return {"pencere": pencere, "pencereler": self.pencereler(hwnd), "ogeler": ogeler, "koordinat": True}
+
+    def pencereler(self, onde) -> list[str]:
+        """Açık üst düzey pencerelerin başlıkları (öndeki hariç)."""
+        try:
+            kok = self.uia.GetRootElement()
+            dizi = kok.FindAllBuildCache(2, self.uia.ControlViewCondition, self.istek)  # TreeScope_Children
+            out = []
+            for i in range(min(dizi.Length, 40)):
+                e = dizi.GetElement(i)
+                ad = " ".join(str(self._deger(e, 30005) or "").split())[:60]
+                if ad and ad not in out and ad not in ("Program Manager",):
+                    out.append(ad)
+            return out
+        except Exception:  # noqa: BLE001
+            return []
+
+    def oge(self, no: int):
+        e = self.son.get(int(no))
+        if e is None:
+            raise ValueError(_t("{no} numaralı öğe yok; ekran_ogeleri ile listeyi yenile.", no=no))
+        return e
+
+    def merkez(self, no: int) -> tuple[float, float]:
+        r = self._deger(self.oge(no), 30001)
+        return r[0] + r[2] / 2, r[1] + r[3] / 2
+
+    def eylem(self, no: int, islem: str) -> bool:
+        """Öğeye kendi eylemiyle: tıkla → Invoke / Toggle / Select / Expand; odak → SetFocus. Yapılamadıysa False
+        (çağıran merkezine tıklar)."""
+        e = self.oge(no)
+        U = self.UIA
+        try:
+            if islem == "odak":
+                e.SetFocus()
+                return True
+            for pid, arayuz, cagri in ((10000, U.IUIAutomationInvokePattern, "Invoke"),
+                                       (10015, U.IUIAutomationTogglePattern, "Toggle"),
+                                       (10010, U.IUIAutomationSelectionItemPattern, "Select"),
+                                       (10005, U.IUIAutomationExpandCollapsePattern, "Expand")):
+                try:
+                    p = e.GetCurrentPattern(pid)
+                except Exception:  # noqa: BLE001
+                    p = None
+                if p:
+                    getattr(p.QueryInterface(arayuz), cagri)()
+                    return True
+        except Exception as h:  # noqa: BLE001 — öğe artık yok
+            if "ELEMENTNOTAVAILABLE" in str(h).upper() or "-2147220991" in str(h):
+                raise ValueError(_t("Öğe artık ekranda değil; ekran_ogeleri ile listeyi yenile."))
+        return False
+
+
+_ATSPI_TUR = {
+    "push button": "Düğme", "button": "Düğme", "toggle button": "Düğme", "check box": "Onay kutusu",
+    "radio button": "Seçenek düğmesi", "combo box": "Açılır liste", "text": "Yazı alanı", "entry": "Yazı alanı",
+    "password text": "Parola alanı", "link": "Bağlantı", "list item": "Liste öğesi", "menu item": "Menü öğesi",
+    "menu": "Menü", "page tab": "Sekme", "label": "Metin", "heading": "Başlık", "tree item": "Ağaç öğesi",
+    "table cell": "Tablo öğesi", "slider": "Kaydırıcı", "spin button": "Sayı kutusu", "image": "Resim",
+    "document web": "Belge", "paragraph": "Metin", "static": "Metin", "check menu item": "Menü öğesi",
+    "radio menu item": "Menü öğesi", "icon": "Simge", "tool bar": "Araç çubuğu", "status bar": "Durum çubuğu",
+}
+_ATSPI_EYLEM = ("press", "click", "activate", "toggle", "jump", "open", "select", "expand or contract")
+
+
+class AtspiOgeler:
+    """AT-SPI ile etkin pencerenin öğeleri. Wayland'de uygulamalar pencere içi konum verir (ekrandaki yerleri
+    bilinmez): öğeye tıklama koordinatla değil öğenin kendi eylemiyle (Press, Toggle…) yapılır."""
+
+    def __init__(self):
+        import gi
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi
+        self.A = Atspi
+        self.son: dict[int, object] = {}
+        self.eski_durum = None
+        self._ac()
+
+    def _ac(self):
+        """Erişilebilirlik kapalıysa açar (Qt/GTK uygulamaları öğelerini ancak o zaman yayınlar); kapanırken
+        eski hâline döner."""
+        try:
+            import dbus
+            b = dbus.SessionBus()
+            durum = dbus.Interface(b.get_object("org.a11y.Bus", "/org/a11y/bus"), "org.freedesktop.DBus.Properties")
+            if not bool(durum.Get("org.a11y.Status", "IsEnabled")):
+                durum.Set("org.a11y.Status", "IsEnabled", dbus.Boolean(True))
+                self.eski_durum = False
+                time.sleep(1.5)  # uygulamalar kaydolsun
+        except Exception:  # noqa: BLE001
+            pass
+
+    def kapat(self):
+        if self.eski_durum is False:
+            try:
+                import dbus
+                b = dbus.SessionBus()
+                dbus.Interface(b.get_object("org.a11y.Bus", "/org/a11y/bus"),
+                               "org.freedesktop.DBus.Properties").Set("org.a11y.Status", "IsEnabled",
+                                                                      dbus.Boolean(False))
+            except Exception:  # noqa: BLE001
+                pass
+
+    # Hep "etkin" görünen ama kullanıcının penceresi olmayanlar (ekran klavyesi, panel)
+    _ETKIN_DEGIL = {"plasma-keyboard", "maliit-keyboard", "kaccess", "plasmashell", "kwin", "gnome-shell"}
+
+    def _etkin_pencere(self):
+        """Odaktaki pencere (ACTIVE). Öndeki uygulama öğelerini vermiyorsa (ör. Electron, tarayıcı) None."""
+        A = self.A
+        masa = A.get_desktop(0)
+        for i in range(masa.get_child_count()):
+            uyg = masa.get_child_at_index(i)
+            if uyg is None:
+                continue
+            try:
+                if (uyg.get_name() or "") in self._ETKIN_DEGIL:
+                    continue
+                for j in range(uyg.get_child_count()):
+                    p = uyg.get_child_at_index(j)
+                    if p is None:
+                        continue
+                    if p.get_state_set().contains(A.StateType.ACTIVE) and p.get_child_count() > 0:
+                        return p, uyg.get_name()
+            except Exception:  # noqa: BLE001
+                continue
+        return None, None
+
+    def pencereler(self) -> list[str]:
+        out = []
+        masa = self.A.get_desktop(0)
+        for i in range(masa.get_child_count()):
+            uyg = masa.get_child_at_index(i)
+            try:
+                for j in range(uyg.get_child_count() if uyg else 0):
+                    p = uyg.get_child_at_index(j)
+                    ad = (p.get_name() or "").strip() if p else ""
+                    if ad and p.get_role_name() in ("frame", "window", "dialog") and ad not in out \
+                            and (uyg.get_name() or "") not in self._ETKIN_DEGIL:
+                        out.append(ad[:60])
+            except Exception:  # noqa: BLE001
+                continue
+        return out[:40]
+
+    def listele(self) -> dict:
+        A = self.A
+        pencere, _ = self._etkin_pencere()
+        self.son, ogeler = {}, []
+        if pencere is None:
+            return {"pencere": "", "pencereler": self.pencereler(), "ogeler": [], "koordinat": False}
+        wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
+        bitis = time.monotonic() + 4
+
+        def gez(n, derinlik):
+            if len(ogeler) >= OGE_SINIRI or derinlik > 40 or time.monotonic() > bitis:
+                return
+            try:
+                sayi = n.get_child_count()
+            except Exception:  # noqa: BLE001
+                return
+            for k in range(sayi):
+                c = n.get_child_at_index(k)
+                if c is None:
+                    continue
+                try:
+                    st = c.get_state_set()
+                    if not (st.contains(A.StateType.SHOWING) and st.contains(A.StateType.VISIBLE)):
+                        continue
+                    rol = c.get_role_name()
+                    ad = " ".join((c.get_name() or "").split())[:80]
+                    eylemler = []
+                    if c.get_action_iface():
+                        eylemler = [(c.get_action_name(i) or "").lower() for i in range(c.get_n_actions())]
+                    tiklanir = any(e in _ATSPI_EYLEM for e in eylemler)
+                    yazilir = st.contains(A.StateType.EDITABLE)
+                    if ad or tiklanir or yazilir:
+                        ozellik = []
+                        if tiklanir:
+                            ozellik.append("tıklanır")
+                        if yazilir:
+                            ozellik.append("yazı alanı")
+                        if st.contains(A.StateType.CHECKABLE):
+                            ozellik.append("işaretli" if st.contains(A.StateType.CHECKED) else "işaretsiz")
+                        if st.contains(A.StateType.FOCUSED):
+                            ozellik.append("odakta")
+                        if not st.contains(A.StateType.ENABLED):
+                            ozellik.append("kapalı")
+                        x = y = w = h = 0
+                        if not wayland:
+                            e = c.get_extents(A.CoordType.SCREEN)
+                            x, y, w, h = e.x, e.y, e.width, e.height
+                        no = len(ogeler) + 1
+                        self.son[no] = c
+                        ogeler.append({"no": no, "tur": _ATSPI_TUR.get(rol, rol.capitalize()), "ad": ad,
+                                       "x": x, "y": y, "g": w, "y2": h, "ozellik": ozellik})
+                except Exception:  # noqa: BLE001
+                    continue
+                gez(c, derinlik + 1)
+        gez(pencere, 0)
+        return {"pencere": (pencere.get_name() or "").strip(), "pencereler": self.pencereler(), "ogeler": ogeler,
+                "koordinat": not wayland}
+
+    def oge(self, no: int):
+        e = self.son.get(int(no))
+        if e is None:
+            raise ValueError(_t("{no} numaralı öğe yok; ekran_ogeleri ile listeyi yenile.", no=no))
+        return e
+
+    def merkez(self, no: int) -> tuple[float, float] | None:
+        if os.environ.get("WAYLAND_DISPLAY"):
+            return None
+        e = self.oge(no).get_extents(self.A.CoordType.SCREEN)
+        return e.x + e.width / 2, e.y + e.height / 2
+
+    def eylem(self, no: int, islem: str) -> bool:
+        e = self.oge(no)
+        try:
+            if islem == "odak":
+                c = e.get_component_iface()
+                if c and c.grab_focus():
+                    return True
+                adlar = [(e.get_action_name(i) or "").lower() for i in range(e.get_n_actions())] \
+                    if e.get_action_iface() else []
+                if "set focus" in adlar:
+                    return bool(e.do_action(adlar.index("set focus")))
+                return False
+            adlar = [(e.get_action_name(i) or "").lower() for i in range(e.get_n_actions())] \
+                if e.get_action_iface() else []
+            for ad in _ATSPI_EYLEM:
+                if ad in adlar:
+                    return bool(e.do_action(adlar.index(ad)))
+        except Exception:  # noqa: BLE001
+            raise ValueError(_t("Öğe artık ekranda değil; ekran_ogeleri ile listeyi yenile."))
+        return False
+
+
+def ogeleri_yaz(d: dict, olcek: tuple | None) -> str:
+    """Öğe listesi modelin okuyacağı metin olarak. Koordinatlar ekran görüntüsünün ölçeğine çevrilir."""
+    satirlar = []
+    if d.get("pencere"):
+        satirlar.append(_t("Öndeki pencere: {p}", p=d["pencere"]))
+    for o in d.get("ogeler") or []:
+        s = f'[{o["no"]}] {_t(o["tur"])}' + (f' "{o["ad"]}"' if o["ad"] else "")
+        if d.get("koordinat") and olcek and o.get("g"):
+            gw, gy, aw, ay = olcek
+            s += f' ({round((o["x"] + o["g"] / 2) * gw / aw)},{round((o["y"] + o["y2"] / 2) * gy / ay)})'
+        if o.get("ozellik"):
+            s += " · " + ", ".join(_t(x) if not x.startswith(("değer:",)) else x for x in o["ozellik"])
+        satirlar.append(s)
+    if not d.get("ogeler"):
+        satirlar.append(_t("Bu pencere öğelerini vermiyor (ör. tarayıcı ya da oyun); ekran_goruntusu kullan."))
+    diger = [p for p in d.get("pencereler") or [] if p != d.get("pencere")]
+    if diger:
+        satirlar.append(_t("Diğer açık pencereler: {p}", p=" · ".join(diger[:15])))
+    return "\n".join(satirlar)
 
 
 class EkranYardimcisi:
@@ -1769,6 +2142,20 @@ def ekran_yardimcisi(ev: Path):
         op = m.get("op")
         if op == "baslat":
             return
+        if op == "oge_tikla":
+            no = int(m["no"])
+            if not m.get("cift") and (m.get("dugme") or "sol") == "sol" and atspi().eylem(no, "tikla"):
+                return
+            merkez = atspi().merkez(no)
+            if not merkez:
+                raise ValueError(_t("Bu öğenin tıklama eylemi yok ve Wayland'de yeri bilinmiyor; ekran_goruntusu "
+                                    "al, koordinatla tıkla."))
+            m.update(op="tikla", x=merkez[0], y=merkez[1])
+        if op == "yaz" and m.get("no") is not None:
+            if not atspi().eylem(int(m["no"]), "odak"):
+                raise ValueError(_t("Bu alana odaklanılamadı; önce tıkla, sonra no vermeden yaz."))
+            time.sleep(0.05)
+        op = m.get("op")
         if op in ("tasi", "tikla", "kaydir"):
             tasi(m["x"], m["y"])
         if op == "tikla":
@@ -1813,10 +2200,32 @@ def ekran_yardimcisi(ev: Path):
                     keysym(k, False)
                 shift_temizle(altgr=any(0x21 <= k <= 0x7E and not chr(k).isalnum() for k in ks))
 
+    ats: list = []
+
+    def atspi():
+        if not ats:
+            ats.append(AtspiOgeler())
+        return ats[0]
+
+    def bitir(*_):
+        if ats:
+            ats[0].kapat()  # erişilebilirliği biz açtıysak kapat
+        os._exit(0)
+    signal.signal(signal.SIGTERM, bitir)
+
     for satir in sys.stdin:
         try:
             m = json.loads(satir)
         except ValueError:
+            continue
+        if m.get("op") == "ogeler":  # portal oturumu gerekmez
+            try:
+                y = {"tamam": True, "genislik": d.get("genislik"), "yukseklik": d.get("yukseklik"),
+                     "liste": atspi().listele()}
+            except Exception as e:  # noqa: BLE001
+                y = {"hata": str(e) or type(e).__name__}
+            sys.stdout.write(json.dumps(y, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
             continue
         try:
             for deneme in (1, 2):
@@ -1868,45 +2277,80 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
 
     xy = {"x": {"type": "number", "description": _t("Son ekran görüntüsündeki yatay konum (piksel).")},
           "y": {"type": "number", "description": _t("Son ekran görüntüsündeki dikey konum (piksel).")}}
+    no = {"no": {"type": "integer", "description": _t("ekran_ogeleri listesindeki öğe numarası (x/y yerine; "
+                                                      "bilgisayarda, daha isabetli).")}}
+    goruntu = {"goruntu": {"type": "boolean", "description": _t("Eylemden sonra ekran görüntüsü de dönsün "
+                                                                "(öğe listesi her zaman döner).")}}
+    adim_ozellik = {"eylem": {"type": "string", "enum": ["tikla", "yaz", "tus", "kaydir", "imleci_tasi", "surukle",
+                                                         "uygulama_ac", "bekle"]},
+                    **xy, **no, "metin": {"type": "string"}, "tuslar": {"type": "string"},
+                    "miktar": {"type": "integer"}, "x2": {"type": "number"}, "y2": {"type": "number"},
+                    "ad": {"type": "string"}, "dugme": {"type": "string", "enum": ["sol", "sag", "orta"]},
+                    "cift": {"type": "boolean"}, "terminal": {"type": "boolean"},
+                    "sure": {"type": "number", "description": _t("bekle için saniye (en çok 5)")}}
     araclar = [
-        {"name": "ekran_goruntusu",
-         "description": _t("Kullanıcının bilgisayar ekranının görüntüsünü alır. Bilgisayarı kullanmadan önce ve her "
-                           "eylemden sonra yeniden al; koordinatları hep son görüntüye göre ver. Parola alanlarına "
-                           "yazma; ödeme, silme, gönderme gibi geri alınamaz adımlardan önce kullanıcıya sor. "
-                           "Komutla yapılabilecek işi (dosya, kurulum) ekranla değil komutla yap. Üstteki \"Atölye ekranı "
-                           "kullanıyor\" şeridini yok say."),
+        {"name": "ekran_ogeleri",
+         "description": _t("Öndeki penceredeki düğme, alan, menü, liste gibi öğeleri numaralı metin olarak verir "
+                           "(resim yok: hızlı). Bilgisayarı kullanırken önce bunu dene; öğeye tikla/yaz aracında "
+                           "no ile eriş. Liste boşsa (ör. tarayıcı içeriği, oyun) ekran_goruntusu al."),
          "inputSchema": {"type": "object", "properties": {}}},
-        {"name": "tikla", "description": _t("Ekranda bir noktaya tıklar (telefonda dokunur; dugme=sag uzun basar)."),
+        {"name": "ekran_goruntusu",
+         "description": _t("Kullanıcının ekranının görüntüsünü alır (öğe listesiyle birlikte). Görsel olarak "
+                           "bakman gerektiğinde kullan; koordinatları son görüntüye göre ver. Parola alanlarına "
+                           "yazma; ödeme, silme, gönderme gibi geri alınamaz adımlardan önce kullanıcıya sor. "
+                           "Komutla yapılabilecek işi (dosya, kurulum) ekranla değil komutla yap. Üstteki \"Atölye "
+                           "ekranı kullanıyor\" şeridini yok say."),
+         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "tikla", "description": _t("Bir öğeye (no) ya da noktaya (x, y) tıklar (telefonda dokunur; "
+                                            "dugme=sag uzun basar). Sonra güncel öğe listesi döner."),
          "inputSchema": {"type": "object", "properties": {
-             **xy, "dugme": {"type": "string", "enum": ["sol", "sag", "orta"]},
-             "cift": {"type": "boolean", "description": _t("Çift tıklama")}}, "required": ["x", "y"]}},
+             **no, **xy, "dugme": {"type": "string", "enum": ["sol", "sag", "orta"]},
+             "cift": {"type": "boolean", "description": _t("Çift tıklama")}, **goruntu}}},
         {"name": "imleci_tasi", "description": _t("Fare imlecini bir noktaya götürür (üzerine gelme menüleri için)."),
-         "inputSchema": {"type": "object", "properties": xy, "required": ["x", "y"]}},
-        {"name": "yaz", "description": _t("Odaktaki alana metin yazar (önce alana tıkla). Metin yapıştırılarak "
-                                          "girilir; Enter için ayrıca tus aracını kullan."),
+         "inputSchema": {"type": "object", "properties": {**xy, **goruntu}, "required": ["x", "y"]}},
+        {"name": "yaz", "description": _t("Metin yazar: no verilirse o alana odaklanıp yazar, yoksa odaktaki alana. "
+                                          "Enter için ayrıca tus aracını (ya da toplu'yu) kullan."),
          "inputSchema": {"type": "object", "properties": {
-             "metin": {"type": "string"},
+             "metin": {"type": "string"}, **no,
              "terminal": {"type": "boolean", "description": _t("Odak bir terminaldeyse true (Ctrl+Shift+V ile "
-                                                               "yapıştırılır).")}},
+                                                               "yapıştırılır).")}, **goruntu},
              "required": ["metin"]}},
         {"name": "tus", "description": _t("Tuş ya da kısayol basar, ör. enter, esc, ctrl+c, alt+tab, ctrl+shift+t. "
                                           "Telefonda: enter, geri, ana_ekran, son_uygulamalar, bildirimler."),
-         "inputSchema": {"type": "object", "properties": {"tuslar": {"type": "string"}}, "required": ["tuslar"]}},
+         "inputSchema": {"type": "object", "properties": {"tuslar": {"type": "string"}, **goruntu},
+                         "required": ["tuslar"]}},
         {"name": "kaydir", "description": _t("Bir noktanın üzerinde içeriği kaydırır: miktar 1-10 adım; pozitifse "
                                              "aşağı, negatifse yukarı (piksel değil)."),
          "inputSchema": {"type": "object", "properties": {**xy, "miktar": {"type": "integer", "minimum": -10,
-                                                                          "maximum": 10}},
+                                                                          "maximum": 10}, **goruntu},
                          "required": ["x", "y", "miktar"]}},
         {"name": "surukle", "description": _t("Bir noktadan ötekine sürükler (sürükle-bırak; telefonda parmakla "
                                               "çekme, ör. uygulama listesini açmak için alttan yukarı)."),
          "inputSchema": {"type": "object", "properties": {
              **xy, "x2": {"type": "number", "description": _t("Bitiş noktası (yatay).")},
-             "y2": {"type": "number", "description": _t("Bitiş noktası (dikey).")}},
+             "y2": {"type": "number", "description": _t("Bitiş noktası (dikey).")}, **goruntu},
              "required": ["x", "y", "x2", "y2"]}},
         {"name": "uygulama_ac", "description": _t("Bir uygulamayı adıyla doğrudan açar (ör. Chrome, Ayarlar, "
                                                   "Firefox, Dolphin). Simgesini aramak yerine bunu kullan."),
-         "inputSchema": {"type": "object", "properties": {"ad": {"type": "string"}}, "required": ["ad"]}},
+         "inputSchema": {"type": "object", "properties": {"ad": {"type": "string"}, **goruntu},
+                         "required": ["ad"]}},
+        {"name": "toplu",
+         "description": _t("Birkaç eylemi tek seferde sırayla yapar (ör. alana yaz, enter, düğmeye tıkla); aradaki "
+                           "görüntüler atlanır, çok daha hızlıdır. Bir adım hata verirse orada durur. Sonunda güncel "
+                           "öğe listesi döner. Sonucunu görmeden karar vermen gereken adımları ayrı yap."),
+         "inputSchema": {"type": "object", "properties": {
+             "adimlar": {"type": "array", "maxItems": 25,
+                         "items": {"type": "object", "properties": adim_ozellik, "required": ["eylem"]}},
+             **goruntu}, "required": ["adimlar"]}},
     ]
+    EYLEM = {"tikla": "tikla", "imleci_tasi": "tasi", "yaz": "yaz", "tus": "tus", "kaydir": "kaydir",
+             "surukle": "surukle", "uygulama_ac": "uygulama_ac", "bekle": "bekle"}
+
+    def sonuc_icerigi(y: dict, on: str = "") -> list[dict]:
+        icerik = [{"type": "text", "text": (on + "\n\n" if on else "") + (y.get("metin") or "")}]
+        if y.get("veri"):
+            icerik.append({"type": "image", "data": y["veri"], "mimeType": y["tur"]})
+        return icerik
 
     def calis(ad: str, a: dict) -> list[dict]:
         if ad == "ekran_goruntusu":
@@ -1915,16 +2359,24 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
                       {"type": "text", "text": _t("Görüntü {g}x{y} piksel; koordinatları bu görüntüye göre ver.",
                                                   g=y["genislik"], y=y["yukseklik"])}]
             if y.get("agac"):
-                icerik.append({"type": "text", "text": _t("Ekrandaki öğeler (merkez koordinatlarıyla); dokunurken "
+                icerik.append({"type": "text", "text": _t("Ekrandaki öğeler (merkez koordinatlarıyla); tıklarken "
                                                           "bunları tercih et:") + "\n" + y["agac"]})
             return icerik
-        eylem = {"tikla": "tikla", "imleci_tasi": "tasi", "yaz": "yaz", "tus": "tus", "kaydir": "kaydir",
-                 "surukle": "surukle", "uygulama_ac": "uygulama_ac"}.get(ad)
-        if not eylem:
+        if ad == "ekran_ogeleri":
+            return [{"type": "text", "text": asyncio.run(iste({"op": "ekran_ogeleri"})).get("metin") or ""}]
+        if ad == "toplu":
+            adimlar = [{**x, "eylem": EYLEM.get(str(x.get("eylem")), str(x.get("eylem")))}
+                       for x in a.get("adimlar") or [] if isinstance(x, dict)]
+            y = asyncio.run(iste({"op": "ekran_toplu", "adimlar": adimlar, "goruntu": bool(a.get("goruntu"))}))
+            on = _t("{n} adım yapıldı.", n=len(adimlar)) + (" " + _t("{ad} açıldı.", ad=y["acilan"])
+                                                            if y.get("acilan") else "")
+            return sonuc_icerigi(y, on + " " + _t("Güncel ekran öğeleri:"))
+        eylem = EYLEM.get(ad)
+        if not eylem or eylem == "bekle":
             raise RuntimeError(_t("bilinmeyen araç"))
         y = asyncio.run(iste({"op": "ekran_eylem", "eylem": eylem, **a}))
         on = _t("{ad} açıldı. ", ad=y["acilan"]) if y.get("acilan") else ""
-        return [{"type": "text", "text": on + _t("Yapıldı. Sonucu görmek için ekran_goruntusu al.")}]
+        return sonuc_icerigi(y, on + _t("Yapıldı. Güncel ekran öğeleri:"))
 
     def yaz(o):
         sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
@@ -8348,19 +8800,91 @@ class Kopru:
             if karar not in ("izin", "hep"):
                 raise PermissionError(_t("Kullanıcı bilgisayar kontrolüne izin vermedi; ekranı kullanma."))
             o.ekran_izinli = True
-        if ekran_destegi() == "android":
-            return await self.telefon_ekran(o, op, m)
+        if op == "ekran_ogeleri":
+            return {"metin": await self._ogeler_metni(o)}
+        if op == "ekran_toplu":
+            adimlar = m.get("adimlar")
+            if not isinstance(adimlar, list) or not adimlar:
+                raise ValueError(_t("adimlar boş"))
+            acilan = []
+            for i, adim in enumerate(adimlar[:25], 1):
+                if not isinstance(adim, dict):
+                    raise ValueError(_t("adım bir nesne olmalı"))
+                eylem = str(adim.get("eylem") or "")
+                if eylem == "bekle":
+                    await asyncio.sleep(max(0.1, min(5.0, float(adim.get("sure") or 1))))
+                    continue
+                try:
+                    y = await self._ekran_eylemi(o, {**adim, "eylem": eylem})
+                except Exception as e:  # noqa: BLE001
+                    sonra = await self._ekran_sonrasi(o, m)
+                    raise RuntimeError(_t("{i}. adımda durdu ({eylem}): {e}", i=i, eylem=eylem, e=e)
+                                       + ("\n\n" + sonra["metin"] if sonra.get("metin") else ""))
+                if y.get("acilan"):
+                    acilan.append(y["acilan"])
+                await asyncio.sleep(0.2 if eylem != "uygulama_ac" else 1.5)
+            return {**await self._ekran_sonrasi(o, m), "acilan": ", ".join(acilan) or None}
         if op == "ekran_goruntusu":
-            akis = await EKRAN.iste({"op": "baslat"})  # ilk seferde masaüstü izin penceresi
-            png, w, h = await ekran_goruntusu_al()
-            veri, tur, gw, gy = await asyncio.to_thread(ekran_goruntusu_hazirla, png, w, h)
-            o.ekran_olcek = (gw, gy, akis.get("genislik") or w, akis.get("yukseklik") or h)
-            return {"veri": veri, "tur": tur, "genislik": gw, "yukseklik": gy}
+            return await self._ekran_goruntusu(o)
+        y = await self._ekran_eylemi(o, m)
+        if y.get("acilan"):
+            await asyncio.sleep(1.5)  # uygulama açılsın
+        return {**y, **await self._ekran_sonrasi(o, m)}
+
+    async def _ekran_sonrasi(self, o: "Oturum", m: dict) -> dict:
+        """Eylemden sonra: ekranın güncel öğeleri (metin; ayrı bir görüntü turu gerekmesin), istenirse görüntü."""
+        await asyncio.sleep(0.4)
+        d: dict = {}
+        try:
+            d["metin"] = await self._ogeler_metni(o)
+        except Exception as e:  # noqa: BLE001
+            d["metin"] = _t("(öğeler okunamadı: {e})", e=kisa(str(e), 200))
+        if m.get("goruntu"):
+            d.update(await self._ekran_goruntusu(o, ogeler=False))
+        return d
+
+    async def _ogeler_metni(self, o: "Oturum") -> str:
+        if ekran_destegi() == "android":
+            return str((await self.cihaz_istegi("agac", {}, sure=20)).get("sonuc") or "")
+        y = await EKRAN.iste({"op": "ogeler"})
+        liste = y.get("liste") or {}
         olcek = getattr(o, "ekran_olcek", None)
-        if not olcek:
-            raise ValueError(_t("Önce ekran_goruntusu al; koordinatlar ona göre verilir."))
-        gw, gy, aw, ay = olcek
+        aw, ay = y.get("genislik"), y.get("yukseklik")
+        if not olcek and aw and ay:  # görüntü alınmadan: ekran_goruntusu'nun vereceği ölçek
+            gw = min(aw, EKRAN_EN)
+            olcek = o.ekran_olcek = (gw, round(ay * gw / aw), aw, ay)
+        return ogeleri_yaz(liste, olcek)
+
+    async def _ekran_goruntusu(self, o: "Oturum", ogeler: bool = True) -> dict:
+        if ekran_destegi() == "android":
+            return await self.telefon_ekran(o, "ekran_goruntusu", {})
+        akis = await EKRAN.iste({"op": "baslat"})  # ilk seferde masaüstü izin penceresi
+        png, w, h = await ekran_goruntusu_al()
+        veri, tur, gw, gy = await asyncio.to_thread(ekran_goruntusu_hazirla, png, w, h)
+        o.ekran_olcek = (gw, gy, akis.get("genislik") or w, akis.get("yukseklik") or h)
+        d = {"veri": veri, "tur": tur, "genislik": gw, "yukseklik": gy}
+        if ogeler:
+            try:
+                d["agac"] = await self._ogeler_metni(o)
+            except Exception:  # noqa: BLE001 — öğeler yoksa yalnız görüntü
+                pass
+        return d
+
+    async def _ekran_eylemi(self, o: "Oturum", m: dict) -> dict:
+        """Tek eylem: koordinatla ya da öğe numarasıyla (no)."""
+        if ekran_destegi() == "android":
+            if m.get("no") is not None:
+                raise ValueError(_t("Telefonda öğe numarası yok; öğe listesindeki koordinatla dokun."))
+            return await self.telefon_ekran(o, "ekran_eylem", m)
         eylem = str(m.get("eylem") or "")
+        if m.get("no") is not None and eylem in ("tikla", "yaz"):
+            istek = {"op": "oge_tikla" if eylem == "tikla" else "yaz", "no": int(m["no"])}
+            if eylem == "tikla":
+                istek.update(dugme=m.get("dugme") or "sol", cift=bool(m.get("cift")))
+            else:
+                istek.update(metin=str(m.get("metin") or "")[:5000], terminal=bool(m.get("terminal")))
+            await EKRAN.iste(istek)
+            return {}
         if eylem == "uygulama_ac":
             bulunan = (windows_uygulamasi if WINDOWS else masaustu_uygulamasi)(str(m.get("ad") or ""))
             if not bulunan:
@@ -8372,16 +8896,24 @@ class Kopru:
                     raise RuntimeError(_t("Uygulama açılamadı: {e}", e=kisa(str(e), 300)))
                 return {"acilan": bulunan[1]}
             env = masaustu_ortami()
+            # NO_AT_BRIDGE'siz: GTK uygulaması öğelerini yayınlasın (ekran_ogeleri onları görsün)
             kod, out, err = await calistir(["gio", "launch", bulunan[0]] if shutil.which("gio")
                                            else ["gtk-launch", Path(bulunan[0]).stem], sure=15,
-                                           ortam={k: env[k] for k in env if os.environ.get(k) != env[k]})
+                                           ortam={**{k: env[k] for k in env if os.environ.get(k) != env[k]},
+                                                  "NO_AT_BRIDGE": None})
             if kod != 0:
                 raise RuntimeError(_t("Uygulama açılamadı: {e}", e=kisa((err or out).strip(), 300)))
             return {"acilan": bulunan[1]}
         istek = {"op": eylem}
         noktalar = (("x", "y"), ("x2", "y2")) if eylem == "surukle" else (("x", "y"),) \
             if eylem in ("tikla", "tasi", "kaydir") else ()
+        olcek = getattr(o, "ekran_olcek", None)
+        if noktalar and not olcek:
+            raise ValueError(_t("Önce ekran_goruntusu ya da ekran_ogeleri al; koordinatlar ona göre verilir."))
+        gw, gy, aw, ay = olcek or (1, 1, 1, 1)
         for kx, ky in noktalar:
+            if m.get(kx) is None or m.get(ky) is None:
+                raise ValueError(_t("x ve y (ya da no) gerekli"))
             x, y = float(m.get(kx)), float(m.get(ky))
             if not (0 <= x <= gw and 0 <= y <= gy):
                 raise ValueError(_t("Koordinat görüntünün dışında ({g}x{y})", g=gw, y=gy))
@@ -9261,7 +9793,7 @@ class Kopru:
             else:
                 await o.gonder(metin, ekler)
             return {}
-        if op in ("ekran_goruntusu", "ekran_eylem"):
+        if op in ("ekran_goruntusu", "ekran_eylem", "ekran_ogeleri", "ekran_toplu"):
             return await self.ekran_istegi(op, m)
         if op == "ekran_durdur":
             await self.ekran_durdur()
@@ -11533,6 +12065,83 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    "(öğeler okunamadı: {e})": "(could not read elements: {e})",
+    "Araç çubuğu": "Toolbar",
+    "Ayırıcı": "Separator",
+    "Açılır liste": "Combo box",
+    "Ağaç": "Tree",
+    "Ağaç öğesi": "Tree item",
+    "Bağlantı": "Link",
+    "Başlık": "Heading",
+    "Başlık çubuğu": "Title bar",
+    "Başlık öğesi": "Header item",
+    "Belge": "Document",
+    "Bu alana odaklanılamadı; önce tıkla, sonra no vermeden yaz.": "Couldn't focus this field; click it first, then type without no.",
+    "Bu pencere öğelerini vermiyor (ör. tarayıcı ya da oyun); ekran_goruntusu kullan.": "This window doesn't expose its elements (e.g. a browser or a game); use ekran_goruntusu.",
+    "Bu öğenin tıklama eylemi yok ve Wayland'de yeri bilinmiyor; ekran_goruntusu al, koordinatla tıkla.": "This element has no click action and its position is unknown on Wayland; take ekran_goruntusu and click by coordinates.",
+    "Bölme": "Pane",
+    "Bölünmüş düğme": "Split button",
+    "Diğer açık pencereler: {p}": "Other open windows: {p}",
+    "Durum çubuğu": "Status bar",
+    "Düğme": "Button",
+    "Ekrandaki öğeler (merkez koordinatlarıyla); tıklarken bunları tercih et:": "Elements on screen (with center coordinates); prefer these when clicking:",
+    "Eylemden sonra ekran görüntüsü de dönsün (öğe listesi her zaman döner).": "Also return a screenshot after the action (the element list is always returned).",
+    "Grup": "Group",
+    "Güncel ekran öğeleri:": "Current screen elements:",
+    "Kaydırma çubuğu": "Scroll bar",
+    "Kaydırıcı": "Slider",
+    "Liste": "List",
+    "Liste öğesi": "List item",
+    "Menü": "Menu",
+    "Menü çubuğu": "Menu bar",
+    "Menü öğesi": "Menu item",
+    "Metin": "Text",
+    "Onay kutusu": "Check box",
+    "Parola alanı": "Password field",
+    "Pencere": "Window",
+    "Resim": "Image",
+    "Sayı kutusu": "Spinner",
+    "Sekme": "Tab",
+    "Sekmeler": "Tabs",
+    "Seçenek düğmesi": "Radio button",
+    "Simge": "Icon",
+    "Tablo": "Table",
+    "Tablo öğesi": "Table item",
+    "Takvim": "Calendar",
+    "Telefonda öğe numarası yok; öğe listesindeki koordinatla dokun.": "Phones have no element numbers; tap using the coordinates in the element list.",
+    "Tutamak": "Thumb",
+    "Uygulama çubuğu": "App bar",
+    "Yakınlaştırma": "Semantic zoom",
+    "Yapıldı. Güncel ekran öğeleri:": "Done. Current screen elements:",
+    "Yazı alanı": "Text field",
+    "adimlar boş": "adimlar is empty",
+    "adım bir nesne olmalı": "each step must be an object",
+    "bekle için saniye (en çok 5)": "seconds for bekle (at most 5)",
+    "ekran_ogeleri listesindeki öğe numarası (x/y yerine; bilgisayarda, daha isabetli).": "Element number from the ekran_ogeleri list (instead of x/y; on a computer, more accurate).",
+    "işaretli": "checked",
+    "işaretsiz": "unchecked",
+    "kapalı": "disabled",
+    "kaydırılır": "scrollable",
+    "odakta": "focused",
+    "tıklanır": "clickable",
+    "x ve y (ya da no) gerekli": "x and y (or no) are required",
+    "yazı alanı": "text field",
+    "{ad} açıldı.": "{ad} opened.",
+    "{i}. adımda durdu ({eylem}): {e}": "Stopped at step {i} ({eylem}): {e}",
+    "{no} numaralı öğe yok; ekran_ogeleri ile listeyi yenile.": "There is no element {no}; refresh the list with ekran_ogeleri.",
+    "{n} adım yapıldı.": "{n} steps done.",
+    "Önce ekran_goruntusu ya da ekran_ogeleri al; koordinatlar ona göre verilir.": "Take ekran_goruntusu or ekran_ogeleri first; coordinates are relative to it.",
+    "Öndeki pencere: {p}": "Foreground window: {p}",
+    "Özel": "Custom",
+    "Öğe": "Element",
+    "Öğe artık ekranda değil; ekran_ogeleri ile listeyi yenile.": "The element is no longer on screen; refresh the list with ekran_ogeleri.",
+    "İlerleme": "Progress bar",
+    "İpucu": "Tooltip",
+    "Bir öğeye (no) ya da noktaya (x, y) tıklar (telefonda dokunur; dugme=sag uzun basar). Sonra güncel öğe listesi döner.": "Clicks an element (no) or a point (x, y) (taps on a phone; dugme=sag long-presses). Returns the current element list afterwards.",
+    "Birkaç eylemi tek seferde sırayla yapar (ör. alana yaz, enter, düğmeye tıkla); aradaki görüntüler atlanır, çok daha hızlıdır. Bir adım hata verirse orada durur. Sonunda güncel öğe listesi döner. Sonucunu görmeden karar vermen gereken adımları ayrı yap.": "Performs several actions in order in one call (e.g. type into a field, enter, click a button); the screenshots in between are skipped, so it is much faster. Stops at the first step that fails. Returns the current element list at the end. Do steps whose result you must see before deciding separately.",
+    "Kullanıcının ekranının görüntüsünü alır (öğe listesiyle birlikte). Görsel olarak bakman gerektiğinde kullan; koordinatları son görüntüye göre ver. Parola alanlarına yazma; ödeme, silme, gönderme gibi geri alınamaz adımlardan önce kullanıcıya sor. Komutla yapılabilecek işi (dosya, kurulum) ekranla değil komutla yap. Üstteki \"Atölye ekranı kullanıyor\" şeridini yok say.": "Takes a screenshot of the user's screen (with the element list). Use it when you need to look visually; give coordinates relative to the latest screenshot. Don't type into password fields; ask the user before irreversible steps such as paying, deleting or sending. Do work that a command can do (files, installs) with commands, not the screen. Ignore the \"Atölye is using the screen\" strip at the top.",
+    "Metin yazar: no verilirse o alana odaklanıp yazar, yoksa odaktaki alana. Enter için ayrıca tus aracını (ya da toplu'yu) kullan.": "Types text: if no is given, focuses that field and types; otherwise types into the focused field. For Enter use the tus tool (or toplu).",
+    "Öndeki penceredeki düğme, alan, menü, liste gibi öğeleri numaralı metin olarak verir (resim yok: hızlı). Bilgisayarı kullanırken önce bunu dene; öğeye tikla/yaz aracında no ile eriş. Liste boşsa (ör. tarayıcı içeriği, oyun) ekran_goruntusu al.": "Returns the buttons, fields, menus, lists and other elements of the foreground window as numbered text (no image: fast). Try this first when using the computer; address an element with no in tikla/yaz. If the list is empty (e.g. browser content, a game) take ekran_goruntusu.",
     "Windows girdiyi kabul etmedi (yönetici olarak çalışan bir pencere olabilir).":
         "Windows rejected the input (the window may be running as administrator).",
     'Henüz sıkıştırılacak bir konuşma yok':
