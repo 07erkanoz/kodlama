@@ -63,7 +63,11 @@ class _KullanimEkraniState extends State<KullanimEkrani> {
               if (kotalar.isNotEmpty) ...[
                 Text(tx('Kullanım sınırları'), style: t.textTheme.titleSmall),
                 const SizedBox(height: 8),
-                for (final a in _ajanlar)
+                // Claude ve Codex önce; köprünün okuduğu diğerleri (Antigravity) ardından.
+                for (final a in [
+                  ..._ajanlar.where(kotalar.containsKey),
+                  ...kotalar.keys.where((k) => !_ajanlar.contains(k)),
+                ])
                   for (final p in (kotalar[a] as List? ?? const []).cast<Map>())
                     KotaSatiri(ajan: a, p: p),
                 const SizedBox(height: 16),

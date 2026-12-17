@@ -27,6 +27,7 @@ import 'widget_ayarlari.dart';
 import 'zamanlanmis_isler.dart';
 import '../dil/dil.dart';
 import '../servis/ekran_hizmeti.dart';
+import '../servis/kopru_istemci.dart' show BaglantiDurumu;
 
 /// Ayarlar: GitHub hesabı, SSH anahtarı, uzak sunucular, görünüm ve bağlantı.
 /// Giriş işlemleri her aracın kendi akışıyla Termux'ta yapılır.
@@ -170,6 +171,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     super.initState();
     c.addListener(_ciz);
     _yasam;
+    _yuklenen = c.istemci;
+    _bagliydi = c.baglanti == BaglantiDurumu.bagli;
     _yukle();
     final dene = widget.sunucuDene;
     if (dene != null && dene.isNotEmpty) {
@@ -177,7 +180,28 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     }
   }
 
+  /// Bilgileri yüklenen köprü: makine değişince (ofis ↔ bu cihaz) ya da köprü
+  /// yeniden bağlanınca sayfa yeni köprünün bilgilerini yükler (sunucular,
+  /// GitHub, araçlar…); eski makinenin bilgisi ekranda kalmaz.
+  Object? _yuklenen;
+  bool _bagliydi = false;
+
+  void _kopruDegistiMi() {
+    final bagli = c.baglanti == BaglantiDurumu.bagli;
+    final yeni = !identical(c.istemci, _yuklenen);
+    if (yeni) {
+      _yuklenen = c.istemci;
+      _gh = _ssh = _araclar = _kimlik = _kopruTs = null;
+      _hatalar.clear();
+    }
+    if (bagli && (yeni || !_bagliydi)) {
+      Future.microtask(_yukle);
+    }
+    _bagliydi = bagli;
+  }
+
   void _ciz() {
+    _kopruDegistiMi();
     // Sunucu kurulumu bittiyse ajanların yeni durumunu oku.
     for (final ad in _kurIzlenen.toList()) {
       final k = c.sunucuKurulum[ad];
@@ -336,6 +360,13 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     return Scaffold(
       appBar: AppBar(title: Text(kategori.ad)),
       body: ListView(
+        // Köprü değişince (makine seçimi) ya da bağlantı kurulunca kendi verisini
+        // yükleyen bölümler (bilgisayar kontrolü, bağlı uygulamalar…) baştan
+        // kurulur: eski makinenin bilgisi kalmaz, yeni bağlantıda yeniden yüklenir.
+        key: ValueKey((
+          identityHashCode(c.istemci),
+          c.baglanti == BaglantiDurumu.bagli,
+        )),
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
         children: [
           Center(

@@ -1062,7 +1062,11 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                             s.baglam!,
                             sikistir:
                                 widget.calisma.yetenek('sikistir') &&
-                                    s.ajan == 'claude' &&
+                                    (s.ajan == 'claude' ||
+                                        (s.ajan == 'codex' &&
+                                            widget.calisma.yetenek(
+                                              'sikistir_codex',
+                                            ))) &&
                                     !s.calisiyor
                                 ? _sikistir
                                 : null,
@@ -3353,7 +3357,7 @@ class _BaglamCipi extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 6),
                   child: Text(
                     tx(
-                      'Ajan çalışırken ya da Claude dışı oturumda sıkıştırılamaz.',
+                      'Ajan çalışırken ya da Claude ve Codex dışındaki oturumlarda sıkıştırılamaz.',
                     ),
                     style: Theme.of(context).textTheme.bodySmall,
                     textAlign: TextAlign.center,

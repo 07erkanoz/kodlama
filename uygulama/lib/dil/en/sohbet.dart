@@ -330,4 +330,5 @@ const Map<String, String> enSohbet = {
   '{once} → {sonra} token': '{once} → {sonra} tokens',
   'Bağlam özetlendi': 'Context compacted',
   'Bağlam doldu, otomatik özetlendi': 'Context full, compacted automatically',
+  'Ajan çalışırken ya da Claude ve Codex dışındaki oturumlarda sıkıştırılamaz.': "Can't compact while the agent is working or in sessions other than Claude and Codex.",
 };

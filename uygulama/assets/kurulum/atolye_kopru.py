@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.41.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.42.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -2135,6 +2135,51 @@ def codex_kota_pencereleri(lim: dict) -> list[dict]:
             pencereler.append({"ad": {300: "5 saat", 10080: "hafta"}.get(dk, f"{dk // 60} saat"),
                                "kullanim": round(w["usedPercent"]), "sifirlanma": w.get("resetsAt")})
     return pencereler
+
+
+def claude_sifirlanma(satir: str) -> int | None:
+    """"resets Dec 17, 8:20pm (Europe/Istanbul)" → epoch saniye (yıl verilmez: geçmişte kalıyorsa gelecek yıl)."""
+    e = re.search(r"resets\s+([A-Z][a-z]{2})\s+(\d{1,2}),\s*(\d{1,2})(?::(\d{2}))?\s*([ap]m)\s*(?:\(([^)]+)\))?", satir)
+    if not e:
+        return None
+    import datetime as _dt
+    try:
+        from zoneinfo import ZoneInfo
+        bolge = ZoneInfo(e.group(6)) if e.group(6) else None
+    except Exception:  # noqa: BLE001 — bilinmeyen bölge: yerel saat
+        bolge = None
+    ay = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].index(e.group(1)) + 1
+    saat = int(e.group(3)) % 12 + (12 if e.group(5) == "pm" else 0)
+    simdi = _dt.datetime.now(bolge)
+    for yil in (simdi.year, simdi.year + 1):
+        t = _dt.datetime(yil, ay, int(e.group(2)), saat, int(e.group(4) or 0), tzinfo=bolge)
+        if t.timestamp() > time.time() - 86400:
+            return int(t.timestamp())
+    return None
+
+
+def agy_kota_pencereleri(gruplar: list) -> list[dict]:
+    """agy usage --json grupları → kota pencereleri ("5 saat · Gemini", "hafta · Claude/GPT"). 5 saatlik
+    pencere adı "5" ile başlar: uygulama kısa sınırı buradan tanır."""
+    pencereler = []
+    for g in gruplar:
+        ad = str(g.get("name") or "")
+        kisa_ad = "Gemini" if "gemini" in ad.lower() else "Claude/GPT" if "claude" in ad.lower() else ad
+        for b in g.get("buckets") or []:
+            kalan = b.get("remaining_fraction")
+            if kalan is None:
+                continue
+            pencere = {"5h": "5 saat", "weekly": "hafta"}.get(b.get("window"), str(b.get("window") or ""))
+            sifir = None
+            if b.get("reset_time"):
+                try:
+                    sifir = int(__import__("datetime").datetime.fromisoformat(str(b["reset_time"]).replace("Z", "+00:00")).timestamp())
+                except ValueError:
+                    pass
+            pencereler.append({"ad": f"{pencere} · {kisa_ad}", "kullanim": round((1 - float(kalan)) * 100),
+                               "sifirlanma": sifir})
+    # grup içinde önce 5 saatlik, sonra haftalık (Claude ve Codex'teki sıra)
+    return sorted(pencereler, key=lambda w: (w["ad"].split(" · ")[1], not w["ad"].startswith("5")))
 
 
 def izin_ozeti(izinler: dict) -> str:
@@ -4734,6 +4779,23 @@ class CodexOturum(Oturum):
         self.sid = sonuc["thread"]["id"]
         self.k.oturumlari_kaydet()
 
+    async def sikistir(self):
+        """Bağlamı şimdi özetletir (app-server thread/compact/start); sıkıştırma ayrı bir tur olarak yürür."""
+        if self.durum == "calisiyor":
+            raise ValueError(_t("ajan çalışırken sıkıştırılamaz; iş bitince yeniden dene"))
+        if not self.sid:  # hiç mesaj gönderilmemiş: boş bir sıkıştırma turu açılmasın
+            raise ValueError(_t("Henüz sıkıştırılacak bir konuşma yok"))
+        await self._hazirla()
+        self._elle_sikistir = True
+        self.tur_basi()
+        self.durum_ver("calisiyor")
+        try:
+            await self._rpc("thread/compact/start", {"threadId": self.sid})
+        except RuntimeError as e:
+            self._elle_sikistir = False
+            self.yay({"ev": "bitti", "hata": str(e)})
+            self.durum_ver("bos")
+
     async def gonder(self, metin, ekler):
         if self.yanki and self.yazili == "claude":
             if self.durum == "calisiyor":
@@ -5147,6 +5209,9 @@ class CodexOturum(Oturum):
             self.yay({"ev": "dusunce_parca", "anahtar": prm.get("itemId"), "metin": "\n\n"}, kaydet=False)
         elif yontem == "item/started":
             self._ogeler[oge.get("id")] = oge
+            if tur == "contextCompaction":
+                self._sikistiriliyor = True  # bu sırada gelen token ölçümü sıkıştırmanın kendisinin, bağlamın değil
+                self.yay({"ev": "sikistiriliyor"}, kaydet=False)
             if tur == "commandExecution":
                 komut = oge.get("command", "")
                 m = re.match(r"^\S*?(?:ba|z)?sh -lc '(.*)'$", komut, re.S)
@@ -5193,6 +5258,13 @@ class CodexOturum(Oturum):
                 self.yay({"ev": "dusunce", "anahtar": oge.get("id"), "metin": metin})
             elif tur == "imageGeneration" and oge.get("savedPath"):
                 self.dosya(oge["savedPath"], "yeni")
+            elif tur == "contextCompaction":
+                # Codex bağlamı özetledi (elle "Sıkıştır" ya da eşikte kendiliğinden): sohbette satır olur.
+                once = (getattr(self, "baglam", None) or {}).get("kullanilan")
+                self.yay({"ev": "sikistirildi", "tetik": "manual" if getattr(self, "_elle_sikistir", False) else "auto",
+                          "once": once, "sonra": None})
+                self._elle_sikistir = False
+                self._sikistiriliyor = False
         elif yontem == "serverRequest/resolved":
             r = prm.get("requestId")
             self.onay_kapandi(f"cx{r}")
@@ -5206,6 +5278,14 @@ class CodexOturum(Oturum):
             if self._ayri_bas is None:
                 self._ayri_bas = {k: int(t.get(k) or 0) - int(son.get(k) or 0) for k in t}
             self._ayri_toplam = {k: int(t.get(k) or 0) for k in t}
+            # Bağlam doluluğu (uygulamadaki yüzde çipi): son isteğin girdisi + çıktısı ≈ bağlamdaki token.
+            # Codex ayar yoksa bağlamın %90'ında kendiliğinden sıkıştırır.
+            ust = tu.get("modelContextWindow") or prm.get("modelContextWindow")
+            kul = int(son.get("totalTokens") or 0)
+            if ust and kul and not getattr(self, "_sikistiriliyor", False):
+                self.baglam = {"kullanilan": kul, "ust": int(ust), "yuzde": round(kul * 100 / int(ust)),
+                               "sikistirma": int(int(ust) * 0.9)}
+                self.yay({"ev": "baglam", **self.baglam}, kaydet=False)
         elif yontem == "account/rateLimits/updated":
             pencereler = codex_kota_pencereleri(prm.get("rateLimits") or {})
             if pencereler:
@@ -6808,6 +6888,13 @@ class Kopru:
         self.yayinla({"ev": "kota", "ajan": ajan, "pencereler": pencereler})
         self._kota_bildirimi(ajan, pencereler)
 
+    async def _kotalari_izle(self):
+        """Uygulama bağlıyken kotalar 10 dakikada bir tazelenir: ajanlar Atölye dışında kullanılsa da (Claude
+        Code, Codex, Antigravity'nin kendi uygulamaları) değerler eskimesin."""
+        while self.istemciler:
+            self.kotalari_tazele()
+            await asyncio.sleep(600)
+
     def kotalari_tazele(self, zorla: bool = False):
         """Claude ve Codex'in kullanım sınırlarını arka planda okur (token harcamaz).
         Bir tur bitince de ajanlar kendileri bildirir; bu, açılışta ve elle yenilemede
@@ -6820,7 +6907,22 @@ class Kopru:
         self._kota_gorevi = asyncio.create_task(self._kotalari_oku())
 
     async def _kotalari_oku(self):
-        await asyncio.gather(self._claude_kota(), self._codex_kota(), return_exceptions=True)
+        await asyncio.gather(self._claude_kota(), self._codex_kota(), self._agy_kota(), return_exceptions=True)
+
+    async def _agy_kota(self):
+        """Antigravity'nin hesap kotası (agy usage --json): model grubu başına 5 saatlik ve haftalık sınır."""
+        if TERMUX or not shutil.which("agy"):
+            return
+        kod, out, _ = await calistir(["agy", "usage", "--json"], sure=60)
+        if kod != 0:
+            return
+        try:
+            gruplar = ((json.loads(out).get("command") or {}).get("data") or {}).get("groups") or []
+        except ValueError:
+            return
+        pencereler = agy_kota_pencereleri(gruplar)
+        if pencereler:
+            self.kota_ver("agy", pencereler)
 
     async def _claude_kota(self):
         if not shutil.which("claude"):
@@ -6834,11 +6936,14 @@ class Kopru:
         except ValueError:
             metin = out
         pencereler = []
-        for desen, ad in ((r"Current session:\s*(\d+)%", "5 saat"),
-                          (r"Current week \(all models\):\s*(\d+)%", "hafta")):
-            e = re.search(desen, metin)
-            if e:
-                pencereler.append({"ad": ad, "kullanim": int(e.group(1))})
+        # "Current session: 11% used · 43m of 5h · resets Dec 17, 8:20pm (Europe/Istanbul)"
+        for desen, ad in ((r"Current session:\s*(\d+)%[^\n]*", "5 saat"),
+                          (r"Current week \(all models\):\s*(\d+)%[^\n]*", "hafta"),
+                          (r"Current week \((?!all models)([^)]+)\):\s*(\d+)%[^\n]*", None)):
+            for e in re.finditer(desen, metin):
+                ad_, yuzde = (f"hafta · {e.group(1)}", e.group(2)) if ad is None else (ad, e.group(1))
+                pencereler.append({"ad": ad_, "kullanim": int(yuzde),
+                                   "sifirlanma": claude_sifirlanma(e.group(0))})
         if pencereler:
             self.kota_ver("claude", pencereler)
 
@@ -8467,8 +8572,8 @@ class Kopru:
             return {"acik": bool(m.get("acik")), "destek": ekran_destegi()}
         if op == "sikistir":
             o = self._oturum(m)
-            if not isinstance(o, ClaudeOturum) or getattr(o, "asistan", False):
-                raise ValueError(_t("bu oturumda sıkıştırma yok (yalnız Claude Code)"))
+            if not isinstance(o, (ClaudeOturum, CodexOturum)) or (isinstance(o, ClaudeOturum) and o.asistan):
+                raise ValueError(_t("bu oturumda sıkıştırma yok (yalnız Claude Code ve Codex)"))
             await o.sikistir()
             return {}
         if op == "durdur":
@@ -9083,6 +9188,8 @@ class Kopru:
         async with kilit:
             kacan = self.kacanlar(ilk.get("kimlik"), ilk.get("son"))
             self.istemciler.add(ws)
+            if not getattr(self, "_kota_dongusu", None) or self._kota_dongusu.done():
+                self._kota_dongusu = asyncio.create_task(self._kotalari_izle())
             if TERMUX and "ekran" in (ilk.get("cihaz") or []):
                 ANDROID_EKRAN[ws] = time.monotonic()
             try:
@@ -10691,6 +10798,10 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    'Henüz sıkıştırılacak bir konuşma yok':
+        'There is no conversation to compact yet',
+    'bu oturumda sıkıştırma yok (yalnız Claude Code ve Codex)':
+        'compacting is not available in this session (Claude Code and Codex only)',
     'Atölye ekranı kullanıyor':
         'Atölye is using the screen',
     'Durdur':
