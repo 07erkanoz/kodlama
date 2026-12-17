@@ -114,6 +114,89 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
   );
   bool _yaziyor = false;
 
+  /// Köprüde Gemini anahtarı kayıtlı mı (null: henüz bilinmiyor).
+  bool? _geminiAnahtari;
+
+  @override
+  void initState() {
+    super.initState();
+    _geminiAnahtariniOku();
+  }
+
+  Future<void> _geminiAnahtariniOku() async {
+    final c = widget.calisma;
+    if (!c.yetenek('gemini_ses') || !c.yetenek('kimlik_kanali')) return;
+    try {
+      final r = await c.istemci.iste('kimlik_durum');
+      if (!mounted) return;
+      setState(
+        () => _geminiAnahtari = ((r['anahtarlar'] as List?) ?? const [])
+            .contains('GEMINI_API_KEY'),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _geminiAnahtariGir() async {
+    final alan = TextEditingController();
+    final v = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tx('Gemini API anahtarı')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              tx(
+                'aistudio.google.com/apikey adresinden alırsın. Bu cihazın '
+                'köprüsünde saklanır; telefona ya da Google dışında bir yere gitmez.',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: alan,
+              autofocus: true,
+              obscureText: true,
+              enableSuggestions: false,
+              autocorrect: false,
+              decoration: InputDecoration(labelText: tx('Anahtar')),
+              onSubmitted: (v) => Navigator.pop(context, v.trim()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tx('Vazgeç')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, alan.text.trim()),
+            child: Text(tx('Kaydet')),
+          ),
+        ],
+      ),
+    );
+    alan.dispose();
+    if (v == null || v.isEmpty || !mounted) return;
+    try {
+      final r = await widget.calisma.istemci.iste('kimlik_ayarla', {
+        'anahtar': 'GEMINI_API_KEY',
+        'deger': v,
+      });
+      if (!mounted) return;
+      setState(
+        () => _geminiAnahtari = ((r['anahtarlar'] as List?) ?? const [])
+            .contains('GEMINI_API_KEY'),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Kaydedilemedi: {e}', {'e': e}))),
+        );
+      }
+    }
+  }
+
   @override
   void dispose() {
     _sesModeli.dispose();
@@ -320,9 +403,8 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
             gemini
                 ? tx(
                     'Gemini dinler ve konuşur, işi bu sohbetin ajanına verir, '
-                    'bitince sonucu söyler. Her sohbette çalışır. Anahtar: '
-                    'Ayarlar › Kimlikler › GEMINI_API_KEY (ücretsiz katmanı var). '
-                    'Sen susarken ses gönderilmez.',
+                    'bitince sonucu söyler. Her sohbette çalışır; ücretsiz '
+                    'katmanı var. Sen susarken ses gönderilmez.',
                   )
                 : tx(
                     'Codex\'in sesi ChatGPT aboneliğinden düşer; yalnız Codex '
@@ -330,6 +412,30 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
                   ),
             style: kucuk,
           ),
+          if (gemini && c.yetenek('kimlik_kanali'))
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                _geminiAnahtari == true
+                    ? Icons.check_circle_outline
+                    : Icons.key_outlined,
+                color: _geminiAnahtari == true ? Colors.green : r.error,
+              ),
+              title: Text(tx('Gemini API anahtarı')),
+              subtitle: Text(
+                _geminiAnahtari == null
+                    ? '…'
+                    : _geminiAnahtari!
+                    ? tx('Kayıtlı (bu cihazın köprüsünde)')
+                    : tx('Yok: Gemini sesi için gerekli'),
+              ),
+              trailing: TextButton(
+                onPressed: _geminiAnahtariGir,
+                child: Text(
+                  _geminiAnahtari == true ? tx('Değiştir') : tx('Ekle'),
+                ),
+              ),
+            ),
         ],
         baslik(tx('Kim ne yapsın')),
         kart(

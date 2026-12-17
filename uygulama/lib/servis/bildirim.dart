@@ -32,6 +32,10 @@ abstract final class Bildirim {
 
   static Future<bool> izinVar() async => await _cagir<bool>('izinVar') ?? false;
 
+  /// Android mikrofon izni (verildiyse sormaz); yalnız Android'de sorulur.
+  static Future<bool> mikrofonIzni() async =>
+      await _cagir<bool>('mikrofonIzni') ?? true;
+
   /// Android 13+ bildirim iznini sorar (daha önce verildiyse sormaz).
   static Future<bool> izinIste() async =>
       await _cagir<bool>('izinIste') ?? false;

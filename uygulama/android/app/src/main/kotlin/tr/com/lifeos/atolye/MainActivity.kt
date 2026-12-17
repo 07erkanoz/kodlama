@@ -28,6 +28,8 @@ class MainActivity : FlutterActivity() {
     private var bekleyenIzin: MethodChannel.Result? = null
     private val bildirimIzniKodu = 4712
     private var bekleyenBildirimIzni: MethodChannel.Result? = null
+    private val mikrofonIzniKodu = 4713
+    private var bekleyenMikrofonIzni: MethodChannel.Result? = null
     private var bildirimKanali: MethodChannel? = null
     private var paylasim: Paylasim? = null
 
@@ -60,6 +62,22 @@ class MainActivity : FlutterActivity() {
             setMethodCallHandler { call, result ->
                 when (call.method) {
                     "izinVar" -> result.success(bildirimIzniVar())
+                    // Gemini sesi: mikrofon izni WebRTC'siz istenir (WebRTC sesi ahizeye alır)
+                    "mikrofonIzni" -> {
+                        if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO)
+                            == PackageManager.PERMISSION_GRANTED
+                        ) {
+                            result.success(true)
+                        } else {
+                            bekleyenMikrofonIzni?.success(false)
+                            bekleyenMikrofonIzni = result
+                            ActivityCompat.requestPermissions(
+                                this@MainActivity,
+                                arrayOf(Manifest.permission.RECORD_AUDIO),
+                                mikrofonIzniKodu,
+                            )
+                        }
+                    }
                     "izinIste" -> {
                         if (bildirimIzniVar()) {
                             result.success(true)
@@ -366,6 +384,12 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == mikrofonIzniKodu) {
+            bekleyenMikrofonIzni?.success(
+                grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            )
+            bekleyenMikrofonIzni = null
+        }
         if (requestCode == bildirimIzniKodu) {
             bekleyenBildirimIzni?.success(
                 grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED

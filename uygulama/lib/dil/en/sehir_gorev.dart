@@ -279,8 +279,13 @@ const Map<String, String> enSehirGorev = {
   'erkek': 'male',
   'Sesi kim taşısın': 'Who carries the voice',
   'Codex sesi': 'Codex voice',
-  'Gemini dinler ve konuşur, işi bu sohbetin ajanına verir, bitince sonucu söyler. Her sohbette çalışır. Anahtar: Ayarlar › Kimlikler › GEMINI_API_KEY (ücretsiz katmanı var). Sen susarken ses gönderilmez.':
-      "Gemini listens and talks, hands the work to this chat's agent and tells you the result when it's done. Works in every chat. Key: Settings › Credentials › GEMINI_API_KEY (has a free tier). Nothing is sent while you're silent.",
+  'Gemini dinler ve konuşur, işi bu sohbetin ajanına verir, bitince sonucu söyler. Her sohbette çalışır; ücretsiz katmanı var. Sen susarken ses gönderilmez.':
+      "Gemini listens and talks, hands the work to this chat's agent and tells you the result when it's done. Works in every chat; has a free tier. Nothing is sent while you're silent.",
+  'Gemini API anahtarı': 'Gemini API key',
+  'aistudio.google.com/apikey adresinden alırsın. Bu cihazın köprüsünde saklanır; telefona ya da Google dışında bir yere gitmez.':
+      "Get it at aistudio.google.com/apikey. It's kept in this device's bridge and goes nowhere but Google.",
+  'Kayıtlı (bu cihazın köprüsünde)': "Saved (in this device's bridge)",
+  'Yok: Gemini sesi için gerekli': 'Missing: needed for the Gemini voice',
   "Codex'in sesi ChatGPT aboneliğinden düşer; yalnız Codex sohbetlerinde ve Yankı'da çalışır.":
       "Codex's voice counts against your ChatGPT subscription; it works only in Codex chats and Yankı.",
   'Codex konuşur, OpenCode çalışır': 'Codex talks, OpenCode works',

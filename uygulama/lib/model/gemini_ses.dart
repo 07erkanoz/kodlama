@@ -53,17 +53,18 @@ class _GeminiSes {
 
   Future<void> baslat() async {
     k._ver(SesDurumu.baglaniyor);
-    // Mikrofon izni: flutter_recorder kendisi istemez; WebRTC'nin isteği
-    // sistem penceresini açar, akış hemen bırakılır.
+    // Mikrofon izni: flutter_recorder kendisi istemez. WebRTC'yle istenmez:
+    // WebRTC Android'i görüşme kipine alır, Gemini'nin sesi ahizeden çıkar.
+    if (defaultTargetPlatform == TargetPlatform.android &&
+        !await Bildirim.mikrofonIzni()) {
+      throw StateError('NotAllowed');
+    }
+    // Önceden açılmış bir Codex sesi Android'i görüşme kipinde bıraktıysa ses
+    // yine ana hoparlörden (kulaklık/Bluetooth takılıysa ondan) çıksın.
     if (defaultTargetPlatform == TargetPlatform.android) {
-      final akis = await navigator.mediaDevices.getUserMedia({
-        'audio': true,
-        'video': false,
-      });
-      for (final t in akis.getTracks()) {
-        await t.stop();
-      }
-      await akis.dispose();
+      try {
+        await Helper.setSpeakerphoneOnButPreferBluetooth();
+      } catch (_) {}
     }
     _kapi = await _KonusmaKapisi.ac();
     await _Hoparlor.hazirla();

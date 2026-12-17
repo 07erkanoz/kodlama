@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 import '../dil/dil.dart';
+import '../servis/bildirim.dart';
 import '../servis/kopru_istemci.dart';
 
 part 'gemini_ses.dart';
