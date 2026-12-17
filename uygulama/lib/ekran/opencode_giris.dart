@@ -103,6 +103,15 @@ class _OpencodeGirisSayfasiState extends State<_OpencodeGirisSayfasi> {
     for (final f in ((y['form'] as List?) ?? const []).cast<Map>()) {
       final anahtar = f['key'] as String? ?? '';
       if (anahtar.isEmpty) continue;
+      // Yalnız önceki bir cevaba bağlı sorulan alan (OpenCode 1.19: when).
+      if (f['when'] case {
+        'key': final String k,
+        'op': final String op,
+        'value': final v,
+      }) {
+        final esit = '${cevap[k] ?? ''}' == '$v';
+        if (op == 'eq' ? !esit : esit) continue;
+      }
       final secenekler = ((f['options'] as List?) ?? const []).cast<Map>();
       if (f['hidden'] == true || (secenekler.isEmpty && f['default'] != null)) {
         if (f['default'] != null) cevap[anahtar] = f['default'];

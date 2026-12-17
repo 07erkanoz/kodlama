@@ -966,7 +966,9 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     return _Bolum(
       simge: Icons.cable_outlined,
       baslik: tx('Köprü'),
-      aciklama: tx('Termux\'ta çalışan ve ajanları süren küçük servis.'),
+      aciklama: Termux.destekleniyor && c.profil == null
+          ? tx('Termux\'ta çalışan ve ajanları süren küçük servis.')
+          : tx('Ajanları çalıştıran küçük servis.'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1044,15 +1046,34 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final r = t.colorScheme;
     final d = _araclar;
     final araclar = ((d?['araclar'] as List?) ?? const []).cast<Map>();
-    final termux = Termux.destekleniyor;
+    // Köprü bu telefonun Termux'unda mı: kurulum düğmeleri yalnız o zaman
+    // (başka makineye bağlıyken paketler o makineye değil telefona kurulurdu).
+    final termux = Termux.destekleniyor && (d == null || d['termux'] == true);
+    // Termux dışında köprünün makinesindeki paket yöneticisi (pacman, apt, dnf):
+    // kurulum komutu köprünün terminalinde hazır yazılır.
+    final kurabilir = termux || d?['paket_yoneticisi'] != null;
     String gb(num? b) => b == null ? '?' : '${(b / 1e9).toStringAsFixed(1)} GB';
     return _Bolum(
       simge: Icons.terminal,
-      baslik: tx('Termux ve geliştirme araçları'),
-      aciklama: tx(
-        'Kurulu olmayanlara dokunup işaretle, "Seçilenleri kur" ile topluca kur. '
-        'Yıldızlılar projelerine göre önerilir. Ajanlar eksik araçları kendileri de kurabilir.',
-      ),
+      baslik: termux
+          ? tx('Termux ve geliştirme araçları')
+          : tx('Geliştirme araçları'),
+      aciklama: termux
+          ? tx(
+              'Kurulu olmayanlara dokunup işaretle, "Seçilenleri kur" ile topluca kur. '
+              'Yıldızlılar projelerine göre önerilir. Ajanlar eksik araçları kendileri de kurabilir.',
+            )
+          : kurabilir
+          ? tx(
+              'Kurulu olmayanlara dokunup işaretle, "Seçilenleri kur" ile kur: komut köprünün '
+              'makinesinde bir terminalde hazır yazılır, Enter\'a basıp gerekirse parolanı girersin. '
+              'Yıldızlılar projelerine göre önerilir.',
+            )
+          : tx(
+              'Köprünün makinesinde kurulu diller ve araçlar. Eksik olanları ajanlar '
+              'kendileri kurabilir ya da sistemin paket yöneticisiyle kurabilirsin. '
+              'Yıldızlılar projelerine göre önerilir.',
+            ),
       sag: IconButton(
         tooltip: tx('Yenile'),
         onPressed: _yukle,
@@ -1063,7 +1084,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ..._paketGruplari(t, araclar, termux),
+                ..._paketGruplari(t, araclar, kurabilir),
                 const SizedBox(height: 10),
                 Text(
                   tx('Boş alan: {b} / {t}', {
@@ -1079,7 +1100,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                     color: r.onSurfaceVariant,
                   ),
                 ),
-                if (termux) ...[
+                if (kurabilir) ...[
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
@@ -1091,8 +1112,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                             : () async {
                                 final p = _secilenPaketler.join(' ');
                                 setState(_secilenPaketler.clear);
-                                await _terminalde(
-                                  'pkg install -y $p',
+                                await _paketIslemi(
+                                  _paketKomutu(p),
                                   tx('Kurulum'),
                                 );
                               },
@@ -1112,11 +1133,11 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                       ),
                       OutlinedButton.icon(
                         onPressed: () =>
-                            _terminalde('pkg upgrade -y', tx('Güncelleme')),
+                            _paketIslemi(_paketKomutu(null), tx('Güncelleme')),
                         icon: const Icon(Icons.system_update_alt, size: 18),
                         label: Text(tx('Tümünü güncelle')),
                       ),
-                      if (d['depolama'] != true)
+                      if (termux && d['depolama'] != true)
                         OutlinedButton.icon(
                           onPressed: () => _terminalde(
                             'termux-setup-storage',
@@ -1125,14 +1146,15 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                           icon: const Icon(Icons.sd_storage_outlined, size: 18),
                           label: Text(tx('Depolama erişimi ver')),
                         ),
-                      OutlinedButton.icon(
-                        onPressed: () => _terminalde(
-                          'pkg install -y proot-distro && proot-distro install ubuntu',
-                          tx('Ubuntu kurulumu'),
+                      if (termux)
+                        OutlinedButton.icon(
+                          onPressed: () => _terminalde(
+                            'pkg install -y proot-distro && proot-distro install ubuntu',
+                            tx('Ubuntu kurulumu'),
+                          ),
+                          icon: const Icon(Icons.layers_outlined, size: 18),
+                          label: Text(tx('Ubuntu (proot) kur')),
                         ),
-                        icon: const Icon(Icons.layers_outlined, size: 18),
-                        label: Text(tx('Ubuntu (proot) kur')),
-                      ),
                     ],
                   ),
                 ],
@@ -1275,11 +1297,12 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   }
 
   Future<void> _paketKur() async {
+    final termux = Termux.destekleniyor && _araclar?['termux'] == true;
     final ad = TextEditingController();
     final paket = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(tx('Termux paketi kur')),
+        title: Text(termux ? tx('Termux paketi kur') : tx('Paket kur')),
         content: SizedBox(
           width: 400,
           child: Column(
@@ -1290,31 +1313,35 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 controller: ad,
                 autofocus: true,
                 decoration: InputDecoration(
-                  hintText: tx('ör. rust golang openjdk-21 dart'),
+                  hintText: termux
+                      ? tx('ör. rust golang openjdk-21 dart')
+                      : tx('paket adları, boşlukla ayrılmış'),
                 ),
                 onSubmitted: (v) => Navigator.pop(context, v),
               ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final p in const [
-                    'nodejs-lts',
-                    'python',
-                    'rust',
-                    'golang',
-                    'openjdk-21',
-                    'dart',
-                    'clang',
-                    'php',
-                  ])
-                    ActionChip(
-                      label: Text(p),
-                      onPressed: () => ad.text = '${ad.text} $p'.trim(),
-                    ),
-                ],
-              ),
+              if (termux) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final p in const [
+                      'nodejs-lts',
+                      'python',
+                      'rust',
+                      'golang',
+                      'openjdk-21',
+                      'dart',
+                      'clang',
+                      'php',
+                    ])
+                      ActionChip(
+                        label: Text(p),
+                        onPressed: () => ad.text = '${ad.text} $p'.trim(),
+                      ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -1336,7 +1363,46 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         .where((p) => RegExp(r'^[a-z0-9][a-z0-9+.\-]*$').hasMatch(p))
         .join(' ');
     if (temiz.isEmpty) return;
-    await _terminalde('pkg install -y $temiz', tx('Kurulum'));
+    await _paketIslemi(_paketKomutu(temiz), tx('Kurulum'));
+  }
+
+  /// Kurulum ([paketler]) ya da güncelleme (null) komutu: köprünün bildirdiği
+  /// paket yöneticisine göre (eski köprü bildirmez: Termux'un pkg'si).
+  String _paketKomutu(String? paketler) {
+    final y = (_araclar?['paket_yoneticisi'] as Map?)?.cast<String, dynamic>();
+    if (y == null) {
+      return paketler == null ? 'pkg upgrade -y' : 'pkg install -y $paketler';
+    }
+    return paketler == null
+        ? y['guncelle'] as String
+        : (y['kur'] as String).replaceAll('{p}', paketler);
+  }
+
+  /// Paket komutunu çalıştırır: köprü bu telefonun Termux'undaysa Termux'ta;
+  /// değilse köprünün makinesinde bir terminalde hazır yazılır, kullanıcı
+  /// inceleyip Enter'a basar ve gerekirse parolasını kendisi girer.
+  Future<void> _paketIslemi(String komut, String baslik) async {
+    if (Termux.destekleniyor && _araclar?['termux'] == true) {
+      return _terminalde(komut, baslik);
+    }
+    final t = c.terminal('');
+    await t.baslat();
+    t.yaz(komut);
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TerminalSayfasi(
+          calisma: c,
+          cwd: t.cwd,
+          oturum: t,
+          baslik: tx('{x} · {yer}', {'x': baslik, 'yer': c.kopruEtiketi}),
+          ipucu: tx(
+            'Komut hazır: Enter\'a bas, istenirse parolanı gir. Bitince geri dön; liste yenilenir.',
+          ),
+        ),
+      ),
+    );
+    await _yukle();
   }
 
   /// Bir sunucu: adı, adresi, son denemenin sonucu (tam genişlikte) ve
@@ -3645,8 +3711,12 @@ List<AyarKategorisi> get ayarKategorileri => [
   ),
   (
     kimlik: 'termux',
-    ad: tx('Termux ve paketler'),
-    aciklama: tx('Geliştirme araçları, depolama, Ubuntu'),
+    ad: Termux.destekleniyor
+        ? tx('Termux ve paketler')
+        : tx('Geliştirme araçları'),
+    aciklama: Termux.destekleniyor
+        ? tx('Geliştirme araçları, depolama, Ubuntu')
+        : tx('Diller, derleyiciler ve araçlar'),
     simge: Icons.terminal,
   ),
   (

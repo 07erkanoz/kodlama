@@ -284,4 +284,13 @@ const Map<String, String> enKurulum = {
   'Ara': 'Search',
   'GitHub depoları alınamadı. Ayarlar → GitHub\'dan giriş yap.\n{h}':
       'Couldn\'t load GitHub repositories. Sign in via Settings → GitHub.\n{h}',
+  'Geliştirme araçları': 'Development tools',
+  'Köprünün makinesinde kurulu diller ve araçlar. Eksik olanları ajanlar kendileri kurabilir ya da sistemin paket yöneticisiyle kurabilirsin. Yıldızlılar projelerine göre önerilir.': 'Languages and tools installed on the bridge\'s machine. Agents can install missing ones themselves, or you can install them with the system\'s package manager. Starred ones are suggested for your projects.',
+  'Ajanları çalıştıran küçük servis.': 'A small service that runs the agents.',
+  'Diller, derleyiciler ve araçlar': 'Languages, compilers and tools',
+  'Bu bilgisayarda': 'On this computer',
+  'Kurulumu başlatayım mı?': 'Shall I start the installation?',
+  'Bir proje seç, ne istediğini yaz. Ajan {makine} makinesindeki dosyalarda çalışır; Otomatik biçimde yalnız riskli işler için onayın istenir.': 'Pick a project and say what you want. The agent works on the files on {makine}; in Automatic mode you are asked only for risky steps.',
+  'Bir proje seç, ne istediğini yaz. Ajan bu bilgisayardaki dosyalarda çalışır; Otomatik biçimde yalnız riskli işler için onayın istenir.': 'Pick a project and say what you want. The agent works on the files on this computer; in Automatic mode you are asked only for risky steps.',
+  'Köprüye bağlanılıyor…': 'Connecting to the bridge…',
 };

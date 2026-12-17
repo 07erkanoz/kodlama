@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.39.3"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.39.5"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol"]
@@ -586,6 +586,34 @@ async def calistir(args: list[str], cwd: Path | str | None = None, sure: float =
         await grubu_kapat(p)
         return 124, "", _t("zaman aşımı ({sure} sn)", sure=int(sure))
     return p.returncode, o.decode(errors="replace"), e.decode(errors="replace")
+
+
+# ---------------------------------------------------------------- platform
+#
+# İşletim sistemine göre değişen işler burada toplanır: paket yöneticisi, süreç grupları. Windows gelince
+# karşılıkları da buraya eklenecek (winget, Job Objects, ConPTY); köprünün geri kalanı bunları çağırır.
+
+# Paket yöneticisi: (ad, bulunacak komut, kurma şablonu, güncelleme komutu). {p} = boşlukla ayrılmış paketler.
+PAKET_YONETICILERI = [
+    ("pacman", "pacman", "pacman -S --needed {p}", "pacman -Syu"),
+    ("apt", "apt-get", "apt install {p}", "apt update && apt upgrade"),
+    ("dnf", "dnf", "dnf install {p}", "dnf upgrade"),
+]
+
+
+def paket_yoneticisi() -> dict | None:
+    """Köprünün makinesindeki paket yöneticisi ve komut şablonları. Kurulum kullanıcının önünde, köprünün
+    terminalinde yapılır: root değilsek sudo eklenir, parolayı kullanıcı kendisi girer."""
+    if TERMUX:
+        return {"ad": "pkg", "kur": "pkg install -y {p}", "guncelle": "pkg upgrade -y"}
+    if not sys.platform.startswith("linux"):
+        return None
+    sudo = "" if os.geteuid() == 0 else "sudo "
+    for ad, komut, kur, guncelle in PAKET_YONETICILERI:
+        if shutil.which(komut):
+            return {"ad": ad, "kur": sudo + kur,
+                    "guncelle": " && ".join(sudo + k.strip() for k in guncelle.split("&&"))}
+    return None
 
 
 def _grup_uyeleri(pgid: int, oturum: str) -> list[int]:
@@ -5231,6 +5259,12 @@ class OpencodeGiris:
             raise RuntimeError(_t("OpenCode sunucusu yanıt vermedi"))
         if not self._bekci or self._bekci.done():
             self._bekci = asyncio.create_task(self._bekle())
+        # OpenCode 1.19 giriş API'sini değiştirdi (inputs, /api/integration/attempt/...): şemadan anla.
+        try:
+            kod, doc = await self._http("GET", "/doc", sure=10)
+            self.yeni_api = kod == 200 and "/api/integration/attempt/{attemptID}" in (doc.get("paths") or {})
+        except (OSError, ValueError):
+            self.yeni_api = False
 
     async def _bekle(self):
         while self.surec and self.surec.returncode is None:
@@ -5272,10 +5306,10 @@ class OpencodeGiris:
             for m in x.get("methods") or []:
                 if m.get("type") == "key":
                     yontemler.append({"tur": "anahtar", "etiket": m.get("label") or _t("API anahtarı"),
-                                      "form": m.get("form") or []})
+                                      "form": opencode_formu(m)})
                 elif m.get("type") == "oauth":
                     yontemler.append({"tur": "oauth", "id": m.get("id"), "etiket": m.get("label") or _t("Giriş"),
-                                      "form": m.get("form") or []})
+                                      "form": opencode_formu(m)})
             if yontemler:
                 liste.append({"id": x["id"], "ad": x.get("name") or x["id"], "yontemler": yontemler,
                               "bagli": any(c.get("type") == "credential" for c in x.get("connections") or [])})
@@ -5286,32 +5320,61 @@ class OpencodeGiris:
     async def anahtar(self, eid: str, anahtar: str, cevap: dict | None):
         if not anahtar.strip():
             raise ValueError(_t("anahtar boş"))
-        await self._api("POST", f"/api/integration/{urllib.parse.quote(eid)}/connect/key",
-                        {"key": anahtar.strip(), **({"answer": cevap} if cevap else {})})
+        govde = {"key": anahtar.strip()}
+        if cevap and not getattr(self, "yeni_api", False):
+            govde["answer"] = cevap  # 1.19 öncesi; yenisi fazladan alanı reddeder
+        await self._api("POST", f"/api/integration/{urllib.parse.quote(eid)}/connect/key", govde)
 
     async def baslat(self, eid: str, yontem: str, cevap: dict | None) -> dict:
-        d = await self._api("POST", f"/api/integration/{urllib.parse.quote(eid)}/connect/oauth",
-                            {"methodID": yontem, **({"answer": cevap} if cevap else {})})
+        if getattr(self, "yeni_api", False):
+            govde = {"methodID": yontem, "inputs": {k: str(v) for k, v in (cevap or {}).items()}}
+        else:
+            govde = {"methodID": yontem, **({"answer": cevap} if cevap else {})}
+        d = await self._api("POST", f"/api/integration/{urllib.parse.quote(eid)}/connect/oauth", govde)
         talimat = d.get("instructions") or ""
         m = re.search(r"code:?\s*([A-Z0-9][A-Z0-9-]{3,})", talimat, re.I)
         return {"deneme": d.get("attemptID"), "url": d.get("url"), "talimat": talimat,
                 "kod": m.group(1) if m else None, "mod": d.get("mode"), "yapistir": bool(d.get("paste"))}
 
+    def _deneme_yolu(self, eid: str, deneme: str) -> str:
+        if getattr(self, "yeni_api", False):
+            return f"/api/integration/attempt/{urllib.parse.quote(deneme)}"
+        return f"/api/integration/{urllib.parse.quote(eid)}/connect/oauth/{urllib.parse.quote(deneme)}"
+
     async def durum(self, eid: str, deneme: str) -> dict:
-        d = await self._api("GET", f"/api/integration/{urllib.parse.quote(eid)}/connect/oauth/"
-                                   f"{urllib.parse.quote(deneme)}")
+        d = await self._api("GET", self._deneme_yolu(eid, deneme))
         return {"durum": d.get("status"), "mesaj": d.get("message")}
 
     async def tamamla(self, eid: str, deneme: str, kod: str | None):
-        await self._api("POST", f"/api/integration/{urllib.parse.quote(eid)}/connect/oauth/"
-                                f"{urllib.parse.quote(deneme)}/complete", {"code": kod})
+        govde = {"code": kod} if kod or not getattr(self, "yeni_api", False) else {}
+        await self._api("POST", self._deneme_yolu(eid, deneme) + "/complete", govde)
 
     async def iptal(self, eid: str, deneme: str):
         try:
-            await self._api("DELETE", f"/api/integration/{urllib.parse.quote(eid)}/connect/oauth/"
-                                      f"{urllib.parse.quote(deneme)}")
+            await self._api("DELETE", self._deneme_yolu(eid, deneme))
         except RuntimeError:
             pass
+
+
+def opencode_formu(m: dict) -> list[dict]:
+    """Yöntemin sorduğu ek bilgiler, uygulamanın beklediği biçimde ({key, title, placeholder, options, when}).
+    OpenCode 1.19 öncesi "form", sonrası "prompts" ({type: text|select, key, message, options[label,value,hint]})."""
+    if m.get("form"):
+        return m["form"]
+    out = []
+    for p in m.get("prompts") or []:
+        if not p.get("key"):
+            continue
+        f = {"key": p["key"], "title": p.get("message") or p["key"]}
+        if p.get("placeholder"):
+            f["placeholder"] = p["placeholder"]
+        if p.get("type") == "select":
+            f["options"] = [{"label": o.get("label") or o.get("value"), "value": o.get("value"),
+                             **({"description": o["hint"]} if o.get("hint") else {})} for o in p.get("options") or []]
+        if p.get("when"):
+            f["when"] = p["when"]
+        out.append(f)
+    return out
 
 
 OPENCODE_GIRIS = OpencodeGiris()
@@ -7099,6 +7162,48 @@ class Kopru:
         ("proot-distro", "proot-distro", "proot-distro", "Sistem", "Ubuntu/Debian gibi dağıtımlar"),
     ]
 
+    # Termux dışındaki paket adları (yönetici → paket). Olmayanlar (None) o dağıtımın deposunda yok.
+    DAGITIM_PAKETLERI = {
+        "Node.js": {"pacman": "nodejs npm", "apt": "nodejs npm", "dnf": "nodejs npm"},
+        "Python": {"pacman": "python python-pip", "apt": "python3 python3-pip", "dnf": "python3 python3-pip"},
+        "Java": {"pacman": "jdk21-openjdk", "apt": "openjdk-21-jdk", "dnf": "java-21-openjdk-devel"},
+        "Kotlin": {"pacman": "kotlin", "apt": "kotlin", "dnf": None},
+        "Dart": {"pacman": "dart", "apt": None, "dnf": None},
+        "Flutter": {},
+        "Rust": {"pacman": "rust", "apt": "rustc cargo", "dnf": "rust cargo"},
+        "Go": {"pacman": "go", "apt": "golang-go", "dnf": "golang"},
+        "PHP": {"pacman": "php", "apt": "php-cli", "dnf": "php-cli"},
+        "Ruby": {"pacman": "ruby", "apt": "ruby", "dnf": "ruby"},
+        "Gradle": {"pacman": "gradle", "apt": "gradle", "dnf": None},
+        "GitHub CLI": {"pacman": "github-cli", "apt": "gh", "dnf": "gh"},
+        "fd": {"pacman": "fd", "apt": "fd-find", "dnf": "fd-find"},
+        "zip": {"pacman": "zip unzip", "apt": "zip unzip", "dnf": "zip unzip"},
+        "OpenSSH": {"pacman": "openssh", "apt": "openssh-client", "dnf": "openssh-clients"},
+        "ImageMagick": {"pacman": "imagemagick", "apt": "imagemagick", "dnf": "ImageMagick"},
+        "Pillow": {"pacman": "python-pillow", "apt": "python3-pil", "dnf": "python3-pillow"},
+        "librsvg": {"pacman": "librsvg", "apt": "librsvg2-bin", "dnf": "librsvg2-tools"},
+        "Poppler": {"pacman": "poppler", "apt": "poppler-utils", "dnf": "poppler-utils"},
+        "FFmpeg": {"pacman": "ffmpeg", "apt": "ffmpeg", "dnf": "ffmpeg-free"},
+        "SQLite": {"pacman": "sqlite", "apt": "sqlite3", "dnf": "sqlite"},
+        "PostgreSQL": {"pacman": "postgresql", "apt": "postgresql", "dnf": "postgresql-server"},
+        "MariaDB": {"pacman": "mariadb", "apt": "mariadb-server", "dnf": "mariadb-server"},
+        "Redis": {"pacman": "valkey", "apt": "redis-server", "dnf": "valkey"},
+    }
+    # Dağıtımlarda komutun başka adı olabilir (Debian'da python3, fdfind; Arch'ta Redis yerine Valkey).
+    ALTERNATIF_KOMUTLAR = {"python": ["python3"], "fd": ["fdfind"], "redis-server": ["valkey-server"],
+                           "mariadb": ["mysql"]}
+
+    def paket_adi(self, arac: tuple, yonetici: str | None) -> str | None:
+        """Aracın bu makinedeki paket adı: Termux'ta tablodaki, dağıtımda DAGITIM_PAKETLERI'ndeki (yoksa aynı ad)."""
+        if yonetici in (None, "pkg"):
+            return arac[2]
+        if arac[2] is None:
+            return None
+        ozel = self.DAGITIM_PAKETLERI.get(arac[1])
+        if ozel is not None:
+            return ozel.get(yonetici)
+        return arac[2]
+
     # Projede bu dosya varsa şu paketler önerilir.
     PROJE_ISARETLERI = [
         ("package.json", ["nodejs-lts"]), ("pubspec.yaml", ["dart"]),
@@ -7125,7 +7230,8 @@ class Kopru:
     async def araclar(self) -> dict:
         """Kurulu geliştirme araçları ve sürümleri; önerilen paketler; Termux disk durumu."""
         async def surum(komut, modul=None):
-            yol = shutil.which(komut)
+            yol = next((y for k in [komut, *self.ALTERNATIF_KOMUTLAR.get(komut, [])] if (y := shutil.which(k))),
+                       None)
             if not yol:
                 return None
             if modul:  # python paketi: modül yüklenebiliyor mu
@@ -7141,11 +7247,16 @@ class Kopru:
         sonuclar = await asyncio.gather(*(surum(a[0], a[5] if len(a) > 5 else None) for a in self.ARACLAR))
         oneri = self.paket_onerileri()
         disk = shutil.disk_usage(Path.home())
+        yonetici = paket_yoneticisi()
         return {
             "termux": TERMUX,
-            "araclar": [{"komut": a[0], "ad": a[1], "paket": a[2], "grup": _t(a[3]), "aciklama": _t(a[4]), "surum": s,
+            # {ad, kur, guncelle}: Termux dışında kurulum düğmeleri bu komutları köprünün terminaline yazar.
+            "paket_yoneticisi": yonetici,
+            "araclar": [{"komut": a[0], "ad": a[1], "paket": self.paket_adi(a, yonetici and yonetici["ad"]),
+                         "grup": _t(a[3]), "aciklama": _t(a[4]), "surum": s,
+                         # öneri Termux paket adıyla eşlenir (proje işaretleri o adları kullanır)
                          **({"oneri": oneri[a[2]]} if s is None and a[2] in oneri else {})}
-                        for a, s in zip(self.ARACLAR, sonuclar)],
+                        for a, s in zip(self.ARACLAR, sonuclar) if TERMUX or a[0] != "proot-distro"],
             "depolama": (Path.home() / "storage").exists(),
             "disk_bos": disk.free, "disk_toplam": disk.total,
         }
@@ -10752,7 +10863,31 @@ def kullanici_path_ekle():
               ev / ".opencode/bin"):
         if d.is_dir() and str(d) not in yollar:
             yollar.insert(0, str(d))
+    # Dağıtımın /etc/profile.d ile eklediği dizinler (ör. /opt/flutter/bin, /usr/lib/jvm/default/bin): giriş
+    # kabuğunun PATH'i bir kez okunur, eksik olanlar sona eklenir (servisin kendi sırası korunur).
+    for d in giris_kabugu_path():
+        if d and d not in yollar and Path(d).is_dir():
+            yollar.append(d)
     os.environ["PATH"] = os.pathsep.join(yollar)
+
+
+_GIRIS_PATH: list[str] | None = None
+
+
+def giris_kabugu_path() -> list[str]:
+    """bash -l'nin PATH'i (Linux masaüstü/sunucu; Termux'ta gerekmez). Kabuk takılırsa ya da yoksa boş."""
+    global _GIRIS_PATH
+    if _GIRIS_PATH is None:
+        _GIRIS_PATH = []
+        if sys.platform.startswith("linux") and not TERMUX and shutil.which("bash"):
+            try:
+                r = subprocess.run(["bash", "-lc", 'printf %s "$PATH"'], capture_output=True, text=True,
+                                   timeout=5, stdin=subprocess.DEVNULL)
+                if r.returncode == 0:
+                    _GIRIS_PATH = [d for d in r.stdout.strip().split(os.pathsep) if d.startswith("/")]
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+    return _GIRIS_PATH
 
 
 def main():

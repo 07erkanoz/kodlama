@@ -318,13 +318,26 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                       ),
                       const SizedBox(height: 6),
                       Text(
+                        // Köprü bu telefonun Termux'unda mı, bu bilgisayarda mı,
+                        // başka bir makinede mi: yazı ona göre.
                         bagli
+                            ? (c.profil != null
+                                  ? tx(
+                                      'Bir proje seç, ne istediğini yaz. Ajan {makine} makinesindeki dosyalarda çalışır; Otomatik biçimde yalnız riskli işler için onayın istenir.',
+                                      {'makine': c.profilAdi},
+                                    )
+                                  : Termux.destekleniyor
+                                  ? tx(
+                                      'Bir proje seç, ne istediğini yaz. Ajan telefonundaki dosyalarda çalışır; Otomatik biçimde yalnız riskli işler için onayın istenir.',
+                                    )
+                                  : tx(
+                                      'Bir proje seç, ne istediğini yaz. Ajan bu bilgisayardaki dosyalarda çalışır; Otomatik biçimde yalnız riskli işler için onayın istenir.',
+                                    ))
+                            : Termux.destekleniyor && c.profil == null
                             ? tx(
-                                'Bir proje seç, ne istediğini yaz. Ajan telefonundaki dosyalarda çalışır; Otomatik biçimde yalnız riskli işler için onayın istenir.',
-                              )
-                            : tx(
                                 'Köprüye bağlanılıyor… Termux\'ta "atolye-kopru" çalışıyor olmalı.',
-                              ),
+                              )
+                            : tx('Köprüye bağlanılıyor…'),
                         textAlign: dar ? TextAlign.start : TextAlign.center,
                         style: t.textTheme.bodyMedium?.copyWith(
                           color: r.onSurfaceVariant,
@@ -394,7 +407,9 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                     c.makineListesi.length > 1
                                         ? tx('Köprünün makinesi')
                                         : tx('Bu cihaz'),
-                                    tx('Termux içinde'),
+                                    Termux.destekleniyor
+                                        ? tx('Termux içinde')
+                                        : tx('Bu bilgisayarda'),
                                     true,
                                   ),
                                   for (final s in c.sunucular)
@@ -923,7 +938,11 @@ class _AjanSecici extends StatelessWidget {
       context: context,
       builder: (context) => AlertDialog(
         title: Text(tx('{ajan} kurulu değil', {'ajan': ajanAdi(ad)})),
-        content: Text(tx('Termux\'ta kurulumu başlatayım mı?')),
+        content: Text(
+          Termux.destekleniyor
+              ? tx('Termux\'ta kurulumu başlatayım mı?')
+              : tx('Kurulumu başlatayım mı?'),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),

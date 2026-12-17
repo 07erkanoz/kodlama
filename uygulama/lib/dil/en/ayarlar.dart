@@ -510,4 +510,9 @@ const Map<String, String> enAyarlar = {
   'Süreyi kapat': 'Turn off expiry',
   '  ·  Tailscale\'e ulaşılamıyor, internetten':
       '  ·  Tailscale unreachable, via the internet',
+  'Kurulu olmayanlara dokunup işaretle, "Seçilenleri kur" ile kur: komut köprünün makinesinde bir terminalde hazır yazılır, Enter\'a basıp gerekirse parolanı girersin. Yıldızlılar projelerine göre önerilir.': 'Tap the ones that are not installed to select them, then "Install selected": the command is typed into a terminal on the bridge\'s machine; press Enter and enter your password if asked. Starred ones are suggested for your projects.',
+  'Paket kur': 'Install package',
+  'paket adları, boşlukla ayrılmış': 'package names, separated by spaces',
+  '{x} · {yer}': '{x} · {yer}',
+  'Komut hazır: Enter\'a bas, istenirse parolanı gir. Bitince geri dön; liste yenilenir.': 'The command is ready: press Enter and enter your password if asked. Go back when done; the list refreshes.',
 };
