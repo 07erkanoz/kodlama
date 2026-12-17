@@ -53,10 +53,10 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.39.5"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.40.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -676,6 +676,487 @@ async def grubu_kapat(p: asyncio.subprocess.Process | None, sure: float = 5.0):
             await asyncio.wait_for(p.wait(), sure)
         except asyncio.TimeoutError:
             pass
+
+
+# ---------------------------------------------------------------- ekran denetimi
+#
+# Ajanlar (Claude, Codex…) köprünün makinesinin ekranını görür, fareyi ve klavyeyi kullanır. Varsayılan kapalı:
+# Ayarlar'dan açılır (EV/ekran.json); her oturumda ilk kullanımda onay kartı çıkar. Wayland'de (KDE, GNOME)
+# masaüstünün resmi uzaktan masaüstü portalı kullanılır: ilk seferde masaüstü bir izin penceresi açar, izin
+# hatırlanır. Portal oturumunu ayrı bir yardımcı süreç tutar (--ekran-yardimci): DBus/GLib köprüye girmez.
+
+EKRAN_EN = 1366  # modele giden görüntünün en fazla genişliği (koordinatlar geri ölçeklenir)
+EKRAN_BOSTA = 120  # bu kadar saniye eylem olmazsa portal oturumu kapanır (masaüstündeki gösterge söner)
+
+
+def ekran_ayari() -> dict:
+    try:
+        d = json.loads((EV / "ekran.json").read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def masaustu_ortami() -> dict[str, str]:
+    """Grafik oturumun ortamı. Köprü servisi masaüstünden önce başladıysa WAYLAND_DISPLAY vb. kendi ortamında
+    yoktur: systemd kullanıcı yöneticisinin güncel ortamından alınır."""
+    env = dict(os.environ)
+    if TERMUX or not sys.platform.startswith("linux"):
+        return env
+    try:
+        r = subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, text=True, timeout=5)
+        for satir in r.stdout.splitlines():
+            k, _, v = satir.partition("=")
+            if v and k in ("WAYLAND_DISPLAY", "DISPLAY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XAUTHORITY",
+                           "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"):
+                env[k] = v
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return env
+
+
+def ekran_destegi() -> str | None:
+    """Bu makinede ekran denetimi: "portal" (Wayland/X11, KDE ya da GNOME portalı), None: yapılamaz."""
+    if TERMUX or not sys.platform.startswith("linux"):
+        return None
+    if masaustu_ortami().get("XDG_SESSION_TYPE") not in ("wayland", "x11"):
+        return None
+    try:
+        import dbus  # noqa: F401  (yardımcı süreç kullanır)
+        from gi.repository import GLib  # noqa: F401
+    except ImportError:
+        return None
+    return "portal"
+
+
+def ekran_goruntusu_komutu(env: dict, dosya: Path) -> list[str] | None:
+    masa = (env.get("XDG_CURRENT_DESKTOP") or "").upper()
+    if "KDE" in masa and shutil.which("spectacle"):
+        return ["spectacle", "-b", "-n", "-f", "-o", str(dosya)]
+    if env.get("WAYLAND_DISPLAY") and shutil.which("grim"):
+        return ["grim", str(dosya)]
+    if "GNOME" in masa and shutil.which("gnome-screenshot"):
+        return ["gnome-screenshot", "-f", str(dosya)]
+    if env.get("DISPLAY") and env.get("XDG_SESSION_TYPE") == "x11" and shutil.which("import"):
+        return ["import", "-window", "root", str(dosya)]
+    return None
+
+
+async def ekran_goruntusu_al() -> tuple[bytes, int, int]:
+    """Ekranın PNG görüntüsü ve gerçek boyutu."""
+    env = masaustu_ortami()
+    klasor = EV / "ekran"
+    klasor.mkdir(parents=True, exist_ok=True)
+    dosya = klasor / f"{uuid.uuid4().hex}.png"
+    args = ekran_goruntusu_komutu(env, dosya)
+    if not args:
+        raise RuntimeError(_t("Bu masaüstünde ekran görüntüsü alınamıyor: spectacle (KDE), grim ya da "
+                              "ImageMagick gerekli."))
+    try:
+        kod, out, err = await calistir(args, sure=20, ortam={k: env[k] for k in env if k not in os.environ
+                                                                or os.environ[k] != env[k]})
+        if kod != 0 or not dosya.exists():
+            raise RuntimeError(_t("Ekran görüntüsü alınamadı: {e}", e=kisa((err or out).strip(), 300)))
+        png = dosya.read_bytes()
+    finally:
+        try:
+            dosya.unlink()
+        except OSError:
+            pass
+    if png[:8] != b"\x89PNG\r\n\x1a\n":
+        raise RuntimeError(_t("Ekran görüntüsü okunamadı"))
+    w, h = struct.unpack(">II", png[16:24])
+    return png, w, h
+
+
+def ekran_goruntusu_hazirla(png: bytes, w: int, h: int) -> tuple[str, str, int, int]:
+    """Modele gidecek görüntü: Pillow varsa EKRAN_EN genişliğe küçültülmüş JPEG, yoksa PNG. (base64, tür, g, y)"""
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(png)).convert("RGB")
+        if w > EKRAN_EN:
+            im = im.resize((EKRAN_EN, round(h * EKRAN_EN / w)), Image.LANCZOS)
+        b = io.BytesIO()
+        im.save(b, "JPEG", quality=80)
+        return base64.b64encode(b.getvalue()).decode(), "image/jpeg", im.width, im.height
+    except ImportError:
+        return base64.b64encode(png).decode(), "image/png", w, h
+
+
+class EkranYardimcisi:
+    """Portal oturumunu tutan yardımcı süreç (tek, bütün oturumlar için). JSON satırlarıyla konuşulur."""
+
+    def __init__(self):
+        self.p: asyncio.subprocess.Process | None = None
+        self.kilit = asyncio.Lock()
+        self.son = 0.0
+        self._bekci: asyncio.Task | None = None
+
+    async def iste(self, m: dict) -> dict:
+        async with self.kilit:
+            if not self.p or self.p.returncode is not None:
+                self.p = await asyncio.create_subprocess_exec(
+                    sys.executable, str(Path(__file__).resolve()), "--ekran-yardimci", str(EV.resolve()),
+                    dil_argumani(),
+                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL, env=masaustu_ortami(), start_new_session=True)
+            try:
+                self.p.stdin.write((json.dumps(m, ensure_ascii=False) + "\n").encode())
+                await self.p.stdin.drain()
+                # İlk açılışta masaüstü izin penceresi kullanıcıyı bekler.
+                satir = await asyncio.wait_for(self.p.stdout.readline(), 200)
+            except (asyncio.TimeoutError, OSError, ConnectionError):
+                await self.kapat()
+                raise RuntimeError(_t("Ekran denetimi yanıt vermedi (masaüstü izin penceresi onaylanmadı mı?)"))
+            if not satir:
+                await self.kapat()
+                raise RuntimeError(_t("Ekran denetimi yardımcısı kapandı"))
+            self.son = time.monotonic()
+            if not self._bekci or self._bekci.done():
+                self._bekci = asyncio.create_task(self._bosta_kapat())
+            y = json.loads(satir)
+            if y.get("hata"):
+                raise RuntimeError(y["hata"])
+            return y
+
+    async def _bosta_kapat(self):
+        while self.p and self.p.returncode is None:
+            await asyncio.sleep(15)
+            if time.monotonic() - self.son > EKRAN_BOSTA and not self.kilit.locked():
+                await self.kapat()
+
+    async def kapat(self):
+        p, self.p = self.p, None
+        if p:
+            await grubu_kapat(p, 3)
+
+
+EKRAN = EkranYardimcisi()
+
+# Klavye: X keysym'leri. Türkçe harflerin eski (Latin-3/9) keysym'leri yerleşimde bulunur; diğer Unicode
+# karakterler 0x01000000 + kod noktası ile gönderilir.
+_KEYSYM_OZEL = {"ğ": 0x2BB, "Ğ": 0x2AB, "ş": 0x1BA, "Ş": 0x1AA, "ı": 0x2B9, "İ": 0x2A9, "\n": 0xFF0D,
+                "\t": 0xFF09, "€": 0x20AC}
+_TUSLAR = {
+    "ctrl": 0xFFE3, "control": 0xFFE3, "shift": 0xFFE1, "alt": 0xFFE9, "altgr": 0xFE03, "super": 0xFFEB,
+    "meta": 0xFFEB, "win": 0xFFEB, "cmd": 0xFFEB, "enter": 0xFF0D, "return": 0xFF0D, "tab": 0xFF09,
+    "esc": 0xFF1B, "escape": 0xFF1B, "backspace": 0xFF08, "delete": 0xFFFF, "del": 0xFFFF, "insert": 0xFF63,
+    "home": 0xFF50, "end": 0xFF57, "pageup": 0xFF55, "pagedown": 0xFF56, "up": 0xFF52, "down": 0xFF54,
+    "left": 0xFF51, "right": 0xFF53, "space": 0x20, "menu": 0xFF67, "printscreen": 0xFF61, "print": 0xFF61,
+    **{f"f{i}": 0xFFBD + i for i in range(1, 13)},
+}
+
+
+def karakter_keysym(c: str) -> int:
+    if c in _KEYSYM_OZEL:
+        return _KEYSYM_OZEL[c]
+    n = ord(c)
+    if 0x20 <= n <= 0x7E or 0xA0 <= n <= 0xFF:
+        return n
+    return 0x01000000 + n
+
+
+def tus_keysymleri(tuslar: str) -> list[int]:
+    """"ctrl+shift+t", "enter", "alt+F4" → keysym listesi (sırayla basılır, tersine bırakılır)."""
+    out = []
+    for p in [x.strip() for x in tuslar.replace(" ", "").split("+") if x.strip()]:
+        k = _TUSLAR.get(p.lower())
+        if k is None:
+            if len(p) != 1:
+                raise ValueError(_t("bilinmeyen tuş: {t}", t=p))
+            k = karakter_keysym(p.lower() if len(out) else p)
+        out.append(k)
+    if not out:
+        raise ValueError(_t("tuş verilmedi"))
+    return out
+
+
+def ekran_yardimcisi(ev: Path):
+    """--ekran-yardimci: portal (RemoteDesktop + ScreenCast) oturumunu tutar; stdin'den JSON komut, stdout'a yanıt.
+    İzin belirteci ev/ekran-izni'nde saklanır: ilk seferden sonra masaüstü yeniden sormaz."""
+    import dbus
+    from dbus.mainloop.glib import DBusGMainLoop
+    from gi.repository import GLib
+
+    DBusGMainLoop(set_as_default=True)
+    bus = dbus.SessionBus()
+    portal = bus.get_object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
+    rd = dbus.Interface(portal, "org.freedesktop.portal.RemoteDesktop")
+    sc = dbus.Interface(portal, "org.freedesktop.portal.ScreenCast")
+    gonderen = bus.get_unique_name()[1:].replace(".", "_")
+    izin_dosyasi = ev / "ekran-izni"
+    dongu = GLib.MainLoop()
+    d: dict = {}  # oturum, dugum, genislik, yukseklik
+
+    def istek(cagri, *args, secenekler, sure=180):
+        tok = "atolye" + uuid.uuid4().hex[:10]
+        yol = f"/org/freedesktop/portal/desktop/request/{gonderen}/{tok}"
+        sonuc: dict = {}
+
+        def yanit(kod, veri):
+            sonuc["kod"], sonuc["veri"] = int(kod), veri
+            dongu.quit()
+
+        alici = bus.add_signal_receiver(yanit, "Response", "org.freedesktop.portal.Request", path=yol)
+        zaman = GLib.timeout_add_seconds(sure, dongu.quit)
+        try:
+            cagri(*args, dict(secenekler, handle_token=tok))
+            dongu.run()
+        finally:
+            alici.remove()
+            if "kod" in sonuc:
+                GLib.source_remove(zaman)
+        if sonuc.get("kod") != 0:
+            raise RuntimeError(_t("Masaüstü ekran denetimine izin vermedi") if sonuc.get("kod") == 1
+                               else _t("Masaüstü yanıt vermedi"))
+        return sonuc["veri"]
+
+    def oturum_ac():
+        v = istek(rd.CreateSession, secenekler={"session_handle_token": "atolye" + uuid.uuid4().hex[:8]})
+        oturum = v["session_handle"]
+        sec = {"types": dbus.UInt32(3), "persist_mode": dbus.UInt32(2)}
+        try:
+            eski = izin_dosyasi.read_text().strip()
+        except OSError:
+            eski = ""
+        if eski:
+            sec["restore_token"] = eski
+        istek(rd.SelectDevices, oturum, secenekler=sec)
+        istek(sc.SelectSources, oturum, secenekler={"types": dbus.UInt32(1), "multiple": False})
+        v = istek(rd.Start, oturum, "", secenekler={})
+        if v.get("restore_token"):
+            izin_dosyasi.write_text(str(v["restore_token"]))
+            os.chmod(izin_dosyasi, 0o600)
+        akis = (v.get("streams") or [None])[0]
+        if not akis:
+            raise RuntimeError(_t("Masaüstü ekran akışı vermedi"))
+        boyut = dict(akis[1]).get("size") or (0, 0)
+        d.update(oturum=oturum, dugum=dbus.UInt32(int(akis[0])), genislik=int(boyut[0]),
+                 yukseklik=int(boyut[1]))
+        shift_temizle()
+
+    def tasi(x, y):
+        rd.NotifyPointerMotionAbsolute(d["oturum"], {}, d["dugum"], float(x), float(y))
+
+    def dugme(kod, basili):
+        rd.NotifyPointerButton(d["oturum"], {}, dbus.Int32(kod), dbus.UInt32(1 if basili else 0))
+
+    def keysym(k, basili):
+        rd.NotifyKeyboardKeysym(d["oturum"], {}, dbus.Int32(k), dbus.UInt32(1 if basili else 0))
+
+    def panodan_yapistir(metin: str, terminal: bool) -> bool:
+        """Metni panoya koyup Ctrl+V (terminalde Ctrl+Shift+V) ile yapıştırır: klavye düzeninden ve Türkçe
+        karakterlerden bağımsız. Panonun önceki metni geri konur. Pano aracı yoksa False."""
+        wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
+        koy = ["wl-copy"] if wayland and shutil.which("wl-copy") else \
+            ["xclip", "-selection", "clipboard"] if shutil.which("xclip") else None
+        al = ["wl-paste", "--no-newline"] if wayland and shutil.which("wl-paste") else \
+            ["xclip", "-selection", "clipboard", "-o"] if shutil.which("xclip") else None
+        if not koy:
+            return False
+        eski = None
+        try:
+            if al and wayland:
+                turler = subprocess.run(["wl-paste", "--list-types"], capture_output=True, text=True, timeout=3).stdout
+                if "text/plain" in turler:
+                    eski = subprocess.run(al, capture_output=True, timeout=3).stdout
+            elif al:
+                eski = subprocess.run(al, capture_output=True, timeout=3).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            eski = None
+        try:
+            subprocess.run(koy, input=metin.encode(), timeout=5, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        time.sleep(0.15)
+        # Ctrl/Shift tuş koduyla; "v" keysym'le (F klavyede v başka tuşta: portal etkin düzene göre bulur)
+        degistirici = [29, 42] if terminal else [29]
+        try:
+            for kod in degistirici:
+                rd.NotifyKeyboardKeycode(d["oturum"], {}, dbus.Int32(kod), dbus.UInt32(1))
+                time.sleep(0.02)
+            keysym(0x76, True)
+            keysym(0x76, False)
+        finally:
+            for kod in reversed(degistirici):
+                rd.NotifyKeyboardKeycode(d["oturum"], {}, dbus.Int32(kod), dbus.UInt32(0))
+        time.sleep(0.4)  # uygulama panoyu okusun
+        if eski is not None:
+            try:
+                subprocess.run(koy, input=eski, timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        return True
+
+    def shift_temizle(altgr: bool = False):
+        """Basılı kalmış Shift'i (altgr ise AltGr'yi de) bırakır: KDE, keysym'le büyük harf ya da @ { gibi
+        işaret yazarken Shift/AltGr'ye basıp bırakmayabiliyor; kullanıcının gerçek klavyesi de öyle kalır.
+        Yalnız bırakmak yetmez (basan cihaz başkası): bas-bırak gerekir. Shift'e tek başına basmak zararsız;
+        sağ Alt'a (ABD düzeninde AltGr değil) yalnız gerektiğinde basılır."""
+        for kod in ((100, 42, 54) if altgr else (42, 54)):  # AltGr, sol ve sağ Shift (evdev)
+            rd.NotifyKeyboardKeycode(d["oturum"], {}, dbus.Int32(kod), dbus.UInt32(1))
+            rd.NotifyKeyboardKeycode(d["oturum"], {}, dbus.Int32(kod), dbus.UInt32(0))
+
+    def uygula(m: dict):
+        op = m.get("op")
+        if op == "baslat":
+            return
+        if op in ("tasi", "tikla", "kaydir"):
+            tasi(m["x"], m["y"])
+        if op == "tikla":
+            kod = {"sol": 272, "sag": 273, "orta": 274}.get(m.get("dugme") or "sol", 272)
+            for _ in range(2 if m.get("cift") else 1):
+                dugme(kod, True)
+                time.sleep(0.03)
+                dugme(kod, False)
+                time.sleep(0.08)
+        elif op == "kaydir":
+            rd.NotifyPointerAxisDiscrete(d["oturum"], {}, dbus.UInt32(0), dbus.Int32(int(m.get("miktar") or 3)))
+        elif op == "yaz":
+            metin = str(m.get("metin") or "")
+            tustan = False
+            try:
+                if not (metin and panodan_yapistir(metin, bool(m.get("terminal")))):
+                    tustan = True
+                    for c in metin:  # pano aracı yoksa tuş tuş (yalnız düzene uyan karakterler güvenilir)
+                        k = karakter_keysym(c)
+                        keysym(k, True)
+                        keysym(k, False)
+                        time.sleep(0.012)
+            finally:
+                shift_temizle(altgr=tustan)
+        elif op == "tus":
+            ks = tus_keysymleri(str(m.get("tuslar") or ""))
+            try:
+                for k in ks:
+                    keysym(k, True)
+                    time.sleep(0.02)
+            finally:
+                for k in reversed(ks):
+                    keysym(k, False)
+                shift_temizle(altgr=any(0x21 <= k <= 0x7E and not chr(k).isalnum() for k in ks))
+
+    for satir in sys.stdin:
+        try:
+            m = json.loads(satir)
+        except ValueError:
+            continue
+        try:
+            for deneme in (1, 2):
+                if "oturum" not in d:
+                    oturum_ac()
+                try:
+                    uygula(m)
+                    break
+                except dbus.exceptions.DBusException:
+                    d.clear()  # oturum kapanmış (kullanıcı göstergeden sonlandırdı): yeniden aç
+                    if deneme == 2:
+                        raise
+            y = {"tamam": True, "genislik": d.get("genislik"), "yukseklik": d.get("yukseklik")}
+        except Exception as e:  # noqa: BLE001 — her hata yanıt olarak döner, yardımcı yaşar
+            y = {"hata": str(e) or type(e).__name__}
+        sys.stdout.write(json.dumps(y, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
+def ekran_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
+    """Ekran denetimi açıksa bu makinedeki ana oturumlara ekran araçları (ekran MCP'si)."""
+    if (o.sunucu or o.istemci or isinstance(o, ClaudeYardimci) or not o.k.port
+            or not ekran_ayari().get("acik") or not ekran_destegi()):
+        return {}
+    return {"ekran": {"command": sys.executable,
+                      "args": [str(Path(__file__).resolve()), "--ekran-mcp", str(EV.resolve()),
+                               str(o.k.port), o.id, dil_argumani()]}}
+
+
+def ekran_mcp(ev: Path, port: int, oturum: str):
+    """--ekran-mcp: ajana ekran araçları (stdio MCP). Her çağrı köprüye gider; köprü onayı ve ölçeklemeyi yapar."""
+    from websockets.asyncio.client import connect
+
+    async def iste(m: dict) -> dict:
+        token = (ev / "token").read_text().strip()
+        async with connect(f"ws://127.0.0.1:{port}", max_size=None, open_timeout=10) as w:
+            await w.send(json.dumps({"no": 1, "op": "hello", "token": token}))
+            await w.send(json.dumps({"no": 2, "ana": oturum, **m}, ensure_ascii=False))
+            while True:
+                y = json.loads(await asyncio.wait_for(w.recv(), 400))
+                if y.get("no") == 1 and y.get("hata"):
+                    raise RuntimeError(_t("köprü anahtarı kabul etmedi"))
+                if y.get("no") == 2:
+                    if y.get("hata"):
+                        raise RuntimeError(y["hata"])
+                    return y.get("sonuc") or {}
+
+    xy = {"x": {"type": "number", "description": _t("Son ekran görüntüsündeki yatay konum (piksel).")},
+          "y": {"type": "number", "description": _t("Son ekran görüntüsündeki dikey konum (piksel).")}}
+    araclar = [
+        {"name": "ekran_goruntusu",
+         "description": _t("Kullanıcının bilgisayar ekranının görüntüsünü alır. Bilgisayarı kullanmadan önce ve her "
+                           "eylemden sonra yeniden al; koordinatları hep son görüntüye göre ver. Parola alanlarına "
+                           "yazma; ödeme, silme, gönderme gibi geri alınamaz adımlardan önce kullanıcıya sor. "
+                           "Komutla yapılabilecek işi (dosya, kurulum) ekranla değil komutla yap."),
+         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "tikla", "description": _t("Ekranda bir noktaya tıklar."),
+         "inputSchema": {"type": "object", "properties": {
+             **xy, "dugme": {"type": "string", "enum": ["sol", "sag", "orta"]},
+             "cift": {"type": "boolean", "description": _t("Çift tıklama")}}, "required": ["x", "y"]}},
+        {"name": "imleci_tasi", "description": _t("Fare imlecini bir noktaya götürür (üzerine gelme menüleri için)."),
+         "inputSchema": {"type": "object", "properties": xy, "required": ["x", "y"]}},
+        {"name": "yaz", "description": _t("Odaktaki alana metin yazar (önce alana tıkla). Metin yapıştırılarak "
+                                          "girilir; Enter için ayrıca tus aracını kullan."),
+         "inputSchema": {"type": "object", "properties": {
+             "metin": {"type": "string"},
+             "terminal": {"type": "boolean", "description": _t("Odak bir terminaldeyse true (Ctrl+Shift+V ile "
+                                                               "yapıştırılır).")}},
+             "required": ["metin"]}},
+        {"name": "tus", "description": _t("Tuş ya da kısayol basar, ör. enter, esc, ctrl+c, alt+tab, ctrl+shift+t."),
+         "inputSchema": {"type": "object", "properties": {"tuslar": {"type": "string"}}, "required": ["tuslar"]}},
+        {"name": "kaydir", "description": _t("Bir noktanın üzerinde kaydırır; miktar pozitifse aşağı, negatifse yukarı."),
+         "inputSchema": {"type": "object", "properties": {**xy, "miktar": {"type": "integer"}},
+                         "required": ["x", "y", "miktar"]}},
+    ]
+
+    def calis(ad: str, a: dict) -> list[dict]:
+        if ad == "ekran_goruntusu":
+            y = asyncio.run(iste({"op": "ekran_goruntusu"}))
+            return [{"type": "image", "data": y["veri"], "mimeType": y["tur"]},
+                    {"type": "text", "text": _t("Görüntü {g}x{y} piksel; koordinatları bu görüntüye göre ver.",
+                                                g=y["genislik"], y=y["yukseklik"])}]
+        eylem = {"tikla": "tikla", "imleci_tasi": "tasi", "yaz": "yaz", "tus": "tus", "kaydir": "kaydir"}.get(ad)
+        if not eylem:
+            raise RuntimeError(_t("bilinmeyen araç"))
+        asyncio.run(iste({"op": "ekran_eylem", "eylem": eylem, **a}))
+        return [{"type": "text", "text": _t("Yapıldı. Sonucu görmek için ekran_goruntusu al.")}]
+
+    def yaz(o):
+        sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+    for satir in sys.stdin:
+        try:
+            m = json.loads(satir)
+        except ValueError:
+            continue
+        no, yontem = m.get("id"), m.get("method")
+        if no is None:
+            continue
+        if yontem == "initialize":
+            yaz({"jsonrpc": "2.0", "id": no, "result": {
+                "protocolVersion": (m.get("params") or {}).get("protocolVersion") or "2025-06-18",
+                "capabilities": {"tools": {}}, "serverInfo": {"name": "atolye-ekran", "version": SURUM}}})
+        elif yontem == "tools/list":
+            yaz({"jsonrpc": "2.0", "id": no, "result": {"tools": araclar}})
+        elif yontem == "tools/call":
+            prm = m.get("params") or {}
+            try:
+                icerik, hata = calis(prm.get("name") or "", prm.get("arguments") or {}), False
+            except Exception as h:  # noqa: BLE001
+                icerik, hata = [{"type": "text", "text": str(h) or type(h).__name__}], True
+            yaz({"jsonrpc": "2.0", "id": no, "result": {"content": icerik, "isError": hata}})
+        else:
+            yaz({"jsonrpc": "2.0", "id": no, "error": {"code": -32601, "message": "desteklenmiyor"}})
 
 
 def _sonuc(kod, out, err, ok_mesaj=""):
@@ -3247,7 +3728,7 @@ class ClaudeOturum(Oturum):
         rehber = self.rehber()
         if (not_ := atolye_notu(self)):
             rehber = not_ + (f"\n\n{rehber}" if rehber else "")
-        tanim = oturum_mcp_tanimi(self)
+        tanim = {**oturum_mcp_tanimi(self), **ekran_mcp_tanimi(self)}
         dis = istemci_mcp_tanimi(self)
         mak = makine_mcp_tanimi(self)
         if tanim or dis or mak:
@@ -4068,6 +4549,7 @@ class CodexOturum(Oturum):
         # Uzak oturumda Codex o makinede çalışır: bu cihazın kabuk MCP'si orada yoktur.
         mcp = {} if self.sunucu or self.istemci else cihaz_mcp_tanimlari(self)
         mcp.update(oturum_mcp_tanimi(self))
+        mcp.update(ekran_mcp_tanimi(self))
         mcp.update(istemci_mcp_tanimi(self))
         for ad, t in mcp.items():
             # default_tools_approval_mode: Codex Atölye'nin kendi araçları (makineler, oturumlar, cihaz_*,
@@ -4871,6 +5353,7 @@ class AcpOturum(Oturum):
         tanim = {} if self.sunucu or self.istemci else cli_mcp_sunuculari()
         tanim.update({} if self.sunucu or self.istemci else cihaz_mcp_tanimlari(self))
         tanim.update(oturum_mcp_tanimi(self))
+        tanim.update(ekran_mcp_tanimi(self))
         tanim.update(istemci_mcp_tanimi(self))
         return [{"name": ad, "command": t["command"], "args": t["args"],
                  "env": [{"name": k, "value": str(v)} for k, v in (t.get("env") or {}).items()]}
@@ -6926,6 +7409,53 @@ class Kopru:
         return {"durum": "bitti", "kod": kod,
                 "metin": _t("Kullanıcı komutu çalıştırdı; çıkış kodu {kod}.\nÇıktı (son kısım):\n{cikti}", kod=kod, cikti=kisa(cikti[-4000:], 4000))}
 
+    async def ekran_istegi(self, op: str, m: dict) -> dict:
+        """Ajanın ekran MCP'sinden: görüntü ya da eylem. İlk kullanımda onay kartı; koordinatlar modelin gördüğü
+        (küçültülmüş) görüntüden masaüstü akışının boyutuna çevrilir."""
+        o = self.oturumlar.get(str(m.get("ana") or ""))
+        if not o:
+            raise ValueError(_t("oturum bulunamadı"))
+        if not ekran_ayari().get("acik"):
+            raise PermissionError(_t("Bilgisayar kontrolü kapalı: kullanıcı Atölye'de Ayarlar'dan açmalı."))
+        if not getattr(o, "ekran_izinli", False):
+            karar = await o.kopru_onayi(_t("Bilgisayar kontrolü"),
+                                        _t("{ajan} ekranını görmek, fareyi ve klavyeyi kullanmak istiyor",
+                                           ajan=ajanin_adi(o.ajan)), {})
+            if karar not in ("izin", "hep"):
+                raise PermissionError(_t("Kullanıcı bilgisayar kontrolüne izin vermedi; ekranı kullanma."))
+            o.ekran_izinli = True
+        if op == "ekran_goruntusu":
+            akis = await EKRAN.iste({"op": "baslat"})  # ilk seferde masaüstü izin penceresi
+            png, w, h = await ekran_goruntusu_al()
+            veri, tur, gw, gy = await asyncio.to_thread(ekran_goruntusu_hazirla, png, w, h)
+            o.ekran_olcek = (gw, gy, akis.get("genislik") or w, akis.get("yukseklik") or h)
+            return {"veri": veri, "tur": tur, "genislik": gw, "yukseklik": gy}
+        olcek = getattr(o, "ekran_olcek", None)
+        if not olcek:
+            raise ValueError(_t("Önce ekran_goruntusu al; koordinatlar ona göre verilir."))
+        gw, gy, aw, ay = olcek
+        eylem = str(m.get("eylem") or "")
+        istek = {"op": eylem}
+        if eylem in ("tikla", "tasi", "kaydir"):
+            x, y = float(m.get("x")), float(m.get("y"))
+            if not (0 <= x <= gw and 0 <= y <= gy):
+                raise ValueError(_t("Koordinat görüntünün dışında ({g}x{y})", g=gw, y=gy))
+            istek.update(x=x * aw / gw, y=y * ay / gy)
+        if eylem == "tikla":
+            istek.update(dugme=m.get("dugme") or "sol", cift=bool(m.get("cift")))
+        elif eylem == "kaydir":
+            istek["miktar"] = int(m.get("miktar") or 3)
+        elif eylem == "yaz":
+            istek["metin"] = str(m.get("metin") or "")[:5000]
+            istek["terminal"] = bool(m.get("terminal"))
+        elif eylem == "tus":
+            tus_keysymleri(str(m.get("tuslar") or ""))  # geçersizse burada hata
+            istek["tuslar"] = str(m.get("tuslar") or "")
+        elif eylem != "tasi":
+            raise ValueError(_t("bilinmeyen ekran eylemi"))
+        await EKRAN.iste(istek)
+        return {}
+
     async def kullaniciya_gonder(self, o: "Oturum", yol: str, aciklama: str, makine: str) -> dict:
         """Ajanın "kullaniciya_gonder" aracı: oturumun ürettiği bir dosyayı (APK, rapor, arşiv) kullanıcıya verir.
         Makine yoksa dosya köprünün teslim klasörüne kopyalanır, sohbete kart düşer: Android'de APK kurulur,
@@ -7711,6 +8241,18 @@ class Kopru:
             else:
                 await o.gonder(metin, ekler)
             return {}
+        if op in ("ekran_goruntusu", "ekran_eylem"):
+            return await self.ekran_istegi(op, m)
+        if op == "ekran_durum":
+            return {"acik": bool(ekran_ayari().get("acik")), "destek": ekran_destegi()}
+        if op == "ekran_ayar":
+            EV.mkdir(parents=True, exist_ok=True)
+            (EV / "ekran.json").write_text(json.dumps({"acik": bool(m.get("acik"))}), encoding="utf-8")
+            if not m.get("acik"):
+                await EKRAN.kapat()
+                for o in self.oturumlar.values():
+                    o.ekran_izinli = False
+            return {"acik": bool(m.get("acik")), "destek": ekran_destegi()}
         if op == "sikistir":
             o = self._oturum(m)
             if not isinstance(o, ClaudeOturum) or getattr(o, "asistan", False):
@@ -7720,6 +8262,7 @@ class Kopru:
         if op == "durdur":
             o = self._oturum(m)
             o._inc_durdu = True
+            o.ekran_izinli = False  # bilgisayar kontrolü yeniden onay ister
             o.kopru_onaylarini_reddet()
             await o.durdur()
             return {}
@@ -9908,6 +10451,64 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    'Bu masaüstünde ekran görüntüsü alınamıyor: spectacle (KDE), grim ya da ImageMagick gerekli.':
+        "Can't take screenshots on this desktop: spectacle (KDE), grim or ImageMagick is needed.",
+    'Ekran görüntüsü alınamadı: {e}':
+        'Could not take a screenshot: {e}',
+    'Ekran görüntüsü okunamadı':
+        'Could not read the screenshot',
+    'Ekran denetimi yanıt vermedi (masaüstü izin penceresi onaylanmadı mı?)':
+        "Computer control did not respond (was the desktop's permission dialog not approved?)",
+    'Ekran denetimi yardımcısı kapandı':
+        'The computer control helper exited',
+    'bilinmeyen tuş: {t}':
+        'unknown key: {t}',
+    'tuş verilmedi':
+        'no key given',
+    'Masaüstü ekran denetimine izin vermedi':
+        'The desktop did not allow computer control',
+    'Masaüstü yanıt vermedi':
+        'The desktop did not respond',
+    'Masaüstü ekran akışı vermedi':
+        'The desktop did not provide a screen stream',
+    'Son ekran görüntüsündeki yatay konum (piksel).':
+        'Horizontal position in the last screenshot (pixels).',
+    'Son ekran görüntüsündeki dikey konum (piksel).':
+        'Vertical position in the last screenshot (pixels).',
+    'Kullanıcının bilgisayar ekranının görüntüsünü alır. Bilgisayarı kullanmadan önce ve her eylemden sonra yeniden al; koordinatları hep son görüntüye göre ver. Parola alanlarına yazma; ödeme, silme, gönderme gibi geri alınamaz adımlardan önce kullanıcıya sor. Komutla yapılabilecek işi (dosya, kurulum) ekranla değil komutla yap.':
+        "Takes a screenshot of the user's computer screen. Take one before using the computer and again after every action; always give coordinates relative to the last screenshot. Don't type into password fields; ask the user before irreversible steps such as paying, deleting or sending. Do work that a command can do (files, installs) with commands, not through the screen.",
+    'Ekranda bir noktaya tıklar.':
+        'Clicks a point on the screen.',
+    'Çift tıklama':
+        'Double click',
+    'Fare imlecini bir noktaya götürür (üzerine gelme menüleri için).':
+        'Moves the mouse pointer to a point (for hover menus).',
+    'Odaktaki alana metin yazar (önce alana tıkla). Metin yapıştırılarak girilir; Enter için ayrıca tus aracını kullan.':
+        'Types text into the focused field (click the field first). The text is pasted; use the tus tool for Enter.',
+    'Odak bir terminaldeyse true (Ctrl+Shift+V ile yapıştırılır).':
+        'true if the focus is in a terminal (pasted with Ctrl+Shift+V).',
+    'Tuş ya da kısayol basar, ör. enter, esc, ctrl+c, alt+tab, ctrl+shift+t.':
+        'Presses a key or shortcut, e.g. enter, esc, ctrl+c, alt+tab, ctrl+shift+t.',
+    'Bir noktanın üzerinde kaydırır; miktar pozitifse aşağı, negatifse yukarı.':
+        'Scrolls over a point; a positive amount scrolls down, negative up.',
+    'Görüntü {g}x{y} piksel; koordinatları bu görüntüye göre ver.':
+        'The image is {g}x{y} pixels; give coordinates relative to this image.',
+    'Yapıldı. Sonucu görmek için ekran_goruntusu al.':
+        'Done. Take ekran_goruntusu to see the result.',
+    "Bilgisayar kontrolü kapalı: kullanıcı Atölye'de Ayarlar'dan açmalı.":
+        'Computer control is off: the user must turn it on in Atölye Settings.',
+    'Bilgisayar kontrolü':
+        'Computer control',
+    '{ajan} ekranını görmek, fareyi ve klavyeyi kullanmak istiyor':
+        '{ajan} wants to see your screen and use the mouse and keyboard',
+    'Kullanıcı bilgisayar kontrolüne izin vermedi; ekranı kullanma.':
+        "The user didn't allow computer control; don't use the screen.",
+    'Önce ekran_goruntusu al; koordinatlar ona göre verilir.':
+        'Take ekran_goruntusu first; coordinates are relative to it.',
+    'Koordinat görüntünün dışında ({g}x{y})':
+        'Coordinate outside the image ({g}x{y})',
+    'bilinmeyen ekran eylemi':
+        'unknown screen action',
     "ajan çalışırken sıkıştırılamaz; iş bitince yeniden dene":
         "can't compact while the agent is working; try again when it finishes",
     "bu oturumda sıkıştırma yok (yalnız Claude Code)": "compacting is not available in this session (Claude Code only)",
@@ -10901,6 +11502,12 @@ def main():
         return
     if len(sys.argv) == 5 and sys.argv[1] == "--istemci-mcp":
         istemci_mcp(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4])
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "--ekran-yardimci":
+        ekran_yardimcisi(Path(sys.argv[2]))
+        return
+    if len(sys.argv) == 5 and sys.argv[1] == "--ekran-mcp":
+        ekran_mcp(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4])
         return
     if len(sys.argv) == 5 and sys.argv[1] == "--oturumlar-mcp":
         oturumlar_mcp(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4])

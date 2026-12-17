@@ -522,6 +522,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                     _ProjeIzinleriBolumu(calisma: c),
                   if (_k('ajanlar') && c.yetenek('dis_istemci'))
                     _BagliUygulamalarBolumu(calisma: c),
+                  if (_k('ajanlar') && c.yetenek('ekran'))
+                    _BilgisayarKontroluBolumu(calisma: c),
                   if (_k('otomasyon'))
                     _Bolum(
                       simge: Icons.schedule_outlined,
@@ -3394,6 +3396,89 @@ class _IstemlerBolumuState extends State<_IstemlerBolumu> {
 /// Atölye'nin köprüsüne izinle bağlanan başka uygulamalar (ör. Folio): her
 /// birinin ayrı anahtarı vardır, yalnız kendi sohbetlerini görür. İzin buradan
 /// kaldırılır; uygulamanın sohbetleri de silinir.
+/// Ajanların köprünün makinesinin ekranını görüp fareyi ve klavyeyi
+/// kullanması (varsayılan kapalı). Açıkken her sohbette ilk kullanımda onay
+/// kartı çıkar; ilk seferde masaüstü de bir izin penceresi açar.
+class _BilgisayarKontroluBolumu extends StatefulWidget {
+  const _BilgisayarKontroluBolumu({required this.calisma});
+  final Calisma calisma;
+
+  @override
+  State<_BilgisayarKontroluBolumu> createState() =>
+      _BilgisayarKontroluBolumuState();
+}
+
+class _BilgisayarKontroluBolumuState extends State<_BilgisayarKontroluBolumu> {
+  Map<String, dynamic>? _d;
+  String? _hata;
+  bool _yaziliyor = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _yukle();
+  }
+
+  Future<void> _yukle([Map<String, dynamic>? istek]) async {
+    try {
+      final r = await widget.calisma.istemci.iste(
+        istek == null ? 'ekran_durum' : 'ekran_ayar',
+        istek ?? {},
+      );
+      if (mounted) {
+        setState(() {
+          _d = r;
+          _hata = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _hata = '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final d = _d;
+    final destek = d?['destek'] != null;
+    return _Bolum(
+      simge: Icons.mouse_outlined,
+      baslik: tx('Bilgisayar kontrolü'),
+      aciklama: tx(
+        'Açıkken Claude, Codex ve diğer ajanlar köprünün makinesinin ekranını görür, '
+        'fareyi ve klavyeyi kullanır (ör. bir uygulamada iş yapar, bir ayarı değiştirir). '
+        'Her sohbette ilk kullanımda onayın sorulur; ilk seferde masaüstü de bir izin '
+        'penceresi açar. "Durdur" izni geri alır. Yeni başlayan sohbetlerde geçerlidir.',
+      ),
+      child: _hata != null
+          ? Text(_hata!, style: TextStyle(color: t.colorScheme.error))
+          : d == null
+          ? const LinearProgressIndicator()
+          : !destek
+          ? Text(
+              tx(
+                'Bu makinede kullanılamaz: Wayland ya da X11 masaüstü ve python-dbus gerekli '
+                '(telefonda ve sunucuda yok).',
+              ),
+              style: t.textTheme.bodySmall,
+            )
+          : SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tx('Ajanlar bilgisayarı kullanabilsin')),
+              subtitle: Text(widget.calisma.kopruEtiketi),
+              value: d['acik'] == true,
+              onChanged: _yaziliyor
+                  ? null
+                  : (v) async {
+                      setState(() => _yaziliyor = true);
+                      await _yukle({'acik': v});
+                      if (mounted) setState(() => _yaziliyor = false);
+                    },
+            ),
+    );
+  }
+}
+
 class _BagliUygulamalarBolumu extends StatefulWidget {
   const _BagliUygulamalarBolumu({required this.calisma});
   final Calisma calisma;
