@@ -56,7 +56,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.44.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.44.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota"]
@@ -2346,6 +2346,14 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
     EYLEM = {"tikla": "tikla", "imleci_tasi": "tasi", "yaz": "yaz", "tus": "tus", "kaydir": "kaydir",
              "surukle": "surukle", "uygulama_ac": "uygulama_ac", "bekle": "bekle"}
 
+    def oge_alani(a: dict) -> dict:
+        """Modelin verdiği öğe numarası (no) köprüye "oge" olarak gider: "no" köprü protokolünde isteğin
+        numarasıdır, karışırsa her istek bir öğe numarası taşıyor sanılır."""
+        d = {k: v for k, v in a.items() if k != "no"}
+        if a.get("no") is not None:
+            d["oge"] = a["no"]
+        return d
+
     def sonuc_icerigi(y: dict, on: str = "") -> list[dict]:
         icerik = [{"type": "text", "text": (on + "\n\n" if on else "") + (y.get("metin") or "")}]
         if y.get("veri"):
@@ -2365,7 +2373,7 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
         if ad == "ekran_ogeleri":
             return [{"type": "text", "text": asyncio.run(iste({"op": "ekran_ogeleri"})).get("metin") or ""}]
         if ad == "toplu":
-            adimlar = [{**x, "eylem": EYLEM.get(str(x.get("eylem")), str(x.get("eylem")))}
+            adimlar = [{**oge_alani(x), "eylem": EYLEM.get(str(x.get("eylem")), str(x.get("eylem")))}
                        for x in a.get("adimlar") or [] if isinstance(x, dict)]
             y = asyncio.run(iste({"op": "ekran_toplu", "adimlar": adimlar, "goruntu": bool(a.get("goruntu"))}))
             on = _t("{n} adım yapıldı.", n=len(adimlar)) + (" " + _t("{ad} açıldı.", ad=y["acilan"])
@@ -2374,7 +2382,7 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
         eylem = EYLEM.get(ad)
         if not eylem or eylem == "bekle":
             raise RuntimeError(_t("bilinmeyen araç"))
-        y = asyncio.run(iste({"op": "ekran_eylem", "eylem": eylem, **a}))
+        y = asyncio.run(iste({"op": "ekran_eylem", "eylem": eylem, **oge_alani(a)}))
         on = _t("{ad} açıldı. ", ad=y["acilan"]) if y.get("acilan") else ""
         return sonuc_icerigi(y, on + _t("Yapıldı. Güncel ekran öğeleri:"))
 
@@ -8800,6 +8808,16 @@ class Kopru:
             if karar not in ("izin", "hep"):
                 raise PermissionError(_t("Kullanıcı bilgisayar kontrolüne izin vermedi; ekranı kullanma."))
             o.ekran_izinli = True
+        if TERMUX and not ANDROID_EKRAN:
+            # Ajan başka bir uygulama açınca Atölye arka plana düşer; bağlantısı kısa süre kopabilir: geri gelsin
+            for _ in range(30):
+                await asyncio.sleep(0.5)
+                if ANDROID_EKRAN:
+                    break
+            else:
+                raise RuntimeError(_t("Atölye uygulaması köprüye bağlı değil (arka planda kapatılmış ya da "
+                                      "bağlantısı kopmuş olabilir). Ayar ve izinler açık; kullanıcıdan Atölye'yi "
+                                      "bir kez öne getirmesini iste, sonra yeniden dene."))
         if op == "ekran_ogeleri":
             return {"metin": await self._ogeler_metni(o)}
         if op == "ekran_toplu":
@@ -8873,12 +8891,12 @@ class Kopru:
     async def _ekran_eylemi(self, o: "Oturum", m: dict) -> dict:
         """Tek eylem: koordinatla ya da öğe numarasıyla (no)."""
         if ekran_destegi() == "android":
-            if m.get("no") is not None:
+            if m.get("oge") is not None:
                 raise ValueError(_t("Telefonda öğe numarası yok; öğe listesindeki koordinatla dokun."))
             return await self.telefon_ekran(o, "ekran_eylem", m)
         eylem = str(m.get("eylem") or "")
-        if m.get("no") is not None and eylem in ("tikla", "yaz"):
-            istek = {"op": "oge_tikla" if eylem == "tikla" else "yaz", "no": int(m["no"])}
+        if m.get("oge") is not None and eylem in ("tikla", "yaz"):
+            istek = {"op": "oge_tikla" if eylem == "tikla" else "yaz", "no": int(m["oge"])}
             if eylem == "tikla":
                 istek.update(dugme=m.get("dugme") or "sol", cift=bool(m.get("cift")))
             else:
@@ -12065,6 +12083,7 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    "Atölye uygulaması köprüye bağlı değil (arka planda kapatılmış ya da bağlantısı kopmuş olabilir). Ayar ve izinler açık; kullanıcıdan Atölye'yi bir kez öne getirmesini iste, sonra yeniden dene.": "The Atölye app isn't connected to the bridge (it may have been closed in the background or lost its connection). Settings and permissions are on; ask the user to bring Atölye to the front once, then try again.",
     "(öğeler okunamadı: {e})": "(could not read elements: {e})",
     "Araç çubuğu": "Toolbar",
     "Ayırıcı": "Separator",
