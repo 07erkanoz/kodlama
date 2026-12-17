@@ -20,6 +20,7 @@ import 'oturum_listesi.dart';
 import 'sohbet_gorunumu.dart';
 import 'terminal_sayfasi.dart';
 import '../dil/dil.dart';
+import '../model/yol.dart';
 
 /// Uygulamanın ana düzeni. Ekran boyuna ve katlanır telefonun menteşesine
 /// göre değişir; durum ([Calisma]) değişmediği için katlayıp açınca sohbet
@@ -253,7 +254,7 @@ AppBar _ustCubukIci(
                         ),
                       ),
                       Text(
-                        '${ajanAdi(s.ajan)} · ${s.cwd.split('/').last}',
+                        '${ajanAdi(s.ajan)} · ${s.cwd.yolAdi}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: t.textTheme.bodySmall?.copyWith(

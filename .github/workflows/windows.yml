@@ -1,0 +1,150 @@
+name: Windows
+
+# Atölye'nin Windows sürümü: köprüyü gerçek Windows'ta dener, uygulamayı derler, gömülü Python'u
+# (websockets, pywinpty, Pillow, tzdata) yanına koyar, kurulum dosyası üretir, kurup açar ve köprünün
+# kendiliğinden başladığını doğrular. APK iş akışı sürüm çıkarırken bunu çağırır (yukle: true);
+# windows-* dallarına gönderimde ya da elle yalnız dener ve yapıtları bırakır.
+on:
+  workflow_call:
+    inputs:
+      yukle:
+        type: boolean
+        default: false
+      surum_no:
+        type: string
+        default: ""
+  push:
+    branches: ["windows-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PYTHON_SURUM: "3.12.10"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_SURUM }}
+
+      - name: Köprü bağımlılıkları
+        run: python -m pip install --disable-pip-version-check websockets pywinpty pillow tzdata
+
+      - name: Köprü duman testi (sistem Python'u)
+        env:
+          PYTHONUTF8: "1"
+        run: python kopru/test/duman.py --ekran
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Uygulamayı derle
+        working-directory: uygulama
+        run: |
+          flutter pub get
+          $no = if ("${{ inputs.surum_no }}") { "${{ inputs.surum_no }}" } else { "${{ github.run_number }}" }
+          flutter build windows --release --build-number (100 + [int]$no)
+
+      - name: Gömülü Python
+        run: |
+          $hedef = "uygulama/build/windows/x64/runner/Release/python"
+          $zip = "$env:RUNNER_TEMP/python-embed.zip"
+          Invoke-WebRequest "https://www.python.org/ftp/python/$env:PYTHON_SURUM/python-$env:PYTHON_SURUM-embed-amd64.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath $hedef -Force
+          # ._pth: site-packages'i ve site'ı aç (gömülü Python varsayılan olarak kapalı gelir)
+          $pth = Get-ChildItem $hedef -Filter "python*._pth" | Select-Object -First 1
+          $satirlar = (Get-Content $pth.FullName) -replace '^#\s*import site', 'import site'
+          $satirlar = @($satirlar) + "Lib\site-packages"
+          Set-Content $pth.FullName $satirlar -Encoding ascii
+          python -m pip install --disable-pip-version-check --no-compile --only-binary=:all: `
+            --target "$hedef/Lib/site-packages" websockets pywinpty pillow tzdata
+          & "$hedef/python.exe" -c "import websockets, winpty, PIL, zoneinfo; print('gomulu python tamam')"
+
+      - name: Köprü duman testi (gömülü Python)
+        env:
+          PYTHONUTF8: "1"
+          DUMAN_PORT: "8938"
+        run: |
+          & "uygulama/build/windows/x64/runner/Release/python/python.exe" kopru/test/duman.py --ekran
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Kurulum dosyası
+        run: |
+          $no = if ("${{ inputs.surum_no }}") { "${{ inputs.surum_no }}" } else { "${{ github.run_number }}" }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc /Q "/DSurum=1.0.0.$no" "/DKaynak=$pwd\uygulama\build\windows\x64\runner\Release" `
+            "/DCikti=$env:RUNNER_TEMP\cikti" uygulama/windows/kurulum/atolye.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path "uygulama/build/windows/x64/runner/Release/*" `
+            -DestinationPath "$env:RUNNER_TEMP\cikti\atolye-windows-x64.zip"
+          Get-ChildItem "$env:RUNNER_TEMP\cikti"
+
+      - name: Kur, aç, köprüyü doğrula
+        run: |
+          $kurulum = "$env:RUNNER_TEMP\cikti\atolye-windows-x64-kurulum.exe"
+          Start-Process $kurulum -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Atolye\atolye.exe"
+          if (-not (Test-Path $exe)) { throw "kurulmadı: $exe" }
+          $env:ATOLYE_KOK = "$env:RUNNER_TEMP\projeler"
+          New-Item -ItemType Directory -Force $env:ATOLYE_KOK | Out-Null
+          $uyg = Start-Process $exe -PassThru
+          $acik = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 2
+            if (Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue) { $acik = $true; break }
+          }
+          Start-Sleep -Seconds 5
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $ekran = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $ekran.Width, $ekran.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($ekran.Location, [System.Drawing.Point]::Empty, $ekran.Size)
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\cikti\denetim" | Out-Null
+          $bmp.Save("$env:RUNNER_TEMP\cikti\denetim\ekran.png")
+          $gunluk = "$env:USERPROFILE\.atolye\kopru.log"
+          if (Test-Path $gunluk) { Copy-Item $gunluk "$env:RUNNER_TEMP\cikti\denetim\"; Get-Content $gunluk -Tail 40 }
+          $calistir = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).AtolyeKopru
+          Write-Output "Oturum açılışında: $calistir"
+          $saglik = try { (Invoke-WebRequest "http://127.0.0.1:8765/saglik" -UseBasicParsing -TimeoutSec 5).Content } catch { "$_" }
+          Write-Output "Sağlık: $saglik"
+          Get-Process python, pythonw -ErrorAction SilentlyContinue | Select-Object Id, Path | Format-Table -AutoSize
+          Stop-Process -Id $uyg.Id -Force -ErrorAction SilentlyContinue
+          if (-not $acik) { throw "köprü 8765'te açılmadı" }
+          if (-not $calistir) { throw "oturum açılışı kaydı yazılmadı" }
+          if ($saglik -notmatch "atolye") { throw "köprü sağlık yanıtı beklenmedik" }
+
+      - name: Kaldırmayı dene
+        run: |
+          $kaldir = "$env:LOCALAPPDATA\Programs\Atolye\unins000.exe"
+          Start-Process $kaldir -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          Start-Sleep -Seconds 3
+          if (Test-Path "$env:LOCALAPPDATA\Programs\Atolye\atolye.exe") { throw "kaldırılmadı" }
+          $kalan = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).AtolyeKopru
+          if ($kalan) { throw "oturum açılışı kaydı kaldı" }
+          Write-Output "kaldırma tamam"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: atolye-windows
+          path: ${{ runner.temp }}/cikti
+          if-no-files-found: ignore
+
+      - name: Sürüme ekle
+        if: inputs.yukle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "apk-${{ inputs.surum_no }}" `
+            "$env:RUNNER_TEMP\cikti\atolye-windows-x64-kurulum.exe" "$env:RUNNER_TEMP\cikti\atolye-windows-x64.zip"

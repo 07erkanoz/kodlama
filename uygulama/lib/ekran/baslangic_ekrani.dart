@@ -12,6 +12,7 @@ import '../servis/masaustu_kopru.dart';
 import '../servis/termux.dart';
 import 'klonla_penceresi.dart';
 import 'kurulum_paneli.dart';
+import '../model/yol.dart';
 
 /// Oturum seçili değilken açılan ekran: proje ve ajan seçilir, ilk mesaj
 /// yazılır, gönderince oturum açılır ve iş başlar. Altında projeler ve
@@ -192,7 +193,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
       '~';
 
   static String _klasorAdi(String yol) {
-    final parca = yol.split('/').where((p) => p.isNotEmpty).toList();
+    final parca = yol.yolParcalari.toList();
     return parca.isEmpty ? '/' : parca.last;
   }
 
@@ -280,7 +281,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
         }
         final proje = _seciliProje;
         final ajan = _seciliAjan;
-        final projeAdi = proje?.split('/').last ?? tx('Proje seç');
+        final projeAdi = proje?.yolAdi ?? tx('Proje seç');
         final sunucu = _seciliSunucu;
         if (bagli) _projeKipiniYukle();
         return LayoutBuilder(
@@ -613,7 +614,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                   subtitle: Text(
-                                    '${(o['cwd'] as String? ?? '').split('/').last} · ${goreliZaman(o['guncelleme'] as num?)}',
+                                    '${(o['cwd'] as String? ?? '').yolAdi} · ${goreliZaman(o['guncelleme'] as num?)}',
                                     style: TextStyle(color: r.onSurfaceVariant),
                                   ),
                                   trailing: Icon(

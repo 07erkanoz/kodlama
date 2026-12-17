@@ -14,6 +14,7 @@ import '../arayuz/ortak.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../model/sohbet.dart';
+import '../model/yol.dart';
 
 /// Çalışma alanı: açık sohbetin projesi bir "kod şehri" olarak; ajan robotu
 /// okuduğu, yazdığı dosyaların binalarına uçar, komutları kulede çalıştırır,
@@ -153,12 +154,8 @@ class _CalismaAlaniState extends State<CalismaAlani>
       for (final o in oturumlar) {
         if (o['asistan'] == true) continue;
         final ad = (o['sunucu'] as String?) != null
-            ? '${o['sunucu']}·${(o['uzak_klasor'] as String? ?? '~').split('/').last}'
-            : (o['cwd'] as String? ?? '')
-                      .split('/')
-                      .where((p) => p.isNotEmpty)
-                      .lastOrNull ??
-                  '?';
+            ? '${o['sunucu']}·${(o['uzak_klasor'] as String? ?? '~').yolAdi}'
+            : (o['cwd'] as String? ?? '').yolParcalari.lastOrNull ?? '?';
         (projeler[ad] ??= []).add(o);
       }
       for (final p in projeler.entries) {
@@ -372,7 +369,7 @@ class _CalismaAlaniState extends State<CalismaAlani>
                               c.makineAdi(c.etkinMakine),
                               ajanAdi(s?.ajan ?? ''),
                               if (s?.model != null) s!.model!,
-                              s?.cwd.split('/').last ?? '',
+                              s?.cwd.yolAdi ?? '',
                               if (gecen != null && (oyun?.calisiyor ?? false))
                                 '${gecen.inMinutes.toString().padLeft(2, '0')}:${(gecen.inSeconds % 60).toString().padLeft(2, '0')}',
                             ].join(' · '),
@@ -489,7 +486,7 @@ class _CalismaAlaniState extends State<CalismaAlani>
                   children: [
                     Expanded(
                       child: Text(
-                        d.key.split('/').last,
+                        d.key.yolAdi,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: _veri,

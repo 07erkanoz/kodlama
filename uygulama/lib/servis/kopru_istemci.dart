@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../dil/dil.dart';
+import '../model/yol.dart';
 
 enum BaglantiDurumu { kapali, baglaniyor, bagli, yetkisiz }
 
@@ -88,7 +89,7 @@ class KopruIstemci {
     pathSegments: [
       's',
       _adresAnahtari,
-      ...yol.split('/').where((p) => p.isNotEmpty),
+      ...yol.yolParcalari,
       if (yol.endsWith('/')) '',
     ],
   );

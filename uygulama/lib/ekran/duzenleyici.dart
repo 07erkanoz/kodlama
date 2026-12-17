@@ -7,10 +7,11 @@ import 'package:re_highlight/styles/atom-one-light.dart';
 import '../arayuz/kod_blogu.dart';
 import '../model/calisma.dart';
 import '../dil/dil.dart';
+import '../model/yol.dart';
 
 /// Uzantıya göre sözdizimi renklendirme kuralı (yoksa düz metin).
 Mode? _dil(String yol) {
-  final ad = yol.split('/').last.toLowerCase();
+  final ad = yol.yolAdi.toLowerCase();
   if (ad == 'dockerfile') return kodDili(ad)?.$2;
   // Uzantısız dosya (Makefile, LICENSE): düz metin
   if (!ad.contains('.')) return null;
@@ -169,7 +170,7 @@ class _DosyaDuzenleyiciState extends State<DosyaDuzenleyici> {
       child: Scaffold(
         appBar: AppBar(
           title: Text(
-            '${_degisti ? '• ' : ''}${widget.yol.split('/').last}',
+            '${_degisti ? '• ' : ''}${widget.yol.yolAdi}',
             overflow: TextOverflow.ellipsis,
           ),
           actions: [

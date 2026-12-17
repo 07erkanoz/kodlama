@@ -27,6 +27,7 @@ import 'teslim_karti.dart';
 import 'terminal_sayfasi.dart';
 import 'onizleme.dart';
 import '../dil/dil.dart';
+import '../model/yol.dart';
 
 /// Sohbetin ekrandaki birimi: tek tek öğeler değil, okunur gruplar.
 sealed class _Blok {}
@@ -232,11 +233,11 @@ final _yolDeseni = RegExp(r'''/[^\s"'`<>()]+''');
 String goreliBaglantiCoz(String goreli, String cwd, List<Oge> ogeler) {
   // Bütün sohbet taranır (en yeniden geriye): uzun oturumlarda dosyanın
   // okunduğu ya da yazıldığı adım çok geride kalabilir.
-  final ilk = goreli.split('/').first;
-  final kardesAra = goreli.contains('/') && ilk.isNotEmpty;
+  final ilk = goreli.yolParcalari.firstOrNull ?? '';
+  final kardesAra = goreli.contains(RegExp(r'[\\/]')) && ilk.isNotEmpty;
   // yalnız oturum klasörünün kardeşleri (ör. Projeler/LifeosArch-yedek):
   // /usr/lib gibi alakasız yerler göreli bağlantıyı kaçırmasın
-  final ust = cwd.substring(0, cwd.lastIndexOf('/'));
+  final ust = cwd.ustYol;
   String? kardes;
   String? bak(String y) {
     if (y.endsWith('/$goreli')) return y;
@@ -588,9 +589,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       // Uzak dosya: bu cihaza indirilip yerel önizleyiciyle açılır.
       m.showSnackBar(
         SnackBar(
-          content: Text(
-            tx('{ad} sunucudan alınıyor…', {'ad': yol.split('/').last}),
-          ),
+          content: Text(tx('{ad} sunucudan alınıyor…', {'ad': yol.yolAdi})),
           duration: const Duration(seconds: 2),
         ),
       );
@@ -608,7 +607,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
           );
       return;
     }
-    final tam = yol.startsWith('/')
+    final tam = yol.mutlakYol
         ? yol
         : yol.startsWith('~/')
         ? '${_ev(s.cwd)}${yol.substring(1)}'
@@ -1328,7 +1327,7 @@ class _Bos extends StatelessWidget {
             AjanRozeti(ajan: sohbet.ajan, boyut: 44),
             const SizedBox(height: 14),
             Text(
-              '${ajanAdi(sohbet.ajan)} · ${sohbet.cwd.split('/').last}',
+              '${ajanAdi(sohbet.ajan)} · ${sohbet.cwd.yolAdi}',
               style: t.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -1752,10 +1751,7 @@ class _KullaniciBalonu extends StatelessWidget {
                         ActionChip(
                           avatar: Icon(dosyaSimgesi(e), size: 14),
                           label: Text(
-                            e
-                                .split('/')
-                                .last
-                                .replaceFirst(RegExp(r'^\d+_'), ''),
+                            e.yolAdi.replaceFirst(RegExp(r'^\d+_'), ''),
                           ),
                           onPressed: () => dosyaAc(e),
                         ),
@@ -2286,7 +2282,7 @@ class _OnayKarti extends StatelessWidget {
   final bool projede;
 
   String get _baslik {
-    final yol = oge.ozet.split('/').last;
+    final yol = oge.ozet.yolAdi;
     return switch (oge.arac) {
       'Bash' || 'Komut' => tx('Komut çalıştırmak istiyor'),
       'Write' => tx('Dosya oluşturmak istiyor: {yol}', {'yol': yol}),
@@ -2527,11 +2523,10 @@ class _Dosyalar extends StatelessWidget {
                     child: Text.rich(
                       TextSpan(
                         children: [
-                          TextSpan(text: d.goreli.split('/').last),
+                          TextSpan(text: d.goreli.yolAdi),
                           if (d.goreli.contains('/'))
                             TextSpan(
-                              text:
-                                  '  ${d.goreli.substring(0, d.goreli.lastIndexOf('/'))}',
+                              text: '  ${d.goreli.ustYol}',
                               style: TextStyle(
                                 color: r.onSurfaceVariant,
                                 fontSize: 12,

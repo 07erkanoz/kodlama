@@ -6,6 +6,7 @@ import 'ajan_isareti.dart';
 
 import 'tema.dart';
 import '../dil/dil.dart';
+import '../model/yol.dart';
 
 const monospace = TextStyle(
   fontFamily: 'monospace',
@@ -358,7 +359,7 @@ class DiffGorunumu extends StatelessWidget {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      yol.split('/').last,
+                      yol.yolAdi,
                       overflow: TextOverflow.ellipsis,
                       style: monospace.copyWith(
                         fontSize: 12,

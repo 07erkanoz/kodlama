@@ -4,6 +4,7 @@ import '../model/sohbet.dart';
 import 'markdown.dart';
 import 'ortak.dart';
 import '../dil/dil.dart';
+import '../model/yol.dart';
 
 /// "Claude'a", "Codex'e", "Antigravity'ye". İngilizcede ek yok: yalnız ad.
 String ajanaYonelme(String ajan) => Dil.ingilizce
@@ -421,8 +422,8 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
 
 /// Uzun yolda dosya adı kesilmesin: son iki parça ("…/user/a.service").
 String _kisaYol(String yol) {
-  final p = yol.split('/');
-  return p.length <= 3 ? yol : '…/${p[p.length - 2]}/${p.last}';
+  final p = yol.yolParcalari.toList();
+  return p.length <= 2 ? yol : '…/${p[p.length - 2]}/${p.last}';
 }
 
 class _Hap extends StatelessWidget {

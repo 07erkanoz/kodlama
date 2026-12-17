@@ -7,6 +7,7 @@ import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../servis/apk_indir.dart';
 import '../servis/termux.dart';
+import '../model/yol.dart';
 
 /// Uzak oturumda "Sunucuda derle": proje sunucuda derlenir (Flutter ya da
 /// Gradle; komut değiştirilebilir), günlük canlı akar, APK köprüye çekilir ve
@@ -153,7 +154,7 @@ class _SunucudaDerleState extends State<SunucudaDerle> {
     try {
       final yerel = await apkIndir(
         c.istemci.dosyaAdresi(apk),
-        apk.split('/').last,
+        apk.yolAdi,
         ilerleme: (o) {
           if (mounted) setState(() => _ilerleme = o);
         },
@@ -221,7 +222,7 @@ class _SunucudaDerleState extends State<SunucudaDerle> {
             Text(
               _kuruluyor
                   ? tx('APK indiriliyor…')
-                  : tx('Derlendi: {ad}', {'ad': _apk?.split('/').last ?? ''}),
+                  : tx('Derlendi: {ad}', {'ad': _apk?.yolAdi ?? ''}),
               style: t.textTheme.bodySmall,
             ),
           if (_gunluk.isNotEmpty)

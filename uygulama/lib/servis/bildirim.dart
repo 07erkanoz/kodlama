@@ -16,7 +16,8 @@ abstract final class Bildirim {
   static bool get kanalVar =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.linux);
+          defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.windows);
 
   static Future<T?> _cagir<T>(String yontem, [Object? args]) async {
     if (!kanalVar) return null;

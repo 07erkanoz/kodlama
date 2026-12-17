@@ -5,8 +5,10 @@ import 'package:flutter/services.dart';
 
 import '../dil/dil.dart';
 
-/// Masaüstünde (Linux, macOS) köprüyü uygulama kendisi başlatır: Termux yok,
-/// köprü betiği uygulamanın içinde gelir.
+/// Masaüstünde (Linux, macOS, Windows) köprüyü uygulama kendisi başlatır:
+/// Termux yok, köprü betiği uygulamanın içinde gelir. Windows'ta Python da
+/// uygulamayla gelir (`python\python.exe`, websockets/pywinpty/Pillow içinde);
+/// köprü konsol penceresi açmadan çalışır ve oturum açılınca kendiliğinden başlar.
 ///
 /// - Betik her başlatmada `~/.atolye/kopru/atolye_kopru.py`'ye yazılır, böylece
 ///   köprü uygulamayla aynı sürümde olur.
@@ -14,11 +16,15 @@ import '../dil/dil.dart';
 /// - Köprü uygulamadan bağımsız (ayrık) çalışır; uygulama kapanınca kapanmaz.
 /// - Çıktısı `~/.atolye/kopru.log`'a yazılır.
 class MasaustuKopru {
-  static bool get destekleniyor => Platform.isLinux || Platform.isMacOS;
+  static bool get destekleniyor =>
+      Platform.isLinux || Platform.isMacOS || Platform.isWindows;
+
+  static String? get _home => Platform.isWindows
+      ? Platform.environment['USERPROFILE']
+      : Platform.environment['HOME'];
 
   static String get _ev =>
-      Platform.environment['ATOLYE_EV'] ??
-      '${Platform.environment['HOME']}/.atolye';
+      Platform.environment['ATOLYE_EV'] ?? '$_home/.atolye';
 
   static Future<void>? _suren;
 
@@ -33,6 +39,7 @@ class MasaustuKopru {
 
   /// Telefondan "Atölye'sine bağlan" ile kurulan systemd servisinin portu.
   static int? _servisPortu() {
+    if (Platform.isWindows) return null;
     try {
       final f = File(_servisDosyasi);
       if (!f.existsSync()) return null;
@@ -120,8 +127,30 @@ class MasaustuKopru {
     }
   }
 
+  /// Windows: uygulamanın yanındaki gömülü Python (kurulumla gelir).
+  static String? get _gomuluPython {
+    final d = File(Platform.resolvedExecutable).parent.path;
+    for (final ad in ['python/python.exe', 'python/pythonw.exe']) {
+      final f = File('$d/$ad');
+      if (f.existsSync()) return f.path;
+    }
+    return null;
+  }
+
   /// websockets'i bulunan bir Python; yoksa ~/.atolye/venv kurulur.
   static Future<String> _python() async {
+    if (Platform.isWindows) {
+      final g = _gomuluPython;
+      if (g != null) return g;
+      for (final p in ['python', 'py']) {
+        if (await _websocketsVar(p)) return p;
+      }
+      throw StateError(
+        tx(
+          'Atölye\'nin Python\'u bulunamadı; Atölye\'yi kurulum dosyasıyla yeniden kur.',
+        ),
+      );
+    }
     final venv = '$_ev/venv/bin/python';
     if (File(venv).existsSync() && await _websocketsVar(venv)) return venv;
     if (await _websocketsVar('python3')) return 'python3';
@@ -167,11 +196,60 @@ class MasaustuKopru {
   /// Oturumlar köprünün kaydında durur, yeni köprü kaldığı yerden sürdürür.
   static Future<void> _durdur(int port) async {
     try {
-      await Process.run('pkill', ['-f', 'atolye_kopru.py --port $port']);
+      if (Platform.isWindows) {
+        for (final pid in await _windowsPortPidleri(port)) {
+          await Process.run('taskkill', ['/PID', '$pid', '/T', '/F']);
+        }
+      } else {
+        await Process.run('pkill', ['-f', 'atolye_kopru.py --port $port']);
+      }
     } catch (_) {}
     for (var i = 0; i < 40 && await _acik(port); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
+  }
+
+  /// Windows: 127.0.0.1:[port]'u dinleyen süreçler (netstat -ano).
+  static Future<Set<int>> _windowsPortPidleri(int port) async {
+    final r = await Process.run('netstat', ['-ano', '-p', 'TCP']);
+    final out = <int>{};
+    for (final satir in '${r.stdout}'.split('\n')) {
+      final p = satir.trim().split(RegExp(r'\s+'));
+      if (p.length >= 5 &&
+          p[1].endsWith(':$port') &&
+          p[3].toUpperCase() == 'LISTENING') {
+        final pid = int.tryParse(p[4]);
+        if (pid != null && pid > 0) out.add(pid);
+      }
+    }
+    return out;
+  }
+
+  /// Windows: oturum açılınca köprü kendiliğinden başlasın (HKCU\...\Run).
+  /// Konsolsuz pythonw ile; çıktı kopru.log'a.
+  static Future<void> _windowsOtomatikBaslat(
+    String python,
+    String betik,
+    int port,
+  ) async {
+    final pyw = python.toLowerCase().endsWith('python.exe')
+        ? '${python.substring(0, python.length - 'python.exe'.length)}pythonw.exe'
+        : python;
+    final komut =
+        '"${File(pyw).existsSync() ? pyw : python}" -X utf8 "$betik" --port $port --gunluk="$_ev/kopru.log"';
+    try {
+      await Process.run('reg', [
+        'add',
+        r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run',
+        '/v',
+        'AtolyeKopru',
+        '/t',
+        'REG_SZ',
+        '/d',
+        komut,
+        '/f',
+      ]);
+    } catch (_) {}
   }
 
   static Future<void> _baslat(int istenen, {bool yenile = false}) async {
@@ -232,27 +310,44 @@ class MasaustuKopru {
     await betik.writeAsString(kaynak);
     final python = await _python();
     final env = <String, String>{};
-    final home = Platform.environment['HOME'];
+    final home = _home;
     // Projeler: ATOLYE_KOK verilmediyse ~/Projeler varsa o, yoksa köprünün varsayılanı.
     if (Platform.environment['ATOLYE_KOK'] == null &&
         home != null &&
         Directory('$home/Projeler').existsSync()) {
       env['ATOLYE_KOK'] = '$home/Projeler';
     }
-    await Process.start(
-      'sh',
-      [
-        '-c',
-        'exec "\$1" "\$2" --port "\$3" >>"\$4" 2>&1',
-        'sh',
+    if (Platform.isWindows) {
+      await _windowsOtomatikBaslat(python, betik.path, port);
+      await Process.start(
         python,
-        betik.path,
-        '$port',
-        '$_ev/kopru.log',
-      ],
-      environment: env,
-      mode: ProcessStartMode.detached,
-    );
+        [
+          '-X',
+          'utf8',
+          betik.path,
+          '--port',
+          '$port',
+          '--gunluk=$_ev/kopru.log',
+        ],
+        environment: {...env, 'PYTHONUTF8': '1'},
+        mode: ProcessStartMode.detached,
+      );
+    } else {
+      await Process.start(
+        'sh',
+        [
+          '-c',
+          'exec "\$1" "\$2" --port "\$3" >>"\$4" 2>&1',
+          'sh',
+          python,
+          betik.path,
+          '$port',
+          '$_ev/kopru.log',
+        ],
+        environment: env,
+        mode: ProcessStartMode.detached,
+      );
+    }
     for (var i = 0; i < 40; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
       if (await _acik(port)) return;

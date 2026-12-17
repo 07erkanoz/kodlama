@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Köprünün duman testi: Linux'ta ve Windows'ta (CI) aynı.
+
+Ayrı bir ATOLYE_EV/KOK ile köprüyü başlatır, bağlanır ve şunlara bakar:
+  - el sıkışma, ajan listesi;
+  - Terminal sekmesi (Linux'ta pty, Windows'ta ConPTY): komut çalışır, Türkçe çıktı bozulmaz;
+  - kullanıcının kendi kabuğunda çalıştırılan komutun çıkış kodu (kullaniciya_calistir'ın işareti);
+  - ekran denetimi desteği; Windows'ta ekran görüntüsü ve fare/klavye yardımcısı;
+  - bir stdio MCP alt süreci (UTF-8);
+  - köprünün kendini güncelleyip yeniden başlaması.
+
+Kullanım: python test/duman.py [--ekran]
+"""
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from websockets.asyncio.client import connect
+
+KAYNAK = Path(__file__).resolve().parent.parent / "atolye_kopru.py"
+KOPRU = KAYNAK  # ana() geçici klasöre kopyalar: kendini güncelleme depodaki dosyaya yazmasın
+WINDOWS = os.name == "nt"
+PORT = int(os.environ.get("DUMAN_PORT", "8937"))
+TOKEN = "duman-" + os.urandom(8).hex()
+
+
+def kopru_modulu():
+    spec = importlib.util.spec_from_file_location("atolye_kopru", KOPRU)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+class Baglanti:
+    def __init__(self, ws):
+        self.ws, self.no, self.olaylar = ws, 100, []
+
+    async def iste(self, op: str, **p) -> dict:
+        self.no += 1
+        no = self.no
+        await self.ws.send(json.dumps({"no": no, "op": op, **p}, ensure_ascii=False))
+        while True:
+            y = json.loads(await asyncio.wait_for(self.ws.recv(), 60))
+            if y.get("no") == no:
+                if y.get("hata"):
+                    raise RuntimeError(f"{op}: {y['hata']}")
+                return y.get("sonuc") or {}
+            self.olaylar.append(y)
+
+    async def olay_bekle(self, kosul, sure: float = 30):
+        son = time.monotonic() + sure
+        for e in self.olaylar:
+            if kosul(e):
+                return e
+        while time.monotonic() < son:
+            try:
+                e = json.loads(await asyncio.wait_for(self.ws.recv(), max(0.1, son - time.monotonic())))
+            except asyncio.TimeoutError:
+                break
+            self.olaylar.append(e)
+            if kosul(e):
+                return e
+        raise TimeoutError("olay gelmedi")
+
+
+async def baglan() -> tuple[object, Baglanti, dict]:
+    son = time.monotonic() + 40
+    while True:
+        try:
+            ws = await connect(f"ws://127.0.0.1:{PORT}", max_size=None, open_timeout=5)
+            break
+        except OSError:
+            if time.monotonic() > son:
+                raise
+            await asyncio.sleep(0.5)
+    await ws.send(json.dumps({"no": 1, "op": "hello", "token": TOKEN}))
+    y = json.loads(await asyncio.wait_for(ws.recv(), 60))
+    assert y.get("no") == 1 and "sonuc" in y, y
+    return ws, Baglanti(ws), y["sonuc"]
+
+
+def adim(ad: str):
+    print(f"==> {ad}", flush=True)
+
+
+async def terminal_dene(b: Baglanti, kok: Path):
+    adim("Terminal")
+    t = await b.iste("terminal_ac", cwd=str(kok), sutun=100, satir=30)
+    tid = t["tid"]
+    komut = ("Write-Output ('atölye-' + (40+2))\r" if WINDOWS else "echo \"atölye-$((40+2))\"\r")
+    await asyncio.sleep(2)
+    await b.iste("terminal_yaz", tid=tid, veri=komut)
+    tampon = []
+
+    def var(e):
+        if e.get("ev") == "terminal" and e.get("tid") == tid and e.get("veri"):
+            tampon.append(e["veri"])
+        return "atölye-42" in "".join(tampon)
+    await b.olay_bekle(var, 30)
+    await b.iste("terminal_boyut", tid=tid, sutun=120, satir=40)
+    await b.iste("terminal_kapat", tid=tid)
+    print("   ✓ komut çalıştı, Türkçe çıktı doğru", flush=True)
+
+
+def isaret_dene(k):
+    """kullaniciya_calistir'ın çıkış kodu işareti: gerçek kabukta doğru kodu üretir mi."""
+    adim("Çıkış kodu işareti")
+    if WINDOWS:
+        for komut, beklenen in (("cmd /c exit 3", 3), ("Write-Output tamam", 0)):
+            satir = (f"{komut}; $k = if ($?) {{0}} elseif ($LASTEXITCODE) {{$LASTEXITCODE}} else {{1}}; "
+                     f"echo \"[atölye: çıkış $k]\"")
+            r = subprocess.run(["powershell.exe", "-NoProfile", "-Command", satir], capture_output=True,
+                               encoding="utf-8", errors="replace")
+            assert f"[atölye: çıkış {beklenen}]" in r.stdout, (komut, r.stdout, r.stderr)
+    else:
+        r = subprocess.run(["bash", "-c", 'false; echo "[atölye: çıkış $?]"'], capture_output=True, text=True)
+        assert "[atölye: çıkış 1]" in r.stdout, r.stdout
+    print("   ✓ çıkış kodu okunuyor", flush=True)
+
+
+def ekran_dene(k):
+    adim("Ekran denetimi")
+    destek = k.ekran_destegi()
+    print(f"   destek: {destek}", flush=True)
+    if not WINDOWS:
+        return
+    assert destek == "windows", destek
+    png, w, h = k.win_ekran_goruntusu()
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and w > 0 and h > 0, (w, h)
+    print(f"   ✓ ekran görüntüsü {w}x{h}", flush=True)
+    p = subprocess.Popen([sys.executable, str(KOPRU), "--ekran-yardimci", tempfile.gettempdir()],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+    try:
+        for istek in ({"op": "baslat"}, {"op": "tasi", "x": 50, "y": 60}, {"op": "tus", "tuslar": "shift"},
+                      {"op": "yaz", "metin": ""}):
+            p.stdin.write(json.dumps(istek) + "\n")
+            p.stdin.flush()
+            y = json.loads(p.stdout.readline())
+            assert y.get("tamam"), (istek, y)
+        import ctypes
+        from ctypes import wintypes
+        nokta = wintypes.POINT()
+        ctypes.windll.user32.GetCursorPos(ctypes.byref(nokta))
+        print(f"   ✓ fare ({nokta.x},{nokta.y}), klavye yardımcısı yanıt verdi", flush=True)
+    finally:
+        p.stdin.close()
+        p.wait(10)
+    bulunan = k.windows_uygulamasi("notepad")
+    print(f"   uygulama arama (notepad): {bulunan}", flush=True)
+    assert bulunan, "notepad bulunamadı"
+
+
+def mcp_dene(ev: Path):
+    """Bir stdio MCP alt süreci (köprü onu sys.executable ile açar) UTF-8 konuşuyor mu."""
+    adim("stdio MCP (UTF-8)")
+    env = {**os.environ, "ATOLYE_EV": str(ev), "PYTHONUTF8": "1"}
+    p = subprocess.Popen([sys.executable, str(KOPRU), "--kabuk-mcp", "yerel", str(ev)], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    try:
+        istek = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "duman-ğüşıöç", "version": "1"}}}
+        p.stdin.write((json.dumps(istek, ensure_ascii=False) + "\n").encode())
+        p.stdin.flush()
+        satir = p.stdout.readline()
+        y = json.loads(satir.decode("utf-8"))
+        assert y.get("id") == 1 and "result" in y, y
+        p.stdin.write((json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}) + "\n").encode())
+        p.stdin.flush()
+        y = json.loads(p.stdout.readline().decode("utf-8"))
+        assert y.get("id") == 2, y
+        print(f"   ✓ {len((y.get('result') or {}).get('tools') or [])} araç", flush=True)
+    finally:
+        p.kill()
+        p.wait(10)
+
+
+async def ana(ekran: bool):
+    global KOPRU
+    gecici = Path(tempfile.mkdtemp(prefix="atolye-duman-"))
+    KOPRU = gecici / "kopru" / "atolye_kopru.py"
+    KOPRU.parent.mkdir(parents=True)
+    KOPRU.write_bytes(KAYNAK.read_bytes())
+    k = kopru_modulu()
+    ev, kok = gecici / "ev", gecici / "projeler"
+    (kok / "deneme").mkdir(parents=True)
+    (kok / "deneme" / "OKU.md").write_text("# Deneme ğüşıöç\n", encoding="utf-8")
+    env = {**os.environ, "ATOLYE_EV": str(ev), "ATOLYE_KOK": str(kok), "PYTHONUTF8": "1"}
+    gunluk = gecici / "kopru.log"
+    subprocess.run([sys.executable, str(KOPRU), "--token", TOKEN, "--token-goster"], env=env, check=True,
+                   capture_output=True)
+    bayrak = {"creationflags": 0x00000200} if WINDOWS else {"start_new_session": True}
+    surec = subprocess.Popen([sys.executable, "-X", "utf8", str(KOPRU), "--port", str(PORT),
+                              f"--gunluk={gunluk}"], env=env, stdin=subprocess.DEVNULL, **bayrak)
+    try:
+        adim("Bağlantı")
+        ws, b, hello = await baglan()
+        print(f"   ✓ köprü {hello.get('surum')}; ajanlar: "
+              f"{[(a['ad'], a['kurulu']) for a in hello.get('ajanlar') or []]}", flush=True)
+        await terminal_dene(b, kok / "deneme")
+        isaret_dene(k)
+        if ekran:
+            ekran_dene(k)
+        mcp_dene(ev)
+
+        adim("Kendini güncelleme")
+        kaynak = KOPRU.read_text(encoding="utf-8")
+        await b.iste("kopru_guncelle", kopru=kaynak)
+        await ws.close()
+        await asyncio.sleep(2)
+        ws, b, hello = await baglan()
+        print(f"   ✓ yeniden başladı: {hello.get('surum')}", flush=True)
+        await ws.close()
+        print("✓ duman testi geçti", flush=True)
+    except BaseException:
+        print("---- köprü günlüğü ----", flush=True)
+        try:
+            print(gunluk.read_text(encoding="utf-8", errors="replace")[-6000:], flush=True)
+        except OSError:
+            pass
+        raise
+    finally:
+        if WINDOWS:
+            subprocess.run(["taskkill", "/PID", str(surec.pid), "/T", "/F"], capture_output=True)
+            # kendini yenileyen köprü yeni PID'le çalışıyor: portu dinleyeni de kapat
+            r = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True)
+            for satir in r.stdout.splitlines():
+                p = satir.split()
+                if len(p) >= 5 and p[1].endswith(f":{PORT}") and p[3] == "LISTENING":
+                    subprocess.run(["taskkill", "/PID", p[4], "/T", "/F"], capture_output=True)
+        else:
+            import signal
+            for pid in subprocess.run(["sh", "-c", f"ss -ltnpH 'sport = :{PORT}' | grep -o 'pid=[0-9]*'"],
+                                      capture_output=True, text=True).stdout.split():
+                try:
+                    os.kill(int(pid[4:]), signal.SIGTERM)
+                except (ValueError, OSError):
+                    pass
+            try:
+                os.killpg(surec.pid, signal.SIGTERM)
+            except OSError:
+                pass
+
+
+if __name__ == "__main__":
+    asyncio.run(ana("--ekran" in sys.argv))

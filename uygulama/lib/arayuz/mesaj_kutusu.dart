@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../model/istemler.dart';
 import '../dil/dil.dart';
+import '../model/yol.dart';
 
 /// Mesaj yazma kutusu: üstte ekler, ortada geniş metin alanı, altta tek
 /// satırda ekle, seçim çipleri ve gönder/durdur. Çipler alt satıra taşmaz,
@@ -142,7 +143,7 @@ class _MesajKutusuState extends State<MesajKutusu> {
                     for (final e in widget.ekler)
                       InputChip(
                         avatar: const Icon(Icons.attach_file, size: 14),
-                        label: Text(e.split('/').last),
+                        label: Text(e.yolAdi),
                         onDeleted: () => widget.ekKaldir?.call(e),
                       ),
                     if (widget.ekYukleniyor)

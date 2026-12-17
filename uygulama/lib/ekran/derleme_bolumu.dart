@@ -7,6 +7,7 @@ import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../servis/apk_indir.dart';
 import '../servis/termux.dart';
+import '../model/yol.dart';
 
 /// Git panelinin "Bulutta derleme" bölümü: Flutter APK'sı kullanıcının
 /// GitHub Actions'ında derlenir (Atölye'nin iş akışı şablonu), Atölye
@@ -147,7 +148,7 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
       }
       final yerel = await apkIndir(
         c.istemci.dosyaAdresi(apk),
-        apk.split('/').last,
+        apk.yolAdi,
         ilerleme: (o) {
           if (mounted) setState(() => _ilerleme = o);
         },

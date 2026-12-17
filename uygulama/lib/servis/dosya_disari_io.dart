@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../dil/dil.dart';
 
@@ -30,6 +31,13 @@ Future<File> _indir(Uri adres, String ad) async {
 
 Future<void> baskaUygulamadaAc(Uri adres, String ad) async {
   final f = await _indir(adres, ad);
+  if (Platform.isWindows) {
+    // open_filex'in Windows karşılığı yok: dosya varsayılan uygulamasıyla açılır
+    if (!await launchUrl(Uri.file(f.path))) {
+      throw Exception(tx('açacak uygulama bulunamadı'));
+    }
+    return;
+  }
   final r = await OpenFilex.open(f.path);
   if (r.type != ResultType.done) {
     throw Exception(

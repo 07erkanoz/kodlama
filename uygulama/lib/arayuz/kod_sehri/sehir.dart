@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../dil/dil.dart';
+import '../../model/yol.dart';
 
 /// Kod şehri: proje bir ada, klasörler mahalle, dosyalar bina (yüksekliği
 /// satır sayısıyla). Ajanın olayları ([SehirOyunu.olay]) robotun hareketine
@@ -55,7 +56,7 @@ class Bina {
 
   /// Okunurken tarama çizgisinin üstündeki katlar yanar (0..1, üstten).
   double okunan = 0;
-  String get ad => yol.split('/').last;
+  String get ad => yol.yolAdi;
 }
 
 double binaBoyu(int satir) =>
@@ -493,7 +494,7 @@ class SehirOyunu {
             g['path'] as String? ??
             (e['ozet'] as String? ?? '')
                 .split(' ')
-                .firstWhere((s) => s.startsWith('/'), orElse: () => '');
+                .firstWhere((s) => s.mutlakYol, orElse: () => '');
         final b = bina(yol);
         if (b != null) i.acik = b;
         i.adim = '${e['ad'] ?? ''} · ${_kisa(e['ozet'] as String?, 40)}';
@@ -862,7 +863,7 @@ class SehirOyunu {
   }
 
   /// Göreli yolu çalışma klasörüne göre mutlak yapar (bina() ikisini de bulur).
-  String _mutlak(String y) => y.startsWith('/') || cwd.isEmpty ? y : '$cwd/$y';
+  String _mutlak(String y) => y.mutlakYol || cwd.isEmpty ? y : '$cwd/$y';
 
   /// Arama eylemi: kapsadığı bölge bilinir, durakları sonuç gelince dolar.
   Eylem _arama(String metin, String? yol) {

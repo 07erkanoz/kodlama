@@ -120,6 +120,13 @@ jobs:
           gh release upload "apk-${{ github.run_number }}" "$RUNNER_TEMP/atolye-linux-x64.tar.gz"
 
 
+  windows:
+    needs: apk
+    uses: ./.github/workflows/windows.yml
+    with:
+      yukle: true
+      surum_no: "${{ github.run_number }}"
+
   # LifeOS Mağazası: yeni Linux paketini LifeOS'a bildirir; lifeos-depo'daki "Atölye sürümü" işi lifeos-atolye'yi bu
   # sürüme getirip hemen yayımlar. LIFEOS_DEPO_TOKEN (lifeos-depo'ya "Contents: write" yetkili ince ayarlı token)
   # yoksa adım atlanır; o zaman LifeOS en geç 20 dakikada kendisi fark eder.

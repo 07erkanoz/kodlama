@@ -8,6 +8,7 @@ import 'git_paneli.dart';
 import 'onizleme.dart';
 import 'teslim_karti.dart';
 import '../dil/dil.dart';
+import '../model/yol.dart';
 
 /// Çalışma klasörü: çıktılar (derlenen paketler, üretilen resim ve belgeler),
 /// bu oturumda değişen dosyalar, klasör gezgini ve Git.
@@ -201,7 +202,7 @@ class _DosyaPaneliState extends State<DosyaPaneli>
   static const _resimler = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
 
   Widget _ciktiSatiri(ThemeData t, DosyaOge d) {
-    final ad = d.yol.split('/').last;
+    final ad = d.yol.yolAdi;
     final uzanti = ad.contains('.') ? ad.split('.').last.toLowerCase() : '';
     final adres = widget.calisma.istemci.dosyaAdresi(d.yol);
     Future<void> dene(Future<void> Function() is_) async {
@@ -232,7 +233,7 @@ class _DosyaPaneliState extends State<DosyaPaneli>
       title: Text(ad, overflow: TextOverflow.ellipsis),
       subtitle: Text(
         d.goreli.contains('/')
-            ? d.goreli.substring(0, d.goreli.lastIndexOf('/'))
+            ? d.goreli.ustYol
             : (d.eylem == 'yeni' ? tx('yeni') : tx('değişti')),
         overflow: TextOverflow.ellipsis,
       ),
@@ -317,10 +318,7 @@ class _DosyaPaneliState extends State<DosyaPaneli>
             children: [
               ListTile(
                 dense: true,
-                title: Text(
-                  _klasor.split('/').last,
-                  style: t.textTheme.titleSmall,
-                ),
+                title: Text(_klasor.yolAdi, style: t.textTheme.titleSmall),
                 trailing: IconButton(
                   tooltip: tx('Yenile'),
                   onPressed: _yukle,

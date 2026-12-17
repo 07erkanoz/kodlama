@@ -10,6 +10,7 @@ import 'ayarlar_ekrani.dart';
 import 'kullanim_ekrani.dart';
 import 'oturum_arama.dart';
 import '../dil/dil.dart';
+import '../model/yol.dart';
 
 /// Kenar çubuğu: yeni oturum, gruplanmış oturumlar, kota ve tema.
 /// Dar ekranda çekmecede açılır.
@@ -30,11 +31,11 @@ class OturumListesi extends StatefulWidget {
   final sunucu = o['sunucu'] as String?;
   if (sunucu != null) {
     final uzak = (o['uzak_klasor'] as String? ?? '~');
-    final ad = uzak.split('/').where((p) => p.isNotEmpty).lastOrNull ?? uzak;
+    final ad = uzak.yolParcalari.lastOrNull ?? uzak;
     return ('$sunucu:$uzak', '$sunucu · $ad');
   }
   final cwd = o['cwd'] as String? ?? '';
-  return (cwd, cwd.split('/').where((p) => p.isNotEmpty).lastOrNull ?? cwd);
+  return (cwd, cwd.yolParcalari.lastOrNull ?? cwd);
 }
 
 class _OturumListesiState extends State<OturumListesi> {
@@ -667,7 +668,7 @@ class _OturumListesiState extends State<OturumListesi> {
                       Text(
                         girinti
                             ? goreliZaman(o['guncelleme'] as num?)
-                            : '${(o['cwd'] as String? ?? '').split('/').last} · ${goreliZaman(o['guncelleme'] as num?)}',
+                            : '${(o['cwd'] as String? ?? '').yolAdi} · ${goreliZaman(o['guncelleme'] as num?)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: t.textTheme.bodySmall?.copyWith(

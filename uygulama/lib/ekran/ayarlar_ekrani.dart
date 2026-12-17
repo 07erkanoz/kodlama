@@ -30,6 +30,7 @@ import 'zamanlanmis_isler.dart';
 import '../dil/dil.dart';
 import '../servis/ekran_hizmeti.dart';
 import '../servis/kopru_istemci.dart' show BaglantiDurumu;
+import '../model/yol.dart';
 
 /// Ayarlar: GitHub hesabı, SSH anahtarı, uzak sunucular, görünüm ve bağlantı.
 /// Giriş işlemleri her aracın kendi akışıyla Termux'ta yapılır.
@@ -727,7 +728,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                                   },
                                 ),
                           ),
-                          if (ozelPencereCubugu)
+                          if (tepsiVar)
                             StatefulBuilder(
                               builder: (context, yenile) => SwitchListTile(
                                 contentPadding: EdgeInsets.zero,
@@ -3932,7 +3933,7 @@ class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
   }
 
   static String _ad(String anahtar) {
-    final parca = anahtar.split('/').where((p) => p.isNotEmpty).toList();
+    final parca = anahtar.yolParcalari.toList();
     return parca.isEmpty ? anahtar : parca.last;
   }
 

@@ -23,7 +23,6 @@ import asyncio
 import base64
 import codecs
 import csv
-import fcntl
 import hashlib
 import io
 import json
@@ -40,7 +39,6 @@ import subprocess
 import tempfile
 import signal
 import sys
-import termios
 import time
 import urllib.parse
 import uuid
@@ -53,7 +51,12 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.42.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+WINDOWS = os.name == "nt"
+if not WINDOWS:
+    import fcntl
+    import termios
+
+SURUM = "0.43.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota"]
@@ -251,7 +254,7 @@ def jetonlar(**alanlar) -> dict | None:
 def gizli_yol(p: Path) -> bool:
     """HTTP ile sunulmayacak yollar: köprünün kendi klasörü (anahtarlar) ve SSH anahtarları."""
     ev = EV.resolve()
-    return p == ev or ev in p.parents or ".ssh" in p.parts
+    return p == ev or ev in p.parents or ".ssh" in (p.parts if not WINDOWS else [x.casefold() for x in p.parts])
 
 
 def teslim_yolu(yol: str | os.PathLike) -> Path | None:
@@ -269,7 +272,7 @@ def teslim_yolu(yol: str | os.PathLike) -> Path | None:
 
 def goreli(yol: str, cwd: Path) -> str:
     try:
-        return str(Path(yol).resolve().relative_to(cwd))
+        return Path(yol).resolve().relative_to(cwd).as_posix()  # Windows'ta da a/b (uygulama / ile böler)
     except (ValueError, OSError):
         return yol
 
@@ -549,7 +552,7 @@ GIRIS_SURESI = 15 * 60
 def temiz(s: str) -> str:
     """Terminalin göstereceği metin: renk kodları gider, satır başına dönüşlerin ilerleme
     çubuklarından yalnız sonuncusu kalır."""
-    s = ANSI.sub("", s)
+    s = ANSI.sub("", s).rstrip("\r")  # Windows (ConPTY, CRLF): satır sonundaki \r satırı silmesin
     return s.split("\r")[-1] if "\r" in s else s
 
 
@@ -590,8 +593,382 @@ async def calistir(args: list[str], cwd: Path | str | None = None, sure: float =
 
 # ---------------------------------------------------------------- platform
 #
-# İşletim sistemine göre değişen işler burada toplanır: paket yöneticisi, süreç grupları. Windows gelince
-# karşılıkları da buraya eklenecek (winget, Job Objects, ConPTY); köprünün geri kalanı bunları çağırır.
+# İşletim sistemine göre değişen işler burada toplanır: paket yöneticisi, süreç grupları, sanal terminal;
+# köprünün geri kalanı bunları çağırır.
+
+# Windows: köprü Atölye'nin yanında gelen gömülü Python'la, konsol penceresi olmadan çalışır. Linux'taki
+# süreç grubu/sinyal/pty karşılıkları:
+#   - her alt süreç CREATE_NO_WINDOW ile açılır (ekranda konsol penceresi yanıp sönmez);
+#   - "claude", "codex" gibi adlar PATHEXT'le çözülür; npm'in .cmd kabukları cmd.exe'siz, node ile çalışır
+#     (cmd.exe argümanlardaki & | % gibi işaretleri yorumlardı);
+#   - süreç grubuna sinyal = taskkill /T /F (ağaç); köprü bir Job nesnesinde: köprü kapanınca artık kalmaz;
+#   - sanal terminal ConPTY (pywinpty).
+CREATE_NO_WINDOW = 0x08000000
+DETACHED_PROCESS = 0x00000008
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+
+
+def _win_bul(ad: str) -> str | None:
+    """Komutun tam yolu: önce PATHEXT uzantılarıyla (npm aynı klasöre uzantısız bir sh betiği de koyar,
+    Windows onu çalıştıramaz), sonra olduğu gibi."""
+    if os.path.isabs(ad) or os.sep in ad or "/" in ad:
+        return ad if os.path.exists(ad) else None
+    if not os.path.splitext(ad)[1]:
+        for uz in (os.environ.get("PATHEXT") or ".COM;.EXE;.BAT;.CMD").split(";"):
+            if uz and (y := shutil.which(ad + uz.lower())):
+                return y
+    return shutil.which(ad)
+
+
+def _npm_kabugu(yol: str) -> list[str] | None:
+    """npm'in .cmd kabuğunun çalıştırdığı betik: [node, betik.js] (yoksa None)."""
+    try:
+        metin = Path(yol).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    m = re.search(r'"%(?:~?dp0)%\\?([^"%]+?\.(?:c?js|mjs))"', metin, re.I)
+    if not m:
+        return None
+    d = Path(yol).parent
+    node = d / "node.exe"
+    node_yol = str(node) if node.exists() else _win_bul("node")
+    return [node_yol, str(d / m.group(1))] if node_yol else None
+
+
+def win_argv(args: list) -> list:
+    """Windows'ta çalıştırılacak gerçek komut satırı (.cmd/.bat/.ps1 kabuklarını açar)."""
+    if not args:
+        return args
+    yol = _win_bul(str(args[0]))
+    if not yol:
+        return args  # Popen FileNotFoundError verir: "kurulu değil"
+    alt = yol.lower()
+    if alt.endswith((".cmd", ".bat")):
+        if js := _npm_kabugu(yol):
+            return [*js, *args[1:]]
+        return [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/s", "/c", subprocess.list2cmdline([yol, *args[1:]])]
+    if alt.endswith(".ps1"):
+        return ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", yol, *args[1:]]
+    return [yol, *args[1:]]
+
+
+def _win_yasiyor(pid: int) -> bool:
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    h = k32.OpenProcess(0x1000 | 0x00100000, False, pid)  # QUERY_LIMITED_INFORMATION | SYNCHRONIZE
+    if not h:
+        return False
+    try:
+        kod = ctypes.c_ulong()
+        return bool(k32.GetExitCodeProcess(h, ctypes.byref(kod))) and kod.value == 259  # STILL_ACTIVE
+    finally:
+        k32.CloseHandle(h)
+
+
+def win_agac_kapat(pid: int) -> bool:
+    """Süreci ve çocuklarını kapatır (taskkill /T /F). Süreç yoksa False."""
+    if not _win_yasiyor(pid):
+        return False
+    try:
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return True
+
+
+def _win_job_kur():
+    """Köprüyü (ve ondan doğan her süreci) bir Job nesnesine koyar: köprü ne şekilde kapanırsa kapansın ajanlar,
+    MCP'ler ve terminaller de kapanır (Linux'taki süreç grubunun yerine). Kendini yenileyen köprü işten çıkarak
+    (BREAKAWAY) yeni kopyasını başlatır."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class TEMEL(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class IO(ctypes.Structure):
+            _fields_ = [(a, ctypes.c_uint64) for a in ("Okuma", "Yazma", "Diger", "OkunanBayt", "YazilanBayt",
+                                                        "DigerBayt")]
+
+        class GENIS(ctypes.Structure):
+            _fields_ = [("Temel", TEMEL), ("Io", IO), ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        k32 = ctypes.windll.kernel32
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.GetCurrentProcess.restype = wintypes.HANDLE
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return
+        bilgi = GENIS()
+        # KILL_ON_JOB_CLOSE | BREAKAWAY_OK
+        bilgi.Temel.LimitFlags = 0x2000 | 0x0800
+        k32.SetInformationJobObject(wintypes.HANDLE(job), 9, ctypes.byref(bilgi), ctypes.sizeof(bilgi))
+        k32.AssignProcessToJobObject(wintypes.HANDLE(job), wintypes.HANDLE(k32.GetCurrentProcess()))
+        globals()["_WIN_JOB"] = job  # kapanana dek açık kalsın
+    except Exception:  # noqa: BLE001 — olmazsa yalnız artık süreç kalabilir
+        pass
+
+
+def windows_path_tazele():
+    """Kurulumdan sonra PATH: winget/npm/Claude kurucusu kayıt defterindeki PATH'i günceller, çalışan köprünün
+    ortamı eski kalır. Kullanıcı ve sistem PATH'i yeniden okunur, bilinen araç klasörleri eklenir."""
+    if not WINDOWS:
+        return
+    import winreg
+    yollar: list[str] = []
+
+    def oku(kok, anahtar):
+        try:
+            with winreg.OpenKey(kok, anahtar) as k:
+                v, _ = winreg.QueryValueEx(k, "Path")
+                return [os.path.expandvars(x) for x in str(v).split(";") if x]
+        except OSError:
+            return []
+    ev = Path.home()
+    yerel = Path(os.environ.get("LOCALAPPDATA") or ev / "AppData/Local")
+    dolasan = Path(os.environ.get("APPDATA") or ev / "AppData/Roaming")
+    bilinen = [ev / ".local/bin", dolasan / "npm", yerel / "Microsoft/WinGet/Links",
+               yerel / "Microsoft/WindowsApps", yerel / "agy/bin", ev / ".opencode/bin", ev / ".bun/bin",
+               Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git/cmd",
+               Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "nodejs",
+               Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "GitHub CLI",
+               Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale",
+               # openssl (imza anahtarı) Git for Windows'la gelir; en sona: Windows'un find/sort'unu gölgelemesin
+               Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git/usr/bin"]
+    for d in [*os.environ.get("PATH", "").split(os.pathsep),
+              *oku(winreg.HKEY_CURRENT_USER, "Environment"),
+              *oku(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+              *map(str, bilinen)]:
+        if d and d not in yollar and (d in os.environ.get("PATH", "") or Path(d).is_dir()):
+            yollar.append(d)
+    os.environ["PATH"] = os.pathsep.join(yollar)
+
+
+if WINDOWS:
+    for _ad in ("SIGKILL", "SIGHUP", "SIGQUIT"):
+        if not hasattr(signal, _ad):
+            setattr(signal, _ad, signal.SIGTERM)
+
+    def _win_killpg(pid: int, sig: int):
+        """os.killpg karşılığı: 0 → yaşıyor mu, diğerleri → ağacı kapat."""
+        if sig == 0:
+            if not _win_yasiyor(pid):
+                raise ProcessLookupError(pid)
+            return
+        if not win_agac_kapat(pid):
+            raise ProcessLookupError(pid)
+    os.killpg = _win_killpg
+    os.getuid = os.geteuid = lambda: 0  # yalnız "sudo gerekir mi" ve /tmp soketleri için soruluyordu
+
+    _popen_ilk = subprocess.Popen.__init__
+
+    def _popen_win(self, args, *a, **kw):
+        if isinstance(args, (list, tuple)) and args and args[0] == "env":
+            # "env AD=DEĞER komut": Windows'ta env yok; değişkenler sürecin ortamına konur
+            args, ortam = list(args[1:]), dict(kw.get("env") or os.environ)
+            while args and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", args[0]):
+                k, _, v = args.pop(0).partition("=")
+                ortam[k] = v
+            kw["env"] = ortam
+        kw.pop("start_new_session", None)
+        kw.pop("process_group", None)
+        kw["creationflags"] = kw.get("creationflags", 0) | CREATE_NO_WINDOW
+        if isinstance(args, (list, tuple)) and not kw.get("shell"):
+            args = win_argv(list(args))
+        _popen_ilk(self, args, *a, **kw)
+    subprocess.Popen.__init__ = _popen_win
+
+
+WINDOWS_KUR_BETIK = r"""param([string]$Ajanlar = "-")
+# Atölye: Windows'ta geliştirme araçları ve ajanlar. Çıktı: "==> adım", "✓ tamam", "! uyarı".
+$ErrorActionPreference = "Continue"
+$ProgressPreference = "SilentlyContinue"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$liste = @($Ajanlar.Split(",") | Where-Object { $_ -and $_ -ne "-" })
+$hata = 0
+
+function Yolu-Tazele {
+  $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
+              [Environment]::GetEnvironmentVariable("Path", "User") + ";" +
+              "$env:USERPROFILE\.local\bin;$env:APPDATA\npm;$env:LOCALAPPDATA\agy\bin"
+}
+function Var($ad) { return [bool](Get-Command $ad -ErrorAction SilentlyContinue) }
+function Winget($kimlik, $ad) {
+  if (-not (Var "winget")) { Write-Output "! winget yok: $ad elle kurulmalı (Microsoft Store › Uygulama Yükleyicisi)"; $script:hata = 1; return }
+  Write-Output "==> $ad kuruluyor (winget)"
+  winget install -e --id $kimlik --accept-source-agreements --accept-package-agreements --disable-interactivity 2>&1 | ForEach-Object { "$_" }
+  Yolu-Tazele
+}
+
+Yolu-Tazele
+if (-not (Var "git")) { Winget "Git.Git" "Git" } else { Write-Output "✓ Git kurulu" }
+if (-not (Var "gh")) { Winget "GitHub.cli" "GitHub CLI" } else { Write-Output "✓ GitHub CLI kurulu" }
+$nodeGerek = ($liste -contains "codex") -or ($liste -contains "opencode")
+if ($nodeGerek -and -not (Var "npm")) { Winget "OpenJS.NodeJS.LTS" "Node.js" }
+
+foreach ($a in $liste) {
+  switch ($a) {
+    "claude" {
+      Write-Output "==> Claude Code kuruluyor"
+      if (Var "claude") { Write-Output "✓ Claude Code zaten kurulu"; break }
+      try { Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression } catch { Write-Output "! $_" }
+      Yolu-Tazele
+      if (Var "claude") { Write-Output "✓ Claude Code kuruldu" } else { Write-Output "! Claude Code kurulamadı"; $hata = 1 }
+    }
+    "codex" {
+      Write-Output "==> Codex kuruluyor"
+      if (-not (Var "npm")) { Write-Output "! npm yok (Node.js kurulamadı)"; $hata = 1; break }
+      npm install -g @openai/codex 2>&1 | ForEach-Object { "$_" }
+      Yolu-Tazele
+      if (Var "codex") { Write-Output "✓ Codex kuruldu" } else { Write-Output "! Codex kurulamadı"; $hata = 1 }
+    }
+    "opencode" {
+      Write-Output "==> OpenCode kuruluyor"
+      if (-not (Var "npm")) { Write-Output "! npm yok (Node.js kurulamadı)"; $hata = 1; break }
+      npm install -g opencode-ai 2>&1 | ForEach-Object { "$_" }
+      Yolu-Tazele
+      if (Var "opencode") { Write-Output "✓ OpenCode kuruldu" } else { Write-Output "! OpenCode kurulamadı"; $hata = 1 }
+    }
+    "agy" {
+      Write-Output "==> Antigravity CLI kuruluyor"
+      if (Var "agy") { Write-Output "✓ Antigravity CLI zaten kurulu"; break }
+      try { Invoke-RestMethod https://antigravity.google/cli/install.ps1 | Invoke-Expression } catch { Write-Output "! $_" }
+      Yolu-Tazele
+      if (Var "agy") { Write-Output "✓ Antigravity CLI kuruldu" } else { Write-Output "! Antigravity CLI kurulamadı"; $hata = 1 }
+    }
+  }
+}
+if ($hata -eq 0) { Write-Output "✓ Kurulum tamamlandı" }
+exit $hata
+"""
+
+
+class SanalTTY:
+    """Sanal terminalde çalışan süreç: Linux/Termux'ta pty, Windows'ta ConPTY (pywinpty). Çıktı [al] ile olay
+    döngüsünde bayt olarak gelir (b"": kapandı)."""
+
+    def __init__(self, argv: list[str], cwd, env: dict, sutun: int, satir: int, al):
+        self.al = al
+        self.loop = asyncio.get_running_loop()
+        self.kapandi = False
+        if WINDOWS:
+            from winpty import PtyProcess
+            self._p = PtyProcess.spawn(win_argv(list(argv)), cwd=str(cwd), env=env,
+                                       dimensions=(max(satir, 2), max(sutun, 10)))
+            self.pid = self._p.pid
+            import threading
+            threading.Thread(target=self._win_oku, daemon=True).start()
+            return
+        import pty
+        self.fd, ikincil = pty.openpty()
+        self.boyut(sutun, satir)
+        self._p = subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=ikincil, stdout=ikincil, stderr=ikincil,
+                                   start_new_session=True, close_fds=True)
+        self.pid = self._p.pid
+        os.close(ikincil)
+        os.set_blocking(self.fd, False)
+        self.loop.add_reader(self.fd, self._oku)
+
+    def _win_oku(self):
+        while True:
+            try:
+                veri = self._p.read(65536)
+            except EOFError:
+                veri = ""
+            except Exception:  # noqa: BLE001
+                veri = ""
+            b = veri.encode("utf-8", errors="replace") if isinstance(veri, str) else (veri or b"")
+            if not b and not self._p.isalive():
+                self.loop.call_soon_threadsafe(self._ver, b"")
+                return
+            if b:
+                self.loop.call_soon_threadsafe(self._ver, b)
+
+    def _oku(self):
+        try:
+            ham = os.read(self.fd, 65536)
+        except BlockingIOError:
+            return
+        except OSError:
+            ham = b""
+        if not ham:
+            try:
+                self.loop.remove_reader(self.fd)
+            except (ValueError, OSError):
+                pass
+        self._ver(ham)
+
+    def _ver(self, b: bytes):
+        if self.kapandi:
+            return
+        if not b:
+            self.kapandi = True
+        self.al(b)
+
+    def yaz(self, b: bytes):
+        if WINDOWS:
+            self._p.write(b.decode("utf-8", errors="replace"))
+        else:
+            os.write(self.fd, b)
+
+    def boyut(self, sutun: int, satir: int):
+        if WINDOWS:
+            self._p.setwinsize(max(satir, 2), max(sutun, 10))
+        else:
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", max(satir, 2), max(sutun, 10), 0, 0))
+
+    def kod(self) -> int | None:
+        """Çıkış kodu; sürüyorsa None."""
+        if WINDOWS:
+            return None if self._p.isalive() else self._p.exitstatus
+        return self._p.poll()
+
+    async def bekle(self, sure: float) -> int | None:
+        son = time.monotonic() + sure
+        while self.kod() is None and time.monotonic() < son:
+            await asyncio.sleep(0.1)
+        return self.kod()
+
+    def sinyal(self, sig):
+        """Linux'ta süreç grubuna sinyal; Windows'ta ağacı kapatır."""
+        try:
+            if WINDOWS:
+                win_agac_kapat(self.pid)
+            else:
+                os.killpg(self.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    async def kapat(self, sure: float = 5):
+        self.sinyal(signal.SIGTERM)
+        if await self.bekle(sure) is None:
+            self.sinyal(signal.SIGKILL)
+        self.serbest()
+
+    def serbest(self):
+        if WINDOWS:
+            try:
+                self._p.close(force=True)
+            except Exception:  # noqa: BLE001
+                pass
+        else:
+            try:
+                self.loop.remove_reader(self.fd)
+            except (ValueError, OSError):
+                pass
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
 
 # Paket yöneticisi: (ad, bulunacak komut, kurma şablonu, güncelleme komutu). {p} = boşlukla ayrılmış paketler.
 PAKET_YONETICILERI = [
@@ -606,6 +983,14 @@ def paket_yoneticisi() -> dict | None:
     terminalinde yapılır: root değilsek sudo eklenir, parolayı kullanıcı kendisi girer."""
     if TERMUX:
         return {"ad": "pkg", "kur": "pkg install -y {p}", "guncelle": "pkg upgrade -y"}
+    if WINDOWS:
+        if not _win_bul("winget"):
+            return None
+        # PowerShell; winget tek seferde bir paket kurar. Yönetici izni gerekirse Windows kendisi sorar.
+        sec = "-e --accept-source-agreements --accept-package-agreements"
+        return {"ad": "winget",
+                "kur": f"'{{p}}'.Split(' ') | ForEach-Object {{ winget install {sec} --id $_ }}",
+                "guncelle": f"winget upgrade --all {sec}"}
     if not sys.platform.startswith("linux"):
         return None
     sudo = "" if os.geteuid() == 0 else "sudo "
@@ -619,6 +1004,8 @@ def paket_yoneticisi() -> dict | None:
 def _grup_uyeleri(pgid: int, oturum: str) -> list[int]:
     """[pgid] grubunda, ortamında ATOLYE_OTURUM=[oturum] olan süreçler. Grubun eski üyeleri ölmüşse numara
     başka bir sürece verilmiş olabilir: yalnız bu oturumdan doğduğu doğrulananlar döner."""
+    if WINDOWS:  # Windows'ta süreç grubu yok: oturumun ağacı Job ve taskkill /T ile kapanır
+        return []
     imza = f"ATOLYE_OTURUM={oturum}".encode()
     out = []
     for d in Path("/proc").iterdir():
@@ -723,6 +1110,12 @@ def ekran_destegi() -> str | None:
     Atölye uygulaması bağlı), None: yapılamaz."""
     if TERMUX:
         return "android" if ANDROID_EKRAN else None
+    if WINDOWS:
+        try:
+            from PIL import ImageGrab  # noqa: F401
+        except ImportError:
+            return None
+        return "windows"
     if not sys.platform.startswith("linux"):
         return None
     if masaustu_ortami().get("XDG_SESSION_TYPE") not in ("wayland", "x11"):
@@ -780,6 +1173,8 @@ def ekran_goruntusu_komutu(env: dict, dosya: Path) -> list[str] | None:
 
 async def ekran_goruntusu_al() -> tuple[bytes, int, int]:
     """Ekranın PNG görüntüsü ve gerçek boyutu."""
+    if WINDOWS:
+        return await asyncio.to_thread(win_ekran_goruntusu)
     env = masaustu_ortami()
     klasor = EV / "ekran"
     klasor.mkdir(parents=True, exist_ok=True)
@@ -818,6 +1213,275 @@ def ekran_goruntusu_hazirla(png: bytes, w: int, h: int) -> tuple[str, str, int, 
         return base64.b64encode(b.getvalue()).decode(), "image/jpeg", im.width, im.height
     except ImportError:
         return base64.b64encode(png).decode(), "image/png", w, h
+
+
+# --- Windows: ekran görüntüsü GDI ile (Pillow ImageGrab), fare ve klavye SendInput ile. Metin Unicode olarak
+# gönderilir (KEYEVENTF_UNICODE): klavye düzeninden bağımsız, Türkçe karakterler doğru yazılır. Süreç DPI'a
+# duyarlı işaretlenir; yoksa ölçekli ekranlarda (ör. %150) görüntü ve koordinatlar küçük gelirdi.
+_WIN_VK = {
+    "ctrl": 0x11, "control": 0x11, "shift": 0x10, "alt": 0x12, "altgr": 0xA5, "super": 0x5B, "meta": 0x5B,
+    "win": 0x5B, "cmd": 0x5B, "enter": 0x0D, "return": 0x0D, "tab": 0x09, "esc": 0x1B, "escape": 0x1B,
+    "backspace": 0x08, "delete": 0x2E, "del": 0x2E, "insert": 0x2D, "home": 0x24, "end": 0x23, "pageup": 0x21,
+    "pagedown": 0x22, "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27, "space": 0x20, "menu": 0x5D,
+    "printscreen": 0x2C, "print": 0x2C, **{f"f{i}": 0x6F + i for i in range(1, 13)},
+}
+_WIN_GENIS = {0x2E, 0x2D, 0x24, 0x23, 0x21, 0x22, 0x26, 0x28, 0x25, 0x27, 0x5B, 0x5D, 0xA5}
+
+
+def win_dpi_duyarli():
+    try:
+        import ctypes
+        try:
+            ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
+        except (AttributeError, OSError):
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def win_ekran_goruntusu() -> tuple[bytes, int, int]:
+    """Ana ekranın PNG'si ve piksel boyutu."""
+    win_dpi_duyarli()
+    from PIL import ImageGrab
+    im = ImageGrab.grab()
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    return b.getvalue(), im.width, im.height
+
+
+class WinGirdi:
+    """SendInput ile fare ve klavye (yalnız Windows)."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.ct = ctypes
+        win_dpi_duyarli()
+        ULONG_PTR = ctypes.c_size_t
+
+        class MOUSE(ctypes.Structure):
+            _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                        ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+        class KEYB(ctypes.Structure):
+            _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                        ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+        class HW(ctypes.Structure):
+            _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD), ("wParamH", wintypes.WORD)]
+
+        class U(ctypes.Union):
+            _fields_ = [("mi", MOUSE), ("ki", KEYB), ("hi", HW)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", wintypes.DWORD), ("u", U)]
+        self.MOUSE, self.KEYB, self.INPUT = MOUSE, KEYB, INPUT
+        self.u32 = ctypes.windll.user32
+        self.u32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+
+    def boyut(self) -> tuple[int, int]:
+        return self.u32.GetSystemMetrics(0), self.u32.GetSystemMetrics(1)
+
+    def _gonder(self, *girdiler):
+        dizi = (self.INPUT * len(girdiler))(*girdiler)
+        if self.u32.SendInput(len(girdiler), dizi, self.ct.sizeof(self.INPUT)) != len(girdiler):
+            raise RuntimeError(_t("Windows girdiyi kabul etmedi (yönetici olarak çalışan bir pencere olabilir)."))
+
+    def _fare(self, bayrak, dx=0, dy=0, veri=0):
+        g = self.INPUT(type=0)
+        g.u.mi = self.MOUSE(dx, dy, veri & 0xFFFFFFFF, bayrak, 0, 0)
+        return g
+
+    def _tus(self, vk=0, tarama=0, bayrak=0):
+        g = self.INPUT(type=1)
+        g.u.ki = self.KEYB(vk, tarama, bayrak, 0, 0)
+        return g
+
+    def tasi(self, x, y):
+        self.u32.SetCursorPos(int(round(x)), int(round(y)))
+
+    def dugme(self, ad: str, basili: bool):
+        bas, birak = {"sag": (0x0008, 0x0010), "orta": (0x0020, 0x0040)}.get(ad, (0x0002, 0x0004))
+        self._gonder(self._fare(bas if basili else birak))
+
+    def kaydir(self, miktar: int):
+        # pozitif miktar aşağı (portaldaki gibi); tekerlek yukarı pozitiftir
+        self._gonder(self._fare(0x0800, veri=-120 * int(miktar)))
+
+    def vk(self, vk: int, basili: bool):
+        self._gonder(self._tus(vk=vk, bayrak=(0 if basili else 0x0002) | (0x0001 if vk in _WIN_GENIS else 0)))
+
+    def yaz(self, metin: str):
+        girdiler = []
+        for c in metin.replace("\r\n", "\n"):
+            if c == "\n":
+                girdiler += [self._tus(vk=0x0D), self._tus(vk=0x0D, bayrak=0x0002)]
+                continue
+            for birim in struct.unpack(f"<{len(c.encode('utf-16-le')) // 2}H", c.encode("utf-16-le")):
+                girdiler += [self._tus(tarama=birim, bayrak=0x0004), self._tus(tarama=birim, bayrak=0x0004 | 0x0002)]
+        for i in range(0, len(girdiler), 200):
+            self._gonder(*girdiler[i:i + 200])
+            time.sleep(0.01)
+
+    def tus_vk(self, tuslar: str) -> list[int]:
+        out = []
+        for p in [x.strip() for x in tuslar.replace(" ", "").split("+") if x.strip()]:
+            k = _WIN_VK.get(p.lower())
+            if k is None:
+                if len(p) != 1:
+                    raise ValueError(_t("bilinmeyen tuş: {t}", t=p))
+                r = self.u32.VkKeyScanW(ord(p))
+                if r == -1 or r & 0xFF == 0xFF:
+                    raise ValueError(_t("bilinmeyen tuş: {t}", t=p))
+                k = r & 0xFF
+            out.append(k)
+        if not out:
+            raise ValueError(_t("tuş verilmedi"))
+        return out
+
+
+def ekran_yardimcisi_windows():
+    """--ekran-yardimci (Windows): portalın yerine doğrudan SendInput. İzin penceresi yok; Atölye'nin onay kartı
+    ve Ayarlar'daki anahtar yeter."""
+    g = WinGirdi()
+
+    def uygula(m: dict):
+        op = m.get("op")
+        if op == "baslat":
+            return
+        if op in ("tasi", "tikla", "kaydir"):
+            g.tasi(m["x"], m["y"])
+            time.sleep(0.02)
+        if op == "tikla":
+            ad = m.get("dugme") or "sol"
+            for _ in range(2 if m.get("cift") else 1):
+                g.dugme(ad, True)
+                time.sleep(0.03)
+                g.dugme(ad, False)
+                time.sleep(0.08)
+        elif op == "kaydir":
+            g.kaydir(int(m.get("miktar") or 3))
+        elif op == "surukle":
+            g.tasi(m["x"], m["y"])
+            g.dugme("sol", True)
+            try:
+                for i in range(1, 11):
+                    g.tasi(m["x"] + (m["x2"] - m["x"]) * i / 10, m["y"] + (m["y2"] - m["y"]) * i / 10)
+                    time.sleep(0.03)
+            finally:
+                g.dugme("sol", False)
+        elif op == "yaz":
+            g.yaz(str(m.get("metin") or ""))
+        elif op == "tus":
+            ks = g.tus_vk(str(m.get("tuslar") or ""))
+            try:
+                for k in ks:
+                    g.vk(k, True)
+                    time.sleep(0.02)
+            finally:
+                for k in reversed(ks):
+                    g.vk(k, False)
+
+    for satir in sys.stdin:
+        try:
+            m = json.loads(satir)
+        except ValueError:
+            continue
+        try:
+            uygula(m)
+            w, h = g.boyut()
+            y = {"tamam": True, "genislik": w, "yukseklik": h}
+        except Exception as e:  # noqa: BLE001
+            y = {"hata": str(e) or type(e).__name__}
+        sys.stdout.write(json.dumps(y, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+
+
+def ekran_hud_windows():
+    """--ekran-hud (Windows): ekranın üstünde ortada, odağı almayan, hep üstte küçük bir pencere: "Atölye ekranı
+    kullanıyor" ve Durdur düğmesi. Basılınca stdout'a "durdur" yazıp kapanır."""
+    import ctypes
+    from ctypes import wintypes
+    win_dpi_duyarli()
+    u32, k32, gdi = ctypes.windll.user32, ctypes.windll.kernel32, ctypes.windll.gdi32
+    LRESULT = ctypes.c_ssize_t
+    WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    u32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    u32.DefWindowProcW.restype = LRESULT
+    u32.CreateWindowExW.restype = wintypes.HWND
+    u32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND,
+                                    wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
+    k32.GetModuleHandleW.restype = wintypes.HMODULE
+
+    class WNDCLASS(ctypes.Structure):
+        _fields_ = [("style", wintypes.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int),
+                    ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE), ("hIcon", wintypes.HICON),
+                    ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HBRUSH),
+                    ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR)]
+    DUGME = 1001
+
+    def wndproc(hwnd, msg, wp, lp):
+        if msg == 0x0111 and (wp & 0xFFFF) == DUGME:  # WM_COMMAND
+            sys.stdout.write("durdur\n")
+            sys.stdout.flush()
+            u32.DestroyWindow(hwnd)
+            return 0
+        if msg == 0x0002:  # WM_DESTROY
+            u32.PostQuitMessage(0)
+            return 0
+        return u32.DefWindowProcW(hwnd, msg, wp, lp)
+    islev = WNDPROC(wndproc)
+    hi = k32.GetModuleHandleW(None)
+    sinif = WNDCLASS(lpfnWndProc=islev, hInstance=hi, lpszClassName="AtolyeHud",
+                     hbrBackground=gdi.CreateSolidBrush(0x00302820), hCursor=u32.LoadCursorW(None, 32512))
+    u32.RegisterClassW(ctypes.byref(sinif))
+    olcek = max(1.0, u32.GetDpiForSystem() / 96) if hasattr(u32, "GetDpiForSystem") else 1.0
+    gen, yuk = int(360 * olcek), int(40 * olcek)
+    x = (u32.GetSystemMetrics(0) - gen) // 2
+    # WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE ; WS_POPUP | WS_VISIBLE
+    hwnd = u32.CreateWindowExW(0x8 | 0x80 | 0x08000000, "AtolyeHud", "Atölye", 0x80000000 | 0x10000000,
+                               x, 0, gen, yuk, None, None, hi, None)
+    yazi = u32.CreateWindowExW(0, "STATIC", "● " + _t("Atölye ekranı kullanıyor"), 0x50000000 | 0x0200,
+                               int(10 * olcek), 0, gen - int(110 * olcek), yuk, hwnd, None, hi, None)
+    u32.CreateWindowExW(0, "BUTTON", _t("Durdur"), 0x50000000, gen - int(95 * olcek), int(6 * olcek),
+                        int(85 * olcek), yuk - int(12 * olcek), hwnd, wintypes.HMENU(DUGME), hi, None)
+    font = gdi.CreateFontW(-int(15 * olcek), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI")
+    for h in (yazi,):
+        u32.SendMessageW(h, 0x0030, font, 1)  # WM_SETFONT
+    u32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+    msg = wintypes.MSG()
+    while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        u32.TranslateMessage(ctypes.byref(msg))
+        u32.DispatchMessageW(ctypes.byref(msg))
+
+
+def windows_uygulamasi(ad: str) -> tuple[str, str] | None:
+    """Başlat menüsündeki kısayollardan adı (ya da bir parçası) tutan uygulama: (kısayol yolu, görünen ad).
+    "ayarlar"/"settings" gibi sistem sayfaları için ms-settings: adresi."""
+    aranan = ad.strip().casefold()
+    if not aranan:
+        return None
+    if aranan in ("ayarlar", "settings", "windows ayarları", "windows settings"):
+        return "ms-settings:", "Settings"
+    dizinler = [Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming") /
+                "Microsoft/Windows/Start Menu/Programs",
+                Path(os.environ.get("ProgramData") or r"C:\ProgramData") / "Microsoft/Windows/Start Menu/Programs"]
+    adaylar = []
+    for d in dizinler:
+        for f in (d.rglob("*.lnk") if d.is_dir() else []):
+            a = f.stem.casefold()
+            if "uninstall" in a or "kaldır" in a:
+                continue
+            if a == aranan:
+                adaylar.append((0, len(a), str(f), f.stem))
+            elif aranan in a:
+                adaylar.append((1, len(a), str(f), f.stem))
+    if adaylar:
+        return min(adaylar)[2:]
+    if y := _win_bul(ad.strip()):  # notepad, calc, mspaint…
+        return y, Path(y).stem
+    return None
 
 
 class EkranYardimcisi:
@@ -1849,7 +2513,6 @@ class Terminal:
     def __init__(self, k: "Kopru", cwd: Path, sutun: int, satir: int, argv: list[str] | None = None,
                  baslik: str | None = None):
         """[argv] verilirse kabuk yerine o çalışır (ör. sunucuya ssh -tt)."""
-        import pty  # yalnız POSIX
         self.k = k
         self.id = uuid.uuid4().hex[:10]
         self.cwd = cwd
@@ -1858,32 +2521,15 @@ class Terminal:
         self.dinleyiciler: list = []  # her çıktı parçasıyla çağrılır (ajanın bekleyen komutu)
         self.gecmis: deque[str] = deque()
         self._boy = 0
-        self.fd, ikincil = pty.openpty()
-        self._boyut_ver(self.fd, sutun, satir)
-        kabuk = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
         env = {**os.environ, "TERM": "xterm-256color", "COLORTERM": "truecolor"}
         env.pop("DEBIAN_FRONTEND", None)
-        self.surec = subprocess.Popen(argv or [kabuk, "-l"], cwd=str(cwd), env=env, stdin=ikincil,
-                                      stdout=ikincil, stderr=ikincil, start_new_session=True, close_fds=True)
-        os.close(ikincil)
-        os.set_blocking(self.fd, False)
         self._cozucu = codecs.getincrementaldecoder("utf-8")(errors="replace")
-        asyncio.get_running_loop().add_reader(self.fd, self._oku)
+        self.tty = SanalTTY(argv or yerel_kabuk(), cwd, env, sutun, satir, self._al)
 
     def ozet(self) -> dict:
         return {"tid": self.id, "cwd": str(self.cwd), "canli": self.canli, "baslik": self.baslik}
 
-    @staticmethod
-    def _boyut_ver(fd, sutun, satir):
-        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", max(satir, 2), max(sutun, 10), 0, 0))
-
-    def _oku(self):
-        try:
-            ham = os.read(self.fd, 65536)
-        except BlockingIOError:
-            return
-        except OSError:
-            ham = b""
+    def _al(self, ham: bytes):
         if not ham:
             self._bitti()
             return
@@ -1902,39 +2548,36 @@ class Terminal:
         if not self.canli:
             return
         self.canli = False
-        try:
-            asyncio.get_running_loop().remove_reader(self.fd)
-        except (ValueError, OSError):
-            pass
-        kod = self.surec.poll()
-        if kod is None:
-            try:
-                kod = self.surec.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                kod = None
+        asyncio.get_running_loop().create_task(self._kapandi_bildir())
+
+    async def _kapandi_bildir(self):
+        kod = await self.tty.bekle(1)
         self.k.yayinla({"ev": "terminal", "tid": self.id, "tur": "kapandi", "kod": kod})
         for f in list(self.dinleyiciler):
             f(None)  # kapandı
 
     def yaz(self, veri: str):
         if self.canli and veri:
-            os.write(self.fd, veri.encode())
+            self.tty.yaz(veri.encode())
 
     def boyut(self, sutun: int, satir: int):
         if self.canli:
-            self._boyut_ver(self.fd, sutun, satir)
+            self.tty.boyut(sutun, satir)
 
     def kapat(self):
         if self.canli:
-            try:
-                os.killpg(self.surec.pid, signal.SIGHUP)
-            except (ProcessLookupError, PermissionError):
-                pass
+            self.tty.sinyal(signal.SIGHUP)
             self._bitti()
-        try:
-            os.close(self.fd)
-        except OSError:
-            pass
+        self.tty.serbest()
+
+
+def yerel_kabuk() -> list[str]:
+    """Bu makinenin Terminal sekmesinde açılan kabuk: Windows'ta PowerShell (7 varsa o), diğerlerinde giriş kabuğu."""
+    if WINDOWS:
+        if y := _win_bul("pwsh"):
+            return [y, "-NoLogo"]
+        return ["powershell.exe", "-NoLogo"]
+    return [os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh", "-l"]
 
 
 # ---------------------------------------------------------------- bulutta derleme
@@ -2254,6 +2897,9 @@ def _atlama_secenegi(s: dict) -> list[str]:
            "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30",
            "-W", f"[{s['host']}]:{int(s.get('port') or 22)}" if ":" in s["host"] else f"{s['host']}:{int(s.get('port') or 22)}",
            "-p", str(a.get("port") or 22), _ssh_adres(a)]
+    if WINDOWS:  # Windows OpenSSH ProxyCommand'i kabuksuz çalıştırır: tam yol ve Windows tırnaklaması
+        ara[0] = _win_bul("ssh") or "ssh"
+        return ["-o", "ProxyCommand=" + subprocess.list2cmdline(ara).replace("%", "%%")]
     return ["-o", "ProxyCommand=" + shlex.join(ara).replace("%", "%%")]
 
 
@@ -2464,7 +3110,7 @@ def uzak_komut(s: dict, klasor: str, args: list[str]) -> list[str]:
 KIMLIK_DOSYASI = "kimlik.json"
 KIMLIK_ANAHTARLARI = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY",
                       "DEEPSEEK_API_KEY")
-KIMLIK_SURUMU = "2"
+KIMLIK_SURUMU = "3"
 UZAK_ATOLYE_BIN = '"$HOME/.atolye/bin"'
 
 # Sunucudaki yardımcı: git'in kimlik yardımcısı ("get") ya da adla (gh, claude, env) bir kimlik ister. Soket
@@ -2472,20 +3118,22 @@ UZAK_ATOLYE_BIN = '"$HOME/.atolye/bin"'
 UZAK_KIMLIK_YARDIMCI = r"""#!/bin/sh
 # surum KIMLIK_SURUMU - Atölye kimlik yardımcısı: kimliği bağlı Atölye köprüsünden ister, diske yazmaz.
 al() {
+  # Windows'taki köprünün soketi .atolye-kw-<anahtar>.sock: istek o anahtarı taşır
+  k=""; case "$1" in *.atolye-kw-*) k="${1##*.atolye-kw-}"; k="?k=${k%.sock}";; esac
   if command -v curl >/dev/null 2>&1; then
-    curl -fsS --max-time 20 --unix-socket "$1" "http://atolye/$2" 2>/dev/null
+    curl -fsS --max-time 20 --unix-socket "$1" "http://atolye/$2$k" 2>/dev/null
   else
     python3 -c 'import socket,sys
 s=socket.socket(socket.AF_UNIX); s.settimeout(20); s.connect(sys.argv[1])
-s.sendall(("GET /"+sys.argv[2]+" HTTP/1.0\r\n\r\n").encode())
+s.sendall(("GET /"+sys.argv[2]+sys.argv[3]+" HTTP/1.0\r\n\r\n").encode())
 d=b"".join(iter(lambda: s.recv(65536), b""))
 h,_,b=d.partition(b"\r\n\r\n")
-sys.exit(0 if h.split(b" ")[1:2]==[b"200"] and not sys.stdout.buffer.write(b) else 1)' "$1" "$2" 2>/dev/null
+sys.exit(0 if h.split(b" ")[1:2]==[b"200"] and not sys.stdout.buffer.write(b) else 1)' "$1" "$2" "$k" 2>/dev/null
   fi
 }
 iste() {
   if [ -n "${ATOLYE_KIMLIK:-}" ] && [ -S "$ATOLYE_KIMLIK" ]; then al "$ATOLYE_KIMLIK" "$1"; return; fi
-  for s in $(ls -t /tmp/.atolye-k-*.sock 2>/dev/null); do
+  for s in $(ls -t /tmp/.atolye-k-*.sock /tmp/.atolye-kw-*.sock 2>/dev/null); do
     [ -S "$s" ] && [ -O "$s" ] || continue
     if al "$s" "$1"; then return 0; fi
   done
@@ -2543,13 +3191,36 @@ UZAK_AJAN_KIMLIGI = (
     'eval "$(atolye-kimlik env 2>/dev/null)"; ')
 
 
+def kimlik_yerel_tcp(ad: str, ev: Path = EV) -> Path:
+    """Windows: Unix soket yok; köprü o sunucu için 127.0.0.1'de dinler, "port anahtar" bu dosyada."""
+    return ev / "kimlik" / (hashlib.sha1(ad.encode()).hexdigest()[:12] + ".tcp")
+
+
+def kimlik_iletimi(s: dict, ev: Path = EV) -> tuple[str, str] | None:
+    """ssh -R için (yerel uç, uzak soket yolu); kanal kapalıysa ya da köprü dinlemiyorsa None. Windows'ta yerel
+    uç 127.0.0.1:PORT (aynı makinedeki başkaları da bağlanabilir): uzak soketin adı anahtarı taşır, köprü yalnız
+    o anahtarla gelen isteğe yanıt verir."""
+    if s.get("kimlik") is False:
+        return None
+    if WINDOWS:
+        try:
+            port, anahtar = kimlik_yerel_tcp(s.get("ad") or "", ev).read_text(encoding="utf-8").split()
+        except (OSError, ValueError):
+            return None
+        return f"127.0.0.1:{int(port)}", f"/tmp/.atolye-kw-{anahtar}.sock"
+    yerel = kimlik_yerel_soket(s.get("ad") or "", ev)
+    if not yerel.is_socket():
+        return None
+    return str(yerel), f"/tmp/.atolye-k-{secrets.token_hex(8)}.sock"
+
+
 def kimlik_ssh(s: dict, hedef: list[str], ev: Path = EV) -> tuple[list[str], str]:
     """SSH komutuna kimlik kanalı: (-R'li ssh argümanları, uzak komutun önüne gelecek kabuk parçası). Sunucu
     için kanal kapatıldıysa ya da köprü dinlemiyorsa (soket yok) olduğu gibi döner."""
-    yerel = kimlik_yerel_soket(s.get("ad") or "", ev)
-    if s.get("kimlik") is False or not yerel.is_socket():
+    ilet = kimlik_iletimi(s, ev)
+    if not ilet:
         return hedef, ""
-    uzak = f"/tmp/.atolye-k-{secrets.token_hex(8)}.sock"
+    yerel, uzak = ilet
     on = f"export ATOLYE_KIMLIK={uzak}; " + _uzak_kimlik_kur()
     return [hedef[0], "-o", "ExitOnForwardFailure=no", "-R", f"{uzak}:{yerel}", *hedef[1:]], on
 
@@ -2585,7 +3256,7 @@ def kimlik_yaz(d: dict, ev: Path = EV):
 
 def kimlik_soketlerini_temizle():
     """/tmp'de bu kullanıcının bayatlamış iletilmiş soketleri (dinleyeni kalmamış: bağlantı reddedilir) silinir."""
-    for p in Path("/tmp").glob(".atolye-k-*.sock"):
+    for p in [*Path("/tmp").glob(".atolye-k-*.sock"), *Path("/tmp").glob(".atolye-kw-*.sock")]:
         try:
             if p.lstat().st_uid != os.getuid() or not p.is_socket():
                 continue
@@ -2601,7 +3272,7 @@ def kimlik_soketlerini_temizle():
 def kimlik_istemcisi(istek: str) -> str | None:
     """Bu makinede (sunucudaki köprüde) çalışan ajan için: iletilmiş bir kimlik soketinden kimlik ister."""
     adaylar = []
-    for p in Path("/tmp").glob(".atolye-k-*.sock"):
+    for p in [*Path("/tmp").glob(".atolye-k-*.sock"), *Path("/tmp").glob(".atolye-kw-*.sock")]:
         try:
             st = p.lstat()
         except OSError:
@@ -2613,7 +3284,8 @@ def kimlik_istemcisi(istek: str) -> str | None:
             with socket.socket(socket.AF_UNIX) as k:
                 k.settimeout(10)
                 k.connect(str(p))
-                k.sendall(f"GET /{istek} HTTP/1.0\r\n\r\n".encode())
+                ek = f"?k={p.name[len('.atolye-kw-'):-len('.sock')]}" if p.name.startswith(".atolye-kw-") else ""
+                k.sendall(f"GET /{istek}{ek} HTTP/1.0\r\n\r\n".encode())
                 veri = b"".join(iter(lambda: k.recv(65536), b""))
         except OSError:
             continue
@@ -2633,7 +3305,8 @@ def yerel_kimlik_ortami(ajan: str) -> dict[str, str]:
             return p.lstat().st_uid == os.getuid()
         except OSError:
             return False
-    if TERMUX or not any(benim(p) for p in Path("/tmp").glob(".atolye-k-*.sock")):
+    if TERMUX or WINDOWS or not any(benim(p) for p in [*Path("/tmp").glob(".atolye-k-*.sock"),
+                                                       *Path("/tmp").glob(".atolye-kw-*.sock")]):
         return {}
     ev_bin = EV / "bin"
     env = {}
@@ -3056,10 +3729,14 @@ async def anahtar_gonder(s: dict, parola: str) -> dict:
             "-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=keyboard-interactive,password",
             "-o", "NumberOfPasswordPrompts=1", "-p", str(s.get("port") or 22), hedef,
             "--", shlex.join(["sh", "-c", betik])]
-    fd, yardimci = tempfile.mkstemp(prefix="askpass-", dir=str(EV))
+    fd, yardimci = tempfile.mkstemp(prefix="askpass-", dir=str(EV), suffix=".cmd" if WINDOWS else "")
     try:
-        with os.fdopen(fd, "w") as f:
-            f.write('#!/bin/sh\nprintf \'%s\\n\' "$ATOLYE_SSH_PAROLA"\n')
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            if WINDOWS:  # parola echo ile değil Python'la: & | % ^ gibi işaretler cmd'de bozulmasın
+                f.write(f'@"{sys.executable}" -c "import os,sys;sys.stdout.write(os.environ[\'ATOLYE_SSH_PAROLA\']'
+                        f'+chr(10))"\r\n')
+            else:
+                f.write('#!/bin/sh\nprintf \'%s\\n\' "$ATOLYE_SSH_PAROLA"\n')
         os.chmod(yardimci, 0o700)
         kod, out, err = await calistir(args, sure=40, ortam={
             "SSH_ASKPASS": yardimci, "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": os.environ.get("DISPLAY", ":0"),
@@ -3284,7 +3961,7 @@ PY
 fi
 rm -rf "$EVD"
 for d in "$HOME/projeler" "$HOME/Projeler"; do rmdir "$d" 2>/dev/null || true; done  # yalnız boşsa
-find /tmp -maxdepth 1 -name '.atolye-k-*.sock' -user "$(id -u)" -exec rm -f {} + 2>/dev/null || true
+find /tmp -maxdepth 1 -name '.atolye-k*-*.sock' -user "$(id -u)" -exec rm -f {} + 2>/dev/null || true
 f="$HOME/.ssh/authorized_keys"
 if [ -n "$PUB" ] && [ -f "$f" ] && grep -qF "$PUB" "$f"; then
   grep -vF "$PUB" "$f" > "$f.atolye" || true
@@ -3342,9 +4019,8 @@ class Tunel:
         # Kimlik kanalı: sunucudaki köprünün ajanları git/gh ve (girişleri yoksa) Claude anahtarını bu köprüden
         # alır. Sunucu soket iletimine izin vermezse tünel yine açılır (ExitOnForwardFailure=no; -L'yi ac()
         # bağlantıyla doğrular).
-        yerel = kimlik_yerel_soket(s.get("ad") or "")
-        kimlik = ([] if s.get("kimlik") is False or not yerel.is_socket() else
-                  ["-R", f"/tmp/.atolye-k-{secrets.token_hex(8)}.sock:{yerel}"])
+        ilet = kimlik_iletimi(s)
+        kimlik = ["-R", f"{ilet[1]}:{ilet[0]}"] if ilet else []
         return ["ssh", "-N", *_atlama_secenegi(s), "-i", str(KOPRU_ANAHTAR), "-o", "IdentitiesOnly=yes",
                 "-o", "BatchMode=yes", "-o", f"ExitOnForwardFailure={'no' if kimlik else 'yes'}", *kimlik,
                 "-o", "StrictHostKeyChecking=accept-new",
@@ -4481,7 +5157,7 @@ def proje_haritasi(kok: Path, sinir: int = 180) -> dict:
                 satir = p.read_bytes().count(b"\n") + 1
             except OSError:
                 continue
-            dosyalar.append([str(p.relative_to(kok)), satir])
+            dosyalar.append([p.relative_to(kok).as_posix(), satir])
         if len(dosyalar) > 6000:
             break
     toplam = len(dosyalar)
@@ -6994,6 +7670,8 @@ class Kopru:
     # --- kurulum betiği
 
     async def kur_baslat(self, betik: str, ajanlar: list[str], asama: str):
+        if WINDOWS:
+            return await self._windows_kur(ajanlar)
         if not TERMUX:
             # kur.sh Termux'a özgü (pkg, $PREFIX); masaüstünde ve sunucularda ajanlar kendi yollarıyla kurulur.
             raise ValueError(_t("Bu kurulum yalnız Termux'ta çalışır; bu makinede ajanları kendi kurulum yollarıyla kur."))
@@ -7021,6 +7699,26 @@ class Kopru:
         self.yayinla({"ev": "kurulum", "tur": "basladi", "ajanlar": ajanlar, "asama": asama})
         asyncio.create_task(self._kur_oku(durum))
 
+    async def _windows_kur(self, ajanlar: list[str]):
+        """Windows: geliştirme araçları winget ile, ajanlar kendi resmi kurucularıyla (PowerShell). Çıktı kur.sh
+        ile aynı biçimde (==> adım, ✓ tamam, ! uyarı) akar."""
+        if self._kur and not self._kur["bitti"]:
+            raise ValueError(_t("Bir kurulum zaten sürüyor."))
+        ajanlar = [a for a in ajanlar if a in SURUCULER]
+        EV.mkdir(parents=True, exist_ok=True)
+        dosya = EV / "kur.ps1"
+        dosya.write_text(WINDOWS_KUR_BETIK, encoding="utf-8-sig")  # BOM: PowerShell 5 UTF-8 okusun
+        surec = await asyncio.create_subprocess_exec(
+            "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+            "-File", str(dosya), "-Ajanlar", ",".join(ajanlar) or "-",
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT, env={**os.environ, **KOMUT_ORTAMI}, limit=16 * 1024 * 1024)
+        durum = {"surec": surec, "satirlar": deque(maxlen=300), "adim": "", "adimlar": [],
+                 "bitti": False, "kod": None, "ajanlar": ajanlar, "asama": "hepsi"}
+        self._kur = durum
+        self.yayinla({"ev": "kurulum", "tur": "basladi", "ajanlar": ajanlar, "asama": "hepsi"})
+        asyncio.create_task(self._kur_oku(durum))
+
     async def _kur_oku(self, durum: dict):
         surec = durum["surec"]
         kalan = ""
@@ -7046,6 +7744,7 @@ class Kopru:
                 durum["satirlar"].append({"tur": tur, "metin": metin})
                 self.yayinla({"ev": "kurulum", "tur": tur, "metin": metin})
         kod = await surec.wait()
+        windows_path_tazele()  # yeni kurulan araçlar köprü yeniden başlamadan bulunsun
         durum["bitti"], durum["kod"] = True, kod
         self.yayinla({"ev": "kurulum", "tur": "bitti", "kod": kod, "ajanlar": durum["ajanlar"],
                       "asama": durum["asama"]})
@@ -7319,9 +8018,6 @@ class Kopru:
                 self.giris_sorunlari.pop("agy", None)
             self.yayinla({"ev": "giris", "tur": "bitti", "ajan": "agy", "basarili": True, "hata": None})
             return
-        import pty
-        ana, alt = pty.openpty()
-        fcntl.ioctl(ana, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 3000, 0, 0))  # adres tek satırda gelsin
         klasor = Path(tempfile.mkdtemp(prefix="agy-giris-"))
         env = {**os.environ, "BROWSER": "true", "TERM": "xterm-256color",
                "SSH_CONNECTION": "127.0.0.1 1 127.0.0.1 22", "SSH_CLIENT": "127.0.0.1 1 22"}
@@ -7330,10 +8026,9 @@ class Kopru:
                 "--", uzak_bash('d="$(mktemp -d)"; cd "$d" && BROWSER=true agy; cd ~; rm -rf "$d"')]
         else:
             argv = [yol]
-        surec = await asyncio.create_subprocess_exec(*argv, stdin=alt, stdout=alt, stderr=alt, env=env, cwd=klasor,
-                                                     start_new_session=True)
-        os.close(alt)
-        durum = {"surec": surec, "ajan": "agy", "url": None, "kod": None, "kod_iste": False, "pty": ana,
+        kuyruk: asyncio.Queue = asyncio.Queue()
+        surec = SanalTTY(argv, klasor, env, 3000, 60, kuyruk.put_nowait)  # geniş: adres tek satırda gelsin
+        durum = {"surec": surec, "kuyruk": kuyruk, "ajan": "agy", "url": None, "kod": None, "kod_iste": False, "pty": True,
                  "bitti": False, "basarili": None, "satirlar": deque(maxlen=60), "sunucu": s, "_son_bakis": 0.0}
         self._giris = durum
         self.yayinla({"ev": "giris", "tur": "basladi", "ajan": "agy", "sunucu": s and s["ad"]})
@@ -7341,26 +8036,15 @@ class Kopru:
         asyncio.get_running_loop().call_later(GIRIS_SURESI, self._giris_zaman_asimi, durum)
 
     async def _agy_giris_oku(self, durum: dict, klasor: Path):
-        ana, surec, loop = durum["pty"], durum["surec"], asyncio.get_running_loop()
+        surec, kuyruk = durum["surec"], durum["kuyruk"]
         tampon, secildi, hata = "", False, None
-        kuyruk: asyncio.Queue = asyncio.Queue()
-
-        def okunabilir():
-            try:
-                veri = os.read(ana, 65536)
-            except OSError:
-                veri = b""
-            kuyruk.put_nowait(veri)
-            if not veri:
-                loop.remove_reader(ana)
-        loop.add_reader(ana, okunabilir)
         try:
             while not durum["bitti"]:
                 try:
                     veri = await asyncio.wait_for(kuyruk.get(), 1.0)
                 except asyncio.TimeoutError:
                     veri = None
-                if veri == b"" or surec.returncode is not None:
+                if veri == b"" or surec.kod() is not None:
                     break
                 if (durum["url"] or secildi) and await self._agy_girisli(durum):
                     break  # giriş tamam
@@ -7371,7 +8055,7 @@ class Kopru:
                 tampon = (tampon + duz)[-20000:]
                 if not secildi and "Google OAuth" in tampon:
                     secildi = True
-                    os.write(ana, b"\r")  # 1. Google OAuth
+                    surec.yaz(b"\r")  # 1. Google OAuth
                 if durum["url"] is None and (m := re.search(r"https://accounts\.google\.com/[^\s\x07]+(?=\s)", tampon)):
                     durum["url"] = m.group(0)
                     self.yayinla({"ev": "giris", "tur": "url", "ajan": "agy", "url": durum["url"]})
@@ -7381,23 +8065,8 @@ class Kopru:
                     hata = m.group(1).strip()
                     break
         finally:
-            loop.remove_reader(ana)
             basarili = hata is None and await self._agy_girisli(durum, zorla=True)
-            try:
-                os.killpg(surec.pid, signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                pass
-            try:
-                await asyncio.wait_for(surec.wait(), 5)
-            except asyncio.TimeoutError:
-                try:
-                    os.killpg(surec.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-            try:
-                os.close(ana)
-            except OSError:
-                pass
+            await surec.kapat()
             shutil.rmtree(klasor, ignore_errors=True)
             durum["bitti"], durum["basarili"] = True, basarili
             if not basarili:
@@ -7419,14 +8088,10 @@ class Kopru:
         yol = shutil.which("claude")
         if not yol:
             raise RuntimeError(_t("Claude bu cihazda kurulu değil."))
-        import pty
-        ana, alt = pty.openpty()
-        fcntl.ioctl(ana, termios.TIOCSWINSZ, struct.pack("HHHH", 60, 3000, 0, 0))
         env = {**os.environ, "BROWSER": "true", "TERM": "xterm-256color"}
-        surec = await asyncio.create_subprocess_exec(yol, "setup-token", stdin=alt, stdout=alt, stderr=alt, env=env,
-                                                     cwd=str(Path.home()), start_new_session=True)
-        os.close(alt)
-        durum = {"surec": surec, "ajan": "claude_jeton", "url": None, "kod": None, "kod_iste": False, "pty": ana,
+        kuyruk: asyncio.Queue = asyncio.Queue()
+        surec = SanalTTY([yol, "setup-token"], Path.home(), env, 3000, 60, kuyruk.put_nowait)
+        durum = {"surec": surec, "kuyruk": kuyruk, "ajan": "claude_jeton", "url": None, "kod": None, "kod_iste": False, "pty": True,
                  "bitti": False, "basarili": None, "satirlar": deque(maxlen=60), "sunucu": None}
         self._giris = durum
         self.yayinla({"ev": "giris", "tur": "basladi", "ajan": "claude_jeton", "sunucu": None})
@@ -7434,21 +8099,10 @@ class Kopru:
         asyncio.get_running_loop().call_later(GIRIS_SURESI, self._giris_zaman_asimi, durum)
 
     async def _claude_jeton_oku(self, durum: dict):
-        ana, surec, loop = durum["pty"], durum["surec"], asyncio.get_running_loop()
+        surec, kuyruk = durum["surec"], durum["kuyruk"]
         tampon, enter, jeton, hata = "", 0, None, None
-        kuyruk: asyncio.Queue = asyncio.Queue()
         temizle = re.compile(r"\x1b\[[0-9;?<>=]*[a-zA-Z~]|\x1b\][^\x07]*\x07|\x1b[=>78()]")
         jeton_ara = re.compile(r"sk-ant-oat\d+-[A-Za-z0-9_\-]{20,}")
-
-        def okunabilir():
-            try:
-                veri = os.read(ana, 65536)
-            except OSError:
-                veri = b""
-            kuyruk.put_nowait(veri)
-            if not veri:
-                loop.remove_reader(ana)
-        loop.add_reader(ana, okunabilir)
         try:
             while not durum["bitti"]:
                 try:
@@ -7464,7 +8118,7 @@ class Kopru:
                     if m := re.search(r"(?i)oauth error:?\s*([^\n]{0,300})", tampon):
                         hata = m.group(1).strip()
                         break
-                if veri == b"" or surec.returncode is not None:
+                if veri == b"" or surec.kod() is not None:
                     break
                 if not veri:
                     continue
@@ -7475,24 +8129,9 @@ class Kopru:
                     self.yayinla({"ev": "giris", "tur": "kod_iste", "ajan": "claude_jeton"})
                 elif durum["url"] is None and enter < 5 and re.search(r"(?i)enter to (confirm|continue)", duz):
                     enter += 1  # ilk açılış ekranları (tema vb.): varsayılanla geç
-                    os.write(ana, b"\r")
+                    surec.yaz(b"\r")
         finally:
-            loop.remove_reader(ana)
-            try:
-                os.killpg(surec.pid, signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                pass
-            try:
-                await asyncio.wait_for(surec.wait(), 5)
-            except asyncio.TimeoutError:
-                try:
-                    os.killpg(surec.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-            try:
-                os.close(ana)
-            except OSError:
-                pass
+            await surec.kapat()
             if jeton:
                 d = kimlik_oku()
                 d["claude"] = jeton
@@ -7568,13 +8207,13 @@ class Kopru:
 
     async def giris_kod_gonder(self, kod: str):
         d = self._giris
-        if not d or d["bitti"] or (not d["surec"].stdin and d.get("pty") is None):
+        if not d or d["bitti"] or (not getattr(d["surec"], "stdin", None) and d.get("pty") is None):
             raise ValueError(_t("Çalışan bir giriş yok."))
         kod = kod.strip()
         if not kod or len(kod) > 2000 or "\n" in kod:
             raise ValueError(_t("geçersiz kod"))
         if d.get("pty") is not None:  # agy: sanal terminale yazılır, Enter ile gönderilir
-            os.write(d["pty"], kod.encode() + b"\r")
+            d["surec"].yaz(kod.encode() + b"\r")
             return
         d["surec"].stdin.write((kod + "\n").encode())
         await d["surec"].stdin.drain()
@@ -7627,8 +8266,13 @@ class Kopru:
         if not komut or "\n" in komut:
             raise ValueError(_t("tek satırlık bir komut ver"))
         t = self.terminal_ac(o.cwd, 100, 30, sunucu=o.sunucu, klasor=o.uzak_klasor if o.sunucu else None)
-        isaret = "[atölye: çıkış $?]"
-        yazi = f"{komut}; echo \"{isaret}\""
+        if WINDOWS and not o.sunucu:  # PowerShell: $? doğru/yanlış; dış komutun kodu $LASTEXITCODE
+            isaret = "[atölye: çıkış $k]"
+            yazi = f"{komut}; $k = if ($?) {{0}} elseif ($LASTEXITCODE) {{$LASTEXITCODE}} else {{1}}; " \
+                   f"echo \"{isaret}\""
+        else:
+            isaret = "[atölye: çıkış $?]"
+            yazi = f"{komut}; echo \"{isaret}\""
         tampon: list[str] = []
         bitti: asyncio.Future = asyncio.get_running_loop().create_future()
         desen = re.compile(r"\[atölye: çıkış (\d+)\]")
@@ -7718,9 +8362,15 @@ class Kopru:
         gw, gy, aw, ay = olcek
         eylem = str(m.get("eylem") or "")
         if eylem == "uygulama_ac":
-            bulunan = masaustu_uygulamasi(str(m.get("ad") or ""))
+            bulunan = (windows_uygulamasi if WINDOWS else masaustu_uygulamasi)(str(m.get("ad") or ""))
             if not bulunan:
                 raise ValueError(_t("Bu adla bir uygulama bulunamadı: {ad}", ad=m.get("ad")))
+            if WINDOWS:
+                try:
+                    os.startfile(bulunan[0])  # noqa: S606 — kullanıcının Başlat menüsündeki kısayol
+                except OSError as e:
+                    raise RuntimeError(_t("Uygulama açılamadı: {e}", e=kisa(str(e), 300)))
+                return {"acilan": bulunan[1]}
             env = masaustu_ortami()
             kod, out, err = await calistir(["gio", "launch", bulunan[0]] if shutil.which("gio")
                                            else ["gtk-launch", Path(bulunan[0]).stem], sure=15,
@@ -7899,7 +8549,7 @@ class Kopru:
             r = yol.with_name("termux_rehberi.md")
             r.write_text(rehber, encoding="utf-8")
         # yanıt gittikten sonra aynı komut satırıyla yeniden başla
-        asyncio.get_running_loop().call_later(0.6, lambda: os.execv(sys.executable, [sys.executable, *sys.argv]))
+        asyncio.get_running_loop().call_later(0.6, kendini_yeniden_baslat)
 
     async def modeller(self, ajan: str) -> list[dict]:
         """Seçilebilecek modeller; ajanın kendi ayarındaki varsayılan model işaretli (uygulama "Varsayılan
@@ -8051,6 +8701,15 @@ class Kopru:
         "MariaDB": {"pacman": "mariadb", "apt": "mariadb-server", "dnf": "mariadb-server"},
         "Redis": {"pacman": "valkey", "apt": "redis-server", "dnf": "valkey"},
     }
+    # Windows'ta winget kimlikleri (olmayanlar winget'te yok; ajana kurdurulur).
+    WINGET_PAKETLERI = {
+        "Node.js": "OpenJS.NodeJS.LTS", "Python": "Python.Python.3.12", "Java": "Microsoft.OpenJDK.21",
+        "Rust": "Rustlang.Rustup", "Go": "GoLang.Go", "Ruby": "RubyInstallerTeam.Ruby.3.3", "Clang": "LLVM.LLVM",
+        "Make": "ezwinports.make", "CMake": "Kitware.CMake", "Git": "Git.Git", "GitHub CLI": "GitHub.cli",
+        "ripgrep": "BurntSushi.ripgrep.MSVC", "fd": "sharkdp.fd", "jq": "jqlang.jq", "Neovim": "Neovim.Neovim",
+        "ImageMagick": "ImageMagick.ImageMagick", "Graphviz": "Graphviz.Graphviz", "FFmpeg": "Gyan.FFmpeg",
+        "SQLite": "SQLite.SQLite", "PostgreSQL": "PostgreSQL.PostgreSQL.17", "MariaDB": "MariaDB.Server",
+    }
     # Dağıtımlarda komutun başka adı olabilir (Debian'da python3, fdfind; Arch'ta Redis yerine Valkey).
     ALTERNATIF_KOMUTLAR = {"python": ["python3"], "fd": ["fdfind"], "redis-server": ["valkey-server"],
                            "mariadb": ["mysql"]}
@@ -8059,6 +8718,8 @@ class Kopru:
         """Aracın bu makinedeki paket adı: Termux'ta tablodaki, dağıtımda DAGITIM_PAKETLERI'ndeki (yoksa aynı ad)."""
         if yonetici in (None, "pkg"):
             return arac[2]
+        if yonetici == "winget":
+            return self.WINGET_PAKETLERI.get(arac[1])
         if arac[2] is None:
             return None
         ozel = self.DAGITIM_PAKETLERI.get(arac[1])
@@ -8118,7 +8779,8 @@ class Kopru:
                          "grup": _t(a[3]), "aciklama": _t(a[4]), "surum": s,
                          # öneri Termux paket adıyla eşlenir (proje işaretleri o adları kullanır)
                          **({"oneri": oneri[a[2]]} if s is None and a[2] in oneri else {})}
-                        for a, s in zip(self.ARACLAR, sonuclar) if TERMUX or a[0] != "proot-distro"],
+                        for a, s in zip(self.ARACLAR, sonuclar)
+                        if (TERMUX or a[0] != "proot-distro") and not (WINDOWS and a[0] in ("tmux", "rsync"))],
             "depolama": (Path.home() / "storage").exists(),
             "disk_bos": disk.free, "disk_toplam": disk.total,
         }
@@ -8213,6 +8875,26 @@ class Kopru:
             if ad not in adlar:
                 self._kimlik_soketleri.pop(ad).close()
                 kimlik_yerel_soket(ad).unlink(missing_ok=True)
+                kimlik_yerel_tcp(ad).unlink(missing_ok=True)
+                getattr(self, "_kimlik_anahtari", {}).pop(ad, None)
+        if WINDOWS:
+            # Unix soket yok: 127.0.0.1'de rastgele port; "port anahtar" dosyaya (makineler MCP'si de okur)
+            self._kimlik_anahtari: dict[str, str] = getattr(self, "_kimlik_anahtari", {})
+            for ad in adlar:
+                dosya = kimlik_yerel_tcp(ad)
+                if ad in self._kimlik_soketleri and dosya.exists():
+                    continue
+                if ad in self._kimlik_soketleri:
+                    self._kimlik_soketleri.pop(ad).close()
+                anahtar = secrets.token_hex(16)
+                sunucu = await asyncio.start_server(
+                    lambda r, w, ad=ad: self._kimlik_baglantisi(ad, r, w), host="127.0.0.1", port=0)
+                port = sunucu.sockets[0].getsockname()[1]
+                dosya.parent.mkdir(parents=True, exist_ok=True)
+                dosya.write_text(f"{port} {anahtar}", encoding="utf-8")
+                self._kimlik_anahtari[ad] = anahtar
+                self._kimlik_soketleri[ad] = sunucu
+            return
         for ad in adlar:
             yol = kimlik_yerel_soket(ad)
             if ad in self._kimlik_soketleri and yol.is_socket():
@@ -8232,8 +8914,13 @@ class Kopru:
             ilk = (await asyncio.wait_for(r.readline(), 10)).decode(errors="replace").split()
             while (await asyncio.wait_for(r.readline(), 10)).strip():
                 pass
-            istek = ilk[1].strip("/") if len(ilk) > 1 else ""
-            govde = await self.kimlik_cevabi(ad, istek)
+            yol, _, sorgu = (ilk[1] if len(ilk) > 1 else "").partition("?")
+            istek = yol.strip("/")
+            if WINDOWS:  # TCP'ye aynı makinedeki herkes bağlanabilir: anahtar şart
+                gelen = urllib.parse.parse_qs(sorgu).get("k", [""])[0]
+                if not secrets.compare_digest(gelen, getattr(self, "_kimlik_anahtari", {}).get(ad, "") or "-"):
+                    istek = ""
+            govde = await self.kimlik_cevabi(ad, istek) if istek else None
             if govde is None:
                 w.write(b"HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n")
             else:
@@ -8372,7 +9059,8 @@ class Kopru:
         gecici = p.with_name(f".{p.name}.atolye-{os.getpid()}")
         gecici.write_text(metin, encoding="utf-8")
         if p.exists():
-            os.chmod(gecici, p.stat().st_mode & 0o7777)
+            if not WINDOWS:  # Windows'ta kip yalnız salt-okunur bayrağı: kopyalanırsa os.replace reddedilir
+                os.chmod(gecici, p.stat().st_mode & 0o7777)
         os.replace(gecici, p)
         st = p.stat()
         return {"yol": str(p), "boyut": st.st_size, "mtime": st.st_mtime}
@@ -9868,6 +10556,8 @@ class Kopru:
         if u.path.startswith("/s/"):
             _, _, t, *parca = u.path.split("/", 3)
             yol = "/" + urllib.parse.unquote(parca[0]) if parca else ""
+            if WINDOWS and re.match(r"^/[A-Za-z]:", yol):  # /C:/Users/… → C:/Users/…
+                yol = yol[1:]
         elif u.path == "/dosya":
             t, yol = q.get("t", [""])[0], q.get("yol", [""])[0]
         else:
@@ -9918,7 +10608,12 @@ def tek_kopru_kilidi(port: int, bekle: float = 12.0):
     son = time.time() + bekle
     while True:
         try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if WINDOWS:
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             break
         except OSError:
             if time.time() > son:
@@ -9954,6 +10649,14 @@ async def ana(port: int, token: str):
             asyncio.get_running_loop().add_signal_handler(s, lambda: dur.done() or dur.set_result(None))
         except NotImplementedError:
             pass
+    if WINDOWS:  # kendini yenileyen eski kopya portu bırakana dek bekle
+        for _ in range(60):
+            try:
+                with socket.socket() as dene:
+                    dene.bind(("127.0.0.1", port))
+                break
+            except OSError:
+                await asyncio.sleep(0.25)
     async with serve(k.baglanti, "127.0.0.1", port, process_request=k.http, max_size=64 * 1024 * 1024,
                      ping_interval=20, ping_timeout=60):
         print(f"atolye köprüsü {SURUM} — ws://127.0.0.1:{port}  kök: {KOK}", flush=True)
@@ -10116,9 +10819,18 @@ def uzak_mcp_istek(s: dict, komut: list[str], yontem: str, prm: dict, sure: floa
                    onayli: bool = False) -> dict:
     """Makinedeki bir stdio MCP'yi SSH ile başlatır, el sıkışır, tek bir istek gönderir, sonucu döndürür.
     MCP'nin kendi onay sorusu (elicitation) [onayli] ise kabul edilir, değilse reddedilir."""
-    import select
+    import queue
+    import threading
     p = subprocess.Popen(uzak_komut(s, "~", komut), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE)
+    # Okuma ayrı iş parçacığında: select borularda yalnız POSIX'te çalışır
+    parcalar: queue.Queue = queue.Queue()
+
+    def oku():
+        while parca := os.read(p.stdout.fileno(), 65536):
+            parcalar.put(parca)
+        parcalar.put(b"")
+    threading.Thread(target=oku, daemon=True).start()
     son = time.monotonic() + sure
     tampon = b""
     sorulan = []
@@ -10165,10 +10877,10 @@ def uzak_mcp_istek(s: dict, komut: list[str], yontem: str, prm: dict, sure: floa
             kalan = son - time.monotonic()
             if kalan <= 0:
                 raise RuntimeError(_t("zaman aşımı ({sure} sn)", sure=int(sure)))
-            hazir, _, _ = select.select([p.stdout], [], [], kalan)
-            if not hazir:
+            try:
+                parca = parcalar.get(timeout=kalan)
+            except queue.Empty:
                 continue
-            parca = os.read(p.stdout.fileno(), 65536)
             if not parca:
                 hata = p.stderr.read().decode(errors="replace").strip() if p.poll() is not None else ""
                 raise RuntimeError(_t("MCP kapandı") + (f": {kisa(hata, 600)}" if hata else ""))
@@ -10821,6 +11533,8 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    "Windows girdiyi kabul etmedi (yönetici olarak çalışan bir pencere olabilir).":
+        "Windows rejected the input (the window may be running as administrator).",
     'Henüz sıkıştırılacak bir konuşma yok':
         'There is no conversation to compact yet',
     'bu oturumda sıkıştırma yok (yalnız Claude Code ve Codex)':
@@ -11877,6 +12591,9 @@ EN = {
 def kullanici_path_ekle():
     """Köprü systemd servisi ya da nohup ile başlayınca giriş kabuğunun PATH'i gelmez: claude, codex ve npm'in
     kullanıcıya kurduğu araçlar (~/.local/bin, ~/.npm-global/bin…) bulunamaz. Var olanlar PATH'in başına eklenir."""
+    if WINDOWS:
+        windows_path_tazele()
+        return
     ev = Path.home()
     yollar = os.environ.get("PATH", "").split(os.pathsep)
     for d in (ev / ".local/bin", ev / "bin", ev / ".npm-global/bin", ev / ".bun/bin", ev / ".cargo/bin",
@@ -11910,7 +12627,53 @@ def giris_kabugu_path() -> list[str]:
     return _GIRIS_PATH
 
 
+def windows_hazirla():
+    """Windows'ta metin her yerde UTF-8 (yoksa yerel kod sayfası, ör. cp1254, Türkçe karakterleri bozar);
+    köprünün açtığı Python alt süreçleri de UTF-8 kipinde başlar."""
+    os.environ["PYTHONUTF8"] = "1"
+    os.environ["PYTHONIOENCODING"] = "utf-8"
+    for akis in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            if akis is not None:
+                akis.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    windows_path_tazele()
+
+
+GUNLUK: str | None = None
+
+
+def kendini_yeniden_baslat():
+    """Aynı komut satırıyla yeniden başla (güncellemeden sonra). Windows'ta execv aynı süreci değiştirmez: yeni
+    kopya ayrı süreç olarak (Job'dan çıkarak) başlar, port boşalınca dinler; bu süreç çıkar."""
+    argv = [sys.executable, *sys.argv, *([f"--gunluk={GUNLUK}"] if GUNLUK else [])]
+    if WINDOWS:
+        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, close_fds=True,
+                         creationflags=DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB)
+        os._exit(0)
+    os.execv(sys.executable, argv)
+
+
 def main():
+    if WINDOWS:
+        windows_hazirla()
+    # Günlük dosyası: --gunluk=YOL (Windows'ta oturum açılışında pythonw ile başlar) ya da ATOLYE_GUNLUK.
+    # Alt süreçlere (stdio MCP'leri) geçmez: onların stdout'u protokoldür.
+    for a in [a for a in sys.argv[1:] if a.startswith("--gunluk=")]:
+        sys.argv.remove(a)
+        os.environ["ATOLYE_GUNLUK"] = a.split("=", 1)[1]
+    if g := os.environ.pop("ATOLYE_GUNLUK", None):
+        globals()["GUNLUK"] = g
+        # Windows'ta köprü konsolsuz başlar: çıktı günlük dosyasına (Linux'ta servis/sh yönlendirir)
+        try:
+            f = open(g, "a", encoding="utf-8", buffering=1)  # noqa: SIM115 — süreç boyunca açık
+            sys.stdout = sys.stderr = f
+        except OSError:
+            pass
+    if sys.stdout is None:  # pythonw, günlüksüz
+        sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
     kullanici_path_ekle()
     # MCP alt süreçleri köprünün etkin dilini --dil= ile alır (konuma bağlı argümanlardan önce ayıklanır).
     for a in [a for a in sys.argv[1:] if a.startswith("--dil=")]:
@@ -11923,10 +12686,10 @@ def main():
         istemci_mcp(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4])
         return
     if len(sys.argv) == 2 and sys.argv[1] == "--ekran-hud":
-        ekran_hud()
+        ekran_hud_windows() if WINDOWS else ekran_hud()
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--ekran-yardimci":
-        ekran_yardimcisi(Path(sys.argv[2]))
+        ekran_yardimcisi_windows() if WINDOWS else ekran_yardimcisi(Path(sys.argv[2]))
         return
     if len(sys.argv) == 5 and sys.argv[1] == "--ekran-mcp":
         ekran_mcp(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4])
@@ -11948,6 +12711,8 @@ def main():
     if a.token_goster:
         print(token)
         return
+    if WINDOWS:
+        _win_job_kur()
     try:
         asyncio.run(ana(a.port, token))
     except OSError as e:

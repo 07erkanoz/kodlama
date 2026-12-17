@@ -15,6 +15,7 @@ import '../model/sohbet.dart';
 import 'teslim_karti.dart';
 import '../servis/dosya_disari.dart';
 import '../dil/dil.dart';
+import '../model/yol.dart';
 
 const _resim = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
 const _ses = {'mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac', 'weba'};
@@ -64,7 +65,7 @@ const _metin = {
 };
 
 String uzanti(String yol) {
-  final ad = yol.split('/').last.toLowerCase();
+  final ad = yol.yolAdi.toLowerCase();
   final i = ad.lastIndexOf('.');
   return i < 0 ? ad : ad.substring(i + 1);
 }
@@ -108,7 +109,7 @@ class Onizleme extends StatelessWidget {
             child: TeslimKarti(
               oge: TeslimOge(
                 id: 'dosya-$yol',
-                ad: yol.split('/').last,
+                ad: yol.yolAdi,
                 boyut: 0,
                 aciklama: '',
                 yol: yol,
@@ -150,11 +151,7 @@ class Onizleme extends StatelessWidget {
     }
     if (u == 'pdf') return PdfViewer.uri(adres);
     if (_ses.contains(u) || _video.contains(u)) {
-      return _Oynatici(
-        adres: adres,
-        ses: _ses.contains(u),
-        ad: yol.split('/').last,
-      );
+      return _Oynatici(adres: adres, ses: _ses.contains(u), ad: yol.yolAdi);
     }
     if (_belge.contains(u)) return _BelgeOnizleme(calisma: calisma, yol: yol);
     if (u == 'html' || u == 'htm') {
@@ -685,7 +682,7 @@ class _Bilgi extends StatelessWidget {
 
 /// Başka uygulamada aç ve paylaş düğmeleri.
 List<Widget> _disariDugmeleri(BuildContext context, Calisma c, String yol) {
-  final ad = yol.split('/').last;
+  final ad = yol.yolAdi;
   Future<void> dene(Future<void> Function() is_) async {
     try {
       await is_();
@@ -726,8 +723,8 @@ class OnizlemeSayfasi extends StatelessWidget {
         // gönderilen eklerin önündeki zaman damgası başlıkta görünmesin
         title: Text(
           yol.contains('/.atolye/ekler/')
-              ? yol.split('/').last.replaceFirst(RegExp(r'^\d+_'), '')
-              : yol.split('/').last,
+              ? yol.yolAdi.replaceFirst(RegExp(r'^\d+_'), '')
+              : yol.yolAdi,
         ),
         actions: [
           ..._disariDugmeleri(context, calisma, yol),
@@ -772,7 +769,7 @@ class OnizlemePaneli extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  yol.split('/').last,
+                  yol.yolAdi,
                   overflow: TextOverflow.ellipsis,
                   style: t.textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w600,

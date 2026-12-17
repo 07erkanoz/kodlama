@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import 'kod_blogu.dart';
+import '../model/yol.dart';
 
 /// An AI program's answer as it wrote it, Markdown drawn: headings,
 /// paragraphs, bold and italic, lists, tables, quotes and code. Selectable
@@ -430,7 +431,7 @@ class _MarkdownState extends State<Markdown> {
         final src = e.attributes['src'];
         final alt = e.attributes['alt'];
         if (src == null || src.isEmpty) return const TextSpan();
-        final label = alt?.isNotEmpty == true ? alt! : src.split('/').last;
+        final label = alt?.isNotEmpty == true ? alt! : src.yolAdi;
         final color = Theme.of(context).colorScheme.primary;
         final uri = Uri.tryParse(src);
         if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) {

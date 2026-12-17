@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../arayuz/ortak.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
+import '../model/yol.dart';
 
 List<String> get _gunAdlari => [
   tx('Pzt'),
@@ -133,7 +134,7 @@ class _ZamanlanmisIslerState extends State<ZamanlanmisIsler> {
             title: Text('${x['saat']} · ${x['ad']}'),
             subtitle: Text(
               '${_gunler(x['gunler'] as List)} · ${ajanAdi(x['ajan'] as String)}'
-              ' · ${(x['sunucu'] as String?) ?? (x['cwd'] as String).split('/').last}',
+              ' · ${(x['sunucu'] as String?) ?? (x['cwd'] as String).yolAdi}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),

@@ -41,10 +41,17 @@ void _dinle() {
 
 const _tepsi = MethodChannel('atolye/tepsi');
 
-/// Linux: sistem tepsisi simgesini açar/kapatır; açıkken pencereyi kapatmak
-/// onu gizler (uygulama arka planda sürer), tepsiden "Çık" kapatır.
+/// Sistem tepsisi ve masaüstü bildirimleri: Linux (masaustu.cc) ve Windows
+/// (windows/runner/masaustu.cpp).
+bool get tepsiVar =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.linux ||
+        defaultTargetPlatform == TargetPlatform.windows);
+
+/// Linux ve Windows: sistem tepsisi simgesini açar/kapatır; açıkken pencereyi
+/// kapatmak onu gizler (uygulama arka planda sürer), tepsiden "Çık" kapatır.
 void tepsiAyarla(bool acik) {
-  if (!ozelPencereCubugu) return;
+  if (!tepsiVar) return;
   _tepsideKal = acik;
   // Pencere kapatılınca Flutter uygulamaya sorar: tepside kalma açıksa çıkma,
   // pencereyi gizle (köprü olayları ve bildirimler sürer).
@@ -61,7 +68,7 @@ void tepsiAyarla(bool acik) {
 
 /// Tepsi menüsünün yazıları seçilen dilde (dil değişince de çağrılır).
 void tepsiDiliniAyarla() {
-  if (!ozelPencereCubugu) return;
+  if (!tepsiVar) return;
   _tepsi
       .invokeMethod<void>('dil', {
         'ac': tx("Atölye'yi aç"),

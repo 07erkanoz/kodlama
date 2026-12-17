@@ -86,6 +86,8 @@ const Map<String, String> enKurulum = {
       'Updates can only be installed on Android',
   'Python sanal ortamı kurulamadı (python3 kurulu mu?): {e}': 'Couldn\'t create a Python virtual environment (is python3 installed?): {e}',
   'websockets kurulamadı: {e}': 'Couldn\'t install websockets: {e}',
+  'Atölye\'nin Python\'u bulunamadı; Atölye\'yi kurulum dosyasıyla yeniden kur.':
+      'Atölye\'s Python wasn\'t found; reinstall Atölye with the installer.',
   'Köprü servisi yeniden başlatılamadı; "systemctl --user status atolye-kopru" ile bak.': 'Couldn\'t restart the bridge service; check with "systemctl --user status atolye-kopru".',
   'Eski köprü ({v}) kapatılamadı; portu kullanan süreci kapatıp yeniden dene.': 'Couldn\'t stop the old bridge ({v}); close the process using the port and try again.',
   'Köprü başlamadı; ayrıntı için {yol} dosyasına bak.':
