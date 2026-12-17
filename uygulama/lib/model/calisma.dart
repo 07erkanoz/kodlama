@@ -58,7 +58,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.42.0';
+  static const gerekenKopruSurumu = '0.42.1';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -140,6 +140,9 @@ class Calisma extends ChangeNotifier {
     unawaited(_olayAbone?.cancel());
     secili?.dispose();
     secili = null;
+    // Terminaller açıldıkları köprüye bağlı: yeni köprüde yeniden açılsınlar. Açık bir
+    // terminal sayfası varsa kendi oturumunu tutmaya devam eder (dispose edilmez).
+    _terminaller.clear();
     istemci = KopruIstemci(
       port: port,
       token: token,
@@ -148,6 +151,8 @@ class Calisma extends ChangeNotifier {
     );
     istemci.durum.addListener(_durumDegisti);
     _olayAbone = istemci.olaylar.listen(_olay);
+    // Ekranlar eski köprünün verisini hemen bıraksın (Ayarlar istemciye bakar).
+    notifyListeners();
   }
 
   // --- köprü profilleri: başka makinedeki köprüye SSH tüneliyle bağlanmak
@@ -215,8 +220,14 @@ class Calisma extends ChangeNotifier {
     }
   }
 
+  /// Her [baslat] çağrısının numarası: beklerken başka bir profil seçilirse
+  /// (yeni bir baslat) eskisi yarıda bırakılır, eski tünelin istemcisi kurulmaz.
+  int _nesil = 0;
+
   Future<void> baslat() async {
+    final nesil = ++_nesil;
     await _yerelKopruyuBaslat();
+    if (nesil != _nesil) return;
     final p = profil;
     if (p == null) {
       if (istemci.port != ayarlar.port || istemci.token != ayarlar.token) {
@@ -234,6 +245,7 @@ class Calisma extends ChangeNotifier {
       final r = await _yerelde(
         (y) => y.iste('tunel_ac', {'sunucu': p['sunucu'], 'port': p['port']}),
       );
+      if (nesil != _nesil || ayarlar.etkinProfil != p['id']) return;
       final port = (r['port'] as num).toInt();
       final token = p['token'] as String;
       if (istemci.port != port || istemci.token != token) {
@@ -241,6 +253,7 @@ class Calisma extends ChangeNotifier {
       }
       profilHatasi = null;
     } catch (e) {
+      if (nesil != _nesil || ayarlar.etkinProfil != p['id']) return;
       profilHatasi = '${p['ad']}: $e';
       notifyListeners();
       return;
@@ -258,10 +271,18 @@ class Calisma extends ChangeNotifier {
     kopruYetenekleri = {};
     _baglanmisti = false;
     profilHatasi = null;
+    // Sunucu kurulumları ve yolları köprüye özgü: öbür makinenin durumu kalmasın.
+    sunucuKurulum.clear();
+    sunucuYol.clear();
   }
 
   /// Başka bir köprüye geç (null: bu cihaz).
   Future<void> profilSec(String? id) async {
+    if (id == ayarlar.etkinProfil) {
+      // Zaten seçili: hiçbir şeyi sıfırlama; kopuksa yalnız yeniden bağlan.
+      if (baglanti == BaglantiDurumu.kapali) await baslat();
+      return;
+    }
     ayarlar.etkinProfil = id;
     _durumuSifirla();
     notifyListeners();
@@ -811,12 +832,29 @@ class Calisma extends ChangeNotifier {
     ayarlar.ajanlar = {...ayarlar.ajanlar, ...ajanlar}.toList();
     final betik = await rootBundle.loadString('assets/kurulum/kur.sh');
     kurulum.sifirla();
-    await istemci.iste('kur', {
-      'betik': betik,
-      'ajanlar': ajanlar,
-      'asama': asama,
-    });
+    try {
+      await istemci.iste('kur', {
+        'betik': betik,
+        'ajanlar': ajanlar,
+        'asama': asama,
+      });
+    } catch (e) {
+      // Köprüde bir kurulum zaten sürüyorsa onun canlı durumuna bağlan.
+      if (_zatenSuruyor(e)) {
+        await kurulumDurumunuYukle();
+        return true;
+      }
+      // Panel "başlatılıyor"da takılı kalmasın: hata ile bitmiş say.
+      kurulum.isle({'tur': 'bitti', 'kod': -1, 'hata': '$e'});
+      rethrow;
+    }
     return true;
+  }
+
+  /// Köprünün "bir kurulum zaten sürüyor" hatası mı (Türkçe ya da İngilizce).
+  static bool _zatenSuruyor(Object e) {
+    final m = '$e';
+    return m.contains('zaten sürüyor') || m.contains('already running');
   }
 
   Future<void> kurulumuIptalEt() async {
@@ -852,9 +890,31 @@ class Calisma extends ChangeNotifier {
     try {
       await istemci.iste('sunucu_kur', {'ad': sunucu, 'ajanlar': ajanlar});
     } catch (e) {
+      if (_zatenSuruyor(e)) {
+        await sunucuKurulumDurumunuYukle(sunucu);
+        return;
+      }
       d.isle({'tur': 'bitti', 'kod': -1, 'hata': '$e'});
       notifyListeners();
     }
+  }
+
+  /// Sunucudaki kurulumun köprüdeki şu anki durumu (sayfa sonradan açıldıysa
+  /// ya da kurulum zaten sürüyorsa). Kurulum yoksa bir şey yapmaz.
+  Future<void> sunucuKurulumDurumunuYukle(String sunucu) async {
+    try {
+      final r = await istemci.iste('sunucu_kur_durum', {'ad': sunucu});
+      if (r['var'] != true) return;
+      sunucuKurulum.putIfAbsent(sunucu, KurulumDurumu.new).yukle(r);
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Sunucuda süren kurulumu durdurur; bitiş olayı köprüden gelir.
+  Future<void> sunucuKurulumunuIptalEt(String sunucu) async {
+    try {
+      await istemci.iste('sunucu_kur_iptal', {'ad': sunucu});
+    } catch (_) {}
   }
 
   /// Sunucuya Tailscale kurup tailnet'e bağlar; ilerleme ve giriş adresi
@@ -870,6 +930,10 @@ class Calisma extends ChangeNotifier {
         {'ad': sunucu, 'parola': ?parola},
       );
     } catch (e) {
+      if (_zatenSuruyor(e)) {
+        await sunucuKurulumDurumunuYukle(sunucu);
+        return;
+      }
       d.isle({'tur': 'bitti', 'kod': -1, 'hata': '$e'});
       notifyListeners();
     }

@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.42.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.42.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota"]
@@ -2678,8 +2678,13 @@ def yerel_kimlik_yardimcisi_kur():
 
 SUNUCU_AJANLARI = ("claude", "codex", "agy", "opencode")
 
+# Sunucu kurulumunun (ajan ya da Tailscale) en uzun süresi, saniye; aşılınca süreç kapatılır.
+SUNUCU_KUR_SURE = 20 * 60
+
 SUNUCU_KUR_BETIK = r"""
 set -u
+# curl … | bash: curl başarısız olursa (ağ, 404) boru da başarısız sayılsın; yoksa yutulur.
+set -o pipefail
 export PATH="$HOME/.local/bin:$HOME/bin:$PATH"
 adim() { echo "==> $*"; }
 tamam() { echo "✓ $*"; }
@@ -6989,6 +6994,9 @@ class Kopru:
     # --- kurulum betiği
 
     async def kur_baslat(self, betik: str, ajanlar: list[str], asama: str):
+        if not TERMUX:
+            # kur.sh Termux'a özgü (pkg, $PREFIX); masaüstünde ve sunucularda ajanlar kendi yollarıyla kurulur.
+            raise ValueError(_t("Bu kurulum yalnız Termux'ta çalışır; bu makinede ajanları kendi kurulum yollarıyla kur."))
         if self._kur and not self._kur["bitti"]:
             raise ValueError(_t("Bir kurulum zaten sürüyor."))
         if asama not in ("onyukleme", "paketler", "hepsi"):
@@ -7173,6 +7181,40 @@ class Kopru:
             await asyncio.sleep(20)
 
     async def _sunucu_kur_oku(self, ad: str, durum: dict):
+        surec = durum["surec"]
+        try:
+            # Takılan kurulum (yanıt vermeyen ağ, bekleyen istem) sonsuza dek "sürüyor" kalmasın.
+            await asyncio.wait_for(self._sunucu_kur_satirlar(ad, durum), SUNUCU_KUR_SURE)
+        except asyncio.TimeoutError:
+            durum["zaman_asimi"] = True
+            try:
+                os.killpg(surec.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        kod = await surec.wait()
+        durum["bitti"], durum["kod"] = True, kod
+        hata = (None if kod == 0 else _t("İptal edildi.") if durum.get("iptal") else
+                _t("Kurulum {dk} dakikada bitmedi; durduruldu.", dk=SUNUCU_KUR_SURE // 60)
+                if durum.get("zaman_asimi") else
+                _t("SSH bağlantısı kurulamadı.") if kod == 255 else _t("Kurulum tamamlanamadı."))
+        olay = {"ev": "sunucu_kurulum", "sunucu": ad, "tur": "bitti", "kod": kod, "hata": hata}
+        if durum.get("is") == "tailscale" and not durum.get("zaman_asimi"):
+            if kod != 0 and durum.get("parola"):
+                olay["parola"] = True
+                olay["hata"] = (_t("Sunucuda sudo parolası gerekiyor.") if durum["parola"] == "gerek"
+                                else _t("sudo parolası yanlış."))
+            elif kod == 4:
+                olay["hata"] = _t("Tailscale'e bağlanılamadı: giriş yapılmadı ya da süre doldu.")
+        if durum.get("is") == "tailscale":
+            olay.update({"is": "tailscale", "tailscale": durum.get("tailscale")})
+            if kod == 0 and ad:
+                try:
+                    await self.tailscale_kaydet(ad, durum.get("tailscale"), durum.get("ssh_port"))
+                except Exception:
+                    pass
+        self.yayinla(olay)
+
+    async def _sunucu_kur_satirlar(self, ad: str, durum: dict):
         surec, kalan = durum["surec"], ""
         while True:
             parca = await surec.stdout.read(4096)
@@ -7197,31 +7239,12 @@ class Kopru:
                     durum["adim"] = metin
                 durum["satirlar"].append({"tur": tur, "metin": metin})
                 self.yayinla({"ev": "sunucu_kurulum", "sunucu": ad, "tur": tur, "metin": metin})
-        kod = await surec.wait()
-        durum["bitti"], durum["kod"] = True, kod
-        hata = (None if kod == 0 else _t("İptal edildi.") if durum.get("iptal") else
-                _t("SSH bağlantısı kurulamadı.") if kod == 255 else _t("Kurulum tamamlanamadı."))
-        olay = {"ev": "sunucu_kurulum", "sunucu": ad, "tur": "bitti", "kod": kod, "hata": hata}
-        if durum.get("is") == "tailscale":
-            if kod != 0 and durum.get("parola"):
-                olay["parola"] = True
-                olay["hata"] = (_t("Sunucuda sudo parolası gerekiyor.") if durum["parola"] == "gerek"
-                                else _t("sudo parolası yanlış."))
-            elif kod == 4:
-                olay["hata"] = _t("Tailscale'e bağlanılamadı: giriş yapılmadı ya da süre doldu.")
-            olay.update({"is": "tailscale", "tailscale": durum.get("tailscale")})
-            if kod == 0 and ad:
-                try:
-                    await self.tailscale_kaydet(ad, durum.get("tailscale"), durum.get("ssh_port"))
-                except Exception:
-                    pass
-        self.yayinla(olay)
 
     def sunucu_kur_durum(self, ad: str) -> dict:
         d = self._skur.get(ad)
         if not d:
             return {"var": False}
-        return {"var": True, "calisiyor": not d["bitti"], "kod": d["kod"], "adim": d["adim"],
+        return {"var": True, "calisiyor": not d["bitti"], "bitti": d["bitti"], "kod": d["kod"], "adim": d["adim"],
                 "satirlar": list(d["satirlar"])[-80:], "ajanlar": d["ajanlar"], "is": d.get("is"),
                 "url": d.get("url"), "tailscale": d.get("tailscale")}
 
@@ -11435,6 +11458,9 @@ EN = {
     "Zamanlanmış iş çalıştırılamadı ({ad}): {e}": "Couldn't run the scheduled job ({ad}): {e}",
     "codex yanıt vermedi": "codex didn't respond",
     "Bir kurulum zaten sürüyor.": "An installation is already running.",
+    "Bu kurulum yalnız Termux'ta çalışır; bu makinede ajanları kendi kurulum yollarıyla kur.":
+        "This installation only runs in Termux; install the agents on this machine their own way.",
+    "Kurulum {dk} dakikada bitmedi; durduruldu.": "The installation didn't finish in {dk} minutes; it was stopped.",
     "bilinmeyen kurulum aşaması": "unknown installation step",
     "kurulum betiği boş ya da çok büyük": "the installation script is empty or too large",
     "kurulacak ajan seçilmedi": "no agent selected to install",

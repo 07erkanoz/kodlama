@@ -293,4 +293,5 @@ const Map<String, String> enKurulum = {
   'Bir proje seç, ne istediğini yaz. Ajan {makine} makinesindeki dosyalarda çalışır; Otomatik biçimde yalnız riskli işler için onayın istenir.': 'Pick a project and say what you want. The agent works on the files on {makine}; in Automatic mode you are asked only for risky steps.',
   'Bir proje seç, ne istediğini yaz. Ajan bu bilgisayardaki dosyalarda çalışır; Otomatik biçimde yalnız riskli işler için onayın istenir.': 'Pick a project and say what you want. The agent works on the files on this computer; in Automatic mode you are asked only for risky steps.',
   'Köprüye bağlanılıyor…': 'Connecting to the bridge…',
+  'Giriş durumu alınamadı: {h}': 'Couldn\'t get the sign-in status: {h}',
 };

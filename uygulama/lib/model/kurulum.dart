@@ -76,12 +76,16 @@ class KurulumDurumu extends ChangeNotifier {
       case 'url':
         url = e['url'] as String?;
       case 'adim':
+        // "basladi" kaçtıysa (ekran sonradan açıldı) da panel ilerlemeyi göstersin.
+        basladi = true;
         adim = metin;
         adimlar = [...adimlar, metin];
         _ekle('adim', metin);
       case 'tamam' || 'uyari' || 'satir':
         _ekle(e['tur'] as String, metin);
       case 'bitti':
+        // Başlatılamadı (istek hata verdi) da bir bitiştir: panel "başlatılıyor"da kalmasın.
+        basladi = true;
         calisiyor = false;
         bitti = true;
         kod = (e['kod'] as num?)?.toInt();
@@ -95,13 +99,20 @@ class KurulumDurumu extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Köprünün `kur_durum` yanıtından (ekran sonradan açıldıysa).
+  /// Köprünün `kur_durum` ya da `sunucu_kur_durum` yanıtından (ekran sonradan
+  /// açıldıysa ya da kurulum zaten sürüyorsa).
   void yukle(Map<String, dynamic> d) {
     if (d['var'] != true) return;
     basladi = true;
     calisiyor = d['calisiyor'] == true;
-    bitti = d['bitti'] == true;
+    // Eski köprünün sunucu_kur_durum'u "bitti" vermez: sürmüyorsa bitmiştir.
+    bitti = d['bitti'] as bool? ?? !calisiyor;
     kod = (d['kod'] as num?)?.toInt();
+    hata = null;
+    tur = d['is'] as String? ?? '';
+    url = d['url'] as String?;
+    final ts = d['tailscale'];
+    tailscale = ts is Map ? ts.cast<String, dynamic>() : null;
     adim = d['adim'] as String? ?? '';
     adimlar = ((d['adimlar'] as List?) ?? const []).cast<String>();
     ajanlar = ((d['ajanlar'] as List?) ?? const []).cast<String>();

@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../arayuz/ortak.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
+import '../model/terminal_oturumu.dart';
 import '../servis/termux.dart';
 import 'opencode_giris.dart';
 import 'terminal_sayfasi.dart';
@@ -327,7 +328,7 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
             onPressed: () async {
               _acildi = false;
               _kapaniyor = false;
-              await c.girisBaslat(widget.ajan);
+              await c.girisBaslat(widget.ajan, sunucu: widget.sunucu);
             },
             child: Text(tx('Yeniden dene')),
           ),
@@ -349,6 +350,26 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
   }
 }
 
+/// Terminali açar; açılamazsa (köprü yok, terminal desteklenmiyor) nedeni
+/// gösterilir ve false döner.
+Future<bool> _terminaliAc(
+  TerminalOturumu t,
+  ScaffoldMessengerState mesaj,
+) async {
+  String? hata;
+  try {
+    await t.baslat();
+    hata = t.hata;
+  } catch (e) {
+    hata = '$e';
+  }
+  if (hata == null) return true;
+  mesaj.showSnackBar(
+    SnackBar(content: Text(tx('Terminal açılamadı: {e}', {'e': hata}))),
+  );
+  return false;
+}
+
 /// OpenCode'un girişi sağlayıcı başınadır (OpenCode Zen, OpenRouter, GitHub
 /// Copilot, kendi API anahtarın…) ve etkileşimli bir seçiciyle yapılır: köprü
 /// onu sürmez, makinede bir terminal açılır ve `opencode auth login` hazır
@@ -358,8 +379,9 @@ Future<void> _opencodeGirisi(
   Calisma c,
   String? sunucu,
 ) async {
+  final mesaj = ScaffoldMessenger.of(context);
   final t = sunucu != null ? c.sunucuTerminali(sunucu) : c.terminal('');
-  await t.baslat();
+  if (!await _terminaliAc(t, mesaj)) return;
   t.yaz('opencode auth login\r');
   if (!context.mounted) return;
   await Navigator.of(context).push(
@@ -385,8 +407,9 @@ Future<void> _opencodeGirisi(
 /// komutu hazır yazılır; kullanıcı inceleyip Enter'a basar. Köprü kurulanı
 /// yeniden başlamadan görür (~/.opencode/bin).
 Future<void> opencodeKur(BuildContext context, Calisma c) async {
+  final mesaj = ScaffoldMessenger.of(context);
   final t = c.terminal('');
-  await t.baslat();
+  if (!await _terminaliAc(t, mesaj)) return;
   t.yaz('curl -fsSL https://opencode.ai/install | bash');
   if (!context.mounted) return;
   await Navigator.of(context).push(

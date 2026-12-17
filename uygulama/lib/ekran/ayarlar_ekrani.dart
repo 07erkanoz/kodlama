@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -70,6 +72,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       <String, Map<String, dynamic>>{}; // sunucu → Tailscale durumu
   final _tsAcilan = <String>{}; // tarayıcıda açılmış Tailscale giriş adresleri
   Map<String, dynamic>? _kopruTs; // köprünün kendi makinesindeki Tailscale
+  final _kurDurumuSorulan =
+      <String>{}; // köprüde kurulum durumu sorulan sunucular
   String? _calisan;
 
   Calisma get c => widget.calisma;
@@ -98,6 +102,11 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         ];
         return kurulu.isEmpty ? tx('Ajan kurulu değil') : kurulu.join(', ');
       case 'baglanti':
+        if (_gh == null || _ssh == null) {
+          return c.baglanti == BaglantiDurumu.bagli
+              ? tx('Yükleniyor…')
+              : tx('Köprüye bağlı değil');
+        }
         final gh = _gh?['giris'] == true
             ? tx('GitHub bağlı')
             : tx('GitHub bağlı değil');
@@ -193,6 +202,16 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       _yuklenen = c.istemci;
       _gh = _ssh = _araclar = _kimlik = _kopruTs = null;
       _hatalar.clear();
+      // Sunucuya özgü durumlar da öbür makinenin: aynı adlı sunucu orada başka olabilir.
+      _sinanan.clear();
+      _sinananSsh.clear();
+      _sunucuAjan.clear();
+      _sunucuGh.clear();
+      _sunucuKimlik.clear();
+      _sunucuTs.clear();
+      _kurIzlenen.clear();
+      _kurDurumuSorulan.clear();
+      _secilenPaketler.clear();
     }
     if (bagli && (yeni || !_bagliydi)) {
       Future.microtask(_yukle);
@@ -216,7 +235,9 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
           if (ad.isEmpty) {
             await _kopruTsYenile();
           } else {
-            await _sunucuDene(ad);
+            // _yap kullanılmaz: o an süren başka bir işin _calisan'ını ezmesin.
+            await _sunucuyuSina(ad);
+            if (mounted) setState(() {});
           }
           if (!mounted || k!.tur != 'tailscale') return;
           if (k.parola) {
@@ -275,16 +296,53 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       if (r == null && mounted) setState(() {});
     }
 
+    final baglanti = k == null || k == 'baglanti';
     await Future.wait([
-      if (k == null || k == 'baglanti') yukle('gh_durum', (r) => _gh = r),
-      if (k == null || k == 'baglanti') yukle('ssh_durum', (r) => _ssh = r),
-      if ((k == null || k == 'baglanti') && c.yetenek('kimlik_kanali'))
-        yukle('kimlik_durum', (r) => _kimlik = r),
-      if ((k == null || k == 'baglanti') && c.yetenek('tailscale_yerel'))
-        yukle('tailscale_durum', (r) => _kopruTs = r),
+      if (baglanti) yukle('gh_durum', (r) => _gh = r),
+      if (baglanti) yukle('ssh_durum', _sshYazildi),
       if (k == null || k == 'termux') yukle('araclar', (r) => _araclar = r),
-      c.yenile(),
+      // Yetenekler köprünün "durum" yanıtıyla gelir: onlara bağlı bilgiler
+      // ancak ondan sonra istenir (makine değişince yetenekler boş başlar).
+      c.yenile().then((_) async {
+        if (!mounted) return;
+        await Future.wait([
+          if (baglanti && c.yetenek('kimlik_kanali'))
+            yukle('kimlik_durum', (r) => _kimlik = r),
+          if (baglanti && c.yetenek('tailscale_yerel'))
+            yukle('tailscale_durum', (r) => _kopruTs = r),
+        ]);
+        if (baglanti) _kurulumDurumlariniYukle();
+      }),
     ]);
+  }
+
+  void _sshYazildi(Map<String, dynamic> r) {
+    _ssh = r;
+    if (c.kopruYetenekleri.isNotEmpty) _kurulumDurumlariniYukle();
+  }
+
+  /// Sayfa açıldığında sunucularda (ve köprünün makinesinde) süren ya da biten
+  /// kurulumların köprüdeki durumu: her sunucu için bir kez sorulur.
+  void _kurulumDurumlariniYukle() {
+    final adlar = [
+      for (final s in ((_ssh?['sunucular'] as List?) ?? const []))
+        if (s is Map && s['ad'] is String && c.yetenek('sunucu_ajan'))
+          s['ad'] as String,
+      if (c.yetenek('tailscale_yerel')) '',
+    ];
+    for (final ad in adlar) {
+      if (c.sunucuKurulum.containsKey(ad) || !_kurDurumuSorulan.add(ad)) {
+        continue;
+      }
+      final istemci = c.istemci;
+      unawaited(
+        c.sunucuKurulumDurumunuYukle(ad).then((_) {
+          if (!mounted || !identical(istemci, c.istemci)) return;
+          // Sürüyorsa bitince ajanların durumu okunsun.
+          if (c.sunucuKurulum[ad]?.calisiyor == true) _kurIzlenen.add(ad);
+        }),
+      );
+    }
   }
 
   static const _eskiKopru = '__eski_kopru';
@@ -292,6 +350,17 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   /// Yüklenirken ilerleme, yüklenemediyse nedeni.
   Widget _bekle(String op) {
     final hata = _hatalar[op];
+    // Bağlantı yokken sonsuz ilerleme yerine nedeni (profilin tüneli açılamadı gibi).
+    if (c.baglanti == BaglantiDurumu.kapali ||
+        c.baglanti == BaglantiDurumu.yetkisiz) {
+      final neden = c.profilHatasi;
+      return Text(
+        neden == null
+            ? tx('Köprüye bağlı değil.')
+            : tx('Köprüye bağlı değil: {e}', {'e': neden}),
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
+      );
+    }
     if (hata == null) return const LinearProgressIndicator();
     return Text(
       hata == _eskiKopru
@@ -393,10 +462,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                           ? _Satir(
                               metin: tx('gh kurulu değil.'),
                               dugme: FilledButton.tonal(
-                                onPressed: () => _terminalde(
-                                  'pkg install -y gh',
-                                  tx('Kurulum'),
-                                ),
+                                onPressed: _ghKur,
                                 child: Text(tx('Kur')),
                               ),
                             )
@@ -533,7 +599,9 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                         icon: const Icon(Icons.add, size: 16),
                         label: Text(tx('Ekle')),
                       ),
-                      child: sunucular.isEmpty
+                      child: ssh == null
+                          ? _bekle('ssh_durum')
+                          : sunucular.isEmpty
                           ? Text(
                               tx('Kayıtlı sunucu yok.'),
                               style: TextStyle(color: r.onSurfaceVariant),
@@ -738,6 +806,10 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final r = t.colorScheme;
     // Kurulum betiği bu cihazın Termux'una özgü: başka makinenin köprüsünde gösterilmez.
     final termux = Termux.destekleniyor && c.profil == null;
+    // Köprüden ajan listesi gelmedi (bağlı değil ya da yükleniyor): durum
+    // bilinmiyor; "kurulu değil" ve Kur gösterilmez.
+    final bilinmiyor = c.ajanlar.isEmpty;
+    final bagli = c.baglanti == BaglantiDurumu.bagli;
     final ajanlar = c.ajanlar.isNotEmpty
         ? c.ajanlar
         : const [
@@ -802,11 +874,15 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                           style: t.textTheme.titleSmall,
                         ),
                         Text(
-                          a['kurulu'] == true
+                          bilinmiyor
+                              ? (bagli
+                                    ? tx('yükleniyor…')
+                                    : tx('köprüye bağlı değil'))
+                              : a['kurulu'] == true
                               ? (a['surum'] as String? ?? tx('kurulu'))
                               : tx('kurulu değil'),
                           style: t.textTheme.bodySmall?.copyWith(
-                            color: a['kurulu'] == true
+                            color: bilinmiyor || a['kurulu'] == true
                                 ? r.onSurfaceVariant
                                 : r.error,
                           ),
@@ -830,20 +906,28 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                             : tx('Giriş yap'),
                       ),
                     ),
-                  if (termux) ...[
+                  if (termux && !bilinmiyor) ...[
                     const SizedBox(width: 4),
-                    (a['kurulu'] == true
-                        ? OutlinedButton.new
-                        : FilledButton.new)(
-                      onPressed: () => ajanKur(context, c, a['ad'] as String),
-                      child: Text(
-                        a['kurulu'] == true ? tx('Güncelle') : tx('Kur'),
-                      ),
+                    // Kurulum sürerken ikincisi başlatılmaz (köprü reddeder).
+                    ListenableBuilder(
+                      listenable: c.kurulum,
+                      builder: (context, _) =>
+                          (a['kurulu'] == true
+                          ? OutlinedButton.new
+                          : FilledButton.new)(
+                            onPressed: c.kurulum.calisiyor
+                                ? null
+                                : () => ajanKur(context, c, a['ad'] as String),
+                            child: Text(
+                              a['kurulu'] == true ? tx('Güncelle') : tx('Kur'),
+                            ),
+                          ),
                     ),
                   ],
                   // Termux dışında (masaüstü, başka makinenin köprüsü) OpenCode
                   // o makinede terminalde resmi betikle kurulur.
                   if (!termux &&
+                      !bilinmiyor &&
                       a['ad'] == 'opencode' &&
                       a['kurulu'] != true) ...[
                     const SizedBox(width: 4),
@@ -997,10 +1081,15 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     final r = t.colorScheme;
     final surum = c.kopruSurumu;
     final eski = c.kopruEski;
+    // Termux'a özgü düğmeler ve yerel port yalnız bu telefonun köprüsündeyken.
+    final termux = Termux.destekleniyor && c.profil == null;
+    // Güncelleme masaüstünde de, başka makinenin köprüsünde de yapılabilir.
+    final guncellenir =
+        Termux.destekleniyor || MasaustuKopru.destekleniyor || c.profil != null;
     return _Bolum(
       simge: Icons.cable_outlined,
       baslik: tx('Köprü'),
-      aciklama: Termux.destekleniyor && c.profil == null
+      aciklama: termux
           ? tx('Termux\'ta çalışan ve ajanları süren küçük servis.')
           : tx('Ajanları çalıştıran küçük servis.'),
       child: Column(
@@ -1008,18 +1097,25 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         children: [
           Text(
             eski
-                ? tx(
-                    'Sürüm {s} · güncel değil (en az {g} gerekiyor) · 127.0.0.1:{p}',
-                    {
-                      's': surum ?? '?',
-                      'g': Calisma.gerekenKopruSurumu,
-                      'p': c.ayarlar.port,
-                    },
-                  )
-                : tx('Sürüm {s} · 127.0.0.1:{p}', {
+                ? (termux
+                      ? tx(
+                          'Sürüm {s} · güncel değil (en az {g} gerekiyor) · 127.0.0.1:{p}',
+                          {
+                            's': surum ?? '?',
+                            'g': Calisma.gerekenKopruSurumu,
+                            'p': c.ayarlar.port,
+                          },
+                        )
+                      : tx('Sürüm {s} · güncel değil (en az {g} gerekiyor)', {
+                          's': surum ?? '?',
+                          'g': Calisma.gerekenKopruSurumu,
+                        }))
+                : termux
+                ? tx('Sürüm {s} · 127.0.0.1:{p}', {
                     's': surum ?? '?',
                     'p': c.ayarlar.port,
-                  }),
+                  })
+                : tx('Sürüm {s}', {'s': surum ?? '?'}),
             style: t.textTheme.bodyMedium?.copyWith(
               color: eski ? r.error : null,
             ),
@@ -1029,7 +1125,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
               c.kok!,
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             ),
-          if (Termux.destekleniyor) ...[
+          if (guncellenir) ...[
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -1043,9 +1139,13 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                           _bildir(
                             tamam
                                 ? tx('Köprü güncellendi.')
-                                : tx(
+                                : termux
+                                ? tx(
                                     'Köprü güncellenemedi; "Araçları yeniden kur"u dene.',
-                                  ),
+                                  )
+                                : tx('Köprü güncellenemedi: {e}', {
+                                    'e': c.hata ?? '?',
+                                  }),
                           );
                           await _yukle();
                         },
@@ -1058,16 +1158,18 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                       : const Icon(Icons.system_update, size: 18),
                   label: Text(tx('Köprüyü güncelle')),
                 ),
-                OutlinedButton.icon(
-                  onPressed: () =>
-                      kurulumuCalistir(context, c, c.ayarlar.ajanlar),
-                  icon: const Icon(Icons.restart_alt, size: 18),
-                  label: Text(tx('Araçları yeniden kur')),
-                ),
-                TextButton(
-                  onPressed: Termux.kopruyuBaslat,
-                  child: Text(tx('Yeniden başlat')),
-                ),
+                if (termux) ...[
+                  OutlinedButton.icon(
+                    onPressed: () =>
+                        kurulumuCalistir(context, c, c.ayarlar.ajanlar),
+                    icon: const Icon(Icons.restart_alt, size: 18),
+                    label: Text(tx('Araçları yeniden kur')),
+                  ),
+                  TextButton(
+                    onPressed: Termux.kopruyuBaslat,
+                    child: Text(tx('Yeniden başlat')),
+                  ),
+                ],
               ],
             ),
           ],
@@ -1400,6 +1502,43 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     await _paketIslemi(_paketKomutu(temiz), tx('Kurulum'));
   }
 
+  /// GitHub CLI'ı köprünün makinesinin paket yöneticisiyle kurar (Termux'ta
+  /// pkg, masaüstünde pacman/apt/dnf). Araç listesi bu sayfada yüklenmediyse
+  /// paket yöneticisini öğrenmek için önce o istenir.
+  Future<void> _ghKur() async {
+    if (_araclar == null) {
+      if (Termux.destekleniyor && c.profil == null) {
+        return _terminalde('pkg install -y gh', tx('Kurulum'));
+      }
+      try {
+        final r = await c.istemci.iste('araclar');
+        if (!mounted) return;
+        setState(() => _araclar = r);
+      } catch (e) {
+        _bildir('$e');
+        return;
+      }
+    }
+    final d = _araclar!;
+    if (d['termux'] != true && d['paket_yoneticisi'] == null) {
+      _bildir(
+        tx(
+          'Köprünün makinesinde bilinen bir paket yöneticisi yok; gh\'yi elle kur.',
+        ),
+      );
+      return;
+    }
+    // Paketin adı dağıtıma göre değişir (Arch'ta github-cli).
+    final gh = ((d['araclar'] as List?) ?? const [])
+        .whereType<Map>()
+        .where((a) => a['komut'] == 'gh')
+        .firstOrNull;
+    await _paketIslemi(
+      _paketKomutu(gh?['paket'] as String? ?? 'gh'),
+      tx('Kurulum'),
+    );
+  }
+
   /// Kurulum ([paketler]) ya da güncelleme (null) komutu: köprünün bildirdiği
   /// paket yöneticisine göre (eski köprü bildirmez: Termux'un pkg'si).
   String _paketKomutu(String? paketler) {
@@ -1420,7 +1559,17 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       return _terminalde(komut, baslik);
     }
     final t = c.terminal('');
-    await t.baslat();
+    String? hata;
+    try {
+      await t.baslat();
+      hata = t.hata;
+    } catch (e) {
+      hata = '$e';
+    }
+    if (hata != null) {
+      _bildir(tx('Terminal açılamadı: {e}', {'e': hata}));
+      return;
+    }
     t.yaz(komut);
     if (!mounted) return;
     await Navigator.of(context).push(
@@ -1733,7 +1882,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 label: Text(tx('Eksikleri kur')),
               ),
             ),
-          if (kur != null && kur.basladi) _sunucuKurulumDurumu(t, kur),
+          if (kur != null && kur.basladi) _sunucuKurulumDurumu(t, ad, kur),
         ],
       ),
     );
@@ -2009,7 +2158,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     if (v != null && v.isNotEmpty) await kaydet(v);
   }
 
-  Widget _sunucuKurulumDurumu(ThemeData t, KurulumDurumu k) {
+  Widget _sunucuKurulumDurumu(ThemeData t, String ad, KurulumDurumu k) {
     final r = t.colorScheme;
     final son = k.satirlar.length > 4
         ? k.satirlar.sublist(k.satirlar.length - 4)
@@ -2061,6 +2210,14 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                   ),
                 ),
               ),
+              if (k.calisiyor)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: () => c.sunucuKurulumunuIptalEt(ad),
+                  child: Text(tx('İptal')),
+                ),
             ],
           ),
           if (k.tur == 'tailscale' && k.calisiyor && k.url != null)
@@ -2284,7 +2441,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
             ],
           ),
           ?_tsUyari(t, ts, ''),
-          if (kur != null && kur.basladi) _sunucuKurulumDurumu(t, kur),
+          if (kur != null && kur.basladi) _sunucuKurulumDurumu(t, '', kur),
         ],
       ),
     );
@@ -2383,9 +2540,16 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     if (mounted) await _sunucuDene(ad);
   }
 
-  Future<void> _sunucuDene(String ad) => _yap('dene:$ad', () async {
+  Future<void> _sunucuDene(String ad) =>
+      _yap('dene:$ad', () => _sunucuyuSina(ad));
+
+  /// Sunucuyu dener ve sonuçları ([_sinanan], ajanlar, Tailscale…) yazar;
+  /// hata atmaz. [_yap]'sız da çağrılabilir (kurulum bitince).
+  Future<void> _sunucuyuSina(String ad) async {
+    final istemci = c.istemci;
     try {
-      final r = await c.istemci.iste('sunucu_dene', {'ad': ad});
+      final r = await istemci.iste('sunucu_dene', {'ad': ad});
+      if (!identical(istemci, c.istemci)) return;
       final araclar = (r['araclar'] as List).join(', ');
       // Metin gösterilirken çevrilir: bkz. [_sonucMetni].
       _sinanan[ad] = '✓$araclar';
@@ -2411,6 +2575,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       }
       _sinananSsh.remove(ad);
     } catch (e) {
+      // Bu arada makine değiştiyse eski köprünün hatası yeni sayfaya yazılmasın.
+      if (!identical(istemci, c.istemci)) return;
       _sinanan[ad] = '✗ $e';
       final a = sshAyrintisi(e);
       if (a != null) {
@@ -2419,7 +2585,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         _sinananSsh.remove(ad);
       }
     }
-  });
+  }
 
   /// [_sinanan]'daki ham sonucun ekranda görünen metni (seçili dilde).
   String _sonucMetni(String s) {
@@ -2645,6 +2811,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       ),
     );
     if (kaydet != true) return;
+    final yeniAd = ad.text.trim();
+    var kaydedildi = false;
     await _yap('kaydet', () async {
       await c.istemci.iste('sunucu_kaydet', {
         'ad': ad.text.trim(),
@@ -2655,7 +2823,10 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         'klasor': klasor.text.trim(),
         'uzerinden': ?uzerinden,
       });
+      kaydedildi = true;
     });
+    // Ajanların ve kurulumun durumu elle "Dene"ye basmadan görünsün.
+    if (kaydedildi && mounted && yeniAd.isNotEmpty) await _sunucuDene(yeniAd);
   }
 }
 
@@ -4108,6 +4279,13 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                                             .colorScheme
                                             .error,
                                       ),
+                                    ),
+                                  // Tünel açılamadı gibi: neden bağlanılamadığı.
+                                  if (p['id'] == etkin &&
+                                      c.profilHatasi != null)
+                                    Text(
+                                      c.profilHatasi!,
+                                      style: TextStyle(color: r.error),
                                     ),
                                 ],
                               ),

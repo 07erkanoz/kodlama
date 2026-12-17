@@ -525,4 +525,15 @@ const Map<String, String> enAyarlar = {
   'Erişilebilirlik hizmeti açık': 'Accessibility service is on',
   'Erişilebilirlik hizmeti kapalı': 'Accessibility service is off',
   'Ayarlar › Erişilebilirlik › Atölye telefon kontrolü\'nü aç. Açılmıyorsa önce Atölye\'nin uygulama bilgisinde ⋮ › "Kısıtlı ayarlara izin ver"i seç (GitHub\'dan kurulan uygulamalarda Android ister).': 'Turn on Settings › Accessibility › Atölye phone control. If it can\'t be turned on, first choose ⋮ › "Allow restricted settings" in Atölye\'s app info (Android requires this for apps installed from GitHub).',
+  // makine geçişi, bağlantı ve kurulum durumları
+  'Yükleniyor…': 'Loading…',
+  'Köprüye bağlı değil': 'Not connected to the bridge',
+  'Köprüye bağlı değil.': 'Not connected to the bridge.',
+  'Köprüye bağlı değil: {e}': 'Not connected to the bridge: {e}',
+  'yükleniyor…': 'loading…',
+  'köprüye bağlı değil': 'not connected to the bridge',
+  'Sürüm {s} · güncel değil (en az {g} gerekiyor)': 'Version {s} · out of date ({g} or later required)',
+  'Sürüm {s}': 'Version {s}',
+  'Köprü güncellenemedi: {e}': 'Couldn\'t update the bridge: {e}',
+  'Köprünün makinesinde bilinen bir paket yöneticisi yok; gh\'yi elle kur.': 'No known package manager on the bridge\'s machine; install gh by hand.',
 };

@@ -153,8 +153,9 @@ class KurulumPaneli extends StatelessWidget {
   /// Başarısız kurulumda en anlamlı satır: son uyarı ya da son çıktı satırı.
   static String _hataOzeti(KurulumDurumu k) {
     final uyari = k.satirlar.where((s) => s.tur == 'uyari').lastOrNull;
-    final son = uyari ?? k.satirlar.lastOrNull;
-    final metin = son?.metin ?? tx('Çıkış kodu {k}.', {'k': k.kod});
+    // Başlatılamadıysa (istek hata verdi) çıktı yoktur: nedeni hata metnidir.
+    final son = uyari ?? (k.hata != null ? null : k.satirlar.lastOrNull);
+    final metin = son?.metin ?? k.hata ?? tx('Çıkış kodu {k}.', {'k': k.kod});
     return metin.length > 220 ? '${metin.substring(0, 220)}…' : metin;
   }
 }

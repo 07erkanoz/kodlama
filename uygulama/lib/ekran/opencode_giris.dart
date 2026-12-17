@@ -372,6 +372,16 @@ class _CihazGirisiState extends State<_CihazGirisi> {
   Timer? _saat;
   String? _hata;
   bool _gonderiyor = false;
+
+  /// Pencere kapandı ya da kapanıyor: ikinci kez pop edilmesin.
+  bool _bitti = false;
+
+  /// Bir durum sorgusu sürüyor: yenisi atılmaz (yanıtlar üst üste binmesin).
+  bool _soruluyor = false;
+
+  /// Üst üste başarısız sorgu sayısı; birkaç kez olursa hata gösterilir.
+  int _ardisikHata = 0;
+  bool _sorguHatasi = false;
   final _kod = TextEditingController();
 
   Map<String, dynamic> get d => widget.deneme;
@@ -394,15 +404,25 @@ class _CihazGirisiState extends State<_CihazGirisi> {
   }
 
   Future<void> _sor() async {
+    if (_bitti || _soruluyor) return;
+    _soruluyor = true;
     try {
       final r = await widget.calisma.istemci.iste('opencode_giris_durum', {
         'entegrasyon': _eid,
         'deneme': d['deneme'],
       });
-      if (!mounted) return;
+      if (!mounted || _bitti) return;
+      _ardisikHata = 0;
+      if (_sorguHatasi) {
+        setState(() {
+          _sorguHatasi = false;
+          _hata = null;
+        });
+      }
       switch (r['durum']) {
         case 'complete':
           _saat?.cancel();
+          _bitti = true;
           Navigator.pop(context, true);
         case 'failed':
           _saat?.cancel();
@@ -413,7 +433,17 @@ class _CihazGirisiState extends State<_CihazGirisi> {
           _saat?.cancel();
           setState(() => _hata = tx('Sürenin dolması: girişi yeniden başlat.'));
       }
-    } catch (_) {}
+    } catch (h) {
+      // Tek tük hata (kısa kopma) yok sayılır; sürerse kullanıcı görsün.
+      if (++_ardisikHata >= 3 && mounted && !_bitti) {
+        setState(() {
+          _sorguHatasi = true;
+          _hata = tx('Giriş durumu alınamadı: {h}', {'h': h});
+        });
+      }
+    } finally {
+      _soruluyor = false;
+    }
   }
 
   Future<void> _tamamla() async {
@@ -433,6 +463,8 @@ class _CihazGirisiState extends State<_CihazGirisi> {
   }
 
   Future<void> _iptal() async {
+    if (_bitti) return;
+    _bitti = true;
     _saat?.cancel();
     unawaited(
       widget.calisma.istemci
