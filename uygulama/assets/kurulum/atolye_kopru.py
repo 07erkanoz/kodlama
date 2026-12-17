@@ -8267,7 +8267,7 @@ class Kopru:
             raise ValueError(_t("tek satırlık bir komut ver"))
         t = self.terminal_ac(o.cwd, 100, 30, sunucu=o.sunucu, klasor=o.uzak_klasor if o.sunucu else None)
         if WINDOWS and not o.sunucu:  # PowerShell: $? doğru/yanlış; dış komutun kodu $LASTEXITCODE
-            isaret = "[atölye: çıkış $k]"
+            isaret = "[atolye: cikis $k]"  # ASCII: konsol kod sayfası Türkçe harfleri bozmasın
             yazi = f"{komut}; $k = if ($?) {{0}} elseif ($LASTEXITCODE) {{$LASTEXITCODE}} else {{1}}; " \
                    f"echo \"{isaret}\""
         else:
@@ -8275,7 +8275,7 @@ class Kopru:
             yazi = f"{komut}; echo \"{isaret}\""
         tampon: list[str] = []
         bitti: asyncio.Future = asyncio.get_running_loop().create_future()
-        desen = re.compile(r"\[atölye: çıkış (\d+)\]")
+        desen = re.compile(r"\[at[öo]lye: (?:çıkış|cikis) (\d+)\]")
 
         def dinle(veri):
             if bitti.done():

@@ -116,10 +116,10 @@ def isaret_dene(k):
     if WINDOWS:
         for komut, beklenen in (("cmd /c exit 3", 3), ("Write-Output tamam", 0)):
             satir = (f"{komut}; $k = if ($?) {{0}} elseif ($LASTEXITCODE) {{$LASTEXITCODE}} else {{1}}; "
-                     f"echo \"[atölye: çıkış $k]\"")
+                     f"echo \"[atolye: cikis $k]\"")
             r = subprocess.run(["powershell.exe", "-NoProfile", "-Command", satir], capture_output=True,
                                encoding="utf-8", errors="replace")
-            assert f"[atölye: çıkış {beklenen}]" in r.stdout, (komut, r.stdout, r.stderr)
+            assert f"[atolye: cikis {beklenen}]" in r.stdout, (komut, r.stdout, r.stderr)
     else:
         r = subprocess.run(["bash", "-c", 'false; echo "[atölye: çıkış $?]"'], capture_output=True, text=True)
         assert "[atölye: çıkış 1]" in r.stdout, r.stdout
