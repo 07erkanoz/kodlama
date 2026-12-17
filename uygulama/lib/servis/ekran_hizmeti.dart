@@ -19,6 +19,19 @@ class EkranHizmeti {
     return r ?? const {'etkin': false};
   }
 
+  /// Ekrandaki şeritte "Durdur"a basılınca [f] çağrılır (köprüye ekran_durdur).
+  static void durdurulunca(Future<void> Function() f) {
+    if (!destekleniyor) return;
+    try {
+      _kanal.setMethodCallHandler((c) async {
+        if (c.method == 'durdur') await f();
+        return null;
+      });
+    } catch (_) {
+      // Platform kanalı yok (birim testleri): şerit de yok, dinlenecek bir şey yok.
+    }
+  }
+
   /// Telefonun Erişilebilirlik ayarlarını açar.
   static Future<void> ayarAc() => _kanal.invokeMethod('ayarAc');
 

@@ -35,6 +35,13 @@ class Calisma extends ChangeNotifier {
       ) {
     istemci.durum.addListener(_durumDegisti);
     _olayAbone = istemci.olaylar.listen(_olay);
+    // Telefon kontrolü şeridinde "Durdur": ekranı kullanan ajanlar durur, izinler
+    // geri alınır (istemci değişse de o anki istemciye gider).
+    EkranHizmeti.durdurulunca(() async {
+      try {
+        await istemci.iste('ekran_durdur');
+      } catch (_) {}
+    });
   }
 
   final Ayarlar ayarlar;
@@ -51,7 +58,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.41.0';
+  static const gerekenKopruSurumu = '0.41.1';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;

@@ -6,9 +6,21 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.graphics.Color
+import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.provider.Settings
 import android.util.Base64
 import android.view.Display
@@ -33,6 +45,61 @@ class EkranHizmeti : AccessibilityService() {
 
         /** Modele giden görüntünün uzun kenarı (koordinatlar bu ölçeğe göre verilir). */
         const val EN_UZUN = 1366
+
+        /** Şeritteki "Durdur"a basılınca (EkranKanali Dart'a iletir). */
+        @Volatile
+        var durdurulunca: (() -> Unit)? = null
+    }
+
+    private val ana = Handler(Looper.getMainLooper())
+    private var serit: View? = null
+    private val seridiKapat = Runnable { seritGizle() }
+
+    /** Ajan ekranı kullanırken üstte "Atölye ekranı kullanıyor · Durdur" şeridi; 90 sn işlem olmazsa kaybolur. */
+    fun seritGoster() = ana.post {
+        ana.removeCallbacks(seridiKapat)
+        ana.postDelayed(seridiKapat, 90_000)
+        if (serit != null) return@post
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val yogunluk = resources.displayMetrics.density
+        val kutu = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((12 * yogunluk).toInt(), (4 * yogunluk).toInt(), (6 * yogunluk).toInt(), (4 * yogunluk).toInt())
+            background = GradientDrawable().apply {
+                setColor(Color.argb(235, 30, 30, 40)); cornerRadius = 20 * yogunluk
+            }
+            addView(TextView(this@EkranHizmeti).apply {
+                text = Dil.m(this@EkranHizmeti, "● Atölye ekranı kullanıyor", "● Atölye is using the screen")
+                setTextColor(Color.WHITE); textSize = 13f
+            })
+            addView(Button(this@EkranHizmeti).apply {
+                text = Dil.m(this@EkranHizmeti, "Durdur", "Stop")
+                textSize = 13f; minHeight = 0; minimumHeight = 0
+                setOnClickListener { seritGizle(); durdurulunca?.invoke() }
+            })
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = (36 * yogunluk).toInt() }
+        try {
+            wm.addView(kutu, lp)
+            serit = kutu
+        } catch (_: Exception) {
+        }
+    }
+
+    fun seritGizle() {
+        ana.removeCallbacks(seridiKapat)
+        val v = serit ?: return
+        serit = null
+        try {
+            (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(v)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onServiceConnected() {
@@ -45,6 +112,7 @@ class EkranHizmeti : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        seritGizle()
         etkin = null
         super.onDestroy()
     }
@@ -70,7 +138,7 @@ class EkranHizmeti : AccessibilityService() {
         fun e(tr: String, ing: String) = if (en) ing else tr
         val satirlar = mutableListOf<String>()
         val kokler = try {
-            windows.mapNotNull { it.root }
+            windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }.mapNotNull { it.root }
         } catch (_: Exception) {
             listOfNotNull(rootInActiveWindow)
         }
@@ -211,7 +279,9 @@ class EkranHizmeti : AccessibilityService() {
 /** Dart'a "atolye/ekran" kanalı: köprünün telefon kontrolü istekleri buradan hizmete gider. */
 class EkranKanali(private val etkinlik: Activity, haberci: BinaryMessenger) {
     init {
-        MethodChannel(haberci, "atolye/ekran").setMethodCallHandler { call, result ->
+        val kanal = MethodChannel(haberci, "atolye/ekran")
+        EkranHizmeti.durdurulunca = { etkinlik.runOnUiThread { kanal.invokeMethod("durdur", null) } }
+        kanal.setMethodCallHandler { call, result ->
             fun bitir(deger: Any?, hata: String?) = etkinlik.runOnUiThread {
                 if (hata != null) result.error("ekran", hata, null) else result.success(deger)
             }
@@ -231,6 +301,7 @@ class EkranKanali(private val etkinlik: Activity, haberci: BinaryMessenger) {
                     "phone, turn on Settings > Accessibility > Atölye phone control"), null)
                 return@setMethodCallHandler
             }
+            h.seritGoster()
             val k = h.olcek()
             fun px(ad: String) = ((call.argument<Number>(ad)?.toDouble() ?: 0.0) / k).toFloat()
             when (call.method) {

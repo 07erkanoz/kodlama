@@ -53,7 +53,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
-SURUM = "0.41.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.41.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran"]
@@ -828,6 +828,29 @@ class EkranYardimcisi:
         self.kilit = asyncio.Lock()
         self.son = 0.0
         self._bekci: asyncio.Task | None = None
+        self.hud: asyncio.subprocess.Process | None = None
+        self.durdur_cb = None  # Kopru.ekran_durdur: şeritteki "Durdur"a basılınca
+
+    async def _hud_ac(self):
+        """Ekran kullanılırken üstte "Atölye ekranı kullanıyor · Durdur" şeridi (ayrı süreç). XWayland ile
+        açılır: Wayland'de pencere konumlandırılamaz ve hep üstte tutulamaz."""
+        if self.hud and self.hud.returncode is None:
+            return
+        try:
+            self.hud = await asyncio.create_subprocess_exec(
+                sys.executable, str(Path(__file__).resolve()), "--ekran-hud", dil_argumani(),
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL, env={**masaustu_ortami(), "GDK_BACKEND": "x11"},
+                start_new_session=True)
+        except OSError:
+            self.hud = None
+            return
+        asyncio.create_task(self._hud_dinle(self.hud))
+
+    async def _hud_dinle(self, hud):
+        satir = await hud.stdout.readline()
+        if satir.strip() == b"durdur" and self.durdur_cb:
+            await self.durdur_cb()
 
     async def iste(self, m: dict) -> dict:
         async with self.kilit:
@@ -837,6 +860,7 @@ class EkranYardimcisi:
                     dil_argumani(),
                     stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL, env=masaustu_ortami(), start_new_session=True)
+            await self._hud_ac()
             try:
                 self.p.stdin.write((json.dumps(m, ensure_ascii=False) + "\n").encode())
                 await self.p.stdin.drain()
@@ -864,11 +888,53 @@ class EkranYardimcisi:
 
     async def kapat(self):
         p, self.p = self.p, None
+        h, self.hud = self.hud, None
+        if h:
+            await grubu_kapat(h, 2)
         if p:
             await grubu_kapat(p, 3)
 
 
 EKRAN = EkranYardimcisi()
+
+
+def ekran_hud():
+    """--ekran-hud: ekran kullanılırken ekranın üstünde ortada küçük bir şerit ve Durdur düğmesi. Odağı almaz
+    (yazılan metin hedef uygulamaya gider). Durdur'a basılınca stdout'a "durdur" yazıp kapanır."""
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, Gtk
+
+    p = Gtk.Window(title="Atölye")
+    p.set_decorated(False)
+    p.set_keep_above(True)
+    p.set_accept_focus(False)
+    p.set_focus_on_map(False)
+    p.set_skip_taskbar_hint(True)
+    p.set_skip_pager_hint(True)
+    p.set_type_hint(Gdk.WindowTypeHint.UTILITY)
+    p.stick()
+    kutu = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    kutu.set_border_width(6)
+    etiket = Gtk.Label(label="● " + _t("Atölye ekranı kullanıyor"))
+    dugme = Gtk.Button(label=_t("Durdur"))
+
+    def durdur(*_):
+        sys.stdout.write("durdur\n")
+        sys.stdout.flush()
+        Gtk.main_quit()
+
+    dugme.connect("clicked", durdur)
+    kutu.pack_start(etiket, False, False, 4)
+    kutu.pack_start(dugme, False, False, 0)
+    p.add(kutu)
+    p.connect("destroy", Gtk.main_quit)
+    p.show_all()
+    ekran = Gdk.Screen.get_default()
+    w = p.get_size()[0]
+    p.move(max(0, (ekran.get_width() - w) // 2), 0)
+    Gtk.main()
 
 # Klavye: X keysym'leri. Türkçe harflerin eski (Latin-3/9) keysym'leri yerleşimde bulunur; diğer Unicode
 # karakterler 0x01000000 + kod noktası ile gönderilir.
@@ -1107,9 +1173,11 @@ def ekran_yardimcisi(ev: Path):
 
 
 def ekran_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
-    """Ekran denetimi açıksa bu makinedeki ana oturumlara ekran araçları (ekran MCP'si)."""
+    """Ekran araçları (ekran MCP'si): bu makinede yapılabiliyorsa (telefonda her zaman; uygulama sonradan
+    bağlanabilir) ana oturumlara verilir. Ayarın açık olduğu ve onay her çağrıda denetlenir: kullanıcı ayarı
+    açınca yeni sohbet başlatmadan çalışır; kapalıyken ajan neyin açılması gerektiğini söyler."""
     if (o.sunucu or o.istemci or isinstance(o, ClaudeYardimci) or not o.k.port
-            or not ekran_ayari().get("acik") or not ekran_destegi()):
+            or not (TERMUX or ekran_destegi())):
         return {}
     return {"ekran": {"command": sys.executable,
                       "args": [str(Path(__file__).resolve()), "--ekran-mcp", str(EV.resolve()),
@@ -1141,7 +1209,8 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
          "description": _t("Kullanıcının bilgisayar ekranının görüntüsünü alır. Bilgisayarı kullanmadan önce ve her "
                            "eylemden sonra yeniden al; koordinatları hep son görüntüye göre ver. Parola alanlarına "
                            "yazma; ödeme, silme, gönderme gibi geri alınamaz adımlardan önce kullanıcıya sor. "
-                           "Komutla yapılabilecek işi (dosya, kurulum) ekranla değil komutla yap."),
+                           "Komutla yapılabilecek işi (dosya, kurulum) ekranla değil komutla yap. Üstteki \"Atölye ekranı "
+                           "kullanıyor\" şeridini yok say."),
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "tikla", "description": _t("Ekranda bir noktaya tıklar (telefonda dokunur; dugme=sag uzun basar)."),
          "inputSchema": {"type": "object", "properties": {
@@ -6101,6 +6170,7 @@ class Kopru:
         self._tampon_boy = 0
         self._kilitler: dict = {}  # istemci → gönderim kilidi (sıra bozulmasın)
         self._cihaz_bekleyen: dict[str, asyncio.Future] = {}  # telefon kontrolü: rid → uygulamanın yanıtı
+        EKRAN.durdur_cb = self.ekran_durdur
         # Bekleyen onaylar: (oturum, rid) → onay olayı. Uygulama yeniden
         # açılınca ya da bağlanınca bu listeyle bildirimi ve widget'ı tazeler.
         self.acik_onaylar: dict[tuple, dict] = {}
@@ -7473,6 +7543,20 @@ class Kopru:
         return {"durum": "bitti", "kod": kod,
                 "metin": _t("Kullanıcı komutu çalıştırdı; çıkış kodu {kod}.\nÇıktı (son kısım):\n{cikti}", kod=kod, cikti=kisa(cikti[-4000:], 4000))}
 
+    async def ekran_durdur(self):
+        """Kullanıcı ekran kontrolünü durdurdu (masaüstünde şerit, telefonda kayan düğme): ekranı kullanan ajanlar
+        durur, izinler geri alınır, uzaktan kontrol oturumu kapanır."""
+        for o in list(self.oturumlar.values()):
+            if getattr(o, "ekran_izinli", False):
+                o.ekran_izinli = False
+                if o.durum == "calisiyor":
+                    try:
+                        await o.durdur()
+                    except Exception:  # noqa: BLE001 — biri durmasa da ötekiler dursun
+                        pass
+                o.yay({"ev": "uyari", "bilgi": True, "metin": _t("Ekran kontrolünü durdurdun; ajan durduruldu.")})
+        await EKRAN.kapat()
+
     async def ekran_istegi(self, op: str, m: dict) -> dict:
         """Ajanın ekran MCP'sinden: görüntü ya da eylem. İlk kullanımda onay kartı; koordinatlar modelin gördüğü
         (küçültülmüş) görüntüden masaüstü akışının boyutuna çevrilir."""
@@ -7480,7 +7564,11 @@ class Kopru:
         if not o:
             raise ValueError(_t("oturum bulunamadı"))
         if not ekran_ayari().get("acik"):
-            raise PermissionError(_t("Bilgisayar kontrolü kapalı: kullanıcı Atölye'de Ayarlar'dan açmalı."))
+            raise PermissionError(_t("Telefon kontrolü kapalı: kullanıcı Atölye'de Ayarlar › Ajanlar ve izinler › "
+                                     "Telefon kontrolü'nü açmalı (ve Android'de Erişilebilirlik › Atölye telefon "
+                                     "kontrolü hizmetini).") if TERMUX else
+                                  _t("Bilgisayar kontrolü kapalı: kullanıcı Atölye'de Ayarlar › Ajanlar ve izinler › "
+                                     "Bilgisayar kontrolü'nü açmalı."))
         if not getattr(o, "ekran_izinli", False):
             karar = await o.kopru_onayi(_t("Bilgisayar kontrolü"),
                                         _t("{ajan} ekranını görmek, fareyi ve klavyeyi kullanmak istiyor",
@@ -8359,6 +8447,9 @@ class Kopru:
             return {}
         if op in ("ekran_goruntusu", "ekran_eylem"):
             return await self.ekran_istegi(op, m)
+        if op == "ekran_durdur":
+            await self.ekran_durdur()
+            return {}
         if op == "cihaz_yanit":
             f = self._cihaz_bekleyen.get(str(m.get("rid") or ""))
             if f and not f.done():
@@ -10600,6 +10691,18 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    'Atölye ekranı kullanıyor':
+        'Atölye is using the screen',
+    'Durdur':
+        'Stop',
+    'Ekran kontrolünü durdurdun; ajan durduruldu.':
+        'You stopped screen control; the agent was stopped.',
+    'Kullanıcının bilgisayar ekranının görüntüsünü alır. Bilgisayarı kullanmadan önce ve her eylemden sonra yeniden al; koordinatları hep son görüntüye göre ver. Parola alanlarına yazma; ödeme, silme, gönderme gibi geri alınamaz adımlardan önce kullanıcıya sor. Komutla yapılabilecek işi (dosya, kurulum) ekranla değil komutla yap. Üstteki "Atölye ekranı kullanıyor" şeridini yok say.':
+        'Takes a screenshot of the user\'s computer screen. Take one before using the computer and again after every action; always give coordinates relative to the last screenshot. Don\'t type into password fields; ask the user before irreversible steps such as paying, deleting or sending. Do work that a command can do (files, installs) with commands, not through the screen. Ignore the "Atölye is using the screen" bar at the top.',
+    "Telefon kontrolü kapalı: kullanıcı Atölye'de Ayarlar › Ajanlar ve izinler › Telefon kontrolü'nü açmalı (ve Android'de Erişilebilirlik › Atölye telefon kontrolü hizmetini).":
+        'Phone control is off: the user must turn on Settings › Agents and permissions › Phone control in Atölye (and, in Android, Accessibility › Atölye phone control).',
+    "Bilgisayar kontrolü kapalı: kullanıcı Atölye'de Ayarlar › Ajanlar ve izinler › Bilgisayar kontrolü'nü açmalı.":
+        'Computer control is off: the user must turn on Settings › Agents and permissions › Computer control in Atölye.',
     'Bu adla bir uygulama bulunamadı: {ad}':
         'No app found with this name: {ad}',
     'Uygulama açılamadı: {e}':
@@ -11681,6 +11784,9 @@ def main():
         return
     if len(sys.argv) == 5 and sys.argv[1] == "--istemci-mcp":
         istemci_mcp(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4])
+        return
+    if len(sys.argv) == 2 and sys.argv[1] == "--ekran-hud":
+        ekran_hud()
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--ekran-yardimci":
         ekran_yardimcisi(Path(sys.argv[2]))
