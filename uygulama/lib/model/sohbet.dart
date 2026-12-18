@@ -33,8 +33,12 @@ class IncelemeOge extends Oge {
     this.ust,
     this.elle = false,
     this.degerlendirme = '',
+    this.plan = false,
   });
   final String ajan;
+
+  /// Kod değil plan incelemesi (plan akışı).
+  final bool plan;
   final String? model;
   final int? sayi;
   final int? ust;
@@ -127,6 +131,22 @@ class TeslimOge extends Oge {
   final String? goreli;
 }
 
+/// Plan akışı: plan kipinde biten turun planı. Kart Uygula, Kaydet ve Kuyruğa
+/// böl düğmelerini taşır; [planKaynagi] 'arac' ise plan Claude'un plan aracından
+/// geldi (akışta metin olarak yok, kartta gösterilir).
+class PlanOge extends Oge {
+  PlanOge({required this.id, required this.metin, required this.planKaynagi});
+  final String id;
+  final String metin;
+  final String planKaynagi;
+
+  /// Kaydedildiyse projedeki yolu (.atolye/plan.md).
+  String? kayit;
+
+  /// Uygula ya da Kuyruğa böl'e basıldı: düğmeler kapanır.
+  String? sonuc;
+}
+
 /// İnceleme döngüsünün sonucu: "2 incelemede onaylandı · 1 not".
 class IncelemeSonucOge extends Oge {
   IncelemeSonucOge({
@@ -137,7 +157,8 @@ class IncelemeSonucOge extends Oge {
     this.sayi,
   });
 
-  /// 'onay', 'duzelt' (sınırda açık kaldı), 'sinir', 'itiraz', 'durdu', 'kapandi'.
+  /// 'onay', 'duzelt' (sınırda açık kaldı), 'sinir', 'itiraz', 'durdu', 'kapandi',
+  /// 'plan' (plan itirazlara göre güncellendi).
   final String karar;
   final int acik;
   final int notlar;
@@ -524,6 +545,16 @@ class Sohbet extends ChangeNotifier {
         );
       case 'inceleme':
         _incelemeIsle(e);
+      case 'plan':
+        final id = e['id'] as String? ?? '';
+        if (ogeler.whereType<PlanOge>().any((x) => x.id == id)) break;
+        ogeler.add(
+          PlanOge(
+            id: id,
+            metin: e['metin'] as String? ?? '',
+            planKaynagi: e['kaynak'] as String? ?? 'metin',
+          ),
+        );
       case 'teslim':
         final id = e['id'] as String? ?? '';
         if (ogeler.whereType<TeslimOge>().any((x) => x.id == id)) break;
@@ -751,6 +782,7 @@ class Sohbet extends ChangeNotifier {
           ust: (e['ust'] as num?)?.toInt(),
           elle: e['elle'] == true,
           degerlendirme: e['degerlendirme'] as String? ?? '',
+          plan: e['plan'] == true,
         ),
       );
       return;
@@ -910,6 +942,33 @@ class Sohbet extends ChangeNotifier {
   }
 
   Future<void> durdur() => istemci.iste('durdur', {'oturum': id});
+
+  /// Plana geçmeden önceki kip (plan akışında "Uygula" buna döner).
+  String? get planOncesi => _ozet['plan_oncesi'] as String?;
+
+  /// Plan akışı: kipi plandan önceki hâline döndürür ve planı uygulatır.
+  Future<void> planUygula(PlanOge p) async {
+    p.sonuc = 'uygula';
+    notifyListeners();
+    try {
+      await istemci.iste('plan_uygula', {'oturum': id});
+    } catch (_) {
+      p.sonuc = null;
+      notifyListeners();
+      rethrow;
+    }
+  }
+
+  /// Planı projeye .atolye/plan.md olarak yazar (eskisi planlar/ altına).
+  Future<String> planKaydet(PlanOge p) async {
+    final r = await istemci.iste('plan_kaydet', {
+      'oturum': id,
+      'metin': p.metin,
+    });
+    p.kayit = r['yol'] as String? ?? '.atolye/plan.md';
+    notifyListeners();
+    return p.kayit!;
+  }
 
   /// Bağlamı şimdi özetletir (Claude Code'un /compact'i).
   Future<void> sikistir() => istemci.iste('sikistir', {'oturum': id});

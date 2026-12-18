@@ -446,6 +446,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (_k('ajanlar')) _ajanlarBolumu(t),
+                  if (_k('ajanlar') && c.yetenek('plan_akisi'))
+                    _PlanBolumu(calisma: c),
                   if (_k('ses')) _sesBolumu(t),
                   if (_k('gorunum') && Bildirim.destekleniyor)
                     _ArkaPlanBolumu(calisma: c),
@@ -4341,6 +4343,69 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                 ),
         );
       },
+    );
+  }
+}
+
+/// Plan akışı: isteğe bağlı, varsayılanı kapalı. Kapalıyken plan kipi eskisi
+/// gibi çalışır; açıkken plan kipinde biten turun altına plan kartı gelir.
+class _PlanBolumu extends StatefulWidget {
+  const _PlanBolumu({required this.calisma});
+  final Calisma calisma;
+
+  @override
+  State<_PlanBolumu> createState() => _PlanBolumuState();
+}
+
+class _PlanBolumuState extends State<_PlanBolumu> {
+  bool _yaziliyor = false;
+  String? _hata;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.calisma;
+    return ListenableBuilder(
+      listenable: c,
+      builder: (context, _) => _Bolum(
+        simge: Icons.checklist_rounded,
+        baslik: tx('Plan akışı'),
+        aciklama: tx(
+          'Açıkken Plan kipinde biten turun altına plan kartı gelir: Uygula, '
+          'Kaydet (.atolye/plan.md) ve Kuyruğa böl. Claude\'un plan onayı da bu '
+          'karta taşınır. Çapraz incelemede "Planlar"ı seçersen plan, uygulanmadan '
+          'önce bir kez eleştirilir. Kapalıyken Plan kipi bugünkü gibi çalışır.',
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tx('Plan kartını kullan')),
+              subtitle: Text(c.kopruEtiketi),
+              value: c.planAkisi,
+              onChanged: _yaziliyor
+                  ? null
+                  : (v) async {
+                      setState(() {
+                        _yaziliyor = true;
+                        _hata = null;
+                      });
+                      try {
+                        await c.planAkisiAyarla(v);
+                      } catch (e) {
+                        _hata = '$e';
+                      }
+                      if (mounted) setState(() => _yaziliyor = false);
+                    },
+            ),
+            if (_hata != null)
+              Text(
+                _hata!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

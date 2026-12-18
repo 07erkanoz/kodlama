@@ -58,7 +58,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
   /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.45.0';
+  static const gerekenKopruSurumu = '0.46.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -67,6 +67,17 @@ class Calisma extends ChangeNotifier {
   /// köprüde liste yoktur: uygulama o zaman eski yola (Termux penceresi) düşer.
   Set<String> kopruYetenekleri = {};
   bool yetenek(String ad) => kopruYetenekleri.contains(ad);
+
+  /// Plan akışı (köprüde saklı, varsayılanı kapalı): plan kipinde biten turun
+  /// altına plan kartı gelir (Uygula, Kaydet, Kuyruğa böl). Kapalıyken plan
+  /// kipi eskisi gibi çalışır.
+  bool planAkisi = false;
+
+  Future<void> planAkisiAyarla(bool acik) async {
+    final d = await istemci.iste('plan_akisi', {'acik': acik});
+    planAkisi = d['acik'] == true;
+    notifyListeners();
+  }
 
   /// Köprüde çalışan kurulum betiği ve ajan girişi: canlı olaylarla güncellenir.
   final kurulum = KurulumDurumu();
@@ -504,6 +515,7 @@ class Calisma extends ChangeNotifier {
       kopruYetenekleri = ((d['yetenekler'] as List?) ?? const [])
           .cast<String>()
           .toSet();
+      planAkisi = d['plan_akisi'] == true;
       if (yetenek('gorev_varsayilani'))
         unawaited(_gorevVarsayilanlariniGetir());
       ajanlar = ((d['ajanlar'] as List?) ?? const [])

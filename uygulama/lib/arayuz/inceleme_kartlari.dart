@@ -67,7 +67,7 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
       (_, 'onay') => (_yesil, tx('Onay')),
       _ => (r.error, tx('Düzelt')),
     };
-    final sayac = o.sayi != null && o.ust != null && !o.elle
+    final sayac = o.sayi != null && o.ust != null && !o.elle && !o.plan
         ? '  ${o.sayi}/${o.ust}'
         : '';
     // dosyaya göre grupla (sıra korunur: en önemli bulgu en üstte)
@@ -95,9 +95,13 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
                   TextSpan(
                     children: [
                       TextSpan(
-                        text: tx('{ajan} incelemesi', {
-                          'ajan': _modelli(o.ajan, o.model),
-                        }),
+                        text: o.plan
+                            ? tx('{ajan} plan incelemesi', {
+                                'ajan': _modelli(o.ajan, o.model),
+                              })
+                            : tx('{ajan} incelemesi', {
+                                'ajan': _modelli(o.ajan, o.model),
+                              }),
                         style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
                       TextSpan(
@@ -124,7 +128,7 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
-                tx('Değişiklikleri okuyor…'),
+                o.plan ? tx('Planı okuyor…') : tx('Değişiklikleri okuyor…'),
                 style: t.textTheme.bodySmall?.copyWith(
                   color: r.onSurfaceVariant,
                 ),
@@ -522,6 +526,13 @@ class IncelemeSonucSatiri extends StatelessWidget {
         n == 1
             ? tx('Düzeltme durduruldu; 1 bulgu açık')
             : tx('Düzeltme durduruldu; {n} bulgu açık', {'n': n}),
+      ),
+      'plan' => (
+        Icons.edit_note_rounded,
+        r.primary,
+        n == 1
+            ? tx('Plan 1 itiraza göre güncellendi')
+            : tx('Plan {n} itiraza göre güncellendi', {'n': n}),
       ),
       'kapandi' => (
         Icons.visibility_off_outlined,

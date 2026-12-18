@@ -532,8 +532,19 @@ const Map<String, String> enAyarlar = {
   'Köprüye bağlı değil: {e}': 'Not connected to the bridge: {e}',
   'yükleniyor…': 'loading…',
   'köprüye bağlı değil': 'not connected to the bridge',
-  'Sürüm {s} · güncel değil (en az {g} gerekiyor)': 'Version {s} · out of date ({g} or later required)',
+  'Sürüm {s} · güncel değil (en az {g} gerekiyor)':
+      'Version {s} · out of date ({g} or later required)',
   'Sürüm {s}': 'Version {s}',
   'Köprü güncellenemedi: {e}': 'Couldn\'t update the bridge: {e}',
-  'Köprünün makinesinde bilinen bir paket yöneticisi yok; gh\'yi elle kur.': 'No known package manager on the bridge\'s machine; install gh by hand.',
+  'Köprünün makinesinde bilinen bir paket yöneticisi yok; gh\'yi elle kur.':
+      'No known package manager on the bridge\'s machine; install gh by hand.',
+  "Plan akışı": "Plan flow",
+  "Açıkken Plan kipinde biten turun altına plan kartı gelir: Uygula, Kaydet (.atolye/plan.md) ve Kuyruğa böl. Claude'un plan onayı da bu karta taşınır. Çapraz incelemede \"Planlar\"ı seçersen plan, uygulanmadan önce bir kez eleştirilir. Kapalıyken Plan kipi bugünkü gibi çalışır.": "When on, a plan card appears under a turn that ends in Plan mode: Apply, Save (.atolye/plan.md) and Split into queue. Claude's plan approval moves to this card too. If you pick \"Plans\" in cross review, the plan is critiqued once before it is applied. When off, Plan mode works as it does today.",
+  "Plan kartını kullan": "Use the plan card",
+  "Planlar": "Plans",
+  "İncelenmez": "Not reviewed",
+  "Yalnız dosya değişen turlar incelenir.":
+      "Only turns that change files are reviewed.",
+  "Planlar da incelenir": "Plans are reviewed too",
+  "Plan kipinde biten plan, uygulanmadan önce bir kez eleştirilir: en çok 5 dayanaklı itiraz; yazan planı günceller.": "A plan finished in Plan mode is critiqued once before it is applied: at most 5 grounded objections; the writer updates the plan.",
 };

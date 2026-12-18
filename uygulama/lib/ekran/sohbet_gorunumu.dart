@@ -13,6 +13,7 @@ import '../arayuz/inceleme_kartlari.dart';
 import '../arayuz/markdown.dart';
 import '../arayuz/mesaj_kutusu.dart';
 import '../arayuz/ortak.dart';
+import '../arayuz/plan_karti.dart';
 import '../arayuz/ssh_hatasi.dart';
 import '../arayuz/yanki/yanki_figur.dart';
 import '../arayuz/yanki/yanki_paneli.dart';
@@ -102,6 +103,11 @@ class _TeslimBlok extends _Blok {
   final TeslimOge oge;
 }
 
+class _PlanBlok extends _Blok {
+  _PlanBlok(this.oge);
+  final PlanOge oge;
+}
+
 class _TurKaydiBlok extends _Blok {
   _TurKaydiBlok(this.oge);
   final TurKaydiOge oge;
@@ -137,6 +143,7 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
         o is! SikistirmaOge &&
         o is! IncelemeOge &&
         o is! IncelemeSonucOge &&
+        o is! PlanOge &&
         (ilk || o.kaynak != kaynak)) {
       out.add(_AjanBasligi(o.kaynak));
       kaynak = o.kaynak;
@@ -183,6 +190,8 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
         out.add(_TerminalIstekBlok(o));
       case TeslimOge():
         out.add(_TeslimBlok(o));
+      case PlanOge():
+        out.add(_PlanBlok(o));
       case TurKaydiOge():
         out.add(_TurKaydiBlok(o));
       case UyariOge():
@@ -1269,6 +1278,16 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
           : null,
     ),
     _IncelemeSonucBlok(:final oge) => IncelemeSonucSatiri(oge: oge),
+    _PlanBlok(:final oge) => PlanKarti(
+      key: ValueKey('plan-${oge.id}'),
+      oge: oge,
+      sohbet: s,
+      // Uygula yalnız en son planda ve ondan sonra yeni mesaj yazılmadıysa.
+      sonPlan: s.ogeler.reversed
+          .takeWhile((x) => x is! KullaniciOge)
+          .contains(oge),
+      kuyrukVar: widget.calisma.yetenek('kuyruk'),
+    ),
     _TurKaydiBlok(:final oge) => _TurKaydiSatiri(
       oge: oge,
       etkin: !s.calisiyor,

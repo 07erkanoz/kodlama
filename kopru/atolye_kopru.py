@@ -56,10 +56,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.45.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.46.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -1088,6 +1088,19 @@ def ekran_ayari() -> dict:
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def plan_akisi_acik() -> bool:
+    """Plan akışı (Ayarlar'dan açılır, varsayılanı kapalı): plan kipinde biten turun planı karta çıkar, Claude'un
+    plan onayı (ExitPlanMode) karta taşınır, istenirse plan incelenir. Kapalıyken plan kipi eskisi gibi."""
+    try:
+        d = json.loads((EV / "plan.json").read_text(encoding="utf-8"))
+        return isinstance(d, dict) and bool(d.get("acik"))
+    except (OSError, ValueError):
+        return False
+
+
+PLAN_DOSYASI = Path(".atolye") / "plan.md"
 
 
 def masaustu_ortami() -> dict[str, str]:
@@ -2554,7 +2567,7 @@ def inceleme_ayari(v) -> dict | None:
     except (TypeError, ValueError):
         tur = 3
     return {"ajan": v["ajan"], "model": v.get("model") or None, "effort": v.get("effort") or None,
-            "bicim": "rapor" if v.get("bicim") == "rapor" else "oto", "tur": tur}
+            "bicim": "rapor" if v.get("bicim") == "rapor" else "oto", "tur": tur, "plan": bool(v.get("plan"))}
 
 
 _BULGU_BAS = re.compile(r"^\s*(?:[-*•]|\d+[.)])?\s*\**\[?\s*(ÖNEMLİ|ONEMLI|ÖNEMLI|NOT)\s*\]?\**\s*[:—–-]?\s*(.+)$", re.I)
@@ -4599,6 +4612,11 @@ class Oturum:
         # Yazan ajan incelemeyi kendisi istediyse ("incelet" aracı): beklenen rapor ve bu turdaki son sonuç.
         self._inc_arac: asyncio.Future | None = None
         self._inc_arac_son: dict | None = None
+        # Plan akışı: bu turda Claude'un ExitPlanMode'la sunduğu plan; incelemesi süren plan; plana geçmeden
+        # önceki kip ("Uygula" buna döner).
+        self.son_plan: str | None = None
+        self._plan_bekleyen: str | None = None
+        self.plan_oncesi: str | None = veri.get("plan_oncesi")
         self.son_cevap: str = veri.get("son_cevap") or ""  # ajanın son yanıtı (rapor için)
         self.raporlar: list[str] = veri.get("raporlar") or []  # ana oturum meşgulken bekleyen raporlar
         self.olusturma: float = veri.get("olusturma", simdi())
@@ -4628,6 +4646,7 @@ class Oturum:
             "istemci": self.istemci, "dis_mcp": self.dis_mcp, "ana_oturum": self.ana_oturum, "son_cevap": self.son_cevap,
             "raporlar": self.raporlar,
             "inceleme": self.inceleme, "inceleyen": self.inceleyen, "incelenen": self.incelenen,
+            "plan_oncesi": self.plan_oncesi,
         }
 
     def ozet(self) -> dict:
@@ -4704,6 +4723,7 @@ class Oturum:
         self._tur_bas = time.time()  # turda yapılan commit'ler incelemeye girsin
         self._inc_arac_son = None
         self._inc_durdu = False
+        self.son_plan = None
         self._inc_once = asyncio.ensure_future(git_agaci(self.cwd)) if self.inceleme_acik() else None
         if self.sunucu:  # uzak klasör buradan taranamaz
             self.goruntu = None
@@ -5323,6 +5343,17 @@ class ClaudeOturum(Oturum):
                     "subtype": "error", "request_id": ev.get("request_id"), "error": "desteklenmiyor"}})
                 return
             rid, arac, girdi = ev.get("request_id"), istek.get("tool_name", "?"), istek.get("input") or {}
+            if (arac == "ExitPlanMode" and self.mod == "plan" and plan_akisi_acik()
+                    and isinstance(girdi.get("plan"), str) and girdi["plan"].strip()):
+                # Plan akışında plan onayı Atölye'nin plan kartındadır: plan saklanır, Claude turu bitirir.
+                self.son_plan = girdi["plan"].strip()
+                await self.yaz({"type": "control_response", "response": {
+                    "subtype": "success", "request_id": rid, "response": {
+                        "behavior": "deny", "message": _t(
+                            "Plan Atölye'de kullanıcıya gösterildi; onayı oradaki plan kartından verecek. Şimdi "
+                            "başka araç çağırmadan turu tek kısa cümleyle bitir. Kullanıcı onaylayınca ayrı bir "
+                            "mesajla uygulamanı isteyecek.")}}})
+                return
             self.onaylar[rid] = {"arac": arac, "_girdi": girdi}
             sunucu = arac.split("__")[1] if arac.startswith("mcp__") else None
             if (self.izinli(arac) or sorulmayan_mcp(sunucu) or (sunucu and sunucu == self.dis_mcp)
@@ -9846,7 +9877,7 @@ class Kopru:
             self.kotalari_tazele()
             return {"surum": SURUM, "kok": str(KOK.resolve()), "ajanlar": await self.ajanlar(),
                     "kotalar": self.kotalar, "termux": "com.termux" in os.environ.get("PREFIX", ""),
-                    "yetenekler": YETENEKLER}
+                    "yetenekler": YETENEKLER, "plan_akisi": plan_akisi_acik()}
         if op == "projeler":
             return {"projeler": self.projeler()}
         if op == "proje_ac":
@@ -10003,6 +10034,16 @@ class Kopru:
             f = self._cihaz_bekleyen.get(str(m.get("rid") or ""))
             if f and not f.done():
                 f.set_result(m)
+            return {}
+        if op == "plan_akisi":
+            if "acik" in m:
+                EV.mkdir(parents=True, exist_ok=True)
+                (EV / "plan.json").write_text(json.dumps({"acik": bool(m.get("acik"))}), encoding="utf-8")
+            return {"acik": plan_akisi_acik()}
+        if op == "plan_kaydet":
+            return {"yol": self.plan_kaydet(self._oturum(m), str(m.get("metin") or ""))}
+        if op == "plan_uygula":
+            await self.plan_uygula(self._oturum(m))
             return {}
         if op == "ekran_durum":
             return {"acik": bool(ekran_ayari().get("acik")), "destek": ekran_destegi()}
@@ -10177,6 +10218,8 @@ class Kopru:
             if "mod" in m:
                 if (m["mod"] or "otomatik") != o.mod:
                     degisen.add("mod")
+                    if m["mod"] == "plan":
+                        o.plan_oncesi = o.mod  # plan "Uygula"yla bu kipe döner
                 o.mod = m["mod"] or "otomatik"
                 # Oturumda seçilen kip projenin kipi olarak da hatırlanır.
                 if (anahtar := o.proje_anahtari()) and not isinstance(o, Yardimci):
@@ -10708,7 +10751,9 @@ class Kopru:
             if o.incelenen:
                 await self.inceleme_bitti(o, olay)
                 return
-            if o.inceleme_acik() or o._inc_once is not None:
+            if self.plan_turu_mu(o, olay):
+                await self.plan_turu(o)
+            elif o.inceleme_acik() or o._inc_once is not None:
                 await self.tur_incele(o, olay)
             if o.ana_oturum:
                 ana = self.oturumlar.get(o.ana_oturum)
@@ -10740,6 +10785,66 @@ class Kopru:
     # --- çapraz inceleme: oturumun ajanı dosya değiştiren bir turu bitirince başka bir ajan (gizli, yalnız
     # okuyan bir oturum) o turun farkını inceler. "oto" biçiminde önemli bulgular yazana geri gider ve düzeltme
     # turu yeniden incelenir; ONAY ya da tur sınırında durur. "rapor" biçiminde yalnız kart çıkar.
+
+    # --- plan akışı: plan kipinde biten turun planı karta çıkar ("plan" olayı). İncelemede "plan" seçiliyse
+    # önce inceleyen planı eleştirir (en çok 5 dayanaklı itiraz, tek tur), itirazlar yazana gider, yazan planı
+    # günceller; kart güncel planla çıkar.
+
+    def plan_turu_mu(self, o: "Oturum", olay: dict) -> bool:
+        return (o.mod == "plan" and plan_akisi_acik() and not olay.get("hata") and not o._inc_durdu
+                and not (o.yanki or o.istemci or o.incelenen or o.ana_oturum))
+
+    def plan_karti(self, o: "Oturum", metin: str):
+        o.yay({"ev": "plan", "metin": kisa(metin, 30000), "kaynak": "arac" if o.son_plan else "metin",
+               "id": uuid.uuid4().hex[:10]})
+
+    async def plan_turu(self, o: "Oturum"):
+        metin = (o.son_plan or o.son_cevap or "").strip()
+        o._inc_once = None  # plan turunda kod incelemesi yok
+        bekleyen, o._inc_bekleyen = o._inc_bekleyen, None
+        if bekleyen:  # inceleme itirazlarıyla güncellenen plan
+            o.yay({"ev": "inceleme", "durum": "bitti", "karar": "plan", "acik": bekleyen.get("acik", 0),
+                   "notlar": bekleyen.get("notlar", 0), "ajan": bekleyen.get("ajan"),
+                   "model": bekleyen.get("model"), "sayi": bekleyen.get("sayi"), "ust": bekleyen.get("ust")})
+        if not metin:
+            return
+        i = o.inceleme or {}
+        if not bekleyen and i.get("plan") and o.inceleme_acik() and o._inc_sayac == 0:
+            o._plan_bekleyen = metin
+            await self.inceleme_baslat(o, {"plan": metin, "istek": o._inc_istek, "yanit": metin, "dosyalar": []},
+                                       {**i, "tur": 1})
+            if o._plan_bekleyen is not None and o._inc_sayac == 0:  # inceleme başlayamadı
+                o._plan_bekleyen = None
+                self.plan_karti(o, metin)
+            return
+        self.plan_karti(o, metin)
+
+    def plan_kaydet(self, o: "Oturum", metin: str) -> str:
+        if o.sunucu:
+            raise ValueError(_t("uzak sunucudaki oturumun planı buradan kaydedilemez"))
+        metin = (metin or "").strip()
+        if not metin:
+            raise ValueError(_t("plan boş"))
+        hedef = o.cwd / PLAN_DOSYASI
+        hedef.parent.mkdir(parents=True, exist_ok=True)
+        if hedef.exists():  # eski plan silinmez, planlar/ altına taşınır
+            arsiv = hedef.parent / "planlar"
+            arsiv.mkdir(exist_ok=True)
+            hedef.replace(arsiv / time.strftime("plan-%Y%m%d-%H%M%S.md", time.localtime(hedef.stat().st_mtime)))
+        bas = _t("# Plan\n\n> {zaman} · {ajan} · «{baslik}» sohbetinden\n", zaman=time.strftime("%Y-%m-%d %H:%M"),
+                 ajan=ajanin_adi(o.ajan), baslik=o.baslik)
+        if o._inc_istek:
+            bas += _t("> İstek: {istek}\n", istek=" ".join(kisa(o._inc_istek, 400).split()))
+        hedef.write_text(bas + "\n" + metin + "\n", encoding="utf-8")
+        return str(PLAN_DOSYASI)
+
+    async def plan_uygula(self, o: "Oturum"):
+        if o.durum == "calisiyor":
+            raise RuntimeError(_t("ajan çalışıyor; tur bitince uygula"))
+        mod = o.plan_oncesi if o.plan_oncesi and o.plan_oncesi != "plan" else "otomatik"
+        await self.istek(None, {"op": "mod", "oturum": o.id, "mod": mod})
+        await self.istek(None, {"op": "gonder", "oturum": o.id, "metin": _t(
+            "Plan onaylandı. Şimdi planı uygula. Plandan ayrılman gerekirse önce nedenini kısaca yaz.")})
 
     async def tur_incele(self, o: "Oturum", olay: dict):
         son_arac = o._inc_arac_son
@@ -10824,6 +10929,30 @@ class Kopru:
         o.yay({"ev": "inceleme", "durum": "basladi", "ajan": ajan, "model": r.model, "sayi": o._inc_sayac,
                "ust": ust, "elle": elle, "dosyalar": [str(d) for d in (son.get("dosyalar") or [])[:60]],
                **({"degerlendirme": kisa(son["degerlendirme"], 4000)} if son.get("degerlendirme") else {})})
+        r._inc_ayar["plan"] = bool(son.get("plan"))  # kod incelemesi, ayarda plan açık olsa da plan sayılmaz
+        if son.get("plan"):
+            parcalar = [
+                _t("[Atölye plan incelemesi]"),
+                _t("Başka bir ajan ({ajan}) bu projede bir isteği uygulamak için plan yazdı; henüz kod "
+                   "değiştirilmedi. Sen plan eleştirmenisin: hiçbir dosyayı değiştirme. Kodun tamamını taramaya "
+                   "kalkma; yalnız planın andığı ya da planın doğruluğu için gereken dosyaları oku.",
+                   ajan=ajanin_adi(o.ajan)),
+                _t("Kullanıcının isteği:\n") + kisa(son.get("istek") or _t("(bilinmiyor)"), 4000),
+                _t("Plan:\n") + kisa(son["plan"], 30000),
+                _t("Yalnız planı yanlış ya da eksik kılan şeyleri bildir: koda uymayan varsayım, atlanmış adım ya da "
+                   "dosya, isteğe uymayan yön, veri kaybı ya da güvenlik riski, test edilmeyecek kritik yol. Zevk, "
+                   "üslup ve \"şöyle de olabilir\" önerileri bulgu değildir. En çok 5 önemli bulgu yaz; her biri "
+                   "kodda bir dosyaya (dosya:satır) ya da planın belirli bir adımına dayansın. Plan sağlamsa ONAY "
+                   "ver.\n\nYanıtını TAM bu biçimde ver (başka giriş cümlesi yazma):\n"
+                   "KARAR: ONAY   (önemli bulgu yoksa)  ya da  KARAR: DÜZELT\n"
+                   "ÖZET: tek cümlelik genel değerlendirme\n"
+                   "- [ÖNEMLİ] dosya:satır | kısa başlık\n"
+                   "  Ayrıntı: plan böyle uygulanırsa ne olur.\n"
+                   "- [NOT] dosya:satır | küçük öneri\n"
+                   "  Ayrıntı: kısa açıklama."),
+            ]
+            await self.istek(None, {"op": "gonder", "oturum": r.id, "metin": "\n\n".join(parcalar), "_ic": True})
+            return
         fark = son.get("fark") or ""
         kesildi = len(fark) > INCELEME_FARK_SINIRI
         parcalar = [
@@ -10867,9 +10996,12 @@ class Kopru:
         if o is None:
             return
         temel = {"ev": "inceleme", "ajan": r.ajan, "model": r.model, "sayi": ayar.get("sayi"),
-                 "ust": ayar.get("ust"), "inceleyen": r.id}
+                 "ust": ayar.get("ust"), "inceleyen": r.id, **({"plan": True} if ayar.get("plan") else {})}
         if olay.get("hata"):
             o.yay({**temel, "durum": "hata", "hata": str(olay["hata"])})
+            if ayar.get("plan") and o._plan_bekleyen:
+                metin, o._plan_bekleyen = o._plan_bekleyen, None
+                self.plan_karti(o, metin)
             g = getattr(o, "_inc_arac", None)
             if g is not None and not g.done():
                 g.set_exception(RuntimeError(_t("inceleme yapılamadı: {hata}", hata=olay['hata'])))
@@ -10887,7 +11019,20 @@ class Kopru:
         onemli = [b for b in rapor["bulgular"] if b["onem"] == "onemli"]
         # Son rapor yazanın oturumunda kalır: "düzelttir" düğmesi sonradan iletebilsin.
         o._inc_son_rapor = {"rapor": rapor, "ajan": r.ajan, "model": r.model, "sayi": ayar.get("sayi"),
-                            "ust": ayar.get("ust"), "iletildi": False}
+                            "ust": ayar.get("ust"), "iletildi": False, "plan": bool(ayar.get("plan"))}
+        if ayar.get("plan"):
+            oto = ayar.get("bicim", "oto") == "oto"
+            if rapor["karar"] == "duzelt" and onemli and oto and o.durum != "calisiyor":
+                o._plan_bekleyen = None
+                await self.inceleme_ilet(o)  # yazan planı günceller; güncel plan kartla gelir
+                return
+            o.yay({**temel, "durum": "bitti", "karar": rapor["karar"] if oto or rapor["karar"] == "onay" else "rapor",
+                   "acik": len(onemli) if rapor["karar"] == "duzelt" else 0,
+                   "notlar": sum(1 for b in rapor["bulgular"] if b["onem"] == "not")})
+            metin, o._plan_bekleyen = o._plan_bekleyen, None
+            if metin:
+                self.plan_karti(o, metin)
+            return
         g = getattr(o, "_inc_arac", None)
         if g is not None and not g.done():
             # Yazan ajan kendisi istedi: rapor aracının sonucu olarak döner (o.yay ile kart da güncellendi).
@@ -11006,7 +11151,16 @@ class Kopru:
             on = "" if b["onem"] == "onemli" else "[not] "
             return f"- {on}{yer + ' — ' if yer else ''}{b['baslik']}" + (f"\n  {b['ayrinti']}" if b.get("ayrinti") else "")
         ad = ajanin_adi(son["ajan"]) + (f" · {son['model']}" if son.get("model") else "")
-        metin = (_t("[İnceleme — {ad}, {sayi}. inceleme]\n", ad=ad, sayi=son.get('sayi') or 1)
+        if son.get("plan"):
+            metin = (_t("[Plan incelemesi — {ad}]\n", ad=ad)
+                     + (_t("Özet: {ozet}\n", ozet=son['rapor']['ozet']) if son["rapor"].get("ozet") else "")
+                     + "\n".join(satir(b) for b in bulgular)
+                     + _t("\n\nBu itirazlar planın için. Körü körüne uyma: inceleyen yanılabilir. Her itirazı kodu "
+                          "okuyarak doğrula. Geçerli olanlara göre planı güncelle; katılmadıklarını tek cümlelik "
+                          "gerekçeyle yaz. Dosya değiştirme. Yanıtının sonunda planın güncel hâlini eksiksiz yeniden yaz."))
+        else:
+            metin = None
+        metin = metin or (_t("[İnceleme — {ad}, {sayi}. inceleme]\n", ad=ad, sayi=son.get('sayi') or 1)
                  + (_t("Özet: {ozet}\n", ozet=son['rapor']['ozet']) if son["rapor"].get("ozet") else "")
                  + "\n".join(satir(b) for b in bulgular)
                  + _t("\n\nBulgulara körü körüne uyma: inceleyen yanılabilir. Her bulguyu kodu okuyarak doğrula ve geçerli, kısmen geçerli ya da geçersiz diye karar ver. Yalnız geçerli olanları düzelt; geçersiz bulduğunu değiştirme. Yanıtında her bulgu için kararını ve ne yaptığını kısaca yaz."))
@@ -12278,6 +12432,19 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    "Plan Atölye'de kullanıcıya gösterildi; onayı oradaki plan kartından verecek. Şimdi başka araç çağırmadan turu tek kısa cümleyle bitir. Kullanıcı onaylayınca ayrı bir mesajla uygulamanı isteyecek.": "The plan was shown to the user in Atölye; they will approve it from the plan card there. Now end the turn with one short sentence without calling another tool. Once approved, the user will ask you to implement it in a separate message.",
+    "uzak sunucudaki oturumun planı buradan kaydedilemez": "a remote session's plan can't be saved from here",
+    "plan boş": "plan is empty",
+    "# Plan\n\n> {zaman} · {ajan} · «{baslik}» sohbetinden\n": "# Plan\n\n> {zaman} · {ajan} · from the “{baslik}” chat\n",
+    "> İstek: {istek}\n": "> Request: {istek}\n",
+    "ajan çalışıyor; tur bitince uygula": "the agent is working; apply when the turn ends",
+    "Plan onaylandı. Şimdi planı uygula. Plandan ayrılman gerekirse önce nedenini kısaca yaz.": "The plan is approved. Now implement it. If you need to deviate from the plan, briefly explain why first.",
+    "[Atölye plan incelemesi]": "[Atölye plan review]",
+    "Başka bir ajan ({ajan}) bu projede bir isteği uygulamak için plan yazdı; henüz kod değiştirilmedi. Sen plan eleştirmenisin: hiçbir dosyayı değiştirme. Kodun tamamını taramaya kalkma; yalnız planın andığı ya da planın doğruluğu için gereken dosyaları oku.": "Another agent ({ajan}) wrote a plan to implement a request in this project; no code has been changed yet. You are the plan critic: don't change any file. Don't scan the whole codebase; read only the files the plan mentions or that you need to check it.",
+    "Plan:\n": "Plan:\n",
+    "Yalnız planı yanlış ya da eksik kılan şeyleri bildir: koda uymayan varsayım, atlanmış adım ya da dosya, isteğe uymayan yön, veri kaybı ya da güvenlik riski, test edilmeyecek kritik yol. Zevk, üslup ve \"şöyle de olabilir\" önerileri bulgu değildir. En çok 5 önemli bulgu yaz; her biri kodda bir dosyaya (dosya:satır) ya da planın belirli bir adımına dayansın. Plan sağlamsa ONAY ver.\n\nYanıtını TAM bu biçimde ver (başka giriş cümlesi yazma):\nKARAR: ONAY   (önemli bulgu yoksa)  ya da  KARAR: DÜZELT\nÖZET: tek cümlelik genel değerlendirme\n- [ÖNEMLİ] dosya:satır | kısa başlık\n  Ayrıntı: plan böyle uygulanırsa ne olur.\n- [NOT] dosya:satır | küçük öneri\n  Ayrıntı: kısa açıklama.": "Report only what makes the plan wrong or incomplete: assumptions that don't match the code, a missed step or file, a direction that doesn't fit the request, data loss or security risk, a critical path that won't be tested. Taste, style and \"it could also be done this way\" are not findings. Write at most 5 important findings; each must rest on a file in the code (file:line) or a specific step of the plan. If the plan is sound, approve it.\n\nAnswer EXACTLY in this format (no intro sentence):\nKARAR: ONAY   (if there is no important finding)  or  KARAR: DÜZELT\nÖZET: one-sentence overall assessment\n- [ÖNEMLİ] file:line | short title\n  Ayrıntı: what happens if the plan is carried out this way.\n- [NOT] file:line | minor suggestion\n  Ayrıntı: short explanation.",
+    "[Plan incelemesi — {ad}]\n": "[Plan review — {ad}]\n",
+    "\n\nBu itirazlar planın için. Körü körüne uyma: inceleyen yanılabilir. Her itirazı kodu okuyarak doğrula. Geçerli olanlara göre planı güncelle; katılmadıklarını tek cümlelik gerekçeyle yaz. Dosya değiştirme. Yanıtının sonunda planın güncel hâlini eksiksiz yeniden yaz.": "\n\nThese objections are about your plan. Don't follow them blindly: the reviewer can be wrong. Verify each one by reading the code. Update the plan for the valid ones; for those you disagree with, give a one-sentence reason. Don't change files. End your answer by rewriting the updated plan in full.",
     "Atölye uygulaması köprüye bağlı değil (arka planda kapatılmış ya da bağlantısı kopmuş olabilir). Ayar ve izinler açık; kullanıcıdan Atölye'yi bir kez öne getirmesini iste, sonra yeniden dene.": "The Atölye app isn't connected to the bridge (it may have been closed in the background or lost its connection). Settings and permissions are on; ask the user to bring Atölye to the front once, then try again.",
     "(öğeler okunamadı: {e})": "(could not read elements: {e})",
     "Araç çubuğu": "Toolbar",

@@ -452,6 +452,7 @@ Future<void> incelemePaneliAc(
               ...varsayilanInceleme(yazan, v),
               if (a != null) 'bicim': a['bicim'],
               if (a != null) 'tur': a['tur'],
+              if (a?['plan'] == true) 'plan': true,
             });
           },
         ),
@@ -515,6 +516,34 @@ Future<void> incelemePaneliAc(
             ],
             secildi: (v) => yaz({...a, 'tur': int.parse(v)}),
           ),
+          // Plan akışı açıksa: plan kipinde biten plan da (tek tur) eleştirilsin mi.
+          if (calisma.yetenek('plan_akisi') && calisma.planAkisi)
+            AyarBolumu(
+              baslik: tx('Planlar'),
+              secili: a['plan'] == true ? 'acik' : 'kapali',
+              simgeler: const {
+                'kapali': Icons.remove_circle_outline,
+                'acik': Icons.fact_check_outlined,
+              },
+              secenekler: [
+                (
+                  'kapali',
+                  tx('İncelenmez'),
+                  tx('Yalnız dosya değişen turlar incelenir.'),
+                  true,
+                ),
+                (
+                  'acik',
+                  tx('Planlar da incelenir'),
+                  tx(
+                    'Plan kipinde biten plan, uygulanmadan önce bir kez eleştirilir: '
+                    'en çok 5 dayanaklı itiraz; yazan planı günceller.',
+                  ),
+                  true,
+                ),
+              ],
+              secildi: (v) => yaz({...a, 'plan': v == 'acik'}),
+            ),
         ],
       ];
     },
