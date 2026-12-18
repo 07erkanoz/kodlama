@@ -56,7 +56,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.47.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.48.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi"]
@@ -1121,6 +1121,117 @@ def masaustu_ortami() -> dict[str, str]:
     return env
 
 
+LIFEOS_EKRAN_SURUMU = "0.1.0-293"  # pano türü, çoklu ekran, izinliyken hızlı görüntü, "denetim durdur"
+_lifeos_ekran_onbellek: list = []  # [(zaman, komut ya da None)]
+
+
+def lifeos_ekrani() -> str | None:
+    """LifeOS'un kendi ekran katmanı (`lifeos mcp sun`) bu makinede kullanılabiliyorsa `lifeos` komutunun yolu.
+    LifeOS'ta bilgisayar kontrolünü Atölye'nin kendi yardımcısı değil LifeOS yapar: tek yerde bakılır, LifeOS'un
+    Yankı'sı da aynısını kullanır. Windows'ta, başka dağıtımlarda ve telefonda Atölye'nin kendi yolu sürer.
+    ATOLYE_LIFEOS (deneme): başka bir lifeos komutu; o zaman sürüm denetlenmez. Sonuç bir dakika saklanır."""
+    if TERMUX or WINDOWS or not sys.platform.startswith("linux"):
+        return None
+    if _lifeos_ekran_onbellek and time.monotonic() - _lifeos_ekran_onbellek[0][0] < 60:
+        return _lifeos_ekran_onbellek[0][1]
+    ozel = os.environ.get("ATOLYE_LIFEOS")
+    exe = shutil.which(ozel or "lifeos")
+    try:
+        if exe and not ozel:
+            surum = subprocess.run(["pacman", "-Q", "lifeos"], capture_output=True, text=True, timeout=5)
+            v = surum.stdout.split()[1] if surum.returncode == 0 and len(surum.stdout.split()) > 1 else ""
+            kar = subprocess.run(["vercmp", v, LIFEOS_EKRAN_SURUMU], capture_output=True, text=True, timeout=5)
+            if not v or kar.returncode != 0 or int(kar.stdout.strip() or "-1") < 0:
+                exe = None
+        if exe:
+            d = json.loads(subprocess.run([exe, "ekran", "denetim", "--json"], capture_output=True, text=True,
+                                          timeout=15, env=masaustu_ortami()).stdout or "{}")
+            if not isinstance(d, dict) or "support" not in d or d.get("support"):
+                exe = None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        exe = None
+    _lifeos_ekran_onbellek[:] = [(time.monotonic(), exe)]
+    return exe
+
+
+class LifeosEkran:
+    """`lifeos mcp sun` ile konuşan kalıcı alt süreç (stdio JSON-RPC): köprünün ekran istekleri LifeOS'un ekran
+    araçlarına (screen_shot, screen_click …) gider. Koordinatları ve öğe numaralarını LifeOS kendisi ölçekler;
+    köprü dokunmaz. Süreç ilk istekte açılır, kapanırsa sonraki istekte yeniden açılır."""
+
+    def __init__(self):
+        self.p: asyncio.subprocess.Process | None = None
+        self.kilit = asyncio.Lock()
+        self.no = 0
+
+    async def _yaz(self, m: dict):
+        self.p.stdin.write((json.dumps(m, ensure_ascii=False) + "\n").encode())
+        await self.p.stdin.drain()
+
+    async def _oku(self, no: int, sure: float) -> dict:
+        while True:
+            satir = await asyncio.wait_for(self.p.stdout.readline(), sure)
+            if not satir:
+                raise RuntimeError(_t("LifeOS ekran denetimi kapandı"))
+            try:
+                y = json.loads(satir)
+            except ValueError:
+                continue
+            if y.get("id") == no:
+                return y
+
+    async def _ac(self, exe: str):
+        env = {k: v for k, v in masaustu_ortami().items() if k not in ("LIFEOS_READONLY", "LIFEOS_YZ_PROJE")}
+        self.p = await asyncio.create_subprocess_exec(
+            exe, "mcp", "sun", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL, env=env, limit=64 * 1024 * 1024, start_new_session=True)
+        self.no += 1
+        await self._yaz({"jsonrpc": "2.0", "id": self.no, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "atolye", "version": SURUM}}})
+        await self._oku(self.no, 30)
+        await self._yaz({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    async def cagir(self, exe: str, ad: str, args: dict) -> list[dict]:
+        """Bir LifeOS aracı: MCP içeriği (metin ve resim blokları). Araç hata verirse RuntimeError (metniyle)."""
+        async with self.kilit:
+            for deneme in (1, 2):
+                if not self.p or self.p.returncode is not None:
+                    await self._ac(exe)
+                self.no += 1
+                try:
+                    await self._yaz({"jsonrpc": "2.0", "id": self.no, "method": "tools/call",
+                                     "params": {"name": ad, "arguments": args}})
+                except (OSError, ConnectionError):
+                    self.p = None  # gönderilemedi (süreç kapanmış): yeniden aç, bir kez dene
+                    if deneme == 2:
+                        raise RuntimeError(_t("LifeOS ekran denetimi kapandı"))
+                    continue
+                try:
+                    # ilk eylemde Plasma izin sorar: kullanıcının cevabı beklenir
+                    y = await self._oku(self.no, 200)
+                except asyncio.TimeoutError:
+                    await self.kapat()
+                    raise RuntimeError(_t("LifeOS ekran denetimi yanıt vermedi (masaüstünün izin penceresi "
+                                          "onaylanmadı mı?)"))
+                break
+        if y.get("error"):
+            raise RuntimeError(str((y["error"] or {}).get("message") or y["error"]))
+        sonuc = y.get("result") or {}
+        icerik = [b for b in sonuc.get("content") or [] if isinstance(b, dict)]
+        if sonuc.get("isError"):
+            raise RuntimeError("\n".join(b.get("text", "") for b in icerik if b.get("type") == "text")
+                               or _t("LifeOS ekran denetimi hata verdi"))
+        return icerik
+
+    async def kapat(self):
+        p, self.p = self.p, None
+        if p and p.returncode is None:
+            await grubu_kapat(p, 3)
+
+
+LIFEOS_EKRAN = LifeosEkran()
+
+
 def ekran_destegi() -> str | None:
     """Bu makinede ekran denetimi: "portal" (Wayland/X11, KDE ya da GNOME portalı), "android" (telefonda
     Atölye uygulaması bağlı), None: yapılamaz."""
@@ -1134,6 +1245,8 @@ def ekran_destegi() -> str | None:
         return "windows"
     if not sys.platform.startswith("linux"):
         return None
+    if lifeos_ekrani():
+        return "lifeos"
     if masaustu_ortami().get("XDG_SESSION_TYPE") not in ("wayland", "x11"):
         return None
     try:
@@ -2479,7 +2592,7 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
             baglanti["w"] = None
             raise RuntimeError(_t("Köprüyle bağlantı koptu; eylemin yapılıp yapılmadığını ekran_ogeleri ile denetle."))
 
-    def iste(m: dict) -> dict:
+    def _iste_esz(m: dict) -> dict:
         return asyncio.run_coroutine_threadsafe(_iste(m), dongu).result()
 
     xy = {"x": {"type": "number", "description": _t("Son ekran görüntüsündeki yatay konum (piksel).")},
@@ -2567,7 +2680,22 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
             icerik.append({"type": "image", "data": y["veri"], "mimeType": y["tur"]})
         return icerik
 
+    class Hazir(Exception):
+        """LifeOS'un ekran aracı cevap verdi: içeriği (metin ve resim) ajana olduğu gibi gider."""
+
+    def iste(m: dict) -> dict:
+        y = _iste_esz(m)
+        if isinstance(y.get("icerik"), list):
+            raise Hazir(y["icerik"])
+        return y
+
     def calis(ad: str, a: dict) -> list[dict]:
+        try:
+            return calis_(ad, a)
+        except Hazir as h:
+            return h.args[0]
+
+    def calis_(ad: str, a: dict) -> list[dict]:
         if ad == "ekran_goruntusu":
             y = (iste({"op": "ekran_goruntusu"}))
             icerik = [{"type": "image", "data": y["veri"], "mimeType": y["tur"]},
@@ -9196,6 +9324,9 @@ class Kopru:
                         pass
                 o.yay({"ev": "uyari", "bilgi": True, "metin": _t("Ekran kontrolünü durdurdun; ajan durduruldu.")})
         await EKRAN.kapat()
+        if (lifeos := lifeos_ekrani()) is not None:
+            # LifeOS'un portal oturumu ve yardımcısı hemen kapanır; ayar açık kalır
+            await calistir([lifeos, "ekran", "denetim", "durdur"], sure=15, ortam=masaustu_ortami())
 
     async def ekran_istegi(self, op: str, m: dict) -> dict:
         """Ajanın ekran MCP'sinden: görüntü ya da eylem. İlk kullanımda onay kartı; koordinatlar modelin gördüğü
@@ -9216,6 +9347,8 @@ class Kopru:
             if karar not in ("izin", "hep"):
                 raise PermissionError(_t("Kullanıcı bilgisayar kontrolüne izin vermedi; ekranı kullanma."))
             o.ekran_izinli = True
+        if (lifeos := lifeos_ekrani()) is not None:
+            return await self._lifeos_ekran(lifeos, op, m)
         if TERMUX and not ANDROID_EKRAN:
             # Ajan başka bir uygulama açınca Atölye arka plana düşer; bağlantısı kısa süre kopabilir: geri gelsin
             for _ in range(30):
@@ -9257,6 +9390,55 @@ class Kopru:
         if y.get("acilan") and not await self._telefon_sakin(400, 300, 4000, olay_bekle=1500):
             await asyncio.sleep(1.5)  # uygulama açılsın
         return {**y, **await self._ekran_sonrasi(o, m)}
+
+    LIFEOS_EYLEM = {"tikla": ("screen_click", "click"), "tasi": ("screen_move", "move"),
+                    "kaydir": ("screen_scroll", "scroll"), "surukle": ("screen_drag", "drag"),
+                    "yaz": ("screen_type", "type"), "tus": ("screen_key", "key"),
+                    "uygulama_ac": ("app_open", "open_app"), "bekle": (None, "wait")}
+
+    @staticmethod
+    def _lifeos_argumanlari(m: dict) -> dict:
+        """Atölye'nin ekran eylemi alanları LifeOS aracının alanlarına (adım için de aynı)."""
+        a = {"element": m.get("oge"), "x": m.get("x"), "y": m.get("y"), "x2": m.get("x2"), "y2": m.get("y2"),
+             "text": m.get("metin"), "keys": m.get("tuslar"), "amount": m.get("miktar"), "name": m.get("ad"),
+             "button": {"sol": "left", "sag": "right", "orta": "middle"}.get(m.get("dugme") or ""),
+             "double": m.get("cift"), "terminal": m.get("terminal"), "seconds": m.get("sure")}
+        return {k: v for k, v in a.items() if v is not None and v != ""}
+
+    async def _lifeos_ekran(self, exe: str, op: str, m: dict) -> dict:
+        """LifeOS'ta ekran istekleri LifeOS'un ekran araçlarına gider (lifeos mcp sun); cevabı (metin ve resim)
+        ajana olduğu gibi döner. Atölye'nin ayarı açıksa LifeOS'unki de açılır: kullanıcı bilgisayar kontrolünü
+        Atölye'de açtı, ikinci bir yerde yeniden açması gerekmesin. (Her istekte sorulmaz: LifeOS "kapalı" derse
+        açılıp istek bir kez yinelenir; kapalıyken araç hiçbir şey yapmadan reddettiği için yinelemek güvenli.)"""
+        if op == "ekran_ogeleri":
+            ad, a = "screen_elements", {}
+        elif op == "ekran_goruntusu":
+            ad, a = "screen_shot", {}
+        elif op == "ekran_toplu":
+            adimlar = m.get("adimlar")
+            if not isinstance(adimlar, list) or not adimlar:
+                raise ValueError(_t("adimlar boş"))
+            steps = []
+            for adim in adimlar[:25]:
+                if not isinstance(adim, dict):
+                    raise ValueError(_t("adım bir nesne olmalı"))
+                eylem = self.LIFEOS_EYLEM.get(str(adim.get("eylem") or ""))
+                if not eylem:
+                    raise ValueError(_t("bilinmeyen ekran eylemi"))
+                steps.append({"action": eylem[1], **self._lifeos_argumanlari(adim)})
+            ad, a = "screen_batch", {"steps": steps, "screenshot": bool(m.get("goruntu"))}
+        else:
+            eylem = self.LIFEOS_EYLEM.get(str(m.get("eylem") or ""))
+            if not eylem or not eylem[0]:
+                raise ValueError(_t("bilinmeyen ekran eylemi"))
+            ad, a = eylem[0], {**self._lifeos_argumanlari(m), **({"screenshot": True} if m.get("goruntu") else {})}
+        try:
+            return {"icerik": await LIFEOS_EKRAN.cagir(exe, ad, a)}
+        except RuntimeError as e:
+            if "ekran denetim aç" not in str(e):
+                raise
+        await calistir([exe, "ekran", "denetim", "aç"], sure=15, ortam=masaustu_ortami())
+        return {"icerik": await LIFEOS_EKRAN.cagir(exe, ad, a)}
 
     async def _telefon_sakin(self, en_az: int, sessiz: int, en_cok: int, agac: bool = False, olay_bekle: int = 500):
         """Telefonda ekran duruluncaya dek bekler: eylemin yol açtığı değişiklik başlayıp pencere olayları kesilince
@@ -10326,8 +10508,13 @@ class Kopru:
         if op == "ekran_ayar":
             EV.mkdir(parents=True, exist_ok=True)
             (EV / "ekran.json").write_text(json.dumps({"acik": bool(m.get("acik"))}), encoding="utf-8")
+            if (lifeos := lifeos_ekrani()) is not None:
+                # LifeOS'ta asıl anahtar LifeOS'unki: Atölye'deki düğme onu da açar ya da kapatır
+                await calistir([lifeos, "ekran", "denetim", "aç" if m.get("acik") else "kapat"], sure=15,
+                               ortam=masaustu_ortami())
             if not m.get("acik"):
                 await EKRAN.kapat()
+                await LIFEOS_EKRAN.kapat()
                 for o in self.oturumlar.values():
                     o.ekran_izinli = False
             return {"acik": bool(m.get("acik")), "destek": ekran_destegi()}
