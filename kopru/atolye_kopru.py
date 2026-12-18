@@ -56,7 +56,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.47.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.47.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi"]
@@ -1888,7 +1888,7 @@ class EkranYardimcisi:
             return
         try:
             self.hud = await asyncio.create_subprocess_exec(
-                sys.executable, str(Path(__file__).resolve()), "--ekran-hud", dil_argumani(),
+                *kendi_komutu(), "--ekran-hud", dil_argumani(),
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL, env={**masaustu_ortami(), "GDK_BACKEND": "x11"},
                 start_new_session=True)
@@ -1906,7 +1906,7 @@ class EkranYardimcisi:
         async with self.kilit:
             if not self.p or self.p.returncode is not None:
                 self.p = await asyncio.create_subprocess_exec(
-                    sys.executable, str(Path(__file__).resolve()), "--ekran-yardimci", str(EV.resolve()),
+                    *kendi_komutu(), "--ekran-yardimci", str(EV.resolve()),
                     dil_argumani(),
                     stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.DEVNULL, env=masaustu_ortami(), start_new_session=True)
@@ -2022,6 +2022,47 @@ def tus_keysymleri(tuslar: str) -> list[int]:
     if not out:
         raise ValueError(_t("tuş verilmedi"))
     return out
+
+
+def pano_araclari():
+    """Panoya koyma, türlerini listeleme, bir türü okuma ve bir türle geri koyma komutları (Wayland: wl-clipboard,
+    X11: xclip); araç yoksa None."""
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy") and shutil.which("wl-paste"):
+        return (["wl-copy"], ["wl-paste", "--list-types"], lambda t: ["wl-paste", "--no-newline", "-t", t],
+                lambda t: ["wl-copy", "-t", t])
+    if shutil.which("xclip"):
+        x = ["xclip", "-selection", "clipboard"]
+        return (x, [*x, "-t", "TARGETS", "-o"], lambda t: [*x, "-t", t, "-o"], lambda t: [*x, "-t", t])
+    return None
+
+
+def pano_sakla(araclar) -> tuple[str, bytes] | None:
+    """Panonun şimdiki içeriği türüyle (tür, bayt). Pano aracı tek tür koyabildiği için en anlamlısı seçilir:
+    kopyalanmış dosyalar, resim, düz metin, sonra herhangi biri. 64 MB'tan büyükse saklanmaz."""
+    _, listele, al, _ = araclar
+    try:
+        turler = subprocess.run(listele, capture_output=True, text=True, timeout=3).stdout.split()
+        sira = [t for t in turler if t in ("text/uri-list", "x-special/gnome-copied-files")] + \
+            [t for t in turler if t.startswith("image/")] + \
+            [t for t in turler if t.startswith("text/plain")] + \
+            [t for t in turler if t in ("UTF8_STRING", "STRING", "TEXT")] + \
+            [t for t in turler if "/" in t]
+        if not sira:
+            return None
+        icerik = subprocess.run(al(sira[0]), capture_output=True, timeout=5).stdout
+        return (sira[0], icerik) if icerik and len(icerik) <= 64 * 1024 * 1024 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def pano_geri(araclar, eski: tuple[str, bytes] | None):
+    if eski is None:
+        return
+    try:
+        subprocess.run(araclar[3](eski[0]), input=eski[1], timeout=5, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 class EkranAkisi:
@@ -2173,24 +2214,13 @@ def ekran_yardimcisi(ev: Path):
 
     def panodan_yapistir(metin: str, terminal: bool) -> bool:
         """Metni panoya koyup Ctrl+V (terminalde Ctrl+Shift+V) ile yapıştırır: klavye düzeninden ve Türkçe
-        karakterlerden bağımsız. Panonun önceki metni geri konur. Pano aracı yoksa False."""
-        wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
-        koy = ["wl-copy"] if wayland and shutil.which("wl-copy") else \
-            ["xclip", "-selection", "clipboard"] if shutil.which("xclip") else None
-        al = ["wl-paste", "--no-newline"] if wayland and shutil.which("wl-paste") else \
-            ["xclip", "-selection", "clipboard", "-o"] if shutil.which("xclip") else None
-        if not koy:
+        karakterlerden bağımsız. Panonun önceki içeriği türüyle geri konur (kopyalanmış dosyalar, resim ya da
+        metin; pano aracı tek tür koyabildiği için en anlamlısı). Pano aracı yoksa False."""
+        araclar = pano_araclari()
+        if not araclar:
             return False
-        eski = None
-        try:
-            if al and wayland:
-                turler = subprocess.run(["wl-paste", "--list-types"], capture_output=True, text=True, timeout=3).stdout
-                if "text/plain" in turler:
-                    eski = subprocess.run(al, capture_output=True, timeout=3).stdout
-            elif al:
-                eski = subprocess.run(al, capture_output=True, timeout=3).stdout
-        except (OSError, subprocess.TimeoutExpired):
-            eski = None
+        koy = araclar[0]
+        eski = pano_sakla(araclar)
         try:
             subprocess.run(koy, input=metin.encode(), timeout=5, check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -2209,11 +2239,7 @@ def ekran_yardimcisi(ev: Path):
             for kod in reversed(degistirici):
                 rd.NotifyKeyboardKeycode(d["oturum"], {}, dbus.Int32(kod), dbus.UInt32(0))
         time.sleep(0.4)  # uygulama panoyu okusun
-        if eski is not None:
-            try:
-                subprocess.run(koy, input=eski, timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except (OSError, subprocess.SubprocessError):
-                pass
+        pano_geri(araclar, eski)
         return True
 
     def shift_temizle(altgr: bool = False):
@@ -2360,6 +2386,11 @@ def ekran_yardimcisi(ev: Path):
             sys.stdout.write(json.dumps(y, ensure_ascii=False) + "\n")
             sys.stdout.flush()
             continue
+        if m.get("op") not in ("baslat", "oge_tikla", "yaz", "tasi", "tikla", "kaydir", "surukle", "tus"):
+            # Tanınmayan ya da boş istek masaüstünün izin penceresini açmasın
+            sys.stdout.write(json.dumps({"hata": f"bilinmeyen işlem: {m.get('op')!r}"}, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+            continue
         try:
             for deneme in (1, 2):
                 if "oturum" not in d:
@@ -2379,6 +2410,15 @@ def ekran_yardimcisi(ev: Path):
         sys.stdout.flush()
 
 
+def kendi_komutu() -> list[str]:
+    """Köprünün kendi yardımcılarını (MCP'ler, ekran yardımcısı) başlatan komutun başı. Dosya betik olarak değil
+    modül olarak çalıştırılır: Python betiği her açılışta baştan derler (bu büyük dosyada ~150 ms, telefonda
+    çok daha uzun), modülün derlenmiş hâli ise __pycache__'te saklanıp yeniden kullanılır."""
+    yol = Path(__file__).resolve()
+    return [sys.executable, "-c", "import runpy,sys;sys.path.insert(0,sys.argv.pop(1));"
+            f"runpy.run_module({yol.stem!r},run_name='__main__')", str(yol.parent)]
+
+
 def ekran_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
     """Ekran araçları (ekran MCP'si): bu makinede yapılabiliyorsa (telefonda her zaman; uygulama sonradan
     bağlanabilir) ana oturumlara verilir. Ayarın açık olduğu ve onay her çağrıda denetlenir: kullanıcı ayarı
@@ -2387,7 +2427,7 @@ def ekran_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
             or not (TERMUX or ekran_destegi())):
         return {}
     return {"ekran": {"command": sys.executable,
-                      "args": [str(Path(__file__).resolve()), "--ekran-mcp", str(EV.resolve()),
+                      "args": [*kendi_komutu()[1:], "--ekran-mcp", str(EV.resolve()),
                                str(o.k.port), o.id, dil_argumani()]}}
 
 
@@ -5692,7 +5732,7 @@ def cihaz_mcp_tanimlari(o: "Oturum") -> dict[str, dict]:
         return tanim
     # LifeOS kurulu olsun olmasın: cihazda SSH ile kabuk komutu çalıştıran araç.
     tanim["cihaz_kabuk"] = {"command": sys.executable,
-                            "args": [str(Path(__file__).resolve()), "--kabuk-mcp", o.cihaz, str(EV.resolve()),
+                            "args": [*kendi_komutu()[1:], "--kabuk-mcp", o.cihaz, str(EV.resolve()),
                                      dil_argumani()]}
     for ad, komut in (o.cihaz_mcp or {}).items():
         args = uzak_komut(s, "~", komut)
@@ -5756,7 +5796,7 @@ def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
     if o.sunucu or o.istemci or o.ana_oturum or o.incelenen or isinstance(o, Yardimci) or not o.k.port:
         return {}
     return {"oturumlar": {"command": sys.executable,
-                          "args": [str(Path(__file__).resolve()), "--oturumlar-mcp", str(EV.resolve()),
+                          "args": [*kendi_komutu()[1:], "--oturumlar-mcp", str(EV.resolve()),
                                    str(o.k.port), o.id, dil_argumani()]}}
 
 
@@ -5766,7 +5806,7 @@ def makine_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
     if o.sunucu or o.istemci or isinstance(o, Yardimci) or not o.k.sunucular():
         return {}
     return {"makineler": {"command": sys.executable,
-                          "args": [str(Path(__file__).resolve()), "--makineler-mcp", str(EV.resolve()),
+                          "args": [*kendi_komutu()[1:], "--makineler-mcp", str(EV.resolve()),
                                    *([str(o.k.port), o.id] if o.k.port else []), dil_argumani()]}}
 
 
@@ -5831,7 +5871,7 @@ def istemci_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
     if not (o.istemci and o.dis_mcp and o.k.port):
         return {}
     return {o.dis_mcp: {"command": sys.executable,
-                        "args": [str(Path(__file__).resolve()), "--istemci-mcp", str(EV.resolve()),
+                        "args": [*kendi_komutu()[1:], "--istemci-mcp", str(EV.resolve()),
                                  str(o.k.port), o.id, dil_argumani()]}}
 
 
@@ -9310,16 +9350,24 @@ class Kopru:
             except RuntimeError as e:
                 print(f"ekran akışı kullanılamadı, eski yola dönülüyor: {e}", file=sys.stderr, flush=True)
                 self._akis_yok = time.monotonic()
+        o.ekran_birlesik = False
         if d is None:
             png, w, h = await ekran_goruntusu_al()
             veri, tur, gw, gy = await asyncio.to_thread(ekran_goruntusu_hazirla, png, w, h)
-            o.ekran_olcek = (gw, gy, akis.get("genislik") or w, akis.get("yukseklik") or h)
+            aw, ay = akis.get("genislik") or w, akis.get("yukseklik") or h
+            o.ekran_olcek = (gw, gy, aw, ay)
+            # Yedek yol (spectacle -f) bütün ekranları birleşik alır, portalın akışı (koordinatlar) tek ekrandır:
+            # oranlar uyuşmuyorsa birden çok ekran var, görüntüdeki konum akıştakine çevrilemez.
+            o.ekran_birlesik = abs(w / h - aw / ay) > 0.02
             d = {"veri": veri, "tur": tur, "genislik": gw, "yukseklik": gy}
         if ogeler:
             try:
                 d["agac"] = await self._ogeler_metni(o)
             except Exception:  # noqa: BLE001 — öğeler yoksa yalnız görüntü
                 pass
+        if o.ekran_birlesik:
+            d["agac"] = _t("Bu görüntü birden çok ekranı birleşik gösteriyor: koordinatla tıklanamaz, "
+                           "ekran_ogeleri listesindeki öğe numarasını (no) kullan.") + "\n" + (d.get("agac") or "")
         return d
 
     async def _ekran_eylemi(self, o: "Oturum", m: dict) -> dict:
@@ -9367,6 +9415,9 @@ class Kopru:
         olcek = getattr(o, "ekran_olcek", None)
         if noktalar and not olcek:
             raise ValueError(_t("Önce ekran_goruntusu ya da ekran_ogeleri al; koordinatlar ona göre verilir."))
+        if noktalar and getattr(o, "ekran_birlesik", False):
+            raise ValueError(_t("Bu görüntü birden çok ekranı birleşik gösteriyor: koordinatla tıklanamaz, "
+                                "ekran_ogeleri listesindeki öğe numarasını (no) kullan."))
         gw, gy, aw, ay = olcek or (1, 1, 1, 1)
         for kx, ky in noktalar:
             if m.get(kx) is None or m.get(ky) is None:
