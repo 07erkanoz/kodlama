@@ -56,7 +56,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.47.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.47.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi"]
@@ -11676,6 +11676,12 @@ class Kopru:
             if not bekleyen[1].done():
                 bekleyen[1].set_result(m.get("mesaj") or {})
             return {}
+        if op == "modeller":  # salt okunur: seçilebilecek modeller ve effort düzeyleri
+            ajan = m.get("ajan")
+            if ajan not in ("claude", "codex"):
+                raise ValueError(_t("ajan claude ya da codex olmalı"))
+            return {"modeller": await self.modeller(ajan),
+                    "effort_adlari": {k: _t(v) for k, v in EFFORT_ADLARI.items()}}
         if op == "oturumlar":
             return {"oturumlar": sorted((o.ozet() for o in self.oturumlar.values() if o.istemci == paket),
                                         key=lambda x: -x["guncelleme"])}
