@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -36,7 +37,9 @@ import kotlin.math.roundToInt
 /**
  * Telefon kontrolü: ajanlar (köprü üzerinden) ekranı görür, öğeleri okur, dokunur, kaydırır ve yazar.
  * Kullanıcı Ayarlar > Erişilebilirlik'ten açar; Atölye'deki "Bilgisayar kontrolü" de açık olmalı ve
- * her sohbette ilk kullanımda onay kartı çıkar. Hizmet olay dinlemez; yalnız istendiğinde iş yapar.
+ * her sohbette ilk kullanımda onay kartı çıkar. Hizmet yalnız istendiğinde iş yapar; dinlediği pencere
+ * olaylarından yalnız son olayın zamanını tutar (eylemden sonra ekranın durulduğunu anlamak için, sabit
+ * beklemeler yerine). Olayların içeriği okunmaz, saklanmaz.
  */
 class EkranHizmeti : AccessibilityService() {
     companion object {
@@ -44,7 +47,7 @@ class EkranHizmeti : AccessibilityService() {
         var etkin: EkranHizmeti? = null
 
         /** Modele giden görüntünün uzun kenarı (koordinatlar bu ölçeğe göre verilir). */
-        const val EN_UZUN = 1366
+        const val EN_UZUN = 1200
 
         /** Şeritteki "Durdur"a basılınca (EkranKanali Dart'a iletir). */
         @Volatile
@@ -117,7 +120,62 @@ class EkranHizmeti : AccessibilityService() {
         super.onDestroy()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    /** Son pencere olayının zamanı (SystemClock.uptimeMillis). */
+    @Volatile
+    private var sonOlay = 0L
+
+    /** Son ağaçtaki numaralı öğeler: [n] → düğüm (öğe numarasıyla dokunma/yazma için). */
+    private var sonOgeler: List<AccessibilityNodeInfo> = emptyList()
+
+    /** Son pencere değişiminin (yeni sayfa, iletişim kutusu) zamanı: ardından geçiş animasyonu oynar. */
+    @Volatile
+    private var sonPencere = 0L
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val simdi = SystemClock.uptimeMillis()
+        sonOlay = simdi
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) sonPencere = simdi
+    }
+
+    /** Sayfa geçiş animasyonunun süresi (ms): kullanıcının animasyon ölçeğine göre; kapalıysa 0. */
+    private fun gecisSuresi(): Long {
+        val olcek = try {
+            Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
+        } catch (_: Exception) { 1f }
+        return (450 * olcek).toLong()
+    }
+
+    /** Ekranın durulmasını bekler, ana iş parçacığını tutmadan; en çok [enCok] ms:
+     *  1. değişiklik başlasın: çağrıdan sonra bir pencere olayı gelsin ([olayBekle] ms'ye dek; eylem ekranı
+     *     değiştirmediyse boşuna beklenmez),
+     *  2. en az [enAz] ms geçsin ve son [sessiz] ms içinde olay gelmesin,
+     *  3. yeni bir sayfa/pencere açıldıysa geçiş animasyonu bitsin (animasyon olay üretmez, öğelerin konumu
+     *     kayarken ağaç eski konumu verir),
+     *  4. [agacla] ise öğe ağacı 80 ms arayla iki okumada aynı olsun.
+     *  Sonuç: (beklenen ms, son ağaç ya da null). */
+    fun sakin(sessiz: Long, enAz: Long, enCok: Long, olayBekle: Long, agacla: Boolean,
+              sonuc: (Long, String?) -> Unit) {
+        val bas = SystemClock.uptimeMillis()
+        val gecis = gecisSuresi()
+        var onceki: String? = null
+        val kontrol = object : Runnable {
+            override fun run() {
+                val simdi = SystemClock.uptimeMillis()
+                val gecen = simdi - bas
+                val basladi = sonOlay > bas || gecen >= olayBekle
+                if (gecen < enCok && (!basladi || gecen < enAz || simdi - sonOlay < sessiz ||
+                        simdi - sonPencere < gecis)) {
+                    ana.postDelayed(this, 25); return
+                }
+                if (!agacla) return sonuc(gecen, null)
+                val a = try { agac() } catch (e: Exception) { "" }
+                if (a == onceki || gecen >= enCok) return sonuc(SystemClock.uptimeMillis() - bas, a)
+                onceki = a
+                ana.postDelayed(this, 80)
+            }
+        }
+        ana.postDelayed(kontrol, minOf(enAz, 25L))
+    }
     override fun onInterrupt() {}
 
     private fun ekranBoyutu(): Pair<Int, Int> {
@@ -137,6 +195,7 @@ class EkranHizmeti : AccessibilityService() {
         val en = Dil.ingilizce(this)
         fun e(tr: String, ing: String) = if (en) ing else tr
         val satirlar = mutableListOf<String>()
+        val ogeler = mutableListOf<AccessibilityNodeInfo>()
         val kokler = try {
             windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }.mapNotNull { it.root }
         } catch (_: Exception) {
@@ -161,7 +220,8 @@ class EkranHizmeti : AccessibilityService() {
                         val tur = n.className?.toString()?.substringAfterLast('.') ?: "?"
                         val x = (r.centerX() * k).roundToInt()
                         val y = (r.centerY() * k).roundToInt()
-                        satirlar += "$tur ${if (metin.isNullOrEmpty()) "" else "\"$metin\" "}($x,$y)" +
+                        ogeler += n
+                        satirlar += "[${ogeler.size}] $tur ${if (metin.isNullOrEmpty()) "" else "\"$metin\" "}($x,$y)" +
                             if (ozellik.isEmpty()) "" else " ${ozellik.joinToString(", ")}"
                     }
                 }
@@ -169,6 +229,7 @@ class EkranHizmeti : AccessibilityService() {
             for (i in 0 until n.childCount) gez(n.getChild(i), derinlik + 1)
         }
         kokler.forEach { gez(it, 0) }
+        sonOgeler = ogeler
         return satirlar.joinToString("\n")
     }
 
@@ -244,6 +305,50 @@ class EkranHizmeti : AccessibilityService() {
         return bulunan.second to null
     }
 
+    /** Son ağaçtaki [no] numaralı öğe: hâlâ ekrandaysa düğümü, değilse hata. */
+    private fun oge(no: Int): Pair<AccessibilityNodeInfo?, String?> {
+        val n = sonOgeler.getOrNull(no - 1)
+            ?: return null to Dil.m(this, "Öğe $no yok: önce ekran_ogeleri ile güncel listeyi al", "No element $no: get the current list with ekran_ogeleri first")
+        if (!n.refresh() || !n.isVisibleToUser)
+            return null to Dil.m(this, "Öğe $no artık ekranda değil (ekran değişti): ekran_ogeleri ile yeniden bak", "Element $no is no longer on screen (the screen changed): look again with ekran_ogeleri")
+        return n to null
+    }
+
+    /** Öğeye dokunur (uzun: uzun basar). Öğe ya da tıklanır bir üstü tıklama eylemini kabul ederse onunla
+     *  (koordinat tahmini yok), etmezse öğenin ortasına hareketle. */
+    fun ogeDokun(no: Int, uzun: Boolean, sonuc: (String?) -> Unit) {
+        val (n, hata) = oge(no)
+        if (n == null) return sonuc(hata)
+        val eylem = if (uzun) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
+        var d: AccessibilityNodeInfo? = n
+        for (i in 0 until 4) {
+            val x = d ?: break
+            if ((if (uzun) x.isLongClickable else x.isClickable) && x.isEnabled) {
+                if (x.performAction(eylem)) return sonuc(null)
+                break
+            }
+            d = x.parent
+        }
+        val r = Rect()
+        n.getBoundsInScreen(r)
+        hareket(r.exactCenterX(), r.exactCenterY(), 0f, 0f, if (uzun) 700L else 60L, sonuc)
+    }
+
+    /** Öğeye (yazı alanı) metin ekler ve onu odaklar (ardından enter çalışsın). */
+    fun ogeYaz(no: Int, metin: String): String? {
+        val (n, hata) = oge(no)
+        if (n == null) return hata
+        if (!n.isEditable) return Dil.m(this, "Öğe $no yazı alanı değil", "Element $no is not a text field")
+        n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val eski = if (n.isShowingHintText) "" else (n.text?.toString() ?: "")
+        val b = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, eski + metin)
+        }
+        if (n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)) return null
+        // Alan yeni açıldıysa düğüm henüz hazır olmayabilir: odaklandı, odaktaki alana yaz.
+        return yaz(metin)
+    }
+
     /** Odaktaki yazı alanının sonuna metin ekler. */
     fun yaz(metin: String): String? {
         val n = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
@@ -310,6 +415,19 @@ class EkranKanali(private val etkinlik: Activity, haberci: BinaryMessenger) {
                     else bitir(d + ("agac" to try { h.agac() } catch (e: Exception) { "" }), null)
                 }
                 "agac" -> bitir(h.agac(), null)
+                // Ekran duruluncaya dek bekle (eylemden sonra), istenirse sonra ağacı ver.
+                "sakin", "sakin_agac" -> h.sakin(
+                    call.argument<Number>("sessiz")?.toLong() ?: 150L,
+                    call.argument<Number>("en_az")?.toLong() ?: 150L,
+                    call.argument<Number>("en_cok")?.toLong() ?: 2000L,
+                    call.argument<Number>("olay_bekle")?.toLong() ?: 0L,
+                    call.method == "sakin_agac",
+                ) { ms, agac -> bitir(if (call.method == "sakin") ms else agac, null) }
+                "oge" -> {
+                    val no = call.argument<Number>("no")?.toInt() ?: 0
+                    if (call.argument<String>("eylem") == "yaz") bitir(true, h.ogeYaz(no, call.argument<String>("metin") ?: ""))
+                    else h.ogeDokun(no, call.argument<Boolean>("uzun") == true) { bitir(true, it) }
+                }
                 "dokun" -> h.hareket(px("x"), px("y"), 0f, 0f,
                     if (call.argument<Boolean>("uzun") == true) 700L else 60L) { bitir(true, it) }
                 "kaydir" -> {

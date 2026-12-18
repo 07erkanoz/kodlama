@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Telefon kontrolü: olay dinlemez, yalnız ajanın isteğiyle ekranı okur ve hareket gönderir. -->
+<!-- Telefon kontrolü: yalnız ajanın isteğiyle ekranı okur ve hareket gönderir. Pencere olaylarından yalnız
+     son olayın zamanı tutulur (eylemden sonra ekranın durulduğunu anlamak için). -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/ekran_hizmeti_aciklama"
-    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeWindowsChanged|typeViewScrolled"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds|flagIncludeNotImportantViews"
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="true"
     android:canTakeScreenshot="true"
-    android:notificationTimeout="100" />
+    android:notificationTimeout="40" />

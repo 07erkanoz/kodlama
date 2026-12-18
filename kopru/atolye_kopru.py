@@ -56,7 +56,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.46.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.47.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi"]
@@ -1075,7 +1075,7 @@ async def grubu_kapat(p: asyncio.subprocess.Process | None, sure: float = 5.0):
 # masaüstünün resmi uzaktan masaüstü portalı kullanılır: ilk seferde masaüstü bir izin penceresi açar, izin
 # hatırlanır. Portal oturumunu ayrı bir yardımcı süreç tutar (--ekran-yardimci): DBus/GLib köprüye girmez.
 
-EKRAN_EN = 1366  # modele giden görüntünün en fazla genişliği (koordinatlar geri ölçeklenir)
+EKRAN_EN = 1280  # modele giden görüntünün en fazla genişliği (koordinatlar geri ölçeklenir)
 # Telefonda (Termux) ekranı Atölye uygulaması yönetir (Android erişilebilirlik hizmeti): bağlanırken "cihaz":
 # ["ekran"] diyen istemciler; değer bağlanma zamanı (en son bağlanan seçilir).
 ANDROID_EKRAN: dict = {}
@@ -2024,6 +2024,80 @@ def tus_keysymleri(tuslar: str) -> list[int]:
     return out
 
 
+class EkranAkisi:
+    """Linux'ta ekran görüntüsü, masaüstünden bağımsız: portalın ekran akışı (PipeWire) açık tutulur, en son kare
+    bellekte durur; istenince küçültülüp JPEG yapılır (~50 ms; spectacle gibi bir program başlatmak ~700 ms).
+    Portalı olan her masaüstünde (KDE, GNOME…) çalışır. Ekran yalnız değişince kare gelir: yeni kare yoksa ekran
+    son kareden beri değişmemiştir. GStreamer'ın pipewire eklentisi ya da Pillow yoksa RuntimeError: köprü eski
+    yola döner (spectacle/grim). Saniyede en çok 10 kare alınır (video oynarken boşuna kopyalanmasın)."""
+
+    BICIM = {"BGRx": "BGRX", "BGRA": "BGRX", "RGBx": "RGBX", "RGBA": "RGBX", "xRGB": "XRGB", "ARGB": "XRGB",
+             "xBGR": "XBGR", "ABGR": "XBGR", "RGB": "RGB", "BGR": "BGR"}
+
+    def __init__(self, kaynak: str):
+        import gi
+        gi.require_version("Gst", "1.0")
+        from gi.repository import Gst
+        from PIL import Image  # noqa: F401 — yoksa burada düşsün
+        Gst.init(None)
+        if kaynak.startswith("pipewiresrc") and not Gst.ElementFactory.find("pipewiresrc"):
+            raise RuntimeError("pipewiresrc yok (gst-plugin-pipewire)")
+        self.Gst, self.ornek, self.boru = Gst, None, None
+        for kisit in (",max-framerate=10/1", ""):
+            boru = Gst.parse_launch(f'{kaynak} ! capsfilter caps="video/x-raw{kisit}" ! appsink name=s '
+                                    "emit-signals=true max-buffers=1 drop=true sync=false")
+            boru.get_by_name("s").connect("new-sample", self._yeni)
+            if boru.set_state(Gst.State.PLAYING) != Gst.StateChangeReturn.FAILURE:
+                self.boru = boru
+                return
+            boru.set_state(Gst.State.NULL)
+        raise RuntimeError("ekran akışı başlatılamadı")
+
+    def _yeni(self, sink):
+        self.ornek = sink.emit("pull-sample")
+        return self.Gst.FlowReturn.OK
+
+    def bozuk(self) -> bool:
+        M = self.Gst.MessageType
+        return self.boru is None or self.boru.get_bus().pop_filtered(M.ERROR | M.EOS) is not None
+
+    def durdur(self):
+        boru, self.boru = self.boru, None
+        if boru is not None:
+            boru.set_state(self.Gst.State.NULL)
+
+    def kare(self, en: int) -> dict:
+        import base64
+        import io
+
+        from PIL import Image
+        son = time.monotonic() + 2
+        while self.ornek is None and time.monotonic() < son:
+            time.sleep(0.01)
+        ornek = self.ornek
+        if ornek is None:
+            raise RuntimeError("ekran akışından kare gelmedi")
+        yapi = ornek.get_caps().get_structure(0)
+        w, h, bicim = yapi.get_value("width"), yapi.get_value("height"), yapi.get_value("format")
+        kip = self.BICIM.get(bicim)
+        if not kip:
+            raise RuntimeError(f"desteklenmeyen kare biçimi: {bicim}")
+        tampon = ornek.get_buffer()
+        tamam, bilgi = tampon.map(self.Gst.MapFlags.READ)
+        if not tamam:
+            raise RuntimeError("kare okunamadı")
+        try:
+            im = Image.frombuffer("RGB", (w, h), bytes(bilgi.data), "raw", kip, len(bilgi.data) // h, 1)
+        finally:
+            tampon.unmap(bilgi)
+        if w > en:
+            im = im.resize((en, round(h * en / w)), Image.BILINEAR, reducing_gap=2.0)
+        cikti = io.BytesIO()
+        im.save(cikti, "JPEG", quality=80)
+        return {"veri": base64.b64encode(cikti.getvalue()).decode(), "tur": "image/jpeg",
+                "genislik": im.width, "yukseklik": im.height, "kare_genislik": w, "kare_yukseklik": h}
+
+
 def ekran_yardimcisi(ev: Path):
     """--ekran-yardimci: portal (RemoteDesktop + ScreenCast) oturumunu tutar; stdin'den JSON komut, stdout'a yanıt.
     İzin belirteci ev/ekran-izni'nde saklanır: ilk seferden sonra masaüstü yeniden sormaz."""
@@ -2151,6 +2225,40 @@ def ekran_yardimcisi(ev: Path):
             rd.NotifyKeyboardKeycode(d["oturum"], {}, dbus.Int32(kod), dbus.UInt32(1))
             rd.NotifyKeyboardKeycode(d["oturum"], {}, dbus.Int32(kod), dbus.UInt32(0))
 
+    # --- ekran görüntüsü: portal oturumunun ekran akışından (EkranAkisi). Akış son görüntüden 30 sn sonra
+    # kapanır (ekran değiştikçe her kare kopyalanır; ajan düşünürken boşuna yük olmasın), sonraki istek yeniden
+    # açar (~120 ms).
+    import threading
+    akis_: list = []
+    akis_kilit = threading.Lock()
+    akis_zaman: list = []
+
+    def yakala_durdur():
+        with akis_kilit:
+            if akis_:
+                akis_.pop().durdur()
+
+    def bosta_kapat():
+        with akis_kilit:
+            if akis_ and time.monotonic() - akis_zaman[0] >= 29:
+                akis_.pop().durdur()
+
+    def goruntu(en: int) -> dict:
+        if akis_ and akis_[0].bozuk():  # oturum kapanmış (kullanıcı göstergeden sonlandırdı): yeniden aç
+            yakala_durdur()
+            d.clear()
+            oturum_ac()
+        with akis_kilit:
+            if not akis_:
+                fd = sc.OpenPipeWireRemote(d["oturum"], dbus.Dictionary({}, signature="sv")).take()
+                akis_.append(EkranAkisi(f"pipewiresrc fd={fd} path={int(d['dugum'])} always-copy=true"))
+            y = akis_[0].kare(en)
+            akis_zaman[:] = [time.monotonic()]
+        z = threading.Timer(30, bosta_kapat)
+        z.daemon = True
+        z.start()
+        return y
+
     def uygula(m: dict):
         op = m.get("op")
         if op == "baslat":
@@ -2240,6 +2348,18 @@ def ekran_yardimcisi(ev: Path):
             sys.stdout.write(json.dumps(y, ensure_ascii=False) + "\n")
             sys.stdout.flush()
             continue
+        if m.get("op") == "goruntu":
+            try:
+                if "oturum" not in d:
+                    oturum_ac()
+                y = {"tamam": True, "genislik_akis": d.get("genislik"), "yukseklik_akis": d.get("yukseklik"),
+                     **goruntu(int(m.get("en") or 1280))}
+            except Exception as e:  # noqa: BLE001
+                yakala_durdur()
+                y = {"hata": str(e) or type(e).__name__, "yakalama": True}
+            sys.stdout.write(json.dumps(y, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+            continue
         try:
             for deneme in (1, 2):
                 if "oturum" not in d:
@@ -2248,6 +2368,7 @@ def ekran_yardimcisi(ev: Path):
                     uygula(m)
                     break
                 except dbus.exceptions.DBusException:
+                    yakala_durdur()
                     d.clear()  # oturum kapanmış (kullanıcı göstergeden sonlandırdı): yeniden aç
                     if deneme == 2:
                         raise
@@ -2271,27 +2392,60 @@ def ekran_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
 
 
 def ekran_mcp(ev: Path, port: int, oturum: str):
-    """--ekran-mcp: ajana ekran araçları (stdio MCP). Her çağrı köprüye gider; köprü onayı ve ölçeklemeyi yapar."""
-    from websockets.asyncio.client import connect
+    """--ekran-mcp: ajana ekran araçları (stdio MCP). Her çağrı köprüye gider; köprü onayı ve ölçeklemeyi yapar.
+    Köprüyle bağlantı açık kalır (her çağrıda yeniden bağlanıp selamlaşılmaz); kendi iş parçacığındaki döngü
+    canlı tutar. Koparsa sonraki çağrı yeniden bağlanır. İstek gönderildikten sonra kopan bağlantıda eylem
+    yinelenmez (iki kez tıklanmasın): hata döner."""
+    import threading
 
-    async def iste(m: dict) -> dict:
+    from websockets.asyncio.client import connect
+    from websockets.exceptions import ConnectionClosed as Kapandi
+
+    dongu = asyncio.new_event_loop()
+    threading.Thread(target=dongu.run_forever, daemon=True).start()
+    baglanti: dict = {"w": None, "no": 1}
+
+    async def baglan():
         token = (ev / "token").read_text().strip()
-        async with connect(f"ws://127.0.0.1:{port}", max_size=None, open_timeout=10) as w:
-            await w.send(json.dumps({"no": 1, "op": "hello", "token": token}))
-            await w.send(json.dumps({"no": 2, "ana": oturum, **m}, ensure_ascii=False))
+        w = await connect(f"ws://127.0.0.1:{port}", max_size=None, open_timeout=10)
+        await w.send(json.dumps({"no": 1, "op": "hello", "token": token, "abone": False}))
+        y = json.loads(await asyncio.wait_for(w.recv(), 10))
+        if y.get("hata"):
+            await w.close()
+            raise RuntimeError(_t("köprü anahtarı kabul etmedi"))
+        baglanti["w"] = w
+        return w
+
+    async def _iste(m: dict) -> dict:
+        w = baglanti["w"]
+        baglanti["no"] += 1
+        no = baglanti["no"]
+        veri = json.dumps({"no": no, "ana": oturum, **m}, ensure_ascii=False)
+        if w is None:
+            w = await baglan()
+        try:
+            await w.send(veri)
+        except Kapandi:  # gönderilemedi (boşta kopmuş): yeniden bağlanıp bir kez gönder
+            w = await baglan()
+            await w.send(veri)
+        try:
             while True:
                 y = json.loads(await asyncio.wait_for(w.recv(), 400))
-                if y.get("no") == 1 and y.get("hata"):
-                    raise RuntimeError(_t("köprü anahtarı kabul etmedi"))
-                if y.get("no") == 2:
+                if y.get("no") == no:
                     if y.get("hata"):
                         raise RuntimeError(y["hata"])
                     return y.get("sonuc") or {}
+        except (Kapandi, asyncio.TimeoutError):
+            baglanti["w"] = None
+            raise RuntimeError(_t("Köprüyle bağlantı koptu; eylemin yapılıp yapılmadığını ekran_ogeleri ile denetle."))
+
+    def iste(m: dict) -> dict:
+        return asyncio.run_coroutine_threadsafe(_iste(m), dongu).result()
 
     xy = {"x": {"type": "number", "description": _t("Son ekran görüntüsündeki yatay konum (piksel).")},
           "y": {"type": "number", "description": _t("Son ekran görüntüsündeki dikey konum (piksel).")}}
     no = {"no": {"type": "integer", "description": _t("ekran_ogeleri listesindeki öğe numarası (x/y yerine; "
-                                                      "bilgisayarda, daha isabetli).")}}
+                                                      "daha isabetli ve hızlı).")}}
     goruntu = {"goruntu": {"type": "boolean", "description": _t("Eylemden sonra ekran görüntüsü de dönsün "
                                                                 "(öğe listesi her zaman döner).")}}
     adim_ozellik = {"eylem": {"type": "string", "enum": ["tikla", "yaz", "tus", "kaydir", "imleci_tasi", "surukle",
@@ -2375,7 +2529,7 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
 
     def calis(ad: str, a: dict) -> list[dict]:
         if ad == "ekran_goruntusu":
-            y = asyncio.run(iste({"op": "ekran_goruntusu"}))
+            y = (iste({"op": "ekran_goruntusu"}))
             icerik = [{"type": "image", "data": y["veri"], "mimeType": y["tur"]},
                       {"type": "text", "text": _t("Görüntü {g}x{y} piksel; koordinatları bu görüntüye göre ver.",
                                                   g=y["genislik"], y=y["yukseklik"])}]
@@ -2384,18 +2538,18 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
                                                           "bunları tercih et:") + "\n" + y["agac"]})
             return icerik
         if ad == "ekran_ogeleri":
-            return [{"type": "text", "text": asyncio.run(iste({"op": "ekran_ogeleri"})).get("metin") or ""}]
+            return [{"type": "text", "text": (iste({"op": "ekran_ogeleri"})).get("metin") or ""}]
         if ad == "toplu":
             adimlar = [{**oge_alani(x), "eylem": EYLEM.get(str(x.get("eylem")), str(x.get("eylem")))}
                        for x in a.get("adimlar") or [] if isinstance(x, dict)]
-            y = asyncio.run(iste({"op": "ekran_toplu", "adimlar": adimlar, "goruntu": bool(a.get("goruntu"))}))
+            y = (iste({"op": "ekran_toplu", "adimlar": adimlar, "goruntu": bool(a.get("goruntu"))}))
             on = _t("{n} adım yapıldı.", n=len(adimlar)) + (" " + _t("{ad} açıldı.", ad=y["acilan"])
                                                             if y.get("acilan") else "")
             return sonuc_icerigi(y, on + " " + _t("Güncel ekran öğeleri:"))
         eylem = EYLEM.get(ad)
         if not eylem or eylem == "bekle":
             raise RuntimeError(_t("bilinmeyen araç"))
-        y = asyncio.run(iste({"op": "ekran_eylem", "eylem": eylem, **oge_alani(a)}))
+        y = (iste({"op": "ekran_eylem", "eylem": eylem, **oge_alani(a)}))
         on = _t("{ad} açıldı. ", ad=y["acilan"]) if y.get("acilan") else ""
         return sonuc_icerigi(y, on + _t("Yapıldı. Güncel ekran öğeleri:"))
 
@@ -9054,31 +9208,85 @@ class Kopru:
                                        + ("\n\n" + sonra["metin"] if sonra.get("metin") else ""))
                 if y.get("acilan"):
                     acilan.append(y["acilan"])
-                await asyncio.sleep(0.2 if eylem != "uygulama_ac" else 1.5)
+                if i < min(len(adimlar), 25) or eylem == "uygulama_ac":  # sonuncudan sonra _ekran_sonrasi bekler
+                    await self._ekran_dursun(eylem)
             return {**await self._ekran_sonrasi(o, m), "acilan": ", ".join(acilan) or None}
         if op == "ekran_goruntusu":
             return await self._ekran_goruntusu(o)
         y = await self._ekran_eylemi(o, m)
-        if y.get("acilan"):
+        if y.get("acilan") and not await self._telefon_sakin(400, 300, 4000, olay_bekle=1500):
             await asyncio.sleep(1.5)  # uygulama açılsın
         return {**y, **await self._ekran_sonrasi(o, m)}
 
+    async def _telefon_sakin(self, en_az: int, sessiz: int, en_cok: int, agac: bool = False, olay_bekle: int = 500):
+        """Telefonda ekran duruluncaya dek bekler: eylemin yol açtığı değişiklik başlayıp pencere olayları kesilince
+        (ağaç istenirse iki okumada aynı olunca); sabit beklemeden hızlı. Eski uygulama bunu bilmiyorsa None:
+        çağıran sabit beklemeye döner (5 dakika sonra yeniden denenir)."""
+        if ekran_destegi() != "android" or time.monotonic() - getattr(self, "_sakin_yok", -1e9) < 300:
+            return None
+        try:
+            y = await self.cihaz_istegi("sakin_agac" if agac else "sakin",
+                                        {"en_az": en_az, "sessiz": sessiz, "en_cok": en_cok, "olay_bekle": olay_bekle},
+                                        sure=en_cok / 1000 + 20)
+        except RuntimeError as e:
+            if "MissingPlugin" in str(e) or "notImplemented" in str(e) or "No implementation" in str(e):
+                self._sakin_yok = time.monotonic()
+                return None
+            raise
+        return y.get("sonuc") if agac else True
+
+    async def _ekran_dursun(self, eylem: str):
+        """Toplu adımlar arası: telefonda ekran duruluncaya dek, bilgisayarda kısa sabit bekleme."""
+        if eylem == "uygulama_ac":
+            if not await self._telefon_sakin(400, 300, 4000, olay_bekle=1500):
+                await asyncio.sleep(1.5)
+        elif not await self._telefon_sakin(100, 120, 1500, olay_bekle=400):
+            await asyncio.sleep(0.2)
+
     async def _ekran_sonrasi(self, o: "Oturum", m: dict) -> dict:
-        """Eylemden sonra: ekranın güncel öğeleri (metin; ayrı bir görüntü turu gerekmesin), istenirse görüntü."""
-        await asyncio.sleep(0.4)
+        """Eylemden sonra: ekranın güncel öğeleri (metin; ayrı bir görüntü turu gerekmesin), istenirse görüntü.
+        Telefonda ekran duruluncaya dek beklenir ve ağaç aynı istekte gelir."""
         d: dict = {}
         try:
-            d["metin"] = await self._ogeler_metni(o)
+            if ekran_destegi() == "android":
+                metin = await self._telefon_sakin(150, 150, 2500, agac=True)
+                if metin is None:
+                    await asyncio.sleep(0.4)
+                    metin = await self._ogeler_metni(o)
+            else:
+                metin = await self._ogeler_metni(o, await self._masaustu_sakin())
+            d["metin"] = str(metin)
         except Exception as e:  # noqa: BLE001
             d["metin"] = _t("(öğeler okunamadı: {e})", e=kisa(str(e), 200))
         if m.get("goruntu"):
             d.update(await self._ekran_goruntusu(o, ogeler=False))
         return d
 
-    async def _ogeler_metni(self, o: "Oturum") -> str:
+    async def _masaustu_sakin(self) -> dict:
+        """Bilgisayarda eylemden sonra: öğe listesi değişmeyi bırakınca (iki ardışık okuma aynı) döner, sabit
+        beklemeden hızlı. Liste boşsa (tarayıcı içeriği, oyun) ya da okuma yavaşsa değişim görülemez: 0,4 sn."""
+        bas = time.monotonic()
+        await asyncio.sleep(0.12)
+        onceki = None
+        while True:
+            t = time.monotonic()
+            y = await EKRAN.iste({"op": "ogeler"})
+            liste = y.get("liste") or {}
+            gecen = time.monotonic() - bas
+            if not liste.get("ogeler") or time.monotonic() - t > 0.25:
+                if gecen >= 0.4:
+                    return y
+                await asyncio.sleep(0.4 - gecen)
+                return await EKRAN.iste({"op": "ogeler"})
+            if liste == onceki or gecen >= 1.5:
+                return y
+            onceki = liste
+            await asyncio.sleep(0.08)
+
+    async def _ogeler_metni(self, o: "Oturum", y: dict | None = None) -> str:
         if ekran_destegi() == "android":
             return str((await self.cihaz_istegi("agac", {}, sure=20)).get("sonuc") or "")
-        y = await EKRAN.iste({"op": "ogeler"})
+        y = y or await EKRAN.iste({"op": "ogeler"})
         liste = y.get("liste") or {}
         olcek = getattr(o, "ekran_olcek", None)
         aw, ay = y.get("genislik"), y.get("yukseklik")
@@ -9091,10 +9299,22 @@ class Kopru:
         if ekran_destegi() == "android":
             return await self.telefon_ekran(o, "ekran_goruntusu", {})
         akis = await EKRAN.iste({"op": "baslat"})  # ilk seferde masaüstü izin penceresi
-        png, w, h = await ekran_goruntusu_al()
-        veri, tur, gw, gy = await asyncio.to_thread(ekran_goruntusu_hazirla, png, w, h)
-        o.ekran_olcek = (gw, gy, akis.get("genislik") or w, akis.get("yukseklik") or h)
-        d = {"veri": veri, "tur": tur, "genislik": gw, "yukseklik": gy}
+        d = None
+        if not WINDOWS and time.monotonic() - getattr(self, "_akis_yok", -1e9) > 600:
+            # Linux: portalın ekran akışından (hızlı, masaüstünden bağımsız); olmazsa spectacle/grim
+            try:
+                y = await EKRAN.iste({"op": "goruntu", "en": EKRAN_EN})
+                o.ekran_olcek = (y["genislik"], y["yukseklik"], akis.get("genislik") or y["kare_genislik"],
+                                 akis.get("yukseklik") or y["kare_yukseklik"])
+                d = {k: y[k] for k in ("veri", "tur", "genislik", "yukseklik")}
+            except RuntimeError as e:
+                print(f"ekran akışı kullanılamadı, eski yola dönülüyor: {e}", file=sys.stderr, flush=True)
+                self._akis_yok = time.monotonic()
+        if d is None:
+            png, w, h = await ekran_goruntusu_al()
+            veri, tur, gw, gy = await asyncio.to_thread(ekran_goruntusu_hazirla, png, w, h)
+            o.ekran_olcek = (gw, gy, akis.get("genislik") or w, akis.get("yukseklik") or h)
+            d = {"veri": veri, "tur": tur, "genislik": gw, "yukseklik": gy}
         if ogeler:
             try:
                 d["agac"] = await self._ogeler_metni(o)
@@ -9106,7 +9326,12 @@ class Kopru:
         """Tek eylem: koordinatla ya da öğe numarasıyla (no)."""
         if ekran_destegi() == "android":
             if m.get("oge") is not None:
-                raise ValueError(_t("Telefonda öğe numarası yok; öğe listesindeki koordinatla dokun."))
+                eylem = str(m.get("eylem") or "")
+                if eylem not in ("tikla", "yaz"):
+                    raise ValueError(_t("Öğe numarası (no) yalnız tikla ve yaz ile kullanılır; ötekilerde x/y ver."))
+                await self.cihaz_istegi("oge", {"no": int(m["oge"]), "eylem": eylem, "uzun": m.get("dugme") == "sag",
+                                                "metin": str(m.get("metin") or "")[:5000]})
+                return {}
             return await self.telefon_ekran(o, "ekran_eylem", m)
         eylem = str(m.get("eylem") or "")
         if m.get("oge") is not None and eylem in ("tikla", "yaz"):
@@ -10680,6 +10905,20 @@ class Kopru:
             await ws.send(json.dumps({"no": ilk.get("no"), "hata": "yetkisiz"}))
             await ws.close(4401, "yetkisiz")
             return
+        if ilk.get("abone") is False:
+            # Köprünün kendi yardımcıları (ekran, yan oturum, onay MCP'leri): yalnız istek-yanıt. Olay yayınına
+            # katılmaz; "uygulama açık" sayılmaz (bildirimler susmasın).
+            try:
+                await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {"surum": SURUM}}))
+                async for ham in ws:
+                    try:
+                        m = json.loads(ham)
+                    except ValueError:
+                        continue
+                    asyncio.create_task(self._yanitla(ws, m))
+            except ConnectionClosed:
+                pass
+            return
         # Kilit tutulurken yeni olaylar bekler: önce selam, sonra kaçanlar,
         # sonra canlı olaylar, sırası bozulmadan.
         dil_ayarla(ilk.get("dil"))  # son bağlanan istemcinin dili geçerli
@@ -11998,7 +12237,7 @@ def kopru_onayi_iste(port: int, oturum: str, ev: Path, arac: str, ozet: str, gir
     async def iste():
         token = (ev / "token").read_text().strip()
         async with connect(f"ws://127.0.0.1:{port}", max_size=None, open_timeout=10) as w:
-            await w.send(json.dumps({"no": 1, "op": "hello", "token": token}))
+            await w.send(json.dumps({"no": 1, "op": "hello", "token": token, "abone": False}))
             await w.send(json.dumps({"no": 2, "op": "kopru_onayi", "oturum": oturum, "arac": arac, "ozet": ozet,
                                      "girdi": girdi, **({"tur": tur} if tur else {})}, ensure_ascii=False))
             while True:
@@ -12238,7 +12477,7 @@ def istemci_mcp(ev: Path, port: int, oturum: str):
         async with connect(f"ws://127.0.0.1:{port}", max_size=None, open_timeout=10) as w:
             bekleyen: dict[int, asyncio.Future] = {}
             sayac = [1]
-            await w.send(json.dumps({"no": 1, "op": "hello", "token": token}))
+            await w.send(json.dumps({"no": 1, "op": "hello", "token": token, "abone": False}))
 
             async def dinle():
                 async for ham in w:
@@ -12304,7 +12543,7 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
         sure = 1900 if m.get("op") == "yan_teslim" else 600 if m.get("op") in ("yan_incele", "yan_terminal") else 120  # dakikalar sürebilir
         async with connect(f"ws://127.0.0.1:{port}", max_size=None, open_timeout=10,
                            ping_interval=20, ping_timeout=60) as w:
-            await w.send(json.dumps({"no": 1, "op": "hello", "token": token}))
+            await w.send(json.dumps({"no": 1, "op": "hello", "token": token, "abone": False}))
             await w.send(json.dumps({"no": 2, "ana": ana, **m}, ensure_ascii=False))
             while True:
                 y = json.loads(await asyncio.wait_for(w.recv(), sure))
@@ -12489,7 +12728,10 @@ EN = {
     "Tablo": "Table",
     "Tablo öğesi": "Table item",
     "Takvim": "Calendar",
-    "Telefonda öğe numarası yok; öğe listesindeki koordinatla dokun.": "Phones have no element numbers; tap using the coordinates in the element list.",
+    "Öğe numarası (no) yalnız tikla ve yaz ile kullanılır; ötekilerde x/y ver.":
+        "The element number (no) works only with tikla and yaz; give x/y for the others.",
+    "Köprüyle bağlantı koptu; eylemin yapılıp yapılmadığını ekran_ogeleri ile denetle.":
+        "The connection to the bridge dropped; check with ekran_ogeleri whether the action happened.",
     "Tutamak": "Thumb",
     "Uygulama çubuğu": "App bar",
     "Yakınlaştırma": "Semantic zoom",
@@ -12498,7 +12740,7 @@ EN = {
     "adimlar boş": "adimlar is empty",
     "adım bir nesne olmalı": "each step must be an object",
     "bekle için saniye (en çok 5)": "seconds for bekle (at most 5)",
-    "ekran_ogeleri listesindeki öğe numarası (x/y yerine; bilgisayarda, daha isabetli).": "Element number from the ekran_ogeleri list (instead of x/y; on a computer, more accurate).",
+    "ekran_ogeleri listesindeki öğe numarası (x/y yerine; daha isabetli ve hızlı).": "Element number from the ekran_ogeleri list (instead of x/y; more accurate and faster).",
     "işaretli": "checked",
     "işaretsiz": "unchecked",
     "kapalı": "disabled",
