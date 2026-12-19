@@ -15,6 +15,7 @@ import '../model/sohbet.dart';
 import 'teslim_karti.dart';
 import '../servis/dosya_disari.dart';
 import '../dil/dil.dart';
+import 'tasarim_onizleme.dart';
 import '../model/yol.dart';
 
 const _resim = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
@@ -160,13 +161,30 @@ class Onizleme extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-            child: FilledButton.tonalIcon(
-              onPressed: () => launchUrl(
-                calisma.istemci.sayfaAdresi(yol),
-                mode: LaunchMode.externalApplication,
-              ),
-              icon: const Icon(Icons.open_in_browser),
-              label: Text(tx('Tarayıcıda aç')),
+            child: Row(
+              children: [
+                if (calisma.yetenek('tasarim_onizleme')) ...[
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () =>
+                          tasarimAc(context, calisma, [yol], kardesler: true),
+                      icon: const Icon(Icons.design_services_outlined),
+                      label: Text(tx('Önizle')),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => launchUrl(
+                      calisma.istemci.sayfaAdresi(yol),
+                      mode: LaunchMode.externalApplication,
+                    ),
+                    icon: const Icon(Icons.open_in_browser),
+                    label: Text(tx('Tarayıcıda aç')),
+                  ),
+                ),
+              ],
             ),
           ),
           Expanded(

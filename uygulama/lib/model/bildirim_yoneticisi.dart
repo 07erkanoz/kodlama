@@ -246,6 +246,12 @@ class BildirimYoneticisi {
               : tx('Durdu · {baslik}', {'baslik': _baslik(oturum)}),
           hata ?? tx('Ajan işini bitirdi. Sonucu görmek için dokun.'),
         );
+      case 'onizleme':
+        _goster(
+          oturum,
+          tx('Tasarımlar hazır · {baslik}', {'baslik': _baslik(oturum)}),
+          tx('Önizlemek için dokun.'),
+        );
       case 'teslim':
         final makine = e['makine'] as String?;
         _goster(

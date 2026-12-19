@@ -131,6 +131,21 @@ class TeslimOge extends Oge {
   final String? goreli;
 }
 
+/// Ajan tasarımlarını (HTML mockup'lar, görseller) önizlemeye koydu
+/// (tasarim_goster): kart dokununca cihaz çerçevesinde açılır.
+class OnizlemeOge extends Oge {
+  OnizlemeOge({
+    required this.id,
+    required this.baslik,
+    required this.yollar,
+    this.cihaz,
+  });
+  final String id;
+  final String baslik;
+  final List<String> yollar;
+  final String? cihaz;
+}
+
 /// Plan akışı: plan kipinde biten turun planı. Kart Uygula, Kaydet ve Kuyruğa
 /// böl düğmelerini taşır; [planKaynagi] 'arac' ise plan Claude'un plan aracından
 /// geldi (akışta metin olarak yok, kartta gösterilir).
@@ -584,6 +599,19 @@ class Sohbet extends ChangeNotifier {
             zaman: (e['zaman'] as num?)?.toDouble(),
             cikis: e['cikis'] as String?,
             goreli: e['goreli'] as String?,
+          ),
+        );
+      case 'onizleme':
+        final id = e['id'] as String? ?? '';
+        if (ogeler.whereType<OnizlemeOge>().any((x) => x.id == id)) break;
+        final yollar = ((e['yollar'] as List?) ?? const []).cast<String>();
+        if (yollar.isEmpty) break;
+        ogeler.add(
+          OnizlemeOge(
+            id: id,
+            baslik: e['baslik'] as String? ?? '',
+            yollar: yollar,
+            cihaz: e['cihaz'] as String?,
           ),
         );
       case 'terminal_istek':

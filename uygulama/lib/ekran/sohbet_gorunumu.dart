@@ -27,6 +27,7 @@ import 'canli_onizleme.dart';
 import 'teslim_karti.dart';
 import 'terminal_sayfasi.dart';
 import 'onizleme.dart';
+import 'tasarim_onizleme.dart';
 import '../dil/dil.dart';
 import '../model/yol.dart';
 
@@ -101,6 +102,11 @@ class _TerminalIstekBlok extends _Blok {
 class _TeslimBlok extends _Blok {
   _TeslimBlok(this.oge);
   final TeslimOge oge;
+}
+
+class _OnizlemeBlok extends _Blok {
+  _OnizlemeBlok(this.oge);
+  final OnizlemeOge oge;
 }
 
 class _PlanBlok extends _Blok {
@@ -190,6 +196,8 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
         out.add(_TerminalIstekBlok(o));
       case TeslimOge():
         out.add(_TeslimBlok(o));
+      case OnizlemeOge():
+        out.add(_OnizlemeBlok(o));
       case PlanOge():
         out.add(_PlanBlok(o));
       case TurKaydiOge():
@@ -626,6 +634,11 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
             s.ogeler,
           );
     final u = tam.split('.').last.toLowerCase();
+    if ((u == 'html' || u == 'htm') &&
+        widget.calisma.yetenek('tasarim_onizleme')) {
+      tasarimAc(context, widget.calisma, [tam], sohbet: s, kardesler: true);
+      return;
+    }
     if ((u == 'html' || u == 'htm') && !widget.calisma.kopruEski) {
       onizlemeAc(
         context,
@@ -1307,6 +1320,18 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       calisma: widget.calisma,
       ajan: s.ajan,
     ),
+    _OnizlemeBlok(:final oge) => _OnizlemeKarti(
+      oge: oge,
+      ac: (i) => tasarimAc(
+        context,
+        widget.calisma,
+        oge.yollar,
+        ilk: i,
+        cihaz: oge.cihaz,
+        baslik: oge.baslik,
+        sohbet: s,
+      ),
+    ),
     _TerminalIstekBlok(:final oge) => _TerminalIstekKarti(
       oge: oge,
       ajan: s.ajan,
@@ -1326,6 +1351,91 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
 }
 
 // ---------------------------------------------------------------- parçalar
+
+/// Ajanın önizlemeye koyduğu tasarımlar: dokununca cihaz çerçevesinde açılır.
+class _OnizlemeKarti extends StatelessWidget {
+  const _OnizlemeKarti({required this.oge, required this.ac});
+  final OnizlemeOge oge;
+  final void Function(int ilk) ac;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final r = t.colorScheme;
+    final adlar = [
+      for (final y in oge.yollar)
+        y.yolAdi.replaceFirst(RegExp(r'\.html?$'), ''),
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Material(
+        color: r.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => ac(0),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.design_services_outlined, color: r.primary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            oge.baslik.isNotEmpty
+                                ? oge.baslik
+                                : tx('Tasarımlar'),
+                            style: t.textTheme.titleSmall,
+                          ),
+                          Text(
+                            tx('{n} ekran · dokun, cihaz çerçevesinde aç', {
+                              'n': oge.yollar.length,
+                            }),
+                            style: t.textTheme.bodySmall?.copyWith(
+                              color: r.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.open_in_full,
+                      size: 18,
+                      color: r.onSurfaceVariant,
+                    ),
+                  ],
+                ),
+                if (adlar.length > 1) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final (i, ad) in adlar.indexed.take(12))
+                        ActionChip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text(ad),
+                          onPressed: () => ac(i),
+                        ),
+                      if (adlar.length > 12)
+                        Chip(label: Text('+${adlar.length - 12}')),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _Bos extends StatelessWidget {
   const _Bos({required this.sohbet});

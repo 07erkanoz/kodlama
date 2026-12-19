@@ -56,10 +56,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.49.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.50.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -268,6 +268,51 @@ def teslim_yolu(yol: str | os.PathLike) -> Path | None:
         if (EV / ad).resolve() in p.parents and p.is_file():
             return p
     return None
+
+
+TASARIM_UZANTI = {".html", ".htm", ".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"}
+
+
+def _sunulur(yol: str | os.PathLike) -> Path:
+    """HTTP ile sunulabilen bir dosya (http()'deki kuralların aynısı); değilse PermissionError/OSError."""
+    p = teslim_yolu(yol) or guvenli_yol(yol)
+    if gizli_yol(p) and not teslim_yolu(p):
+        raise PermissionError(_t("bu dosya sunulmaz"))
+    return p
+
+
+def dogal_sira(yol) -> list:
+    """ekran2 ekran10'dan önce gelsin."""
+    return [(0, int(x), "") if x.isdigit() else (1, 0, x.casefold()) for x in re.split(r"(\d+)", Path(yol).name)]
+
+
+def onizleme_bilgisi(yol: str) -> dict:
+    """Tasarım önizlemesi için: dosyanın ve yanındaki dosyaların (css, resim, font) en son değişme zamanı
+    (canlı yenileme), aynı klasördeki öteki tasarımlar (HTML ve resimler, adlarına göre)."""
+    p = _sunulur(yol)
+    if not p.is_file():
+        raise ValueError(_t("dosya yok: {yol}", yol=yol))
+    damga = p.stat().st_mtime
+    kardesler = []
+    try:
+        with os.scandir(p.parent) as it:
+            for e in it:
+                try:
+                    if not e.is_file():
+                        continue
+                    damga = max(damga, e.stat().st_mtime)
+                except OSError:
+                    continue
+                if Path(e.name).suffix.lower() in TASARIM_UZANTI and len(kardesler) < 200:
+                    kardesler.append(str(Path(e.path)))
+    except OSError:
+        pass
+    html = [k for k in kardesler if k.lower().endswith((".html", ".htm"))]
+    # Klasörde HTML varsa resimler çoğu zaman onların çıktısıdır (PNG'ye çevrilmiş): yalnız HTML'ler gezilsin.
+    if p.suffix.lower() in (".html", ".htm") and html:
+        kardesler = html
+    kardesler.sort(key=dogal_sira)
+    return {"yol": str(p), "damga": damga, "kardesler": kardesler}
 
 
 def goreli(yol: str, cwd: Path) -> str:
@@ -5913,11 +5958,19 @@ ATOLYE_UZAK_NOTU = (
 )
 
 
+TASARIM_NOTU = (
+    "HTML mockup ya da ekran tasarımı hazırlarsan oturumlar aracının tasarim_goster işleviyle kullanıcıya "
+    "göster: Atölye'de cihaz çerçevesinde önizler, sayfaya not bırakabilir. Yalnız göstermek için PNG'ye çevirme."
+)
+
+
 def atolye_notu(o: "Oturum") -> str:
     """Kodlama oturumunun ajanına Atölye ortamı: kullanıcı neyi görür, çıktılar ona nasıl ulaşır."""
     if o.asistan or o.yanki or o.incelenen or o.istemci or isinstance(o, Yardimci) or o.mod == "inceleme":
         return ""
-    return _t(ATOLYE_UZAK_NOTU if o.sunucu else ATOLYE_NOTU)
+    if o.sunucu:
+        return _t(ATOLYE_UZAK_NOTU)
+    return _t(ATOLYE_NOTU) + ("\n- " + _t(TASARIM_NOTU) if oturum_mcp_tanimi(o) else "")
 
 
 def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
@@ -9668,6 +9721,44 @@ class Kopru:
             raise ValueError(_t("bilinmeyen ekran eylemi"))
         return {}
 
+    async def tasarim_goster(self, o: "Oturum", yollar, baslik: str, cihaz: str) -> dict:
+        """Ajanın "tasarim_goster" aracı: HTML mockup'ları (ya da görselleri) kullanıcının sohbetine önizleme
+        kartı olarak koyar; kullanıcı Atölye'de cihaz çerçevesinde gezer, sayfaya not bırakıp ajana gönderir."""
+        if isinstance(yollar, str):
+            yollar = [yollar]
+        if not isinstance(yollar, list) or not yollar:
+            raise ValueError(_t("gösterilecek dosyaların yollarını ver"))
+        out = []
+        for y in yollar[:40]:
+            k = Path(os.path.expanduser(str(y or "").strip()))
+            if not k.is_absolute():
+                k = Path(o.cwd) / k
+            k = k.resolve()
+            if k.is_dir():
+                adaylar = sorted((x for x in k.iterdir() if x.suffix.lower() in (".html", ".htm")), key=dogal_sira)
+            else:
+                adaylar = [k]
+            for a in adaylar:
+                if not a.is_file():
+                    raise ValueError(_t("dosya yok: {yol}", yol=y))
+                if a.suffix.lower() not in TASARIM_UZANTI:
+                    raise ValueError(_t("önizlenmez: {ad} (HTML ya da görsel olmalı)", ad=a.name))
+                try:
+                    _sunulur(a)
+                except (PermissionError, OSError):
+                    raise PermissionError(_t("bu dosya sunulmaz: {yol}", yol=y))
+                if str(a) not in out:
+                    out.append(str(a))
+        if not out:
+            raise ValueError(_t("klasörde HTML yok"))
+        cihaz = cihaz if cihaz in ("telefon", "katlanir_ic", "katlanir_dis", "tablet", "masaustu") else ""
+        o.yay({"ev": "onizleme", "id": uuid.uuid4().hex[:10], "baslik": kisa(baslik or "", 80),
+               "yollar": out[:40], "cihaz": cihaz})
+        return {"metin": _t("{n} tasarım kullanıcının sohbetinde önizleme kartı olarak duruyor; Atölye'de cihaz "
+                            "çerçevesinde açar, dosyayı değiştirdikçe önizleme kendiliğinden yenilenir. PNG'ye "
+                            "çevirmene gerek yok. Kullanıcı sayfaya not bırakırsa \"[Önizleme notları]\" mesajı "
+                            "olarak gelir.", n=len(out))}
+
     async def kullaniciya_gonder(self, o: "Oturum", yol: str, aciklama: str, makine: str) -> dict:
         """Ajanın "kullaniciya_gonder" aracı: oturumun ürettiği bir dosyayı (APK, rapor, arşiv) kullanıcıya verir.
         Makine yoksa dosya köprünün teslim klasörüne kopyalanır, sohbete kart düşer: Android'de APK kurulur,
@@ -10341,6 +10432,12 @@ class Kopru:
                 raise ValueError(_t("ana oturum bulunamadı"))
             return await self.kullaniciya_gonder(ana, str(m.get("yol") or ""), str(m.get("aciklama") or ""),
                                                  str(m.get("makine") or ""))
+        if op == "yan_onizleme":
+            ana = self.oturumlar.get(m.get("ana") or "")
+            if not ana:
+                raise ValueError(_t("ana oturum bulunamadı"))
+            return await self.tasarim_goster(ana, m.get("yollar"), str(m.get("baslik") or ""),
+                                             str(m.get("cihaz") or ""))
         if op == "yan_incele":
             ana = self.oturumlar.get(m.get("ana") or "")
             if not ana:
@@ -11019,6 +11116,8 @@ class Kopru:
             return await yerel_tailscale_durumu()
         if op == "uzak_portlar":
             return {"portlar": await self.uzak_portlar(m.get("sunucu") or "")}
+        if op == "onizleme_bilgi":
+            return await asyncio.to_thread(onizleme_bilgisi, str(m.get("yol") or ""))
         if op == "onizleme_tuneli_ac":
             return await self.onizleme_tuneli_ac(m.get("sunucu") or "", int(m.get("port") or 0))
         if op == "onizleme_tuneli_kapat":
@@ -12964,6 +13063,20 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
              "aciklama": {"type": "string", "description": _t("Kullanıcıya bir cümle: bu dosya ne.")},
              "makine": {"type": "string", "description": _t("İsteğe bağlı: dosyanın gideceği kayıtlı makine adı.")}},
              "required": ["yol"]}},
+        {"name": "tasarim_goster",
+         "description": (_t("HTML mockup'ları, ekran tasarımlarını ya da görselleri kullanıcıya Atölye'de "
+                         "önizletir: sohbette kart çıkar, kullanıcı cihaz çerçevesinde (telefon, katlanır iç/dış "
+                         "ekran, tablet) gezer; dosyayı değiştirdikçe önizleme kendiliğinden yenilenir. Kullanıcı "
+                         "sayfada bir yere dokunup not bırakabilir, notlar sana mesaj olarak gelir. Mockup "
+                         "hazırladığında bunu kullan; görmek için PNG'ye çevirmen gerekmez.")),
+         "inputSchema": {"type": "object", "properties": {
+             "yollar": {"type": "array", "items": {"type": "string"},
+                        "description": _t("HTML (ya da görsel) dosyalarının yolları, gösterilecek sırayla; bir "
+                                          "klasör verilirse içindeki HTML'ler. Göreli yollar oturum klasörüne göre.")},
+             "baslik": {"type": "string", "description": _t("Kartta görünecek kısa başlık, ör. Ana ekran mockup'ları.")},
+             "cihaz": {"type": "string", "enum": ["telefon", "katlanir_ic", "katlanir_dis", "tablet", "masaustu"],
+                       "description": _t("Önizlemenin açılacağı cihaz boyutu (kullanıcı değiştirebilir).")}},
+             "required": ["yollar"]}},
         {"name": "incelet",
          "description": (_t("Çapraz inceleme açıksa: bu turdaki değişikliklerini inceleyen ajana (Claude, Codex ya da "
                          "Antigravity) verir ve raporu bekler (birkaç dakika sürebilir). Rapor bu aracın sonucu "
@@ -12978,7 +13091,8 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
     ]
     islem = {"oturum_baslat": "yan_ac", "ajan_modelleri": "yan_modeller", "oturumlar": "yan_liste", "oturum_durumu": "yan_durum",
              "oturuma_yaz": "yan_yaz", "oturumu_durdur": "yan_durdur", "incelet": "yan_incele",
-             "kullaniciya_calistir": "yan_terminal", "kullaniciya_gonder": "yan_teslim"}
+             "kullaniciya_calistir": "yan_terminal", "kullaniciya_gonder": "yan_teslim",
+             "tasarim_goster": "yan_onizleme"}
 
     def yaz(o):
         sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
@@ -13004,7 +13118,7 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
                 if prm.get("name") not in islem:
                     raise RuntimeError(_t("bilinmeyen araç"))
                 sonuc = asyncio.run(iste({"op": islem[prm["name"]], **(prm.get("arguments") or {})}))
-                if prm["name"] in ("incelet", "kullaniciya_calistir", "kullaniciya_gonder") and isinstance(sonuc, dict) and sonuc.get("metin"):
+                if prm["name"] in ("incelet", "kullaniciya_calistir", "kullaniciya_gonder", "tasarim_goster") and isinstance(sonuc, dict) and sonuc.get("metin"):
                     metin, hata = sonuc["metin"], False  # rapor düz metin: ajan doğrudan okusun
                 else:
                     metin, hata = json.dumps(sonuc, ensure_ascii=False, indent=1) if sonuc else "tamam", False
@@ -13222,6 +13336,39 @@ EN = {
     "Bilgisayar kontrolü LifeOS'ta kapalı ve kullanıcı açmadı; ekranı kullanma.":
         "Computer control is off in LifeOS and the user didn't turn it on; don't use the screen.",
     'metin boş': 'text is empty',
+    "HTML mockup ya da ekran tasarımı hazırlarsan oturumlar aracının tasarim_goster işleviyle kullanıcıya "
+    "göster: Atölye'de cihaz çerçevesinde önizler, sayfaya not bırakabilir. Yalnız göstermek için PNG'ye çevirme.":
+        "If you make HTML mockups or screen designs, show them to the user with the tasarim_goster function of "
+        "the oturumlar tool: Atölye previews them in a device frame and the user can leave notes on the page. "
+        "Don't convert them to PNG just to show them.",
+    "HTML mockup'ları, ekran tasarımlarını ya da görselleri kullanıcıya Atölye'de "
+    "önizletir: sohbette kart çıkar, kullanıcı cihaz çerçevesinde (telefon, katlanır iç/dış "
+    "ekran, tablet) gezer; dosyayı değiştirdikçe önizleme kendiliğinden yenilenir. Kullanıcı "
+    "sayfada bir yere dokunup not bırakabilir, notlar sana mesaj olarak gelir. Mockup "
+    "hazırladığında bunu kullan; görmek için PNG'ye çevirmen gerekmez.":
+        "Previews HTML mockups, screen designs or images for the user in Atölye: a card appears in the chat "
+        "and the user browses them in a device frame (phone, foldable inner/outer screen, tablet); the preview "
+        "reloads by itself as you change the file. The user can tap somewhere on the page and leave a note; "
+        "notes come to you as a message. Use it when you make mockups; no need to convert them to PNG.",
+    "HTML (ya da görsel) dosyalarının yolları, gösterilecek sırayla; bir "
+    "klasör verilirse içindeki HTML'ler. Göreli yollar oturum klasörüne göre.":
+        "Paths of the HTML (or image) files, in display order; for a folder, the HTML files in it. Relative "
+        "paths are relative to the session folder.",
+    "Kartta görünecek kısa başlık, ör. Ana ekran mockup'ları.":
+        "Short title shown on the card, e.g. Home screen mockups.",
+    "Önizlemenin açılacağı cihaz boyutu (kullanıcı değiştirebilir).":
+        "Device size the preview opens in (the user can change it).",
+    "{n} tasarım kullanıcının sohbetinde önizleme kartı olarak duruyor; Atölye'de cihaz "
+    "çerçevesinde açar, dosyayı değiştirdikçe önizleme kendiliğinden yenilenir. PNG'ye "
+    "çevirmene gerek yok. Kullanıcı sayfaya not bırakırsa \"[Önizleme notları]\" mesajı "
+    "olarak gelir.":
+        "{n} designs are in the user's chat as a preview card; they open them in a device frame in Atölye "
+        "and the preview reloads by itself as you change the files. No need to convert to PNG. If the user "
+        "leaves notes on the page, they arrive as an \"[Önizleme notları]\" message.",
+    'gösterilecek dosyaların yollarını ver': 'give the paths of the files to show',
+    'önizlenmez: {ad} (HTML ya da görsel olmalı)': 'cannot preview: {ad} (must be HTML or an image)',
+    'bu dosya sunulmaz: {yol}': 'this file is not served: {yol}',
+    'klasörde HTML yok': 'no HTML in the folder',
     'geçersiz model adı': 'invalid model name',
     'geçersiz effort': 'invalid effort',
     'aynı anda en fazla 3 tek tur çalışabilir': 'at most 3 single turns can run at once',
