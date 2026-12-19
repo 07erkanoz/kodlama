@@ -73,6 +73,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       <String, Map<String, dynamic>>{}; // sunucu → Tailscale durumu
   final _tsAcilan = <String>{}; // tarayıcıda açılmış Tailscale giriş adresleri
   Map<String, dynamic>? _kopruTs; // köprünün kendi makinesindeki Tailscale
+  Map<String, dynamic>? _tsDinle; // köprü Tailscale adresinde dinliyor mu
+  bool _tsDinleYaziliyor = false;
   final _kurDurumuSorulan =
       <String>{}; // köprüde kurulum durumu sorulan sunucular
   String? _calisan;
@@ -311,6 +313,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
             yukle('kimlik_durum', (r) => _kimlik = r),
           if (baglanti && c.yetenek('tailscale_yerel'))
             yukle('tailscale_durum', (r) => _kopruTs = r),
+          if (baglanti && c.yetenek('ts_dogrudan'))
+            yukle('ts_dinle_durum', (r) => _tsDinle = r),
         ]);
         if (baglanti) _kurulumDurumlariniYukle();
       }),
@@ -2449,6 +2453,42 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
             ],
           ),
           ?_tsUyari(t, ts, ''),
+          if (bagli && _tsDinle != null)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tx("Tailscale'den bağlanmaya izin ver")),
+              subtitle: Text(
+                _tsDinle!['dinliyor'] == true
+                    ? tx(
+                        'Açık · {a}:{p}. Telefonun bu makineye SSH olmadan bağlanır; '
+                        'yalnız senin Tailscale hesabındaki cihazlar kabul edilir.',
+                        {'a': _tsDinle!['adres'] ?? '', 'p': _tsDinle!['port']},
+                      )
+                    : tx(
+                        'Telefonun bu makineye SSH açmadan, Tailscale üzerinden doğrudan '
+                        'bağlansın. Yalnız senin Tailscale hesabındaki cihazlar kabul edilir.',
+                      ),
+              ),
+              value: _tsDinle!['acik'] == true,
+              onChanged: _tsDinleYaziliyor
+                  ? null
+                  : (v) async {
+                      setState(() => _tsDinleYaziliyor = true);
+                      try {
+                        final r = await c.istemci.iste('ts_dinle_ayar', {
+                          'acik': v,
+                        });
+                        if (mounted) setState(() => _tsDinle = r);
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context)
+                              .showSnackBar(SnackBar(content: Text('$e')));
+                        }
+                      } finally {
+                        if (mounted) setState(() => _tsDinleYaziliyor = false);
+                      }
+                    },
+            ),
           if (kur != null && kur.basladi) _sunucuKurulumDurumu(t, '', kur),
         ],
       ),
@@ -4110,6 +4150,30 @@ class _KopruProfilleriBolumu extends StatefulWidget {
 class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
   List<Map<String, dynamic>>? _cihazlar;
   String? _buCihaz;
+  bool _tsIs = false;
+
+  Future<void> _tsIsle(Future<void> Function() is_) async {
+    setState(() => _tsIs = true);
+    try {
+      await is_();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _tsIs = false);
+    }
+  }
+
+  Future<void> _tailscaleEkle() async {
+    final adres = await showDialog<String>(
+      context: context,
+      builder: (_) => _TailscaleSecPenceresi(calisma: c),
+    );
+    if (adres == null || adres.trim().isEmpty) return;
+    await _tsIsle(() => c.tailscaleProfilEkle(adres));
+  }
 
   Calisma get c => widget.calisma;
 
@@ -4270,8 +4334,14 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                                   Text(
                                     [
                                       if (p['makine'] != null) p['makine'],
-                                      tx('sunucu: {s}', {'s': p['sunucu']}),
-                                      tx('port {p}', {'p': p['port']}),
+                                      if (p['ts_adres'] != null)
+                                        tx('Tailscale: {a}', {
+                                          'a': p['ts_adres'],
+                                        }),
+                                      if (p['sunucu'] != null)
+                                        tx('sunucu: {s}', {'s': p['sunucu']}),
+                                      if (p['ts_adres'] == null)
+                                        tx('port {p}', {'p': p['port']}),
                                     ].join('  ·  '),
                                   ),
                                   if (c.ayniMakine(p) case final x?)
@@ -4314,6 +4384,45 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                           color: r.onSurfaceVariant,
                         ),
                       ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: _tsIs ? null : _tailscaleEkle,
+                          icon: const Icon(Icons.add_link, size: 18),
+                          label: Text(tx("Tailscale'den ekle")),
+                        ),
+                        if (c.profil case final p?
+                            when c.yetenek('ts_dogrudan'))
+                          p['ts_adres'] == null
+                              ? FilledButton.tonalIcon(
+                                  onPressed: _tsIs
+                                      ? null
+                                      : () => _tsIsle(c.tailscaleDogrudanAc),
+                                  icon: const Icon(Icons.bolt, size: 18),
+                                  label: Text(
+                                    tx("{ad}: Tailscale'den doğrudan bağlan", {
+                                      'ad': p['ad'],
+                                    }),
+                                  ),
+                                )
+                              : p['sunucu'] != null
+                              ? TextButton.icon(
+                                  onPressed: _tsIs
+                                      ? null
+                                      : () => _tsIsle(c.tailscaleDogrudanKapat),
+                                  icon: const Icon(Icons.undo, size: 18),
+                                  label: Text(
+                                    tx("{ad}: SSH tüneline dön", {
+                                      'ad': p['ad'],
+                                    }),
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                      ],
+                    ),
                     const Divider(height: 24),
                     Text(
                       tx('Bu köprüye bağlanabilen cihazlar'),
@@ -4644,6 +4753,130 @@ class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// Tailscale ağındaki bilgisayarlardan biri: listesi Tailscale'i olan bir
+/// köprüden gelir (yoksa adres elle yazılır). Seçilen makinenin Tailscale
+/// adresi döner.
+class _TailscaleSecPenceresi extends StatefulWidget {
+  const _TailscaleSecPenceresi({required this.calisma});
+  final Calisma calisma;
+
+  @override
+  State<_TailscaleSecPenceresi> createState() => _TailscaleSecPenceresiState();
+}
+
+class _TailscaleSecPenceresiState extends State<_TailscaleSecPenceresi> {
+  List<Map<String, dynamic>>? _liste;
+  String? _hata;
+  final _elle = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.calisma.tailscaleMakineleri().then(
+      (l) {
+        if (mounted) setState(() => _liste = l);
+      },
+      onError: (Object e) {
+        if (mounted) setState(() => _hata = '$e');
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _elle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final r = t.colorScheme;
+    return AlertDialog(
+      title: Text(tx("Tailscale'den makine ekle")),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              tx(
+                "SSH gerekmez. Seçtiğin makinede Atölye köprüsü çalışmalı ve "
+                "Ayarlar'daki \"Tailscale'den bağlanmaya izin ver\" açık olmalı.",
+              ),
+              style: t.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 10),
+            if (_liste == null && _hata == null)
+              const LinearProgressIndicator()
+            else if (_hata != null)
+              Text(
+                _hata!,
+                style: t.textTheme.bodySmall?.copyWith(color: r.error),
+              )
+            else
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 320),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final m in _liste!)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        enabled: m['cevrimici'] == true && m['adres'] != null,
+                        leading: Icon(
+                          (m['os'] as String? ?? '') == 'windows'
+                              ? Icons.desktop_windows_outlined
+                              : Icons.computer,
+                          color: m['cevrimici'] == true
+                              ? const Color(0xFF22C55E)
+                              : r.onSurfaceVariant,
+                        ),
+                        title: Text(
+                          [
+                            m['ad'] as String? ?? '',
+                            if (m['kendi'] == true) tx('(listeyi veren)'),
+                          ].join(' '),
+                        ),
+                        subtitle: Text(
+                          [
+                            m['adres'] ?? m['ip'] ?? '',
+                            if (m['cevrimici'] != true) tx('çevrimdışı'),
+                          ].join(' · '),
+                        ),
+                        onTap: () => Navigator.pop(context, m['adres']),
+                      ),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _elle,
+              decoration: InputDecoration(
+                labelText: tx('ya da Tailscale adı (ör. ofis.tail123.ts.net)'),
+                isDense: true,
+                border: const OutlineInputBorder(),
+              ),
+              onSubmitted: (v) => Navigator.pop(context, v),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tx('Vazgeç')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _elle.text),
+          child: Text(tx('Bağlan')),
+        ),
+      ],
     );
   }
 }

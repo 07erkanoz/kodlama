@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpClient;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException, rootBundle;
@@ -56,9 +57,10 @@ class Calisma extends ChangeNotifier {
   Map<String, Map<String, dynamic>> gorevVarsayilanlari = {};
   List<Map<String, dynamic>> projeler = [];
 
-  /// Bu uygulamanın beklediği en düşük köprü sürümü. Köprüye yeni bir işlem
-  /// eklenince artırılır; telefondaki köprü daha eskiyse güncelleme önerilir.
-  static const gerekenKopruSurumu = '0.47.1';
+  /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
+  /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
+  /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
+  static const gerekenKopruSurumu = '0.52.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -145,7 +147,7 @@ class Calisma extends ChangeNotifier {
   }
 
   /// Etkin istemciyi kapatıp verilen köprüye yeni bir istemci kurar.
-  void _istemciKur(int port, String token) {
+  void _istemciKur(int port, String token, {String host = '127.0.0.1'}) {
     unawaited(istemci.kapat());
     istemci.durum.removeListener(_durumDegisti);
     unawaited(_olayAbone?.cancel());
@@ -157,8 +159,12 @@ class Calisma extends ChangeNotifier {
     istemci = KopruIstemci(
       port: port,
       token: token,
+      host: host,
       // Yalnız bu telefonun kendi köprüsü telefon kontrolü ister (tünelli profil değil).
-      cihazEkran: EkranHizmeti.destekleniyor && port == ayarlar.port,
+      cihazEkran:
+          EkranHizmeti.destekleniyor &&
+          port == ayarlar.port &&
+          host == '127.0.0.1',
     );
     istemci.durum.addListener(_durumDegisti);
     _olayAbone = istemci.olaylar.listen(_olay);
@@ -256,17 +262,16 @@ class Calisma extends ChangeNotifier {
       return;
     }
     unawaited(makineleriKur());
-    // Başka makinedeki köprü: bu cihazın köprüsü oraya tünel açar, uygulama
-    // tünelin buradaki ucuna o köprünün anahtarıyla bağlanır.
+    // Başka makinedeki köprü: Tailscale'den doğrudan (açıksa ve ulaşılıyorsa),
+    // yoksa bu cihazın köprüsünün açtığı SSH tünelinin ucuna, o köprünün
+    // anahtarıyla bağlanılır.
     try {
-      final r = await _yerelde(
-        (y) => y.iste('tunel_ac', {'sunucu': p['sunucu'], 'port': p['port']}),
-      );
+      final y = await _profilYolu(p);
       if (nesil != _nesil || ayarlar.etkinProfil != p['id']) return;
-      final port = (r['port'] as num).toInt();
-      final token = p['token'] as String;
-      if (istemci.port != port || istemci.token != token) {
-        _istemciKur(port, token);
+      if (istemci.port != y.port ||
+          istemci.token != y.token ||
+          istemci.host != y.host) {
+        _istemciKur(y.port, y.token, host: y.host);
       }
       profilHatasi = null;
     } catch (e) {
@@ -276,6 +281,176 @@ class Calisma extends ChangeNotifier {
       return;
     }
     await istemci.baglan();
+  }
+
+  /// Profilin köprüsüne nasıl gidileceği. Tailscale'den doğrudan bağlantı
+  /// açıksa önce o denenir (sağlık yoklaması, 4 sn); ulaşılamazsa ve profilin
+  /// SSH sunucusu varsa tünele dönülür.
+  Future<({String host, int port, String token})> _profilYolu(
+    Map<String, dynamic> p,
+  ) async {
+    final token = p['token'] as String;
+    final ts = p['ts_adres'] as String?;
+    if (ts != null) {
+      final port = (p['ts_port'] as num?)?.toInt() ?? 8765;
+      if (await _ulasiliyor(ts, port)) {
+        return (host: ts, port: port, token: token);
+      }
+      if (p['sunucu'] == null) {
+        throw KopruHatasi(
+          tx(
+            "{ad} makinesine Tailscale'den ulaşılamadı: Tailscale bu telefonda "
+            've makinede açık mı?',
+            {'ad': p['ad']},
+          ),
+        );
+      }
+    }
+    final r = await _yerelde(
+      (y) => y.iste('tunel_ac', {'sunucu': p['sunucu'], 'port': p['port']}),
+    );
+    return (host: '127.0.0.1', port: (r['port'] as num).toInt(), token: token);
+  }
+
+  static Future<bool> _ulasiliyor(String host, int port) async {
+    final h = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+    try {
+      final istek = await h.get(host, port, '/saglik');
+      final yanit = await istek.close().timeout(const Duration(seconds: 4));
+      final govde = await utf8.decodeStream(yanit);
+      return yanit.statusCode == 200 && govde.startsWith('atolye');
+    } catch (_) {
+      return false;
+    } finally {
+      h.close(force: true);
+    }
+  }
+
+  /// Etkin profili Tailscale'den doğrudan bağlantıya geçirir: o makinedeki
+  /// köprü (şu anki bağlantı üzerinden) Tailscale adresinde dinlemeye başlar,
+  /// adresi profile yazılır. SSH yolu yedek olarak kalır.
+  Future<void> tailscaleDogrudanAc() async {
+    final p = profil;
+    if (p == null) return;
+    final r = await istemci.iste('ts_dinle_ayar', {'acik': true});
+    final adres = r['adres'] as String?;
+    if (adres == null) {
+      throw KopruHatasi(
+        tx("Makinenin Tailscale adı alınamadı (MagicDNS açık mı?)"),
+      );
+    }
+    if (!await _ulasiliyor(adres, (r['port'] as num).toInt())) {
+      throw KopruHatasi(
+        tx(
+          "Köprü Tailscale'de dinliyor ama bu telefondan ulaşılamadı: "
+          "telefonda Tailscale açık mı?",
+        ),
+      );
+    }
+    _profilGuncelle(p['id'] as String, {
+      'ts_adres': adres,
+      'ts_port': r['port'],
+    });
+    _durumuSifirla();
+    await yenidenKur();
+  }
+
+  /// Doğrudan bağlantıyı bırakır; SSH tüneli olan profil onunla sürer.
+  Future<void> tailscaleDogrudanKapat() async {
+    final p = profil;
+    if (p == null) return;
+    if (p['sunucu'] == null) {
+      throw KopruHatasi(
+        tx(
+          "Bu profil yalnız Tailscale'den bağlanıyor; kapatmak yerine profili sil.",
+        ),
+      );
+    }
+    try {
+      await istemci.iste('ts_dinle_ayar', {'acik': false});
+    } catch (_) {}
+    _profilGuncelle(p['id'] as String, {'ts_adres': null, 'ts_port': null});
+    _durumuSifirla();
+    await yenidenKur();
+  }
+
+  void _profilGuncelle(String id, Map<String, dynamic> degis) {
+    ayarlar.kopruProfilleri = [
+      for (final x in ayarlar.kopruProfilleri)
+        if (x['id'] == id)
+          {
+            for (final e in {...x, ...degis}.entries)
+              if (e.value != null) e.key: e.value,
+          }
+        else
+          x,
+    ];
+  }
+
+  /// Tailscale ağındaki bilgisayarlar: Tailscale'i olan bir köprüden (etkin
+  /// makine ya da arka plandakiler) okunur; telefonda Tailscale'in komutu yok.
+  Future<List<Map<String, dynamic>>> tailscaleMakineleri() async {
+    final adaylar = [
+      if (yetenek('ts_dogrudan')) istemci,
+      for (final m in arkaMakineler.values)
+        if (m.istemci != null) m.istemci!,
+    ];
+    Object? son;
+    for (final i in adaylar) {
+      try {
+        final r = await i.iste('tailscale_makineler');
+        return [
+          for (final x in (r['makineler'] as List? ?? const []))
+            (x as Map).cast<String, dynamic>(),
+        ];
+      } catch (e) {
+        son = e;
+      }
+    }
+    throw KopruHatasi(
+      son == null
+          ? tx("Tailscale'i olan bir makineye bağlı değilsin; adresi elle yaz.")
+          : '$son',
+    );
+  }
+
+  /// Tailscale'deki bir makinenin köprüsüne SSH'sız profil: köprüden anahtar
+  /// istenir (yalnız aynı Tailscale hesabındaki cihaza verilir), profil
+  /// kaydedilip ona geçilir. Aynı köprünün profili varsa ona eklenir.
+  Future<void> tailscaleProfilEkle(String adres, {int port = 8765}) async {
+    adres = adres.trim().replaceAll(RegExp(r'\.$'), '');
+    Map<String, dynamic> r;
+    final y = KopruIstemci(port: port, token: '', host: adres);
+    try {
+      r = await y.eslesTailscale();
+    } finally {
+      await y.kapat();
+    }
+    final token = r['token'] as String;
+    final varolan = ayarlar.kopruProfilleri
+        .where((x) => x['token'] == token)
+        .firstOrNull;
+    if (varolan != null) {
+      _profilGuncelle(varolan['id'] as String, {
+        'ts_adres': adres,
+        'ts_port': r['port'] ?? port,
+      });
+      _durumuSifirla();
+      await profilSec(varolan['id'] as String);
+      if (ayarlar.etkinProfil == varolan['id']) await yenidenKur();
+      return;
+    }
+    final makine = r['makine'] as String? ?? adres.split('.').first;
+    final p = <String, dynamic>{
+      'id': 'p${DateTime.now().millisecondsSinceEpoch}',
+      'ad': makine,
+      'ts_adres': adres,
+      'ts_port': r['port'] ?? port,
+      'token': token,
+      'makine': makine,
+    };
+    ayarlar.kopruProfilleri = [...ayarlar.kopruProfilleri, p];
+    await profilSec(p['id'] as String);
   }
 
   void _durumuSifirla() {
@@ -354,7 +529,7 @@ class Calisma extends ChangeNotifier {
     ayarlar.kopruProfilleri = ayarlar.kopruProfilleri
       ..removeWhere((x) => x['id'] == id);
     if (ayarlar.etkinProfil == id) await profilSec(null);
-    if (p != null) {
+    if (p != null && p['sunucu'] != null) {
       try {
         await _yerelde((y) => y.iste('tunel_kapat', {'sunucu': p['sunucu']}));
       } catch (_) {}
@@ -372,6 +547,20 @@ class Calisma extends ChangeNotifier {
     kopruGuncelleniyor = true;
     notifyListeners();
     try {
+      if (p['sunucu'] == null) {
+        // Yalnız Tailscale'den bağlanan makine: SSH yok, köprü kendini
+        // uygulamayla gelen sürümle değiştirir.
+        await istemci.iste('kopru_guncelle', {
+          'kopru': await rootBundle.loadString(
+            'assets/kurulum/atolye_kopru.py',
+          ),
+          'rehber': await rootBundle.loadString(
+            'assets/kurulum/termux_rehberi.md',
+          ),
+        });
+        await Future<void>.delayed(const Duration(seconds: 4));
+        return;
+      }
       // Önce bu cihazın köprüsü: uzak güncellemeyi o yapar, eskiyse eski
       // betikle yapar.
       await _yerelKopruyuDenetle();
@@ -1289,19 +1478,9 @@ class Calisma extends ChangeNotifier {
         id: e.key,
         ad: e.value,
         tunel: p == null
-            ? () async => (port: ayarlar.port, token: ayarlar.token)
-            : () async {
-                final r = await _yerelde(
-                  (y) => y.iste('tunel_ac', {
-                    'sunucu': p['sunucu'],
-                    'port': p['port'],
-                  }),
-                );
-                return (
-                  port: (r['port'] as num).toInt(),
-                  token: p['token'] as String,
-                );
-              },
+            ? () async =>
+                  (host: '127.0.0.1', port: ayarlar.port, token: ayarlar.token)
+            : () => _profilYolu(p),
       );
       arkaMakineler[e.key] = m;
       m.addListener(notifyListeners);

@@ -561,4 +561,28 @@ const Map<String, String> enAyarlar = {
   "{makine} ajanları telefonu kullanabilsin":
       "Let {makine} agents use the phone",
   "Açık · makinede 127.0.0.1:{port}": "On · 127.0.0.1:{port} on the machine",
+  "{ad} makinesine Tailscale'den ulaşılamadı: Tailscale bu telefonda ve makinede açık mı?": "Couldn't reach {ad} over Tailscale: is Tailscale on, on this phone and on the machine?",
+  "Makinenin Tailscale adı alınamadı (MagicDNS açık mı?)":
+      "Couldn't get the machine's Tailscale name (is MagicDNS on?)",
+  "Köprü Tailscale'de dinliyor ama bu telefondan ulaşılamadı: telefonda Tailscale açık mı?": "The bridge is listening on Tailscale but this phone can't reach it: is Tailscale on on the phone?",
+  "Bu profil yalnız Tailscale'den bağlanıyor; kapatmak yerine profili sil.": "This profile only connects over Tailscale; delete the profile instead of turning it off.",
+  "Tailscale'i olan bir makineye bağlı değilsin; adresi elle yaz.":
+      "You're not connected to a machine with Tailscale; type the address.",
+  "{a} adresindeki köprüye ulaşılamadı. O makinede Atölye › Ayarlar › Tailscale bölümünden \"Tailscale'den bağlanmaya izin ver\"i aç; telefonda Tailscale açık olmalı.": "Couldn't reach the bridge at {a}. On that machine, turn on \"Allow connecting over Tailscale\" in Atölye › Settings › Tailscale; Tailscale must be on on the phone.",
+  "Köprü eşleşmeyi tanımadı: köprüyü güncelle.":
+      "The bridge doesn't know pairing: update the bridge.",
+  "Tailscale'den bağlanmaya izin ver": "Allow connecting over Tailscale",
+  "Açık · {a}:{p}. Telefonun bu makineye SSH olmadan bağlanır; yalnız senin Tailscale hesabındaki cihazlar kabul edilir.": "On · {a}:{p}. Your phone connects to this machine without SSH; only devices in your Tailscale account are accepted.",
+  "Telefonun bu makineye SSH açmadan, Tailscale üzerinden doğrudan bağlansın. Yalnız senin Tailscale hesabındaki cihazlar kabul edilir.": "Let your phone connect to this machine directly over Tailscale, without SSH. Only devices in your Tailscale account are accepted.",
+  "Tailscale: {a}": "Tailscale: {a}",
+  "Tailscale'den ekle": "Add from Tailscale",
+  "{ad}: Tailscale'den doğrudan bağlan":
+      "{ad}: connect directly over Tailscale",
+  "{ad}: SSH tüneline dön": "{ad}: back to the SSH tunnel",
+  "Tailscale'den makine ekle": "Add a machine from Tailscale",
+  "SSH gerekmez. Seçtiğin makinede Atölye köprüsü çalışmalı ve Ayarlar'daki \"Tailscale'den bağlanmaya izin ver\" açık olmalı.": "No SSH needed. The Atölye bridge must be running on the machine you pick, with \"Allow connecting over Tailscale\" on in its Settings.",
+  "(listeyi veren)": "(listing machine)",
+  "çevrimdışı": "offline",
+  "ya da Tailscale adı (ör. ofis.tail123.ts.net)":
+      "or a Tailscale name (e.g. office.tail123.ts.net)",
 };

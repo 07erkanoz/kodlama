@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Şifresiz bağlantıya yalnızca bu telefonun kendi içinde (köprü ve kurulum sunucusu) izin verilir. -->
+<!-- Şifresiz bağlantıya yalnızca bu telefonun kendi içinde (köprü ve kurulum sunucusu) ve Tailscale ağındaki
+     makinelere (*.ts.net: trafik Tailscale'in WireGuard şifrelemesiyle gider) izin verilir. -->
 <network-security-config>
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">127.0.0.1</domain>
         <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="true">ts.net</domain>
     </domain-config>
 </network-security-config>

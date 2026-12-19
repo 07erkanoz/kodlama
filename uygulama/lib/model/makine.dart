@@ -19,7 +19,7 @@ class Makine extends ChangeNotifier {
 
   /// Bağlanılacak port ve anahtar: yerelde doğrudan, profilde bu cihazın
   /// köprüsünün açtığı tünelin ucu.
-  final Future<({int port, String token})> Function() tunel;
+  final Future<({String host, int port, String token})> Function() tunel;
 
   KopruIstemci? istemci;
   StreamSubscription? _abone;
@@ -46,9 +46,12 @@ class Makine extends ChangeNotifier {
       final h = await tunel();
       if (_kapandi) return;
       final i = istemci;
-      if (i == null || i.port != h.port || i.token != h.token) {
+      if (i == null ||
+          i.port != h.port ||
+          i.token != h.token ||
+          i.host != h.host) {
         await _birak();
-        final yeni = KopruIstemci(port: h.port, token: h.token);
+        final yeni = KopruIstemci(port: h.port, token: h.token, host: h.host);
         istemci = yeni;
         yeni.durum.addListener(_durumDegisti);
         _abone = yeni.olaylar.listen(_olay);

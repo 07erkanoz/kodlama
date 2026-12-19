@@ -29,10 +29,15 @@ class KopruIstemci {
     required this.port,
     required this.token,
     this.cihazEkran = false,
+    this.host = '127.0.0.1',
   });
 
   final int port;
   final String token;
+
+  /// Köprünün adresi: bu cihaz ya da tünelin ucu için 127.0.0.1; Tailscale'den
+  /// doğrudan bağlantıda makinenin Tailscale adı (ör. ofis.tail123.ts.net).
+  final String host;
 
   /// Bu telefonun kendi köprüsü (Termux): köprü ekran isteklerini (telefon
   /// kontrolü) bu istemciye gönderebilir.
@@ -63,7 +68,7 @@ class KopruIstemci {
   /// Bağlanırken köprüde bekleyen onaylar; eski köprüde null.
   List<Map<String, dynamic>>? acikOnaylar;
 
-  Uri get _wsAdres => Uri.parse('ws://127.0.0.1:$port');
+  Uri get _wsAdres => Uri(scheme: 'ws', host: host, port: port);
 
   /// Dosya ve sayfa adreslerindeki anahtar (köprü 0.27+): ana anahtar
   /// değil; önizlenen bir sayfa adresini okusa da köprüyü yönetemez. Eski
@@ -74,7 +79,7 @@ class KopruIstemci {
   /// Köprünün sunduğu bir dosyanın adresi (resim, PDF…).
   Uri dosyaAdresi(String yol) => Uri(
     scheme: 'http',
-    host: '127.0.0.1',
+    host: host,
     port: port,
     path: '/dosya',
     queryParameters: {'yol': yol, 't': _adresAnahtari},
@@ -84,7 +89,7 @@ class KopruIstemci {
   /// sayfaları göreli css/js/resimleriyle tarayıcıda düzgün açılır.
   Uri sayfaAdresi(String yol) => Uri(
     scheme: 'http',
-    host: '127.0.0.1',
+    host: host,
     port: port,
     pathSegments: [
       's',
@@ -94,7 +99,8 @@ class KopruIstemci {
     ],
   );
 
-  Uri get saglikAdresi => Uri.parse('http://127.0.0.1:$port/saglik');
+  Uri get saglikAdresi =>
+      Uri(scheme: 'http', host: host, port: port, path: '/saglik');
 
   Future<void> baglan() async {
     _kapatildi = false;
@@ -252,6 +258,39 @@ class KopruIstemci {
       );
     }
     return (yanit['sonuc'] as Map?)?.cast<String, dynamic>() ?? const {};
+  }
+
+  /// Tailscale'den doğrudan eşleşme: anahtarsız bağlanır, köprü bu cihazın
+  /// kendi Tailscale hesabında olduğunu doğrularsa anahtarını verir.
+  /// {token, surum, makine, port}.
+  Future<Map<String, dynamic>> eslesTailscale() async {
+    final WebSocketChannel k;
+    try {
+      k = WebSocketChannel.connect(_wsAdres);
+      await k.ready.timeout(const Duration(seconds: 6));
+    } catch (_) {
+      throw KopruHatasi(
+        tx(
+          "{a} adresindeki köprüye ulaşılamadı. O makinede Atölye › Ayarlar › "
+          "Tailscale bölümünden \"Tailscale'den bağlanmaya izin ver\"i aç; "
+          "telefonda Tailscale açık olmalı.",
+          {'a': host},
+        ),
+      );
+    }
+    try {
+      k.sink.add(jsonEncode({'no': 1, 'op': 'ts_esles'}));
+      final ham = await k.stream.first.timeout(const Duration(seconds: 10));
+      final y = jsonDecode(ham as String) as Map<String, dynamic>;
+      if (y['hata'] != null) throw KopruHatasi('${y['hata']}');
+      final r = (y['sonuc'] as Map?)?.cast<String, dynamic>();
+      if (r == null || r['token'] is! String) {
+        throw KopruHatasi(tx('Köprü eşleşmeyi tanımadı: köprüyü güncelle.'));
+      }
+      return r;
+    } finally {
+      await k.sink.close();
+    }
   }
 
   Future<void> kapat() async {

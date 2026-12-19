@@ -24,6 +24,7 @@ import base64
 import codecs
 import csv
 import hashlib
+import ipaddress
 import io
 import json
 import mimetypes
@@ -56,10 +57,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.51.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.52.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -4840,6 +4841,62 @@ async def port_acik(port: int) -> bool:
         return False
 
 
+# ---------------------------------------------------------------- Tailscale'den doğrudan bağlantı
+#
+# Köprü, ayarı açıksa (EV/ts_dinle) kendi Tailscale adresinde de dinler: telefon SSH tüneli kurmadan
+# ws://<makine>.<tailnet>.ts.net:PORT ile bağlanır. Tailnet'ten gelen her bağlantının sahibi `tailscale whois`
+# ile sorulur; yalnız bu makineyle aynı Tailscale hesabının (etiketsiz) cihazları kabul edilir. Anahtarı
+# olmayan cihaz "ts_esles" ile anahtarı alır (kendi telefonun); başka hesabın cihazı hiçbir şey yapamaz.
+TS_DINLE_DOSYASI = EV / "ts_dinle"
+TS_AGLARI = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+
+
+def tailnet_adresi(ip: str | None) -> bool:
+    try:
+        a = ipaddress.ip_address((ip or "").split("%", 1)[0])
+    except ValueError:
+        return False
+    return any(a in ag for ag in TS_AGLARI)
+
+
+async def tailscale_json(*args: str, sure: float = 10) -> dict | None:
+    yol = shutil.which("tailscale")
+    if not yol:
+        return None
+    # Go'nun bayrak ayrıştırıcısı ilk konumsal argümanda durur: --json alt komuttan hemen sonra
+    kod, out, _ = await calistir([yol, args[0], "--json", *args[1:]], sure=sure)
+    try:
+        return json.loads(out) if kod == 0 else None
+    except ValueError:
+        return None
+
+
+def tailscale_makineleri(j: dict) -> list[dict]:
+    """`tailscale status --json` → bilgisayarlar (telefon ve tabletler dışında), bu makine başta."""
+    def makine(d: dict, kendi: bool) -> dict:
+        return {"ad": d.get("HostName") or "", "adres": (d.get("DNSName") or "").rstrip(".") or None,
+                "ip": next((x for x in d.get("TailscaleIPs") or [] if "." in x), None),
+                "os": d.get("OS") or "", "cevrimici": bool(d.get("Online")) or kendi, "kendi": kendi,
+                "ts_ssh": bool(d.get("sshHostKeys"))}
+    out = [makine(j.get("Self") or {}, True)]
+    for d in (j.get("Peer") or {}).values():
+        if (d.get("OS") or "").lower() in ("android", "ios", "tvos"):
+            continue
+        out.append(makine(d, False))
+    out[1:] = sorted(out[1:], key=lambda m: (not m["cevrimici"], m["ad"].casefold()))
+    return out
+
+
+def tailscale_ayni_hesap(whois: dict | None, kendi_kullanici) -> bool:
+    """whois yanıtı bu makinenin sahibiyle aynı hesabın etiketsiz bir cihazı mı."""
+    if not whois or kendi_kullanici in (None, ""):
+        return False
+    dugum = whois.get("Node") or {}
+    if dugum.get("Tags"):
+        return False
+    return (whois.get("UserProfile") or {}).get("ID") == kendi_kullanici
+
+
 # ---------------------------------------------------------------- telefonun adb'si
 #
 # Telefonda (Termux) android-tools'un adb'si kablosuz hata ayıklamayla telefonun kendisine bağlanır; bu adb
@@ -8083,6 +8140,9 @@ class Kopru:
         self.terminaller: dict[str, Terminal] = {}
         self.tuneller: dict[str, Tunel] = {}  # sunucu adı → başka makinedeki köprüye tünel
         self.adb_tuneli: AdbTuneli | None = None  # telefonda: adb'yi kullanıcının ofis makinesine açan ters tünel
+        self._ts_sunucu = None  # Tailscale adresindeki dinleyici (websockets Server)
+        self._ts_ip: str | None = None
+        self._ts_kimlik: dict[str, tuple[float, bool]] = {}  # tailnet IP → (zaman, aynı hesap mı)
         (EV / "kayit").mkdir(parents=True, exist_ok=True)
         KOK.mkdir(parents=True, exist_ok=True)
         self._yukle()
@@ -9013,6 +9073,52 @@ class Kopru:
             except Exception:
                 pass
             await asyncio.sleep(20)
+
+    async def ts_dinleyici_dongusu(self):
+        while True:
+            try:
+                await self.ts_dinleyici_esitle()
+            except Exception:
+                pass
+            await asyncio.sleep(30)
+
+    async def ts_dinleyici_esitle(self) -> dict:
+        """Ayara göre Tailscale adresindeki dinleyiciyi açar ya da kapatır (adres değiştiyse yeniden açar)."""
+        istenen = TS_DINLE_DOSYASI.exists() and not TERMUX and bool(shutil.which("tailscale")) and bool(self.port)
+        ip = None
+        if istenen:
+            kod, out, _ = await calistir(["tailscale", "ip", "-4"], sure=10)
+            ip = out.strip().splitlines()[0] if kod == 0 and out.strip() else None
+        if self._ts_sunucu is not None and (not istenen or ip != self._ts_ip):
+            self._ts_sunucu.close()
+            try:
+                await asyncio.wait_for(self._ts_sunucu.wait_closed(), 5)
+            except asyncio.TimeoutError:
+                pass
+            self._ts_sunucu, self._ts_ip = None, None
+        if istenen and ip and self._ts_sunucu is None:
+            self._ts_sunucu = await serve(self.baglanti, ip, self.port, process_request=self.http,
+                                          max_size=64 * 1024 * 1024, ping_interval=20, ping_timeout=60)
+            self._ts_ip = ip
+        return await self.ts_dinle_durumu()
+
+    async def ts_dinle_durumu(self) -> dict:
+        j = await tailscale_json("status", "--peers=false") if shutil.which("tailscale") else None
+        kendi = (j or {}).get("Self") or {}
+        return {"kurulu": bool(shutil.which("tailscale")), "bagli": (j or {}).get("BackendState") == "Running",
+                "acik": TS_DINLE_DOSYASI.exists(), "dinliyor": self._ts_sunucu is not None,
+                "adres": (kendi.get("DNSName") or "").rstrip(".") or None, "ip": self._ts_ip, "port": self.port,
+                "makine": socket.gethostname()}
+
+    async def ts_ayni_hesap(self, ip: str) -> bool:
+        """Tailnet'ten gelen bağlantının cihazı bu makinenin sahibinin mi (5 dk önbellekte)."""
+        k = self._ts_kimlik.get(ip)
+        if k and time.monotonic() - k[0] < 300:
+            return k[1]
+        kendi = ((await tailscale_json("status", "--peers=false")) or {}).get("Self") or {}
+        ok = tailscale_ayni_hesap(await tailscale_json("whois", ip), kendi.get("UserID"))
+        self._ts_kimlik[ip] = (time.monotonic(), ok)
+        return ok
 
     async def _sunucu_kur_oku(self, ad: str, durum: dict):
         surec = durum["surec"]
@@ -10962,6 +11068,26 @@ class Kopru:
             await t.ac()
             self.tuneller[ad] = t
             return {"port": t.yerel_port}
+        if op == "ts_dinle_durum":
+            return await self.ts_dinle_durumu()
+        if op == "ts_dinle_ayar":
+            if TERMUX:
+                raise ValueError(_t("telefondaki köprü Tailscale'de dinlemez"))
+            if m.get("acik"):
+                if not shutil.which("tailscale"):
+                    raise RuntimeError(_t("Bu makinede Tailscale kurulu değil"))
+                TS_DINLE_DOSYASI.touch()
+            else:
+                TS_DINLE_DOSYASI.unlink(missing_ok=True)
+            d = await self.ts_dinleyici_esitle()
+            if m.get("acik") and not d["dinliyor"]:
+                raise RuntimeError(_t("Tailscale adresinde dinlenemedi: Tailscale bağlı mı?"))
+            return d
+        if op == "tailscale_makineler":
+            j = await tailscale_json("status")
+            if j is None:
+                raise RuntimeError(_t("Bu makinede Tailscale yok ya da yanıt vermiyor"))
+            return {"makineler": tailscale_makineleri(j), "bagli": j.get("BackendState") == "Running"}
         if op in ("adb_durum", "adb_kur", "adb_esle", "adb_baglan", "adb_paylas"):
             return await self.adb_islem(op, m)
         if op == "telefon_adb":
@@ -11475,6 +11601,18 @@ class Kopru:
             ilk = json.loads(await asyncio.wait_for(ws.recv(), 10))
         except (asyncio.TimeoutError, ValueError, ConnectionClosed):
             return
+        uzak = (ws.remote_address or ("",))[0]
+        if tailnet_adresi(uzak):
+            # Tailscale'den doğrudan: yalnız bu makinenin sahibinin cihazları; anahtarı olmayan ts_esles ile alır.
+            if not await self.ts_ayni_hesap(uzak):
+                await ws.send(json.dumps({"no": ilk.get("no"), "hata": _t("Bu cihaz makinenin Tailscale hesabında değil")}))
+                await ws.close(4403, "tailscale")
+                return
+            if ilk.get("op") == "ts_esles":
+                await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {
+                    "token": self.token, "surum": SURUM, "makine": socket.gethostname(), "port": self.port}}))
+                await ws.close()
+                return
         dis = None
         if ilk.get("op") == "hello" and not secrets.compare_digest(str(ilk.get("token", "")), self.token):
             dis = self.dis_istemci_bul(str(ilk.get("token", "")))
@@ -12334,6 +12472,13 @@ class Kopru:
 
     def http(self, baglanti, istek):
         """WebSocket olmayan istekler: dosya sunumu."""
+        uzak = (baglanti.remote_address or ("",))[0]
+        if tailnet_adresi(uzak) and istek.headers.get("Upgrade", "").lower() != "websocket":
+            # Tailscale'den dosya isteği: cihazın sahibi WebSocket bağlantısında (baglanti) doğrulanmış olmalı;
+            # sağlık yoklaması serbest. WebSocket el sıkışması geçer, kimliğe baglanti bakar.
+            k = self._ts_kimlik.get(uzak)
+            if urllib.parse.urlsplit(istek.path).path != "/saglik" and not (k and k[1]):
+                return Response(403, "Forbidden", Headers([("Content-Type", "text/plain")]), b"yetkisiz")
         if istek.headers.get("Upgrade", "").lower() == "websocket":
             # Tarayıcıdaki bir sayfa (önizleme dahil) WebSocket açarken Origin gönderir; Atölye ve izinli
             # uygulamalar göndermez. Sayfadan köprüye bağlanılamasın.
@@ -12447,6 +12592,7 @@ async def ana(port: int, token: str):
     asyncio.get_running_loop().create_task(k.kuyruk_dongusu())
     asyncio.get_running_loop().create_task(k.kimlik_dongusu())
     asyncio.get_running_loop().create_task(k.ts_dongusu())
+    asyncio.get_running_loop().create_task(k.ts_dinleyici_dongusu())
     yerel_kimlik_yardimcisi_kur()
     dur = asyncio.get_running_loop().create_future()
     for s in (signal.SIGINT, signal.SIGTERM):
@@ -13577,6 +13723,11 @@ EN = {
     'eşleştirme portu ve 6 haneli kod gerekli': 'the pairing port and the 6-digit code are required',
     'eşleşme olmadı: {m}': 'pairing failed: {m}',
     'geçersiz adb portu': 'invalid adb port',
+    "Bu cihaz makinenin Tailscale hesabında değil": "This device isn't in the machine's Tailscale account",
+    "telefondaki köprü Tailscale'de dinlemez": "the phone's bridge doesn't listen on Tailscale",
+    'Bu makinede Tailscale kurulu değil': 'Tailscale is not installed on this machine',
+    'Tailscale adresinde dinlenemedi: Tailscale bağlı mı?': "Couldn't listen on the Tailscale address: is Tailscale connected?",
+    'Bu makinede Tailscale yok ya da yanıt vermiyor': "Tailscale isn't on this machine or isn't responding",
     "[Atölye'nin notu, kullanıcı görmez: kullanıcının Android telefonu adb ile bu makineye bağlandı. "
     "Telefon gereken işte (flutter run, adb install, logcat, ekran görüntüsü) komutu "
     "ADB_SERVER_SOCKET={adres} ile çalıştır; adres değişirse {dosya} dosyasının ilk satırında. "
