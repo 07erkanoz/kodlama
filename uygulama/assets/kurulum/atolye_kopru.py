@@ -56,7 +56,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.48.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.48.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi"]
@@ -5277,8 +5277,10 @@ class Oturum:
     # --- köprünün kendi onayları: Atölye'nin araçları (makineler → başka makinedeki MCP'nin değiştiren
     # aracı) çalışmadan önce kullanıcıya sorar. Kart, bildirim, widget ve Yankı'da sesle onay aynı yoldan.
 
-    async def kopru_onayi(self, arac: str, ozet: str, girdi) -> str:
-        if self.mod == "serbest" or self.izinli(arac):
+    async def kopru_onayi(self, arac: str, ozet: str, girdi, her_zaman_sor: bool = False) -> str:
+        """her_zaman_sor: serbest kipte ve "hep izin ver"den sonra da kart çıkar (kullanıcının başka yerde
+        verdiği bir kararı geri alacak eylemler için)."""
+        if not her_zaman_sor and (self.mod == "serbest" or self.izinli(arac)):
             return "hep"
         self._kopru_no = getattr(self, "_kopru_no", 0) + 1
         rid = f"kp{self._kopru_no}{uuid.uuid4().hex[:4]}"
@@ -9348,7 +9350,7 @@ class Kopru:
                 raise PermissionError(_t("Kullanıcı bilgisayar kontrolüne izin vermedi; ekranı kullanma."))
             o.ekran_izinli = True
         if (lifeos := lifeos_ekrani()) is not None:
-            return await self._lifeos_ekran(lifeos, op, m)
+            return await self._lifeos_ekran(o, lifeos, op, m)
         if TERMUX and not ANDROID_EKRAN:
             # Ajan başka bir uygulama açınca Atölye arka plana düşer; bağlantısı kısa süre kopabilir: geri gelsin
             for _ in range(30):
@@ -9405,11 +9407,11 @@ class Kopru:
              "double": m.get("cift"), "terminal": m.get("terminal"), "seconds": m.get("sure")}
         return {k: v for k, v in a.items() if v is not None and v != ""}
 
-    async def _lifeos_ekran(self, exe: str, op: str, m: dict) -> dict:
+    async def _lifeos_ekran(self, o, exe: str, op: str, m: dict) -> dict:
         """LifeOS'ta ekran istekleri LifeOS'un ekran araçlarına gider (lifeos mcp sun); cevabı (metin ve resim)
-        ajana olduğu gibi döner. Atölye'nin ayarı açıksa LifeOS'unki de açılır: kullanıcı bilgisayar kontrolünü
-        Atölye'de açtı, ikinci bir yerde yeniden açması gerekmesin. (Her istekte sorulmaz: LifeOS "kapalı" derse
-        açılıp istek bir kez yinelenir; kapalıyken araç hiçbir şey yapmadan reddettiği için yinelemek güvenli.)"""
+        ajana olduğu gibi döner. LifeOS'ta bilgisayar kontrolünü yalnız kullanıcı açar: LifeOS "kapalı" derse
+        (Yankı'dan ya da komut satırından kapatılmış olabilir) kendiliğinden açılmaz, Atölye'de kullanıcıya sorulur;
+        izin verirse açılıp istek bir kez yinelenir (kapalıyken araç hiçbir şey yapmadan reddettiği için güvenli)."""
         if op == "ekran_ogeleri":
             ad, a = "screen_elements", {}
         elif op == "ekran_goruntusu":
@@ -9437,6 +9439,11 @@ class Kopru:
         except RuntimeError as e:
             if "ekran denetim aç" not in str(e):
                 raise
+        karar = await o.kopru_onayi(_t("LifeOS bilgisayar kontrolü"),
+                                    _t("Bilgisayar kontrolü LifeOS'ta kapalı. {ajan} için açılsın mı?",
+                                       ajan=ajanin_adi(o.ajan)), {}, her_zaman_sor=True)
+        if karar not in ("izin", "hep"):
+            raise PermissionError(_t("Bilgisayar kontrolü LifeOS'ta kapalı ve kullanıcı açmadı; ekranı kullanma."))
         await calistir([exe, "ekran", "denetim", "aç"], sure=15, ortam=masaustu_ortami())
         return {"icerik": await LIFEOS_EKRAN.cagir(exe, ad, a)}
 
@@ -13109,6 +13116,12 @@ EN = {
         '{ajan} wants to see your screen and use the mouse and keyboard',
     'Kullanıcı bilgisayar kontrolüne izin vermedi; ekranı kullanma.':
         "The user didn't allow computer control; don't use the screen.",
+    'LifeOS bilgisayar kontrolü':
+        'LifeOS computer control',
+    "Bilgisayar kontrolü LifeOS'ta kapalı. {ajan} için açılsın mı?":
+        'Computer control is off in LifeOS. Turn it on for {ajan}?',
+    "Bilgisayar kontrolü LifeOS'ta kapalı ve kullanıcı açmadı; ekranı kullanma.":
+        "Computer control is off in LifeOS and the user didn't turn it on; don't use the screen.",
     'Önce ekran_goruntusu al; koordinatlar ona göre verilir.':
         'Take ekran_goruntusu first; coordinates are relative to it.',
     'Koordinat görüntünün dışında ({g}x{y})':
