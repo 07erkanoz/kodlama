@@ -56,10 +56,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.50.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.51.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -4840,6 +4840,80 @@ async def port_acik(port: int) -> bool:
         return False
 
 
+# ---------------------------------------------------------------- telefonun adb'si
+#
+# Telefonda (Termux) android-tools'un adb'si kablosuz hata ayıklamayla telefonun kendisine bağlanır; bu adb
+# sunucusu (127.0.0.1:5037) ters SSH tüneliyle kullanıcının seçtiği makineye (ör. ofis köprüsü) açılır. O
+# makinedeki ajanlar ADB_SERVER_SOCKET=tcp:127.0.0.1:PORT ile telefonu bağlı bir cihaz gibi kullanır: flutter
+# run, logcat, adb install. Tünel kopuk anahtarla (permitopen yalnız -L'yi sınırlar) açılır; makinede yalnız
+# 127.0.0.1'den erişilir.
+ADB_SUNUCU_PORTU = 5037
+ADB_UZAK_PORTLAR = range(15037, 15047)
+
+
+def adb_cihazlari(cikti: str) -> list[dict]:
+    """`adb devices -l` çıktısı → [{seri, durum, model}]."""
+    out = []
+    for satir in cikti.splitlines()[1:]:
+        p = satir.split()
+        if len(p) < 2 or p[0].startswith("*"):
+            continue
+        model = next((x.split(":", 1)[1] for x in p[2:] if x.startswith("model:")), "")
+        out.append({"seri": p[0], "durum": p[1], "model": model.replace("_", " ")})
+    return out
+
+
+def adb_baglanti_portlari(cikti: str) -> list[int]:
+    """`adb mdns services` çıktısından kablosuz hata ayıklamanın bağlantı portları (_adb-tls-connect)."""
+    return [int(m.group(1)) for m in re.finditer(r"_adb-tls-connect\._tcp\.?\s+[\d.]+:(\d+)", cikti)]
+
+
+class AdbTuneli:
+    """Telefondaki adb sunucusunu bir makineye açan ters tünel (ssh -N -R 127.0.0.1:P:127.0.0.1:5037). Makinede
+    boş bir port bulunana dek ADB_UZAK_PORTLAR denenir."""
+
+    def __init__(self, s: dict):
+        self.s = s
+        self.port: int | None = None
+        self.surec: asyncio.subprocess.Process | None = None
+
+    @property
+    def acik(self) -> bool:
+        return self.surec is not None and self.surec.returncode is None
+
+    async def ac(self) -> int:
+        s = etkin(self.s)
+        son = ""
+        for p in ADB_UZAK_PORTLAR:
+            args = ["ssh", "-N", *_atlama_secenegi(s), "-i", str(KOPRU_ANAHTAR), "-o", "IdentitiesOnly=yes",
+                    "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "StrictHostKeyChecking=accept-new",
+                    "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
+                    "-R", f"127.0.0.1:{p}:127.0.0.1:{ADB_SUNUCU_PORTU}", "-p", str(s.get("port") or 22),
+                    _ssh_adres(s)]
+            surec = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.DEVNULL,
+                                                         stdout=asyncio.subprocess.DEVNULL,
+                                                         stderr=asyncio.subprocess.PIPE)
+            try:
+                # ExitOnForwardFailure: port doluysa ssh girişten hemen sonra çıkar; çıkmadıysa tünel açık.
+                await asyncio.wait_for(surec.wait(), 6)
+            except asyncio.TimeoutError:
+                self.surec, self.port = surec, p
+                return p
+            son = (await surec.stderr.read()).decode(errors="replace") if surec.stderr else ""
+            if "forwarding failed" not in son.lower() and "remote port" not in son.lower():
+                raise await ssh_hatasi(self.s, son, _t("adb tüneli açılamadı"))
+        raise RuntimeError(_t("adb tüneli açılamadı: makinede boş port yok ({son})", son=kisa(son.strip(), 200)))
+
+    async def kapat(self):
+        if self.surec and self.surec.returncode is None:
+            self.surec.kill()
+            try:
+                await asyncio.wait_for(self.surec.wait(), 5)
+            except asyncio.TimeoutError:
+                pass
+        self.surec = None
+
+
 class Tunel:
     """Bir sunucudaki köprüye tünel (ssh -N -L): kapanırsa yeniden açılır, kapat() denene dek."""
 
@@ -5958,6 +6032,13 @@ ATOLYE_UZAK_NOTU = (
 )
 
 
+TELEFON_ADB_NOTU = (
+    "Kullanıcı Android telefonunu adb ile bu makineye bağladıysa {dosya} dosyasının ilk satırında adb sunucusunun "
+    "adresi yazar (ör. tcp:127.0.0.1:15037). Telefonda bir şey gerekirse (flutter run, adb install, logcat, ekran "
+    "görüntüsü) komutu ADB_SERVER_SOCKET=$(head -1 {dosya}) ile çalıştır; dosya yoksa telefon bağlı değildir. "
+    "adb kill-server ya da adb disconnect çalıştırma: telefonun bağlantısını koparır."
+)
+
 TASARIM_NOTU = (
     "HTML mockup ya da ekran tasarımı hazırlarsan oturumlar aracının tasarim_goster işleviyle kullanıcıya "
     "göster: Atölye'de cihaz çerçevesinde önizler, sayfaya not bırakabilir. Yalnız göstermek için PNG'ye çevirme."
@@ -5970,7 +6051,8 @@ def atolye_notu(o: "Oturum") -> str:
         return ""
     if o.sunucu:
         return _t(ATOLYE_UZAK_NOTU)
-    return _t(ATOLYE_NOTU) + ("\n- " + _t(TASARIM_NOTU) if oturum_mcp_tanimi(o) else "")
+    return (_t(ATOLYE_NOTU) + ("\n- " + _t(TASARIM_NOTU) if oturum_mcp_tanimi(o) else "")
+            + ("" if TERMUX else "\n- " + _t(TELEFON_ADB_NOTU, dosya=str(EV / "telefon_adb"))))
 
 
 def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
@@ -8000,6 +8082,7 @@ class Kopru:
         self.giris_sorunlari: dict[str, tuple[str, float]] = {}
         self.terminaller: dict[str, Terminal] = {}
         self.tuneller: dict[str, Tunel] = {}  # sunucu adı → başka makinedeki köprüye tünel
+        self.adb_tuneli: AdbTuneli | None = None  # telefonda: adb'yi kullanıcının ofis makinesine açan ters tünel
         (EV / "kayit").mkdir(parents=True, exist_ok=True)
         KOK.mkdir(parents=True, exist_ok=True)
         self._yukle()
@@ -9721,6 +9804,113 @@ class Kopru:
             raise ValueError(_t("bilinmeyen ekran eylemi"))
         return {}
 
+    async def _adb(self, *args, sure: float = 30) -> tuple[int, str, str]:
+        return await calistir(["adb", *args], sure=sure)
+
+    async def adb_durumu(self) -> dict:
+        t = self.adb_tuneli
+        d = {"kurulu": bool(shutil.which("adb")), "cihazlar": [],
+             "paylasim": {"sunucu": t.s.get("ad"), "port": t.port} if t and t.acik else None}
+        if d["kurulu"]:
+            kod, out, _ = await self._adb("devices", "-l", sure=15)
+            if kod == 0:
+                d["cihazlar"] = adb_cihazlari(out)
+        return d
+
+    async def _adb_kendine_baglan(self, port: int | None) -> None:
+        """Kablosuz hata ayıklamanın bağlantı portuna bağlanır: verilmezse mDNS'ten bulunur. Eşleşmiş cihaza
+        adb çoğu zaman kendisi de bağlanır; bağlı bir cihaz varsa bir şey yapılmaz."""
+        if port is None:
+            if any(c["durum"] == "device" for c in (await self.adb_durumu())["cihazlar"]):
+                return
+            _, out, _ = await self._adb("mdns", "services", sure=10)
+            portlar = adb_baglanti_portlari(out)
+            if not portlar:
+                raise RuntimeError(_t("Kablosuz hata ayıklamanın bağlantı portu bulunamadı: Ayarlar'daki "
+                                      "\"IP adresi ve bağlantı noktası\" satırındaki portu yaz."))
+            port = portlar[0]
+        kod, out, err = await self._adb("connect", f"127.0.0.1:{port}", sure=20)
+        metin = (out + err).strip()
+        if kod != 0 or "connected" not in metin or "cannot" in metin or "failed" in metin:
+            raise RuntimeError(_t("adb bağlanamadı: {m}", m=kisa(metin, 300)))
+
+    async def adb_islem(self, op: str, m: dict) -> dict:
+        """Telefonda (Termux) adb: kur, kablosuz hata ayıklamayla eşleş ve bağlan, bir makineye aç."""
+        if not TERMUX:
+            raise ValueError(_t("yalnız telefondaki köprüde"))
+        if op == "adb_durum":
+            return await self.adb_durumu()
+        if op == "adb_kur":
+            kod, out, err = await calistir(["sh", "-c", "yes | pkg install -y android-tools"], sure=900,
+                                           ortam={"DEBIAN_FRONTEND": "noninteractive"})
+            if kod != 0 or not shutil.which("adb"):
+                raise RuntimeError(_t("android-tools kurulamadı: {m}", m=kisa((err or out).strip(), 400)))
+            return await self.adb_durumu()
+        if not shutil.which("adb"):
+            raise RuntimeError(_t("adb kurulu değil"))
+
+        def port_al(ad: str) -> int | None:
+            v = m.get(ad)
+            if v in (None, ""):
+                return None
+            try:
+                p = int(v)
+            except (TypeError, ValueError):
+                raise ValueError(_t("port bir sayı olmalı"))
+            if not 1 <= p <= 65535:
+                raise ValueError(_t("port bir sayı olmalı"))
+            return p
+
+        if op == "adb_esle":
+            port, kod_ = port_al("port"), str(m.get("kod") or "").strip()
+            if port is None or not re.fullmatch(r"\d{6}", kod_):
+                raise ValueError(_t("eşleştirme portu ve 6 haneli kod gerekli"))
+            kod, out, err = await self._adb("pair", f"127.0.0.1:{port}", kod_, sure=30)
+            metin = (out + err).strip()
+            if kod != 0 or "success" not in metin.lower():
+                raise RuntimeError(_t("eşleşme olmadı: {m}", m=kisa(metin, 300)))
+            await asyncio.sleep(2)  # eşleşen cihaza adb kendisi de bağlanabilir
+            try:
+                await self._adb_kendine_baglan(port_al("baglanti_port"))
+            except RuntimeError:
+                pass  # eşleşme kalıcı: bağlanmayı uygulama ayrıca dener
+            return await self.adb_durumu()
+        if op == "adb_baglan":
+            await self._adb_kendine_baglan(port_al("port"))
+            return await self.adb_durumu()
+        # adb_paylas: adb sunucusunu bir makineye aç ya da kapat
+        if self.adb_tuneli:
+            await self.adb_tuneli.kapat()
+            self.adb_tuneli = None
+        if not m.get("acik"):
+            return await self.adb_durumu()
+        s = self.sunucular().get(m.get("sunucu") or "")
+        if not s:
+            raise ValueError(_t("sunucu bulunamadı"))
+        if not KOPRU_ANAHTAR.exists():
+            raise RuntimeError(_t("tünel anahtarı yok: önce bu sunucu için köprü profilini oluştur"))
+        await self._adb("start-server", sure=20)
+        t = AdbTuneli(s)
+        await t.ac()
+        self.adb_tuneli = t
+        return await self.adb_durumu()
+
+    def telefon_adb_ayarla(self, m: dict) -> dict:
+        """Ofis makinesinde: telefonun adb'si bu makinede 127.0.0.1:PORT'ta (uygulama telefondan bildirir).
+        Ajanlar adresi EV/telefon_adb dosyasından okur (atolye_notu söyler); port yoksa dosya silinir."""
+        f = EV / "telefon_adb"
+        port = m.get("port")
+        if not port:
+            f.unlink(missing_ok=True)
+            return {"adres": None}
+        port = int(port)
+        if port not in ADB_UZAK_PORTLAR:
+            raise ValueError(_t("geçersiz adb portu"))
+        adres = f"tcp:127.0.0.1:{port}"
+        cihaz = re.sub(r"[^\w .-]", "", str(m.get("cihaz") or ""))[:60]
+        f.write_text(adres + ("\n" + cihaz if cihaz else "") + "\n")
+        return {"adres": adres}
+
     async def tasarim_goster(self, o: "Oturum", yollar, baslik: str, cihaz: str) -> dict:
         """Ajanın "tasarim_goster" aracı: HTML mockup'ları (ya da görselleri) kullanıcının sohbetine önizleme
         kartı olarak koyar; kullanıcı Atölye'de cihaz çerçevesinde gezer, sayfaya not bırakıp ajana gönderir."""
@@ -10748,6 +10938,10 @@ class Kopru:
             await t.ac()
             self.tuneller[ad] = t
             return {"port": t.yerel_port}
+        if op in ("adb_durum", "adb_kur", "adb_esle", "adb_baglan", "adb_paylas"):
+            return await self.adb_islem(op, m)
+        if op == "telefon_adb":
+            return self.telefon_adb_ayarla(m)
         if op == "tunel_kapat":
             t = self.tuneller.pop(m.get("sunucu") or "", None)
             if t:
@@ -13336,6 +13530,29 @@ EN = {
     "Bilgisayar kontrolü LifeOS'ta kapalı ve kullanıcı açmadı; ekranı kullanma.":
         "Computer control is off in LifeOS and the user didn't turn it on; don't use the screen.",
     'metin boş': 'text is empty',
+    "Kullanıcı Android telefonunu adb ile bu makineye bağladıysa {dosya} dosyasının ilk satırında adb sunucusunun "
+    "adresi yazar (ör. tcp:127.0.0.1:15037). Telefonda bir şey gerekirse (flutter run, adb install, logcat, ekran "
+    "görüntüsü) komutu ADB_SERVER_SOCKET=$(head -1 {dosya}) ile çalıştır; dosya yoksa telefon bağlı değildir. "
+    "adb kill-server ya da adb disconnect çalıştırma: telefonun bağlantısını koparır.":
+        "If the user has connected their Android phone to this machine over adb, the first line of {dosya} holds "
+        "the adb server address (e.g. tcp:127.0.0.1:15037). When you need the phone (flutter run, adb install, "
+        "logcat, screenshots), run the command with ADB_SERVER_SOCKET=$(head -1 {dosya}); if the file doesn't "
+        "exist, the phone isn't connected. Don't run adb kill-server or adb disconnect: it breaks the phone's "
+        "connection.",
+    'adb tüneli açılamadı': "couldn't open the adb tunnel",
+    'adb tüneli açılamadı: makinede boş port yok ({son})': "couldn't open the adb tunnel: no free port on the machine ({son})",
+    "Kablosuz hata ayıklamanın bağlantı portu bulunamadı: Ayarlar'daki "
+    "\"IP adresi ve bağlantı noktası\" satırındaki portu yaz.":
+        "Couldn't find the wireless debugging connection port: enter the port from the \"IP address & Port\" "
+        "line in Settings.",
+    'adb bağlanamadı: {m}': "adb couldn't connect: {m}",
+    'yalnız telefondaki köprüde': 'only on the phone bridge',
+    'android-tools kurulamadı: {m}': "couldn't install android-tools: {m}",
+    'adb kurulu değil': 'adb is not installed',
+    'port bir sayı olmalı': 'port must be a number',
+    'eşleştirme portu ve 6 haneli kod gerekli': 'the pairing port and the 6-digit code are required',
+    'eşleşme olmadı: {m}': 'pairing failed: {m}',
+    'geçersiz adb portu': 'invalid adb port',
     "HTML mockup ya da ekran tasarımı hazırlarsan oturumlar aracının tasarim_goster işleviyle kullanıcıya "
     "göster: Atölye'de cihaz çerçevesinde önizler, sayfaya not bırakabilir. Yalnız göstermek için PNG'ye çevirme.":
         "If you make HTML mockups or screen designs, show them to the user with the tasarim_goster function of "

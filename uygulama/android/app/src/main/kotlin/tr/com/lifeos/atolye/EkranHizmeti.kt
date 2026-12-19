@@ -399,6 +399,20 @@ class EkranKanali(private val etkinlik: Activity, haberci: BinaryMessenger) {
                 result.success(true)
                 return@setMethodCallHandler
             }
+            if (call.method == "gelistiriciAc") {
+                // Kablosuz hata ayıklamanın eşleştirme kodu penceresi Ayarlar arka plana düşünce kapanır:
+                // bölünmüş ekrandaysa Ayarlar yan tarafta açılsın, kod Atölye'ye yazılırken görünsün.
+                val niyet = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+                try {
+                    etkinlik.startActivity(niyet)
+                    result.success(true)
+                } catch (e: Exception) {
+                    etkinlik.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    result.success(false)
+                }
+                return@setMethodCallHandler
+            }
             val h = EkranHizmeti.etkin
             if (h == null) {
                 result.error("ekran", Dil.m(etkinlik, "Atölye'nin erişilebilirlik hizmeti kapalı: telefonda Ayarlar > " +

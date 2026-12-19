@@ -231,6 +231,12 @@ class Calisma extends ChangeNotifier {
     }
   }
 
+  /// Bu cihazın köprüsüne bir istek (etkin profil başka makinedeyken de).
+  Future<Map<String, dynamic>> yereldeIste(
+    String op, [
+    Map<String, dynamic> arg = const {},
+  ]) => _yerelde((y) => y.iste(op, arg));
+
   /// Her [baslat] çağrısının numarası: beklerken başka bir profil seçilirse
   /// (yeni bir baslat) eskisi yarıda bırakılır, eski tünelin istemcisi kurulmaz.
   int _nesil = 0;

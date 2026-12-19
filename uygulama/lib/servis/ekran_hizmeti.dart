@@ -35,6 +35,9 @@ class EkranHizmeti {
   /// Telefonun Erişilebilirlik ayarlarını açar.
   static Future<void> ayarAc() => _kanal.invokeMethod('ayarAc');
 
+  /// Geliştirici seçeneklerini açar (bölünmüş ekrandaysa yan tarafta).
+  static Future<void> gelistiriciAc() => _kanal.invokeMethod('gelistiriciAc');
+
   /// Köprünün istediği işlem (goruntu, dokun, kaydir, yaz, tus).
   static Future<dynamic> cagir(String islem, Map<String, dynamic> arg) =>
       _kanal.invokeMethod(islem, arg);

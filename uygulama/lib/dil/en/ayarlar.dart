@@ -547,4 +547,18 @@ const Map<String, String> enAyarlar = {
       "Only turns that change files are reviewed.",
   "Planlar da incelenir": "Plans are reviewed too",
   "Plan kipinde biten plan, uygulanmadan önce bir kez eleştirilir: en çok 5 dayanaklı itiraz; yazan planı günceller.": "A plan finished in Plan mode is critiqued once before it is applied: at most 5 grounded objections; the writer updates the plan.",
+  "Telefonu makineye bağla (adb)": "Connect the phone to the machine (adb)",
+  "{makine} makinesindeki ajanlar bu telefonu kabloyla bağlı bir cihaz gibi kullanır: uygulamayı kurup çalıştırır (flutter run, hot reload), logcat'ten çökme kayıtlarını okur. Telefonun tam denetimi demektir; işin bitince kapat. Telefon Wi-Fi'ye bağlı olmalı.": "Agents on {makine} use this phone like a device plugged in with a cable: they install and run the app (flutter run, hot reload) and read crash logs from logcat. It gives full control of the phone; turn it off when you're done. The phone must be on Wi-Fi.",
+  "Termux'a adb'yi kur": "Install adb in Termux",
+  "1. Geliştirici seçenekleri › Kablosuz hata ayıklama'yı aç.\n2. \"Eşleştirme koduyla cihaz eşle\"ye dokun; çıkan port ve 6 haneli kodu buraya yaz. Ayarlar'dan çıkınca o pencere kapanır: Atölye ile Ayarlar'ı bölünmüş ekranda aç.\nDaha önce eşleştiysen yalnız \"Bağlan\"a bas.": "1. Turn on Developer options › Wireless debugging.\n2. Tap \"Pair device with pairing code\" and enter the port and the 6-digit code here. That dialog closes when you leave Settings: open Atölye and Settings in split screen.\nIf you paired before, just tap \"Connect\".",
+  "Geliştirici seçeneklerini aç": "Open Developer options",
+  "Port": "Port",
+  "Kod": "Code",
+  "Eşleş": "Pair",
+  "Bağlantı portu (boş: bul)": "Connection port (empty: find)",
+  "Bağlan": "Connect",
+  "adb bağlı: {model}": "adb connected: {model}",
+  "{makine} ajanları telefonu kullanabilsin":
+      "Let {makine} agents use the phone",
+  "Açık · makinede 127.0.0.1:{port}": "On · 127.0.0.1:{port} on the machine",
 };

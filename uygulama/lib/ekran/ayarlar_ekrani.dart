@@ -627,6 +627,11 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                     _BagliUygulamalarBolumu(calisma: c),
                   if (_k('ajanlar') && c.yetenek('ekran'))
                     _BilgisayarKontroluBolumu(calisma: c),
+                  if (_k('ajanlar') &&
+                      Termux.destekleniyor &&
+                      c.profil != null &&
+                      c.yetenek('telefon_adb'))
+                    _TelefonAdbBolumu(calisma: c),
                   if (_k('otomasyon'))
                     _Bolum(
                       simge: Icons.schedule_outlined,
@@ -4405,6 +4410,239 @@ class _PlanBolumuState extends State<_PlanBolumu> {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Telefonu adb ile köprünün makinesine (ör. ofis) bağlamak: telefondaki
+/// Termux'un adb'si kablosuz hata ayıklamayla telefonun kendisine bağlanır, bu
+/// adb ters tünelle o makineye açılır; oradaki ajanlar flutter run, logcat,
+/// adb install yapabilir. Yalnız telefonda, başka makinenin köprüsüne
+/// bağlıyken görünür.
+class _TelefonAdbBolumu extends StatefulWidget {
+  const _TelefonAdbBolumu({required this.calisma});
+  final Calisma calisma;
+
+  @override
+  State<_TelefonAdbBolumu> createState() => _TelefonAdbBolumuState();
+}
+
+class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
+  Map<String, dynamic>? _d;
+  String? _hata;
+  String? _is; // sürmekte olan iş: düğmeler kilitli
+  final _eslePort = TextEditingController();
+  final _kod = TextEditingController();
+  final _baglantiPort = TextEditingController();
+
+  Calisma get c => widget.calisma;
+
+  @override
+  void initState() {
+    super.initState();
+    _yukle();
+  }
+
+  @override
+  void dispose() {
+    _eslePort.dispose();
+    _kod.dispose();
+    _baglantiPort.dispose();
+    super.dispose();
+  }
+
+  List<Map<String, dynamic>> get _bagli => [
+    for (final x in (_d?['cihazlar'] as List?) ?? const [])
+      if ((x as Map)['durum'] == 'device') x.cast<String, dynamic>(),
+  ];
+
+  Future<void> _yukle() => _yap(null, () => c.yereldeIste('adb_durum'));
+
+  Future<void> _yap(
+    String? ad,
+    Future<Map<String, dynamic>> Function() is_,
+  ) async {
+    setState(() {
+      _is = ad;
+      _hata = null;
+    });
+    try {
+      final r = await is_();
+      if (mounted) setState(() => _d = r);
+    } catch (e) {
+      if (mounted) setState(() => _hata = '$e');
+    } finally {
+      if (mounted) setState(() => _is = null);
+    }
+  }
+
+  Future<Map<String, dynamic>> _paylas(bool acik) async {
+    final sunucu = c.profil?['sunucu'];
+    if (!acik) {
+      try {
+        await c.istemci.iste('telefon_adb', {'port': null});
+      } catch (_) {}
+      return c.yereldeIste('adb_paylas', {'acik': false});
+    }
+    final r = await c.yereldeIste('adb_paylas', {
+      'sunucu': sunucu,
+      'acik': true,
+    });
+    final port = (r['paylasim'] as Map?)?['port'];
+    final model = _bagli.firstOrNull?['model'] as String? ?? '';
+    await c.istemci.iste('telefon_adb', {'port': port, 'cihaz': model});
+    return r;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final d = _d;
+    final bagli = _bagli;
+    final paylasim = d?['paylasim'] as Map?;
+    final kilit = _is != null;
+    Widget alan(TextEditingController k, String etiket, {double en = 120}) =>
+        SizedBox(
+          width: en,
+          child: TextField(
+            controller: k,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(
+              labelText: etiket,
+              isDense: true,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        );
+    return _Bolum(
+      simge: Icons.adb,
+      baslik: tx('Telefonu makineye bağla (adb)'),
+      aciklama: tx(
+        '{makine} makinesindeki ajanlar bu telefonu kabloyla bağlı bir cihaz gibi kullanır: '
+        'uygulamayı kurup çalıştırır (flutter run, hot reload), logcat\'ten çökme kayıtlarını okur. '
+        'Telefonun tam denetimi demektir; işin bitince kapat. Telefon Wi-Fi\'ye bağlı olmalı.',
+        {'makine': c.profilAdi},
+      ),
+      sag: IconButton(
+        tooltip: tx('Yenile'),
+        onPressed: kilit ? null : _yukle,
+        icon: const Icon(Icons.refresh, size: 18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (kilit) const LinearProgressIndicator(),
+          if (_hata != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text(_hata!, style: TextStyle(color: t.colorScheme.error)),
+            ),
+          if (d == null)
+            const SizedBox.shrink()
+          else if (d['kurulu'] != true)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.tonalIcon(
+                onPressed: kilit
+                    ? null
+                    : () => _yap('kur', () => c.yereldeIste('adb_kur')),
+                icon: const Icon(Icons.download),
+                label: Text(tx("Termux'a adb'yi kur")),
+              ),
+            )
+          else if (bagli.isEmpty) ...[
+            Text(
+              tx(
+                '1. Geliştirici seçenekleri › Kablosuz hata ayıklama\'yı aç.\n'
+                '2. "Eşleştirme koduyla cihaz eşle"ye dokun; çıkan port ve 6 haneli kodu buraya yaz. '
+                'Ayarlar\'dan çıkınca o pencere kapanır: Atölye ile Ayarlar\'ı bölünmüş ekranda aç.\n'
+                'Daha önce eşleştiysen yalnız "Bağlan"a bas.',
+              ),
+              style: t.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: EkranHizmeti.gelistiriciAc,
+                icon: const Icon(Icons.open_in_new, size: 18),
+                label: Text(tx('Geliştirici seçeneklerini aç')),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                alan(_eslePort, tx('Port')),
+                alan(_kod, tx('Kod'), en: 110),
+                FilledButton(
+                  onPressed: kilit
+                      ? null
+                      : () => _yap(
+                          'esle',
+                          () => c.yereldeIste('adb_esle', {
+                            'port': _eslePort.text.trim(),
+                            'kod': _kod.text.trim(),
+                          }),
+                        ),
+                  child: Text(tx('Eşleş')),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                alan(_baglantiPort, tx('Bağlantı portu (boş: bul)'), en: 200),
+                OutlinedButton(
+                  onPressed: kilit
+                      ? null
+                      : () => _yap(
+                          'baglan',
+                          () => c.yereldeIste('adb_baglan', {
+                            'port': _baglantiPort.text.trim(),
+                          }),
+                        ),
+                  child: Text(tx('Bağlan')),
+                ),
+              ],
+            ),
+          ] else ...[
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.check_circle, color: Color(0xFF22C55E)),
+              title: Text(
+                tx('adb bağlı: {model}', {
+                  'model': (bagli.first['model'] as String?)?.isNotEmpty == true
+                      ? bagli.first['model']
+                      : bagli.first['seri'],
+                }),
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                tx('{makine} ajanları telefonu kullanabilsin', {
+                  'makine': c.profilAdi,
+                }),
+              ),
+              subtitle: paylasim == null
+                  ? null
+                  : Text(
+                      tx('Açık · makinede 127.0.0.1:{port}', {
+                        'port': paylasim['port'],
+                      }),
+                    ),
+              value: paylasim != null,
+              onChanged: kilit ? null : (v) => _yap('paylas', () => _paylas(v)),
+            ),
+          ],
+        ],
       ),
     );
   }
