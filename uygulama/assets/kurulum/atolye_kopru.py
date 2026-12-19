@@ -56,10 +56,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.48.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.49.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -7920,6 +7920,7 @@ class Kopru:
         self.dis: dict = {}
         self._mcp_no = 0
         self._mcp_bekleyen: dict[int, tuple[str, asyncio.Future]] = {}  # no → (oturum, cevap)
+        self._tek_turlar: dict[tuple[int, object], asyncio.subprocess.Process] = {}  # (id(ws), no) → süreç
         # Olay sırası: her yayına artan bir numara verilir, son olaylar tamponda
         # durur. Bağlantısı kopan uygulama "son gördüğüm şu" der, arası yeniden
         # gönderilir. Kimlik köprü her açıldığında değişir (sıra baştan başlar).
@@ -10022,20 +10023,37 @@ class Kopru:
         except (OSError, ValueError):
             return {}
 
+    _surumler: dict = {}  # yol → ((gerçek yol, mtime), sürüm)
+
+    async def _ajan_surumu(self, yol: str) -> str | None:
+        """`ajan --version`; dosya değişmedikçe önbellekten (Termux'ta dört ajanı her seferinde çalıştırmak
+        saniyeler sürüyordu). Ajan güncellenince gerçek dosyanın mtime'ı değişir, sürüm yeniden okunur."""
+        try:
+            gercek = os.path.realpath(yol)
+            anahtar = (gercek, os.stat(gercek).st_mtime_ns)
+        except OSError:
+            anahtar = None
+        if anahtar and (k := self._surumler.get(yol)) and k[0] == anahtar:
+            return k[1]
+        surum = None
+        try:
+            p = await asyncio.create_subprocess_exec(yol, "--version", stdout=asyncio.subprocess.PIPE,
+                                                     stderr=asyncio.subprocess.DEVNULL)
+            o, _ = await asyncio.wait_for(p.communicate(), 15)
+            surum = o.decode().strip().splitlines()[0] if o else None
+        except (OSError, asyncio.TimeoutError, IndexError):
+            pass
+        if anahtar and surum:
+            self._surumler[yol] = (anahtar, surum)
+        return surum
+
     async def ajanlar(self):
-        out = []
         kullanici_path_ekle()  # köprü açıkken kurulan ajan (ör. ~/.opencode/bin) yeniden başlatmadan bulunsun
-        for ad in ("claude", "codex", "agy", "opencode"):
-            yol = shutil.which(ad)
-            surum = None
-            if yol:
-                try:
-                    p = await asyncio.create_subprocess_exec(yol, "--version", stdout=asyncio.subprocess.PIPE,
-                                                             stderr=asyncio.subprocess.DEVNULL)
-                    o, _ = await asyncio.wait_for(p.communicate(), 15)
-                    surum = o.decode().strip().splitlines()[0] if o else None
-                except (OSError, asyncio.TimeoutError, IndexError):
-                    pass
+        adlar = ("claude", "codex", "agy", "opencode")
+        yollar = [shutil.which(ad) for ad in adlar]
+        surumler = await asyncio.gather(*(self._ajan_surumu(y) if y else asyncio.sleep(0) for y in yollar))
+        out = []
+        for ad, yol, surum in zip(adlar, yollar, surumler):
             sorun = self.giris_sorunlari.get(ad)
             out.append({"ad": ad, "kurulu": bool(yol), "surum": surum, "giris": giris_var(ad),
                         "hesap": giris_hesabi(ad), "giris_sorunu": sorun[0] if sorun else None})
@@ -10296,7 +10314,7 @@ class Kopru:
 
     async def istek(self, ws, m: dict):
         if ws in self.dis:
-            return await self.dis_istek(self.dis[ws], m)
+            return await self.dis_istek(self.dis[ws], m, ws)
         op = m.get("op")
         if op == "istemci_mcp":
             return await self.istemci_mcp(m)
@@ -11819,6 +11837,8 @@ class Kopru:
         finally:
             self.istemciler.discard(ws)
             self.dis.pop(ws, None)
+            for k in [k for k in self._tek_turlar if k[0] == id(ws)]:  # uygulama gitti: yanıtı bekleyen yok
+                asyncio.create_task(grubu_kapat(self._tek_turlar.pop(k)))
 
     async def istemci_mcp(self, m: dict) -> dict:
         """--istemci-mcp sürecinden gelen bir MCP mesajı: oturumun sahibi uygulamaya "mcp" olayı olarak gider,
@@ -11853,11 +11873,90 @@ class Kopru:
 
     DIS_ISLEMLER = {"gonder", "durdur", "onay", "gecmis", "oturum_sil"}
 
-    async def dis_istek(self, paket: str, m: dict):
+    async def tek_tur(self, paket: str, m: dict, ws) -> dict:
+        """Uygulamanın kısa sorusu: araçsız, oturumsuz tek bir yanıt (claude -p / codex exec). Tam oturumdaki
+        ayarlar, eklentiler, MCP'ler ve Atölye rehberi yüklenmez: soğuk başlangıç kısa, fazladan jeton yok.
+        Boş bir geçici klasörde çalışır; uygulama "tek_tur_durdur" {hedef: istek no} der ya da bağlantı
+        koparsa süreç kapatılır."""
+        ajan = m.get("ajan")
+        if ajan not in ("claude", "codex"):
+            raise ValueError(_t("ajan claude ya da codex olmalı"))
+        metin = m.get("metin")
+        if not isinstance(metin, str) or not metin.strip():
+            raise ValueError(_t("metin boş"))
+        model, effort = m.get("model") or None, m.get("effort") or None
+        if model is not None and not re.fullmatch(r"[\w.:\[\]][\w.:\[\]\-/]{0,79}", str(model)):
+            raise ValueError(_t("geçersiz model adı"))
+        if effort is not None and not re.fullmatch(r"[a-z]{1,20}", str(effort)):
+            raise ValueError(_t("geçersiz effort"))
+        try:
+            sure = min(max(float(m.get("sure") or 120), 5), 600)
+        except (TypeError, ValueError):
+            sure = 120
+        if sum(1 for k in self._tek_turlar if k[0] == id(ws)) >= 3:
+            raise RuntimeError(_t("aynı anda en fazla 3 tek tur çalışabilir"))
+        yol = shutil.which(ajan)
+        if not yol:
+            raise RuntimeError(_t("{args} kurulu değil", args=ajan))
+        klasor = Path(tempfile.mkdtemp(prefix="tek_tur_", dir=self.dis_klasor(paket)))
+        cikti = klasor.parent / f"{klasor.name}.son"  # codex'in yanıtı (klasör boş kalsın)
+        if ajan == "claude":
+            args = [yol, "-p", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config",
+                    "--setting-sources", "", *(["--model", model] if model else []),
+                    *(["--effort", effort] if effort else []), "--tools", ""]
+        else:
+            args = [yol, "exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "--color", "never",
+                    "-o", str(cikti), *(["-m", model] if model else []),
+                    *(["-c", f'model_reasoning_effort="{effort}"'] if effort else []), "-"]
+        env = {**os.environ, **KOMUT_ORTAMI, "TERM": "dumb"}
+        anahtar = (id(ws), m.get("no"))
+        p = None
+        try:
+            p = await asyncio.create_subprocess_exec(
+                *args, cwd=str(klasor), env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE, limit=16 * 1024 * 1024, start_new_session=True)
+            self._tek_turlar[anahtar] = p
+            try:
+                o, e = await asyncio.wait_for(p.communicate(metin.encode()), sure)
+            except asyncio.TimeoutError:
+                raise RuntimeError(_t("zaman aşımı ({sure} sn)", sure=int(sure)))
+            if self._tek_turlar.pop(anahtar, None) is None:
+                raise RuntimeError(_t("durduruldu"))
+            hata = (e.decode(errors="replace").strip() or o.decode(errors="replace").strip())[-2000:]
+            if ajan == "claude":
+                try:
+                    j = json.loads(o)
+                except ValueError:
+                    raise RuntimeError(hata or _t("claude yanıt vermedi"))
+                yanit = j.get("result") if isinstance(j, dict) else None
+                if not isinstance(yanit, str) or (isinstance(j, dict) and j.get("is_error")):
+                    raise RuntimeError(yanit or hata or _t("claude yanıt vermedi"))
+            else:
+                try:
+                    yanit = cikti.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    yanit = ""
+                if p.returncode != 0 or not yanit.strip():
+                    raise RuntimeError(hata or _t("codex yanıt vermedi"))
+            return {"metin": yanit.strip()}
+        finally:
+            if self._tek_turlar.pop(anahtar, None) is not None or (p and p.returncode is None):
+                await grubu_kapat(p, 2)
+            shutil.rmtree(klasor, ignore_errors=True)
+            cikti.unlink(missing_ok=True)
+
+    async def dis_istek(self, paket: str, m: dict, ws=None):
         """Başka bir uygulamanın isteği: yalnız kendi oturumlarıyla, sınırlı işlemler."""
         if paket not in self.dis_istemci_listesi():
             raise PermissionError(_t("Atölye'deki izin kaldırılmış"))
         op = m.get("op")
+        if op == "tek_tur":
+            return await self.tek_tur(paket, m, ws)
+        if op == "tek_tur_durdur":
+            p = self._tek_turlar.pop((id(ws), m.get("hedef")), None)
+            if p:
+                await grubu_kapat(p, 2)
+            return {"durdu": p is not None}
         if op == "durum":
             self.kotalari_tazele()
             return {"surum": SURUM, "ajanlar": await self.ajanlar(), "istemci": paket, "kotalar": self.kotalar,
@@ -13122,6 +13221,13 @@ EN = {
         'Computer control is off in LifeOS. Turn it on for {ajan}?',
     "Bilgisayar kontrolü LifeOS'ta kapalı ve kullanıcı açmadı; ekranı kullanma.":
         "Computer control is off in LifeOS and the user didn't turn it on; don't use the screen.",
+    'metin boş': 'text is empty',
+    'geçersiz model adı': 'invalid model name',
+    'geçersiz effort': 'invalid effort',
+    'aynı anda en fazla 3 tek tur çalışabilir': 'at most 3 single turns can run at once',
+    'durduruldu': 'stopped',
+    'claude yanıt vermedi': 'claude gave no answer',
+    'codex yanıt vermedi': 'codex gave no answer',
     'Önce ekran_goruntusu al; koordinatlar ona göre verilir.':
         'Take ekran_goruntusu first; coordinates are relative to it.',
     'Koordinat görüntünün dışında ({g}x{y})':
