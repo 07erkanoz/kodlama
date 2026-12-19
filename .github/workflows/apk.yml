@@ -122,7 +122,9 @@ jobs:
           gh release upload "apk-${{ github.run_number }}" "$RUNNER_TEMP/atolye-linux-x64.tar.gz"
 
 
+  # Windows derlemesi şimdilik kapalı (uzun sürüyor; kullanıcı 2026-12-19'da istedi). Açmak için bu if'i kaldır.
   windows:
+    if: ${{ false }}
     needs: apk
     uses: ./.github/workflows/windows.yml
     with:
