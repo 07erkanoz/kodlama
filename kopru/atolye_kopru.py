@@ -56,7 +56,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.51.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.51.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb"]
@@ -9911,6 +9911,29 @@ class Kopru:
         f.write_text(adres + ("\n" + cihaz if cihaz else "") + "\n")
         return {"adres": adres}
 
+    def telefon_adb_notu(self, o: "Oturum") -> str:
+        """Telefonun adb bağlantısı açıldı ya da kapandıysa sohbetin bir sonraki mesajına eklenecek not. Sohbet
+        önce başlamış olsa da (Codex ve Antigravity yeniden başlarken talimatları yeniden almaz) ajan bilsin.
+        Her sohbete her değişiklikte bir kez; köprü yeniden başlarsa bağlıysa bir kez daha söylenir."""
+        if TERMUX or o.sunucu or o.istemci or isinstance(o, Yardimci):
+            return ""
+        try:
+            adres = (EV / "telefon_adb").read_text().split("\n", 1)[0].strip() or None
+        except OSError:
+            adres = None
+        once = getattr(o, "_adb_bildirilen", None)
+        if adres == once:
+            return ""
+        o._adb_bildirilen = adres
+        if adres:
+            return _t("[Atölye'nin notu, kullanıcı görmez: kullanıcının Android telefonu adb ile bu makineye bağlandı. "
+                      "Telefon gereken işte (flutter run, adb install, logcat, ekran görüntüsü) komutu "
+                      "ADB_SERVER_SOCKET={adres} ile çalıştır; adres değişirse {dosya} dosyasının ilk satırında. "
+                      "adb kill-server ya da adb disconnect çalıştırma. Kullanıcı istemedikçe bundan söz etme.]\n\n",
+                      adres=adres, dosya=str(EV / "telefon_adb"))
+        return _t("[Atölye'nin notu, kullanıcı görmez: kullanıcının telefonunun adb bağlantısı kapandı; telefonu adb ile "
+                  "kullanma.]\n\n")
+
     async def tasarim_goster(self, o: "Oturum", yollar, baslik: str, cihaz: str) -> dict:
         """Ajanın "tasarim_goster" aracı: HTML mockup'ları (ya da görselleri) kullanıcının sohbetine önizleme
         kartı olarak koyar; kullanıcı Atölye'de cihaz çerçevesinde gezer, sayfaya not bırakıp ajana gönderir."""
@@ -10790,10 +10813,11 @@ class Kopru:
                 o.yay({"ev": "kullanici", "metin": metin, "ekler": ekler})
                 if ws is not None or not m.get("_ic"):
                     o._inc_sayac, o._inc_istek, o._inc_bekleyen = 0, metin, None
+            ajana = self.telefon_adb_notu(o) + metin  # sohbette görünmez, yalnız ajana gider
             if o.inceleme_acik() and not m.get("_ic"):
-                await o.gonder(inceleme_notu(o) + metin, ekler)
+                await o.gonder(inceleme_notu(o) + ajana, ekler)
             else:
-                await o.gonder(metin, ekler)
+                await o.gonder(ajana, ekler)
             return {}
         if op in ("ekran_goruntusu", "ekran_eylem", "ekran_ogeleri", "ekran_toplu"):
             return await self.ekran_istegi(op, m)
@@ -13553,6 +13577,18 @@ EN = {
     'eşleştirme portu ve 6 haneli kod gerekli': 'the pairing port and the 6-digit code are required',
     'eşleşme olmadı: {m}': 'pairing failed: {m}',
     'geçersiz adb portu': 'invalid adb port',
+    "[Atölye'nin notu, kullanıcı görmez: kullanıcının Android telefonu adb ile bu makineye bağlandı. "
+    "Telefon gereken işte (flutter run, adb install, logcat, ekran görüntüsü) komutu "
+    "ADB_SERVER_SOCKET={adres} ile çalıştır; adres değişirse {dosya} dosyasının ilk satırında. "
+    "adb kill-server ya da adb disconnect çalıştırma. Kullanıcı istemedikçe bundan söz etme.]\n\n":
+        "[Atölye's note, not shown to the user: the user's Android phone is now connected to this machine over "
+        "adb. When you need the phone (flutter run, adb install, logcat, screenshots), run the command with "
+        "ADB_SERVER_SOCKET={adres}; if the address changes, it is on the first line of {dosya}. Don't run adb "
+        "kill-server or adb disconnect. Don't mention this unless the user asks.]\n\n",
+    "[Atölye'nin notu, kullanıcı görmez: kullanıcının telefonunun adb bağlantısı kapandı; telefonu adb ile "
+    "kullanma.]\n\n":
+        "[Atölye's note, not shown to the user: the adb connection to the user's phone was closed; don't use the "
+        "phone over adb.]\n\n",
     "HTML mockup ya da ekran tasarımı hazırlarsan oturumlar aracının tasarim_goster işleviyle kullanıcıya "
     "göster: Atölye'de cihaz çerçevesinde önizler, sayfaya not bırakabilir. Yalnız göstermek için PNG'ye çevirme.":
         "If you make HTML mockups or screen designs, show them to the user with the tasarim_goster function of "
