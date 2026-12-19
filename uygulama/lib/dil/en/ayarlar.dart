@@ -585,4 +585,24 @@ const Map<String, String> enAyarlar = {
   "çevrimdışı": "offline",
   "ya da Tailscale adı (ör. ofis.tail123.ts.net)":
       "or a Tailscale name (e.g. office.tail123.ts.net)",
+  "Termux'a adb kuruluyor (bir iki dakika)…":
+      "Installing adb in Termux (a minute or two)…",
+  "Eşleştiriliyor…": "Pairing…",
+  "Telefona bağlanılıyor…": "Connecting to the phone…",
+  "{m} makinesine açılıyor…": "Opening to {m}…",
+  "Telefon bağlı: {m}": "Phone connected: {m}",
+  "Telefon bağlı değil": "Phone not connected",
+  "{m} ajanları telefonu kullanabiliyor": "{m} agents can use the phone",
+  "{m} ajanlarına açık değil": "Not open to {m} agents",
+  "Makineyle bağlantı koptu, yeniden deneniyor: {h}":
+      "Lost the connection to the machine, retrying: {h}",
+  "Ayarlar › Geliştirici seçenekleri › Kablosuz hata ayıklama › \"Eşleştirme koduyla cihaz eşleştir\"e dokun. Çıkan pencerede iki şey var: 6 haneli kod ve IP adresi:port satırı. İkisini aşağıya yaz. Pencere Ayarlar'dan çıkınca kapanır: Atölye ile Ayarlar'ı bölünmüş ekranda aç.": "Tap Settings › Developer options › Wireless debugging › \"Pair device with pairing code\". The dialog shows two things: a 6-digit code and an IP address:port line. Enter both below. The dialog closes when you leave Settings: open Atölye and Settings in split screen.",
+  "Kablosuz hata ayıklamayı aç": "Open Wireless debugging",
+  "6 haneli kod": "6-digit code",
+  "IP adresi:port": "IP address:port",
+  "Eşleşme tamam ama telefona bağlanılamadı. Kablosuz hata ayıklama ana ekranındaki \"IP adresi ve bağlantı noktası\" satırını yaz (eşleştirme penceresindekinden farklıdır).": "Paired, but couldn't connect to the phone. Enter the \"IP address & Port\" line from the main Wireless debugging screen (it differs from the pairing dialog's).",
+  "Bağlantı IP adresi:port": "Connection IP address:port",
+  "Daha önce eşleştim, yalnız bağlan": "I paired before, just connect",
+  "{m} ajanlarına aç": "Open to {m} agents",
+  "Ajanlara kapat": "Close to agents",
 };

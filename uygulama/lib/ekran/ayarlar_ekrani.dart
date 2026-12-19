@@ -4540,8 +4540,9 @@ class _TelefonAdbBolumu extends StatefulWidget {
 class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
   Map<String, dynamic>? _d;
   String? _hata;
-  String? _is; // sürmekte olan iş: düğmeler kilitli
-  final _eslePort = TextEditingController();
+  String? _is; // sürmekte olan işin adı: düğmeler kilitli, yanında yazar
+  bool _baglantiPortuGerek = false; // eşleşti ama bağlantı portu bulunamadı
+  final _port = TextEditingController();
   final _kod = TextEditingController();
   final _baglantiPort = TextEditingController();
 
@@ -4555,7 +4556,7 @@ class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
 
   @override
   void dispose() {
-    _eslePort.dispose();
+    _port.dispose();
     _kod.dispose();
     _baglantiPort.dispose();
     super.dispose();
@@ -4566,64 +4567,95 @@ class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
       if ((x as Map)['durum'] == 'device') x.cast<String, dynamic>(),
   ];
 
-  Future<void> _yukle() => _yap(null, () => c.yereldeIste('adb_durum'));
+  Future<void> _yukle() => _yap(null, () async {
+    _d = await c.yereldeIste('adb_durum');
+  });
 
-  Future<void> _yap(
-    String? ad,
-    Future<Map<String, dynamic>> Function() is_,
-  ) async {
+  Future<void> _yap(String? ad, Future<void> Function() is_) async {
     setState(() {
       _is = ad;
       _hata = null;
     });
     try {
-      final r = await is_();
-      if (mounted) setState(() => _d = r);
+      await is_();
     } catch (e) {
-      if (mounted) setState(() => _hata = '$e');
+      _hata = '$e'.replaceFirst(RegExp(r'^(Exception|KopruHatasi): '), '');
     } finally {
       if (mounted) setState(() => _is = null);
     }
   }
 
-  Future<Map<String, dynamic>> _paylas(bool acik) async {
-    final sunucu = c.profil?['sunucu'];
-    if (!acik) {
-      try {
-        await c.istemci.iste('telefon_adb', {'port': null});
-      } catch (_) {}
-      return c.yereldeIste('adb_paylas', {'acik': false});
-    }
-    final r = await c.yereldeIste('adb_paylas', {
-      'sunucu': sunucu,
-      'acik': true,
+  /// adb'yi uygulamanın o an bağlı olduğu makineye açar (SSH tünelinin ucu
+  /// ya da Tailscale'den doğrudan): telefonun köprüsü o köprüye kendisi bağlanır.
+  Future<void> _paylas(bool acik) async {
+    final i = c.istemci;
+    _d = await c.yereldeIste('adb_paylas', {
+      'acik': acik,
+      if (acik) 'hedef': {'host': i.host, 'port': i.port, 'token': i.token},
+      if (acik) 'cihaz': _bagli.firstOrNull?['model'] as String? ?? '',
     });
-    final port = (r['paylasim'] as Map?)?['port'];
-    final model = _bagli.firstOrNull?['model'] as String? ?? '';
-    await c.istemci.iste('telefon_adb', {'port': port, 'cihaz': model});
-    return r;
   }
+
+  /// Tek düğme: gerekirse adb kurulur, eşleşilir, bağlanılır ve ajanlara açılır.
+  Future<void> _eslesVeBaglan({bool eslesmeden = false}) =>
+      _yap('calisiyor', () async {
+        if (_d?['kurulu'] != true) {
+          setState(() => _is = 'kur');
+          _d = await c.yereldeIste('adb_kur');
+        }
+        if (!eslesmeden) {
+          setState(() => _is = 'esle');
+          _d = await c.yereldeIste('adb_esle', {
+            'port': _port.text.trim(),
+            'kod': _kod.text.trim(),
+          });
+        }
+        if (_bagli.isEmpty) {
+          setState(() => _is = 'baglan');
+          try {
+            _d = await c.yereldeIste('adb_baglan', {
+              'port': _baglantiPort.text.trim(),
+            });
+          } catch (e) {
+            // Eşleşme kalıcı; yalnız bağlantı portu bulunamadı.
+            _baglantiPortuGerek = true;
+            rethrow;
+          }
+        }
+        _baglantiPortuGerek = false;
+        if (_bagli.isNotEmpty) {
+          setState(() => _is = 'paylas');
+          await _paylas(true);
+        }
+      });
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
+    final r = t.colorScheme;
     final d = _d;
     final bagli = _bagli;
     final paylasim = d?['paylasim'] as Map?;
     final kilit = _is != null;
-    Widget alan(TextEditingController k, String etiket, {double en = 120}) =>
-        SizedBox(
-          width: en,
-          child: TextField(
-            controller: k,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(
-              labelText: etiket,
-              isDense: true,
-              border: const OutlineInputBorder(),
-            ),
-          ),
-        );
+    Widget adim(bool tamam, String metin, {String? alt}) => ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
+      leading: Icon(
+        tamam ? Icons.check_circle : Icons.radio_button_unchecked,
+        color: tamam ? const Color(0xFF22C55E) : r.onSurfaceVariant,
+        size: 20,
+      ),
+      title: Text(metin),
+      subtitle: alt == null ? null : Text(alt),
+    );
+    final surenIs = switch (_is) {
+      'kur' => tx("Termux'a adb kuruluyor (bir iki dakika)…"),
+      'esle' => tx('Eşleştiriliyor…'),
+      'baglan' => tx('Telefona bağlanılıyor…'),
+      'paylas' => tx('{m} makinesine açılıyor…', {'m': c.profilAdi}),
+      _ => null,
+    };
     return _Bolum(
       simge: Icons.adb,
       baslik: tx('Telefonu makineye bağla (adb)'),
@@ -4638,121 +4670,172 @@ class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
         onPressed: kilit ? null : _yukle,
         icon: const Icon(Icons.refresh, size: 18),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (kilit) const LinearProgressIndicator(),
-          if (_hata != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Text(_hata!, style: TextStyle(color: t.colorScheme.error)),
-            ),
-          if (d == null)
-            const SizedBox.shrink()
-          else if (d['kurulu'] != true)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: FilledButton.tonalIcon(
-                onPressed: kilit
-                    ? null
-                    : () => _yap('kur', () => c.yereldeIste('adb_kur')),
-                icon: const Icon(Icons.download),
-                label: Text(tx("Termux'a adb'yi kur")),
-              ),
-            )
-          else if (bagli.isEmpty) ...[
-            Text(
-              tx(
-                '1. Geliştirici seçenekleri › Kablosuz hata ayıklama\'yı aç.\n'
-                '2. "Eşleştirme koduyla cihaz eşle"ye dokun; çıkan port ve 6 haneli kodu buraya yaz. '
-                'Ayarlar\'dan çıkınca o pencere kapanır: Atölye ile Ayarlar\'ı bölünmüş ekranda aç.\n'
-                'Daha önce eşleştiysen yalnız "Bağlan"a bas.',
-              ),
-              style: t.textTheme.bodySmall,
-            ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: EkranHizmeti.gelistiriciAc,
-                icon: const Icon(Icons.open_in_new, size: 18),
-                label: Text(tx('Geliştirici seçeneklerini aç')),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
+      child: d == null
+          ? (_hata != null
+                ? Text(_hata!, style: TextStyle(color: r.error))
+                : const LinearProgressIndicator())
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                alan(_eslePort, tx('Port')),
-                alan(_kod, tx('Kod'), en: 110),
-                FilledButton(
-                  onPressed: kilit
-                      ? null
-                      : () => _yap(
-                          'esle',
-                          () => c.yereldeIste('adb_esle', {
-                            'port': _eslePort.text.trim(),
-                            'kod': _kod.text.trim(),
-                          }),
-                        ),
-                  child: Text(tx('Eşleş')),
+                // Nerede olduğun tek bakışta: üç adım.
+                adim(
+                  bagli.isNotEmpty,
+                  bagli.isNotEmpty
+                      ? tx('Telefon bağlı: {m}', {
+                          'm':
+                              (bagli.first['model'] as String?)?.isNotEmpty ==
+                                  true
+                              ? bagli.first['model']
+                              : bagli.first['seri'],
+                        })
+                      : tx('Telefon bağlı değil'),
                 ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                alan(_baglantiPort, tx('Bağlantı portu (boş: bul)'), en: 200),
-                OutlinedButton(
-                  onPressed: kilit
-                      ? null
-                      : () => _yap(
-                          'baglan',
-                          () => c.yereldeIste('adb_baglan', {
-                            'port': _baglantiPort.text.trim(),
-                          }),
-                        ),
-                  child: Text(tx('Bağlan')),
+                adim(
+                  paylasim != null,
+                  paylasim != null
+                      ? tx('{m} ajanları telefonu kullanabiliyor', {
+                          'm': c.profilAdi,
+                        })
+                      : tx('{m} ajanlarına açık değil', {'m': c.profilAdi}),
                 ),
-              ],
-            ),
-          ] else ...[
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.check_circle, color: Color(0xFF22C55E)),
-              title: Text(
-                tx('adb bağlı: {model}', {
-                  'model': (bagli.first['model'] as String?)?.isNotEmpty == true
-                      ? bagli.first['model']
-                      : bagli.first['seri'],
-                }),
-              ),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                tx('{makine} ajanları telefonu kullanabilsin', {
-                  'makine': c.profilAdi,
-                }),
-              ),
-              subtitle: paylasim == null
-                  ? null
-                  : Text(
-                      tx('Açık · makinede 127.0.0.1:{port}', {
-                        'port': paylasim['port'],
-                      }),
+                if (surenIs != null) ...[
+                  const SizedBox(height: 6),
+                  Text(surenIs, style: t.textTheme.bodySmall),
+                  const LinearProgressIndicator(),
+                ],
+                if (_hata != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(_hata!, style: TextStyle(color: r.error)),
+                  ),
+                if (d['paylasim_hatasi'] case final String h)
+                  Text(
+                    tx('Makineyle bağlantı koptu, yeniden deneniyor: {h}', {
+                      'h': h,
+                    }),
+                    style: t.textTheme.bodySmall?.copyWith(color: r.error),
+                  ),
+                const SizedBox(height: 8),
+                if (bagli.isEmpty) ...[
+                  Text(
+                    tx(
+                      'Ayarlar › Geliştirici seçenekleri › Kablosuz hata ayıklama › '
+                      '"Eşleştirme koduyla cihaz eşleştir"e dokun. Çıkan pencerede iki '
+                      'şey var: 6 haneli kod ve IP adresi:port satırı. İkisini aşağıya yaz. '
+                      'Pencere Ayarlar\'dan çıkınca kapanır: Atölye ile Ayarlar\'ı '
+                      'bölünmüş ekranda aç.',
                     ),
-              value: paylasim != null,
-              onChanged: kilit ? null : (v) => _yap('paylas', () => _paylas(v)),
+                    style: t.textTheme.bodySmall,
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: EkranHizmeti.gelistiriciAc,
+                      icon: const Icon(Icons.open_in_new, size: 18),
+                      label: Text(tx('Kablosuz hata ayıklamayı aç')),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _kod,
+                          keyboardType: TextInputType.number,
+                          maxLength: 6,
+                          decoration: InputDecoration(
+                            labelText: tx('6 haneli kod'),
+                            isDense: true,
+                            counterText: '',
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: _port,
+                          keyboardType: TextInputType.url,
+                          decoration: InputDecoration(
+                            labelText: tx('IP adresi:port'),
+                            hintText: '192.168.1.5:37145',
+                            isDense: true,
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_baglantiPortuGerek) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      tx(
+                        'Eşleşme tamam ama telefona bağlanılamadı. Kablosuz hata ayıklama '
+                        'ana ekranındaki "IP adresi ve bağlantı noktası" satırını yaz '
+                        '(eşleştirme penceresindekinden farklıdır).',
+                      ),
+                      style: t.textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: _baglantiPort,
+                      keyboardType: TextInputType.url,
+                      decoration: InputDecoration(
+                        labelText: tx('Bağlantı IP adresi:port'),
+                        isDense: true,
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: kilit
+                            ? null
+                            : () => _eslesVeBaglan(
+                                eslesmeden: _baglantiPortuGerek,
+                              ),
+                        icon: const Icon(Icons.link),
+                        label: Text(
+                          _baglantiPortuGerek ? tx('Bağlan') : tx('Bağla'),
+                        ),
+                      ),
+                      if (!_baglantiPortuGerek)
+                        TextButton(
+                          onPressed: kilit
+                              ? null
+                              : () => _eslesVeBaglan(eslesmeden: true),
+                          child: Text(tx('Daha önce eşleştim, yalnız bağlan')),
+                        ),
+                    ],
+                  ),
+                ] else if (paylasim == null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilledButton.icon(
+                      onPressed: kilit
+                          ? null
+                          : () => _yap('paylas', () => _paylas(true)),
+                      icon: const Icon(Icons.share),
+                      label: Text(tx('{m} ajanlarına aç', {'m': c.profilAdi})),
+                    ),
+                  )
+                else
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: kilit
+                          ? null
+                          : () => _yap('paylas', () => _paylas(false)),
+                      icon: const Icon(Icons.link_off),
+                      label: Text(tx('Ajanlara kapat')),
+                    ),
+                  ),
+              ],
             ),
-          ],
-        ],
-      ),
     );
   }
 }

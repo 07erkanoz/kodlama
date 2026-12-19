@@ -22,9 +22,11 @@ from collections import deque
 import asyncio
 import base64
 import codecs
+import contextlib
 import csv
 import hashlib
 import ipaddress
+import itertools
 import io
 import json
 import mimetypes
@@ -57,7 +59,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.52.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.52.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan"]
@@ -4925,50 +4927,106 @@ def adb_baglanti_portlari(cikti: str) -> list[int]:
     return [int(m.group(1)) for m in re.finditer(r"_adb-tls-connect\._tcp\.?\s+[\d.]+:(\d+)", cikti)]
 
 
-class AdbTuneli:
-    """Telefondaki adb sunucusunu bir makineye açan ters tünel (ssh -N -R 127.0.0.1:P:127.0.0.1:5037). Makinede
-    boş bir port bulunana dek ADB_UZAK_PORTLAR denenir."""
+ADB_PARCA = 64 * 1024
 
-    def __init__(self, s: dict):
-        self.s = s
-        self.port: int | None = None
-        self.surec: asyncio.subprocess.Process | None = None
+
+class AdbKanali:
+    """Telefonda: adb sunucusunu (127.0.0.1:5037) Atölye köprülerinin kendi bağlantısıyla bir makineye açar. Telefonun
+    köprüsü o makinenin köprüsüne WebSocket'le bağlanır (SSH tünelinin ucundan ya da Tailscale'den doğrudan;
+    uygulama o anki adresi verir). Makinedeki köprü 127.0.0.1:PORT'ta dinler, her TCP bağlantısını bu kanaldan
+    telefona taşır: {"ac": n} / {"kapat": n} ve ikili çerçeveler (4 bayt akış no + veri). Kanal koparsa (Wi-Fi
+    değişti, makine yeniden başladı) kapat() denene dek 5 sn arayla yeniden bağlanır."""
+
+    def __init__(self, host: str, port: int, token: str, cihaz: str):
+        self.host, self.hport, self.token, self.cihaz = host, port, token, cihaz
+        self.port: int | None = None  # makinedeki adb portu
+        self.hata = ""
+        self._ws = None
+        self._gorev: asyncio.Task | None = None
+        self._kapali = False
 
     @property
     def acik(self) -> bool:
-        return self.surec is not None and self.surec.returncode is None
+        return self._ws is not None and self.port is not None
+
+    async def _baglan(self):
+        from websockets.asyncio.client import connect
+        ws = await connect(f"ws://{self.host}:{self.hport}", max_size=64 * 1024 * 1024, open_timeout=10,
+                           ping_interval=20, ping_timeout=60)
+        await ws.send(json.dumps({"no": 1, "op": "hello", "token": self.token, "abone": False,
+                                  "adb_kanal": {"cihaz": self.cihaz}}))
+        y = json.loads(await asyncio.wait_for(ws.recv(), 15))
+        port = (y.get("sonuc") or {}).get("port")
+        if y.get("hata") or not port:
+            await ws.close()
+            raise RuntimeError(y.get("hata") or _t("makinedeki köprü adb kanalını tanımıyor: köprüyü güncelle"))
+        self._ws, self.port, self.hata = ws, int(port), ""
 
     async def ac(self) -> int:
-        s = etkin(self.s)
-        son = ""
-        for p in ADB_UZAK_PORTLAR:
-            args = ["ssh", "-N", *_atlama_secenegi(s), "-i", str(KOPRU_ANAHTAR), "-o", "IdentitiesOnly=yes",
-                    "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "StrictHostKeyChecking=accept-new",
-                    "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
-                    "-R", f"127.0.0.1:{p}:127.0.0.1:{ADB_SUNUCU_PORTU}", "-p", str(s.get("port") or 22),
-                    _ssh_adres(s)]
-            surec = await asyncio.create_subprocess_exec(*args, stdin=asyncio.subprocess.DEVNULL,
-                                                         stdout=asyncio.subprocess.DEVNULL,
-                                                         stderr=asyncio.subprocess.PIPE)
+        await self._baglan()
+        self._gorev = asyncio.create_task(self._dongu())
+        return self.port
+
+    async def _dongu(self):
+        while not self._kapali:
             try:
-                # ExitOnForwardFailure: port doluysa ssh girişten hemen sonra çıkar; çıkmadıysa tünel açık.
-                await asyncio.wait_for(surec.wait(), 6)
-            except asyncio.TimeoutError:
-                self.surec, self.port = surec, p
-                return p
-            son = (await surec.stderr.read()).decode(errors="replace") if surec.stderr else ""
-            if "forwarding failed" not in son.lower() and "remote port" not in son.lower():
-                raise await ssh_hatasi(self.s, son, _t("adb tüneli açılamadı"))
-        raise RuntimeError(_t("adb tüneli açılamadı: makinede boş port yok ({son})", son=kisa(son.strip(), 200)))
+                if self._ws is None:
+                    await self._baglan()
+                await self._tasi(self._ws)
+            except Exception as e:
+                self.hata = kisa(str(e) or type(e).__name__, 200)
+            self._ws, self.port = None, None
+            if not self._kapali:
+                await asyncio.sleep(5)
+
+    async def _tasi(self, ws):
+        akislar: dict[int, asyncio.StreamWriter] = {}
+
+        async def pompala(no: int, okuyucu: asyncio.StreamReader):
+            try:
+                while veri := await okuyucu.read(ADB_PARCA):
+                    await ws.send(struct.pack(">I", no) + veri)
+            except (ConnectionClosed, OSError):
+                pass
+            finally:
+                if akislar.pop(no, None) is not None:
+                    with contextlib.suppress(ConnectionClosed):
+                        await ws.send(json.dumps({"kapat": no}))
+
+        async def ac(no: int):
+            try:
+                okuyucu, yazici = await asyncio.open_connection("127.0.0.1", ADB_SUNUCU_PORTU)
+            except OSError:
+                with contextlib.suppress(ConnectionClosed):
+                    await ws.send(json.dumps({"kapat": no}))
+                return
+            akislar[no] = yazici
+            asyncio.create_task(pompala(no, okuyucu))
+
+        try:
+            async for m in ws:
+                if isinstance(m, bytes):
+                    if len(m) >= 4 and (w := akislar.get(struct.unpack(">I", m[:4])[0])):
+                        w.write(m[4:])
+                        await w.drain()
+                    continue
+                j = json.loads(m)
+                if "ac" in j:
+                    await ac(int(j["ac"]))
+                elif "kapat" in j and (w := akislar.pop(int(j["kapat"]), None)):
+                    w.close()
+        finally:
+            for w in akislar.values():
+                w.close()
 
     async def kapat(self):
-        if self.surec and self.surec.returncode is None:
-            self.surec.kill()
-            try:
-                await asyncio.wait_for(self.surec.wait(), 5)
-            except asyncio.TimeoutError:
-                pass
-        self.surec = None
+        self._kapali = True
+        if self._ws is not None:
+            with contextlib.suppress(Exception):
+                await self._ws.close()
+        if self._gorev:
+            self._gorev.cancel()
+        self._ws, self.port = None, None
 
 
 class Tunel:
@@ -6090,10 +6148,13 @@ ATOLYE_UZAK_NOTU = (
 
 
 TELEFON_ADB_NOTU = (
-    "Kullanıcı Android telefonunu adb ile bu makineye bağladıysa {dosya} dosyasının ilk satırında adb sunucusunun "
-    "adresi yazar (ör. tcp:127.0.0.1:15037). Telefonda bir şey gerekirse (flutter run, adb install, logcat, ekran "
-    "görüntüsü) komutu ADB_SERVER_SOCKET=$(head -1 {dosya}) ile çalıştır; dosya yoksa telefon bağlı değildir. "
-    "adb kill-server ya da adb disconnect çalıştırma: telefonun bağlantısını koparır."
+    "Kullanıcının Android telefonu Atölye üzerinden adb ile bu makineye bağlanabilir. Bağlıysa {dosya} dosyasının "
+    "ilk satırında adb adresi yazar (ör. tcp:127.0.0.1:15037): telefon gereken her işte (flutter run, adb install, "
+    "logcat, ekran görüntüsü, uygulamayı açma) komutu ADB_SERVER_SOCKET=$(head -1 {dosya}) ile çalıştır; bu "
+    "makinenin kendi adb'si ve mobile MCP telefonu bu değişken olmadan görmez. Dosya yoksa telefon bağlı değildir: "
+    "kullanıcıdan IP, port ya da eşleştirme kodu isteme, kendin eşleştirmeye çalışma; Atölye'de Ayarlar › Ajanlar ve "
+    "izinler › \"Telefonu makineye bağla (adb)\" bölümünü açmasını söyle, bağlanınca sana not gelir. adb kill-server ya da adb disconnect "
+    "çalıştırma: telefonun bağlantısını koparır."
 )
 
 TASARIM_NOTU = (
@@ -8139,7 +8200,8 @@ class Kopru:
         self.giris_sorunlari: dict[str, tuple[str, float]] = {}
         self.terminaller: dict[str, Terminal] = {}
         self.tuneller: dict[str, Tunel] = {}  # sunucu adı → başka makinedeki köprüye tünel
-        self.adb_tuneli: AdbTuneli | None = None  # telefonda: adb'yi kullanıcının ofis makinesine açan ters tünel
+        self.adb_kanali: AdbKanali | None = None  # telefonda: adb'yi bir makineye açan kanal (köprüler arası)
+        self._adb_sunulan: dict | None = None  # makinede: telefondan gelen adb kanalı {port, ws}
         self._ts_sunucu = None  # Tailscale adresindeki dinleyici (websockets Server)
         self._ts_ip: str | None = None
         self._ts_kimlik: dict[str, tuple[float, bool]] = {}  # tailnet IP → (zaman, aynı hesap mı)
@@ -9914,9 +9976,10 @@ class Kopru:
         return await calistir(["adb", *args], sure=sure)
 
     async def adb_durumu(self) -> dict:
-        t = self.adb_tuneli
+        t = self.adb_kanali
         d = {"kurulu": bool(shutil.which("adb")), "cihazlar": [],
-             "paylasim": {"sunucu": t.s.get("ad"), "port": t.port} if t and t.acik else None}
+             "paylasim": ({"port": t.port, "hedef": t.host} if t and t.acik else None),
+             "paylasim_hatasi": (t.hata or None) if t and not t.acik else None}
         if d["kurulu"]:
             kod, out, _ = await self._adb("devices", "-l", sure=15)
             if kod == 0:
@@ -9960,7 +10023,7 @@ class Kopru:
             if v in (None, ""):
                 return None
             try:
-                p = int(v)
+                p = int(str(v).strip().rsplit(":", 1)[-1])  # "192.168.1.5:37145" de olur
             except (TypeError, ValueError):
                 raise ValueError(_t("port bir sayı olmalı"))
             if not 1 <= p <= 65535:
@@ -9984,22 +10047,85 @@ class Kopru:
         if op == "adb_baglan":
             await self._adb_kendine_baglan(port_al("port"))
             return await self.adb_durumu()
-        # adb_paylas: adb sunucusunu bir makineye aç ya da kapat
-        if self.adb_tuneli:
-            await self.adb_tuneli.kapat()
-            self.adb_tuneli = None
+        # adb_paylas: adb sunucusunu uygulamanın o an bağlı olduğu makineye aç ya da kapat
+        if self.adb_kanali:
+            await self.adb_kanali.kapat()
+            self.adb_kanali = None
         if not m.get("acik"):
             return await self.adb_durumu()
-        s = self.sunucular().get(m.get("sunucu") or "")
-        if not s:
-            raise ValueError(_t("sunucu bulunamadı"))
-        if not KOPRU_ANAHTAR.exists():
-            raise RuntimeError(_t("tünel anahtarı yok: önce bu sunucu için köprü profilini oluştur"))
+        h = m.get("hedef") or {}
+        if not h.get("host") or not h.get("port") or not h.get("token"):
+            raise ValueError(_t("hedef köprü eksik: uygulamayı güncelle"))
         await self._adb("start-server", sure=20)
-        t = AdbTuneli(s)
-        await t.ac()
-        self.adb_tuneli = t
+        k = AdbKanali(str(h["host"]), int(h["port"]), str(h["token"]), str(m.get("cihaz") or "")[:60])
+        await k.ac()
+        self.adb_kanali = k
         return await self.adb_durumu()
+
+    async def adb_kanali_sun(self, ws, ilk: dict):
+        """Makinede: telefondan gelen adb kanalı. 127.0.0.1'de boş bir ADB_UZAK_PORTLAR portunda dinlenir; her
+        TCP bağlantısı kanaldan telefonun adb sunucusuna taşınır. Adres EV/telefon_adb'ye yazılır (ajanlar oradan
+        okur); kanal kapanınca dinleyici kapanır, dosya silinir. Aynı anda tek telefon: yenisi eskisini kapatır."""
+        eski = self._adb_sunulan
+        if eski:
+            with contextlib.suppress(Exception):
+                await eski["ws"].close()
+        akislar: dict[int, asyncio.StreamWriter] = {}
+        sayac = itertools.count(1)
+
+        async def gelen(okuyucu: asyncio.StreamReader, yazici: asyncio.StreamWriter):
+            no = next(sayac)
+            akislar[no] = yazici
+            try:
+                await ws.send(json.dumps({"ac": no}))
+                while veri := await okuyucu.read(ADB_PARCA):
+                    await ws.send(struct.pack(">I", no) + veri)
+            except (ConnectionClosed, OSError):
+                pass
+            finally:
+                if akislar.pop(no, None) is not None:
+                    with contextlib.suppress(ConnectionClosed):
+                        await ws.send(json.dumps({"kapat": no}))
+                yazici.close()
+
+        sunucu, port = None, None
+        for p in ADB_UZAK_PORTLAR:
+            try:
+                sunucu = await asyncio.start_server(gelen, "127.0.0.1", p)
+                port = p
+                break
+            except OSError:
+                continue
+        if sunucu is None:
+            await ws.send(json.dumps({"no": ilk.get("no"), "hata": _t("makinede adb için boş port yok")}))
+            return
+        f = EV / "telefon_adb"
+        adres = f"tcp:127.0.0.1:{port}"
+        cihaz = re.sub(r"[^\w .-]", "", str(ilk["adb_kanal"].get("cihaz") or ""))[:60]
+        f.write_text(adres + ("\n" + cihaz if cihaz else "") + "\n")
+        self._adb_sunulan = kendi = {"port": port, "ws": ws}
+        try:
+            await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {"surum": SURUM, "port": port}}))
+            async for m in ws:
+                if isinstance(m, bytes):
+                    if len(m) >= 4 and (w := akislar.get(struct.unpack(">I", m[:4])[0])):
+                        w.write(m[4:])
+                        await w.drain()
+                    continue
+                j = json.loads(m)
+                if "kapat" in j and (w := akislar.pop(int(j["kapat"]), None)):
+                    w.close()
+        except (ConnectionClosed, ValueError):
+            pass
+        finally:
+            sunucu.close()
+            for w in akislar.values():
+                w.close()
+            if self._adb_sunulan is kendi:
+                self._adb_sunulan = None
+                with contextlib.suppress(OSError):
+                    if f.read_text().split("\n", 1)[0].strip() == adres:
+                        f.unlink()
 
     def telefon_adb_ayarla(self, m: dict) -> dict:
         """Ofis makinesinde: telefonun adb'si bu makinede 127.0.0.1:PORT'ta (uygulama telefondan bildirir).
@@ -10027,15 +10153,23 @@ class Kopru:
             adres = (EV / "telefon_adb").read_text().split("\n", 1)[0].strip() or None
         except OSError:
             adres = None
-        once = getattr(o, "_adb_bildirilen", None)
+        once = getattr(o, "_adb_bildirilen", "_ilk")
         if adres == once:
             return ""
         o._adb_bildirilen = adres
+        if adres is None and once == "_ilk":
+            # Köprü açıldıktan sonra sohbetin ilk mesajı, telefon bağlı değil: ajan bu yolu bilsin (sürdürülen
+            # Codex/Antigravity sohbetleri başlangıç talimatlarını yeniden almaz).
+            return _t("[Atölye'nin notu, kullanıcı görmez: kullanıcının Android telefonu Atölye üzerinden adb ile bu "
+                      "makineye bağlanabilir; şu an bağlı değil. Telefonda bir şey gerekirse kullanıcıdan IP, port ya "
+                      "da eşleştirme kodu isteme; Atölye'de Ayarlar › Ajanlar ve izinler › \"Telefonu makineye bağla (adb)\" bölümünü açmasını "
+                      "söyle. Bağlanınca sana adresiyle not gelir.]\n\n")
         if adres:
             return _t("[Atölye'nin notu, kullanıcı görmez: kullanıcının Android telefonu adb ile bu makineye bağlandı. "
-                      "Telefon gereken işte (flutter run, adb install, logcat, ekran görüntüsü) komutu "
-                      "ADB_SERVER_SOCKET={adres} ile çalıştır; adres değişirse {dosya} dosyasının ilk satırında. "
-                      "adb kill-server ya da adb disconnect çalıştırma. Kullanıcı istemedikçe bundan söz etme.]\n\n",
+                      "Telefon gereken her işte (flutter run, adb install, logcat, ekran görüntüsü, uygulamayı açma) "
+                      "komutu ADB_SERVER_SOCKET={adres} ile çalıştır; bu makinenin kendi adb'si ve mobile MCP telefonu "
+                      "bu değişken olmadan görmez. Adres değişirse {dosya} dosyasının ilk satırında. adb kill-server ya "
+                      "da adb disconnect çalıştırma. Kullanıcı istemedikçe bundan söz etme.]\n\n",
                       adres=adres, dosya=str(EV / "telefon_adb"))
         return _t("[Atölye'nin notu, kullanıcı görmez: kullanıcının telefonunun adb bağlantısı kapandı; telefonu adb ile "
                   "kullanma.]\n\n")
@@ -11622,6 +11756,9 @@ class Kopru:
         if ilk.get("op") != "hello" or not secrets.compare_digest(str(ilk.get("token", "")), self.token):
             await ws.send(json.dumps({"no": ilk.get("no"), "hata": "yetkisiz"}))
             await ws.close(4401, "yetkisiz")
+            return
+        if ilk.get("abone") is False and isinstance(ilk.get("adb_kanal"), dict) and not TERMUX:
+            await self.adb_kanali_sun(ws, ilk)
             return
         if ilk.get("abone") is False:
             # Köprünün kendi yardımcıları (ekran, yan oturum, onay MCP'leri): yalnız istek-yanıt. Olay yayınına
@@ -13700,17 +13837,21 @@ EN = {
     "Bilgisayar kontrolü LifeOS'ta kapalı ve kullanıcı açmadı; ekranı kullanma.":
         "Computer control is off in LifeOS and the user didn't turn it on; don't use the screen.",
     'metin boş': 'text is empty',
-    "Kullanıcı Android telefonunu adb ile bu makineye bağladıysa {dosya} dosyasının ilk satırında adb sunucusunun "
-    "adresi yazar (ör. tcp:127.0.0.1:15037). Telefonda bir şey gerekirse (flutter run, adb install, logcat, ekran "
-    "görüntüsü) komutu ADB_SERVER_SOCKET=$(head -1 {dosya}) ile çalıştır; dosya yoksa telefon bağlı değildir. "
-    "adb kill-server ya da adb disconnect çalıştırma: telefonun bağlantısını koparır.":
-        "If the user has connected their Android phone to this machine over adb, the first line of {dosya} holds "
-        "the adb server address (e.g. tcp:127.0.0.1:15037). When you need the phone (flutter run, adb install, "
-        "logcat, screenshots), run the command with ADB_SERVER_SOCKET=$(head -1 {dosya}); if the file doesn't "
-        "exist, the phone isn't connected. Don't run adb kill-server or adb disconnect: it breaks the phone's "
-        "connection.",
-    'adb tüneli açılamadı': "couldn't open the adb tunnel",
-    'adb tüneli açılamadı: makinede boş port yok ({son})': "couldn't open the adb tunnel: no free port on the machine ({son})",
+    "Kullanıcının Android telefonu Atölye üzerinden adb ile bu makineye bağlanabilir. Bağlıysa {dosya} dosyasının "
+    "ilk satırında adb adresi yazar (ör. tcp:127.0.0.1:15037): telefon gereken her işte (flutter run, adb install, "
+    "logcat, ekran görüntüsü, uygulamayı açma) komutu ADB_SERVER_SOCKET=$(head -1 {dosya}) ile çalıştır; bu "
+    "makinenin kendi adb'si ve mobile MCP telefonu bu değişken olmadan görmez. Dosya yoksa telefon bağlı değildir: "
+    "kullanıcıdan IP, port ya da eşleştirme kodu isteme, kendin eşleştirmeye çalışma; Atölye'de Ayarlar › Ajanlar ve "
+    "izinler › \"Telefonu makineye bağla (adb)\" bölümünü açmasını söyle, bağlanınca sana not gelir. adb kill-server ya da adb disconnect "
+    "çalıştırma: telefonun bağlantısını koparır.":
+        "The user's Android phone can be connected to this machine over adb through Atölye. If it is, the first "
+        "line of {dosya} holds the adb address (e.g. tcp:127.0.0.1:15037): for anything that needs the phone "
+        "(flutter run, adb install, logcat, screenshots, opening the app), run the command with "
+        "ADB_SERVER_SOCKET=$(head -1 {dosya}); this machine's own adb and the mobile MCP don't see the phone "
+        "without it. If the file doesn't exist, the phone isn't connected: don't ask the user for an IP, port or "
+        "pairing code and don't try to pair yourself; tell them to open Settings › Agents and permissions › "
+        "\"Connect the phone to the machine (adb)\" in Atölye, and you'll get a note once it's connected. Don't run "
+        "adb kill-server or adb disconnect: it breaks the phone's connection.",
     "Kablosuz hata ayıklamanın bağlantı portu bulunamadı: Ayarlar'daki "
     "\"IP adresi ve bağlantı noktası\" satırındaki portu yaz.":
         "Couldn't find the wireless debugging connection port: enter the port from the \"IP address & Port\" "
@@ -13723,19 +13864,32 @@ EN = {
     'eşleştirme portu ve 6 haneli kod gerekli': 'the pairing port and the 6-digit code are required',
     'eşleşme olmadı: {m}': 'pairing failed: {m}',
     'geçersiz adb portu': 'invalid adb port',
+    'makinedeki köprü adb kanalını tanımıyor: köprüyü güncelle': "the machine's bridge doesn't know the adb channel: update the bridge",
+    'hedef köprü eksik: uygulamayı güncelle': 'target bridge missing: update the app',
+    'makinede adb için boş port yok': 'no free port for adb on the machine',
     "Bu cihaz makinenin Tailscale hesabında değil": "This device isn't in the machine's Tailscale account",
     "telefondaki köprü Tailscale'de dinlemez": "the phone's bridge doesn't listen on Tailscale",
     'Bu makinede Tailscale kurulu değil': 'Tailscale is not installed on this machine',
     'Tailscale adresinde dinlenemedi: Tailscale bağlı mı?': "Couldn't listen on the Tailscale address: is Tailscale connected?",
     'Bu makinede Tailscale yok ya da yanıt vermiyor': "Tailscale isn't on this machine or isn't responding",
     "[Atölye'nin notu, kullanıcı görmez: kullanıcının Android telefonu adb ile bu makineye bağlandı. "
-    "Telefon gereken işte (flutter run, adb install, logcat, ekran görüntüsü) komutu "
-    "ADB_SERVER_SOCKET={adres} ile çalıştır; adres değişirse {dosya} dosyasının ilk satırında. "
-    "adb kill-server ya da adb disconnect çalıştırma. Kullanıcı istemedikçe bundan söz etme.]\n\n":
+    "Telefon gereken her işte (flutter run, adb install, logcat, ekran görüntüsü, uygulamayı açma) "
+    "komutu ADB_SERVER_SOCKET={adres} ile çalıştır; bu makinenin kendi adb'si ve mobile MCP telefonu "
+    "bu değişken olmadan görmez. Adres değişirse {dosya} dosyasının ilk satırında. adb kill-server ya "
+    "da adb disconnect çalıştırma. Kullanıcı istemedikçe bundan söz etme.]\n\n":
         "[Atölye's note, not shown to the user: the user's Android phone is now connected to this machine over "
-        "adb. When you need the phone (flutter run, adb install, logcat, screenshots), run the command with "
-        "ADB_SERVER_SOCKET={adres}; if the address changes, it is on the first line of {dosya}. Don't run adb "
-        "kill-server or adb disconnect. Don't mention this unless the user asks.]\n\n",
+        "adb. For anything that needs the phone (flutter run, adb install, logcat, screenshots, opening the app), "
+        "run the command with ADB_SERVER_SOCKET={adres}; this machine's own adb and the mobile MCP don't see the "
+        "phone without it. If the address changes, it is on the first line of {dosya}. Don't run adb kill-server "
+        "or adb disconnect. Don't mention this unless the user asks.]\n\n",
+    "[Atölye'nin notu, kullanıcı görmez: kullanıcının Android telefonu Atölye üzerinden adb ile bu "
+    "makineye bağlanabilir; şu an bağlı değil. Telefonda bir şey gerekirse kullanıcıdan IP, port ya "
+    "da eşleştirme kodu isteme; Atölye'de Ayarlar › Ajanlar ve izinler › \"Telefonu makineye bağla (adb)\" bölümünü açmasını "
+    "söyle. Bağlanınca sana adresiyle not gelir.]\n\n":
+        "[Atölye's note, not shown to the user: the user's Android phone can be connected to this machine over "
+        "adb through Atölye; it isn't connected now. If you need the phone, don't ask the user for an IP, port or "
+        "pairing code; tell them to open Settings › Agents and permissions › \"Connect the phone to the machine "
+        "(adb)\" in Atölye. Once connected, you'll get a note with the address.]\n\n",
     "[Atölye'nin notu, kullanıcı görmez: kullanıcının telefonunun adb bağlantısı kapandı; telefonu adb ile "
     "kullanma.]\n\n":
         "[Atölye's note, not shown to the user: the adb connection to the user's phone was closed; don't use the "
