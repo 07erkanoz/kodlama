@@ -312,6 +312,12 @@ class Calisma extends ChangeNotifier {
     return (host: '127.0.0.1', port: (r['port'] as num).toInt(), token: token);
   }
 
+  /// Testler için: profilin yolu (baslat() bu makinenin köprüsüne dokunur).
+  @visibleForTesting
+  Future<({String host, int port, String token})> profilYoluBul(
+    Map<String, dynamic> p,
+  ) => _profilYolu(p);
+
   static Future<bool> _ulasiliyor(String host, int port) async {
     final h = HttpClient()..connectionTimeout = const Duration(seconds: 4);
     try {

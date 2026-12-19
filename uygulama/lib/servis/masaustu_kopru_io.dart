@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import '../dil/dil.dart';
+import 'kopru_istemci.dart';
 
 /// Masaüstünde (Linux, macOS, Windows) köprüyü uygulama kendisi başlatır:
 /// Termux yok, köprü betiği uygulamanın içinde gelir. Windows'ta Python da
@@ -57,6 +58,47 @@ class MasaustuKopru {
       if (p != null && await _calisanSurum(p) != null) return p;
     } catch (_) {}
     return null;
+  }
+
+  /// [a] sürümü [b]'den yeni mi (0.52.2 > 0.52.0).
+  static bool _dahaYeni(String? a, String b) {
+    if (a == null) return false;
+    List<int> p(String v) =>
+        v.split('.').map((x) => int.tryParse(x) ?? 0).toList();
+    final x = p(a), y = p(b);
+    for (var i = 0; i < 3; i++) {
+      final m = i < x.length ? x[i] : 0, n = i < y.length ? y[i] : 0;
+      if (m != n) return m > n;
+    }
+    return false;
+  }
+
+  /// Çalışan köprüye yeni betiği verir; köprü kendini aynı süreçte yeniden
+  /// başlatır (servis durdurulmaz). Bir ajan çalışıyorsa köprü reddeder: o
+  /// zaman da true döner (güncelleme sonraya kalır, iş kesilmez). Köprüye
+  /// ulaşılamazsa null (eski yol: dosya ve servis).
+  static Future<bool?> _kendiniGuncelle(int port, String kaynak) async {
+    final anahtar = _anahtar();
+    if (anahtar == null) return null;
+    final i = KopruIstemci(port: port, token: anahtar);
+    try {
+      await i.baglan();
+      if (i.durum.value != BaglantiDurumu.bagli) return null;
+      try {
+        await i.iste('kopru_guncelle', {'kopru': kaynak});
+      } on KopruHatasi {
+        return true; // ajan çalışıyor ya da zaten güncelleniyor: dokunma
+      }
+      for (var n = 0; n < 60; n++) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (await _acik(port) && await _calisanSurum(port) != null) break;
+      }
+      return true;
+    } catch (_) {
+      return null;
+    } finally {
+      await i.kapat();
+    }
   }
 
   static Future<bool> _servisleYenidenBaslat(int port) async {
@@ -274,7 +316,22 @@ class MasaustuKopru {
         if (p != port && await _acik(p)) await _durdur(p);
       }
       final calisan = await _calisanSurum(port);
-      if (yenile || calisan == null || calisan != paketteki) {
+      // Yalnız uygulamayla gelen köprü daha yeniyse (eski bir uygulama, örn.
+      // eski LifeOS paketi, köprüyü geri almasın). Çalışan köprüye önce
+      // kendini güncellemesi söylenir: bir ajan çalışıyorsa reddeder, iş
+      // kesilmez (sonraki açılışta yeniden denenir).
+      if (!yenile && calisan != null && !_dahaYeni(paketteki, calisan)) {
+        sonPort = port;
+        return;
+      }
+      if (!yenile && calisan != null) {
+        final sonuc = await _kendiniGuncelle(port, kaynak);
+        if (sonuc != null) {
+          sonPort = port;
+          return;
+        }
+      }
+      if (yenile || calisan == null) {
         final betik = File('$_ev/kopru/atolye_kopru.py');
         await betik.parent.create(recursive: true);
         await betik.writeAsString(kaynak);
@@ -294,7 +351,12 @@ class MasaustuKopru {
       // Uygulama güncellenmiş ama önceki sürümün köprüsü hâlâ çalışıyor olabilir:
       // sürümü farklıysa kapatılır, uygulamayla gelen sürüm başlatılır.
       final calisan = await _calisanSurum(port);
-      if (!yenile && (calisan == null || calisan == paketteki)) return;
+      // Yalnız daha yeni sürüm kurulur; çalışan köprü önce kendini günceller
+      // (ajan çalışıyorsa reddeder, iş kesilmez).
+      if (!yenile && (calisan == null || !_dahaYeni(paketteki, calisan))) {
+        return;
+      }
+      if (!yenile && await _kendiniGuncelle(port, kaynak) != null) return;
       await _durdur(port);
       if (await _acik(port)) {
         throw StateError(
