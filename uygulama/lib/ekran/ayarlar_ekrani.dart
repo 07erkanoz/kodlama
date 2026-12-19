@@ -4541,10 +4541,8 @@ class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
   Map<String, dynamic>? _d;
   String? _hata;
   String? _is; // sürmekte olan işin adı: düğmeler kilitli, yanında yazar
-  bool _baglantiPortuGerek = false; // eşleşti ama bağlantı portu bulunamadı
   final _port = TextEditingController();
   final _kod = TextEditingController();
-  final _baglantiPort = TextEditingController();
 
   Calisma get c => widget.calisma;
 
@@ -4558,7 +4556,6 @@ class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
   void dispose() {
     _port.dispose();
     _kod.dispose();
-    _baglantiPort.dispose();
     super.dispose();
   }
 
@@ -4612,17 +4609,9 @@ class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
         }
         if (_bagli.isEmpty) {
           setState(() => _is = 'baglan');
-          try {
-            _d = await c.yereldeIste('adb_baglan', {
-              'port': _baglantiPort.text.trim(),
-            });
-          } catch (e) {
-            // Eşleşme kalıcı; yalnız bağlantı portu bulunamadı.
-            _baglantiPortuGerek = true;
-            rethrow;
-          }
+          // Bağlantı portunu köprü kendisi bulur (adbd'nin dinlediği port).
+          _d = await c.yereldeIste('adb_baglan');
         }
-        _baglantiPortuGerek = false;
         if (_bagli.isNotEmpty) {
           setState(() => _is = 'paylas');
           await _paylas(true);
@@ -4766,50 +4755,22 @@ class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
                       ),
                     ],
                   ),
-                  if (_baglantiPortuGerek) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      tx(
-                        'Eşleşme tamam ama telefona bağlanılamadı. Kablosuz hata ayıklama '
-                        'ana ekranındaki "IP adresi ve bağlantı noktası" satırını yaz '
-                        '(eşleştirme penceresindekinden farklıdır).',
-                      ),
-                      style: t.textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: _baglantiPort,
-                      keyboardType: TextInputType.url,
-                      decoration: InputDecoration(
-                        labelText: tx('Bağlantı IP adresi:port'),
-                        isDense: true,
-                        border: const OutlineInputBorder(),
-                      ),
-                    ),
-                  ],
                   const SizedBox(height: 10),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
                       FilledButton.icon(
+                        onPressed: kilit ? null : _eslesVeBaglan,
+                        icon: const Icon(Icons.link),
+                        label: Text(tx('Bağla')),
+                      ),
+                      TextButton(
                         onPressed: kilit
                             ? null
-                            : () => _eslesVeBaglan(
-                                eslesmeden: _baglantiPortuGerek,
-                              ),
-                        icon: const Icon(Icons.link),
-                        label: Text(
-                          _baglantiPortuGerek ? tx('Bağlan') : tx('Bağla'),
-                        ),
+                            : () => _eslesVeBaglan(eslesmeden: true),
+                        child: Text(tx('Daha önce eşleştim, yalnız bağlan')),
                       ),
-                      if (!_baglantiPortuGerek)
-                        TextButton(
-                          onPressed: kilit
-                              ? null
-                              : () => _eslesVeBaglan(eslesmeden: true),
-                          child: Text(tx('Daha önce eşleştim, yalnız bağlan')),
-                        ),
                     ],
                   ),
                 ] else if (paylasim == null)

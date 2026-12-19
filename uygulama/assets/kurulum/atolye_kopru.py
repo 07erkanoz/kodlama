@@ -59,7 +59,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.52.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.52.3"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan"]
@@ -4928,6 +4928,44 @@ def adb_baglanti_portlari(cikti: str) -> list[int]:
 
 
 ADB_PARCA = 64 * 1024
+
+
+ADBD_UID = 2000  # Android'de adbd "shell" kullanıcısıyla çalışır
+
+
+def adbd_dinleme_portlari(metinler: list[str], haric: set[int] = frozenset()) -> list[int]:
+    """/proc/net/tcp ve tcp6 içeriğinden adbd'nin (uid 2000) dinlediği portlar: kablosuz hata ayıklamanın
+    bağlantı (ve açıksa eşleştirme) portu. Termux (hedef API 28) bu dosyaları okuyabilir."""
+    out = []
+    for metin in metinler:
+        for satir in metin.splitlines()[1:]:
+            p = satir.split()
+            if len(p) < 8 or p[3] != "0A":  # 0A: LISTEN
+                continue
+            try:
+                port, uid = int(p[1].rsplit(":", 1)[1], 16), int(p[7])
+            except (ValueError, IndexError):
+                continue
+            if uid == ADBD_UID and port not in haric and port not in out:
+                out.append(port)
+    return out
+
+
+async def acik_yerel_portlar(aralik: range, esz: int = 400, sure: float = 0.4) -> list[int]:
+    """127.0.0.1'de bağlantı kabul eden portlar (yedek yol: /proc/net okunamazsa)."""
+    sinir = asyncio.Semaphore(esz)
+    bulunan: list[int] = []
+
+    async def dene(p: int):
+        async with sinir:
+            try:
+                _, w = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", p), sure)
+                w.close()
+                bulunan.append(p)
+            except (OSError, asyncio.TimeoutError):
+                pass
+    await asyncio.gather(*(dene(p) for p in aralik))
+    return sorted(bulunan)
 
 
 class AdbKanali:
@@ -9986,22 +10024,45 @@ class Kopru:
                 d["cihazlar"] = adb_cihazlari(out)
         return d
 
-    async def _adb_kendine_baglan(self, port: int | None) -> None:
-        """Kablosuz hata ayıklamanın bağlantı portuna bağlanır: verilmezse mDNS'ten bulunur. Eşleşmiş cihaza
-        adb çoğu zaman kendisi de bağlanır; bağlı bir cihaz varsa bir şey yapılmaz."""
-        if port is None:
-            if any(c["durum"] == "device" for c in (await self.adb_durumu())["cihazlar"]):
-                return
-            _, out, _ = await self._adb("mdns", "services", sure=10)
-            portlar = adb_baglanti_portlari(out)
-            if not portlar:
-                raise RuntimeError(_t("Kablosuz hata ayıklamanın bağlantı portu bulunamadı: Ayarlar'daki "
-                                      "\"IP adresi ve bağlantı noktası\" satırındaki portu yaz."))
-            port = portlar[0]
-        kod, out, err = await self._adb("connect", f"127.0.0.1:{port}", sure=20)
+    async def _adb_baglan_porta(self, port: int) -> tuple[bool, str]:
+        kod, out, err = await self._adb("connect", f"127.0.0.1:{port}", sure=15)
         metin = (out + err).strip()
-        if kod != 0 or "connected" not in metin or "cannot" in metin or "failed" in metin:
-            raise RuntimeError(_t("adb bağlanamadı: {m}", m=kisa(metin, 300)))
+        ok = kod == 0 and "connected" in metin and "cannot" not in metin and "failed" not in metin
+        if ok:  # "connected" dese de el sıkışma sonradan düşebilir: cihaz listede mi
+            await asyncio.sleep(0.5)
+            ok = any(c["durum"] == "device" for c in (await self.adb_durumu())["cihazlar"])
+        return ok, metin
+
+    async def _adb_kendine_baglan(self, port: int | None) -> None:
+        """Kablosuz hata ayıklamanın bağlantı portuna bağlanır. Port verilmezse sırayla: mDNS, adbd'nin
+        dinlediği portlar (/proc/net, uid 2000), son çare yerel port taraması. Kullanıcıdan port istenmez.
+        Bağlı bir cihaz varsa bir şey yapılmaz."""
+        if port is not None:
+            ok, metin = await self._adb_baglan_porta(port)
+            if not ok:
+                raise RuntimeError(_t("adb bağlanamadı: {m}", m=kisa(metin, 300)))
+            return
+        if any(c["durum"] == "device" for c in (await self.adb_durumu())["cihazlar"]):
+            return
+        _, out, _ = await self._adb("mdns", "services", sure=8)
+        adaylar = adb_baglanti_portlari(out)
+        metinler = []
+        for f in ("/proc/net/tcp6", "/proc/net/tcp"):
+            try:
+                metinler.append(Path(f).read_text())
+            except OSError:
+                pass
+        adaylar += [p for p in adbd_dinleme_portlari(metinler, {ADB_SUNUCU_PORTU}) if p not in adaylar]
+        if not adaylar:
+            # /proc/net okunamadı: Android'in geçici port aralığında açık olanlar
+            adaylar = [p for p in await acik_yerel_portlar(range(30000, 61000)) if p != ADB_SUNUCU_PORTU]
+        son = ""
+        for p in adaylar[:12]:
+            ok, son = await self._adb_baglan_porta(p)
+            if ok:
+                return
+        raise RuntimeError(_t("Eşleşme tamam ama telefona bağlanılamadı: Kablosuz hata ayıklama açık mı ve telefon "
+                              "Wi-Fi'de mi? ({m})", m=kisa(son, 200)))
 
     async def adb_islem(self, op: str, m: dict) -> dict:
         """Telefonda (Termux) adb: kur, kablosuz hata ayıklamayla eşleş ve bağlan, bir makineye aç."""
@@ -13852,10 +13913,9 @@ EN = {
         "pairing code and don't try to pair yourself; tell them to open Settings › Agents and permissions › "
         "\"Connect the phone to the machine (adb)\" in Atölye, and you'll get a note once it's connected. Don't run "
         "adb kill-server or adb disconnect: it breaks the phone's connection.",
-    "Kablosuz hata ayıklamanın bağlantı portu bulunamadı: Ayarlar'daki "
-    "\"IP adresi ve bağlantı noktası\" satırındaki portu yaz.":
-        "Couldn't find the wireless debugging connection port: enter the port from the \"IP address & Port\" "
-        "line in Settings.",
+    "Eşleşme tamam ama telefona bağlanılamadı: Kablosuz hata ayıklama açık mı ve telefon "
+    "Wi-Fi'de mi? ({m})":
+        "Paired, but couldn't connect to the phone: is Wireless debugging on and the phone on Wi-Fi? ({m})",
     'adb bağlanamadı: {m}': "adb couldn't connect: {m}",
     'yalnız telefondaki köprüde': 'only on the phone bridge',
     'android-tools kurulamadı: {m}': "couldn't install android-tools: {m}",
