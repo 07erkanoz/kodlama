@@ -813,6 +813,71 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     await _yukle([(ad: r.ad, oku: () => yerelDosyaOku(r.yol))]);
   }
 
+  /// Köprü diyagram aracını biliyorsa (0.53+) ve sohbet bir kodlama oturumuysa.
+  bool get _diyagramVar =>
+      widget.calisma.yetenek('diyagram') && !s.yanki && !s.asistan;
+
+  /// Tek dokunuşla diyagram: ne gösterileceği seçilir, ajana hazır istek gider;
+  /// ajan diyagram_goster ile animasyonlu diyagramı sohbete koyar.
+  Future<void> _diyagram() async {
+    HapticFeedback.selectionClick();
+    final istekler = [
+      (
+        Icons.account_tree_outlined,
+        tx('Projenin yapısı'),
+        tx('Ana parçalar ve aralarındaki bağlantılar'),
+        tx(
+          'Bu projenin yapısını diyagram_goster ile animasyonlu bir mimari diyagram olarak göster: ana parçalar, aralarındaki bağlantılar, uygun gruplar ve adım adım anlatan hikâye adımları. Kodu okuyarak çıkar, kutu adlarını kısa tut.',
+        ),
+      ),
+      (
+        Icons.published_with_changes_rounded,
+        tx('Bu sohbette yapılanlar'),
+        tx('Değişen parçalar durumlarıyla, adım adım'),
+        tx(
+          'Bu sohbette yaptıklarını diyagram_goster ile göster: dokunduğun parçaları durumlarıyla (yeni, degisti, silindi, sorun) işaretle, aralarındaki bağlantıları çiz ve ne yaptığını adım adım anlatan hikâye adımları ekle.',
+        ),
+      ),
+      (
+        Icons.route_outlined,
+        tx('Konuşulan akış'),
+        tx('İstek ve cevap ya da iş akışı'),
+        tx(
+          'Son konuştuğumuz konunun akışını diyagram_goster ile anlat: uygun türü seç (akış ya da sıra diyagramı), adımları sırayla çiz ve hikâye adımları ekle.',
+        ),
+      ),
+    ];
+    final secim = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (i, (simge, ad, alt, _)) in istekler.indexed)
+              ListTile(
+                leading: Icon(simge),
+                title: Text(ad),
+                subtitle: Text(alt),
+                onTap: () => Navigator.pop(context, i),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (secim == null || !mounted) return;
+    _enAlta();
+    try {
+      await s.gonder(istekler[secim].$4);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Gönderilemedi: {e}', {'e': e}))),
+        );
+      }
+    }
+  }
+
   /// Android'de: dosya, kamera, galeri, pano; diğerlerinde dosya seçici.
   Future<void> _ekSec() async {
     if (!Pano.destekleniyor) return _dosyaSec();
@@ -1116,6 +1181,12 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                           ),
                       ],
                       sagda: [
+                        if (_diyagramVar)
+                          IconButton(
+                            tooltip: tx('Diyagramla göster'),
+                            icon: const Icon(Icons.schema_outlined),
+                            onPressed: _diyagram,
+                          ),
                         if (_sesVar)
                           ListenableBuilder(
                             listenable: s.ses,
