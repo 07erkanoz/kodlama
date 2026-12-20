@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show HttpClient;
+import 'dart:io' show HttpClient, Socket, SocketException;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException, rootBundle;
@@ -60,7 +60,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.53.0';
+  static const gerekenKopruSurumu = '0.54.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -332,13 +332,90 @@ class Calisma extends ChangeNotifier {
     }
   }
 
+  /// Tailscale adresindeki köprüye neden ulaşılamadığı (ulaşılıyorsa null):
+  /// "No route to host" güvenlik duvarının reddidir, "refused" köprünün o
+  /// adreste dinlemediğini, zaman aşımı telefonun Tailscale'e bağlı
+  /// olmadığını gösterir.
+  static Future<String?> tsUlasimNedeni(String host, int port) async {
+    try {
+      final s = await Socket.connect(
+        host,
+        port,
+        timeout: const Duration(seconds: 5),
+      );
+      s.destroy();
+      return null;
+    } on SocketException catch (e) {
+      final kod = e.osError?.errorCode;
+      final m = '${e.osError?.message ?? ''} ${e.message}'.toLowerCase();
+      if (kod == 113 || kod == 65 || m.contains('no route')) {
+        return tx(
+          "{a} makinesine ulaşılıyor ama güvenlik duvarı {p} portunu "
+          "engelliyor. O makinede Atölye › Ayarlar › Tailscale bölümünde "
+          "\"Duvarda aç\"a dokun ya da orada şunu çalıştır:\n"
+          "sudo firewall-cmd --permanent --zone=public --add-rich-rule="
+          "'rule family=ipv4 source address=100.64.0.0/10 port port={p} "
+          "protocol=tcp accept' && sudo firewall-cmd --reload",
+          {'a': host.split('.').first, 'p': port},
+        );
+      }
+      if (kod == 111 || kod == 61 || m.contains('refused')) {
+        return tx(
+          "{a} makinesine ulaşılıyor ama köprü Tailscale adresinde "
+          "dinlemiyor. O makinede Atölye açık mı? Ayarlar › Tailscale'de "
+          "\"Tailscale'den bağlanmaya izin ver\" açık olmalı.",
+          {'a': host.split('.').first},
+        );
+      }
+      if (m.contains('lookup') || m.contains('host')) {
+        return tx(
+          "{a} adı çözülemedi: telefonda Tailscale açık mı, MagicDNS açık mı?",
+          {'a': host},
+        );
+      }
+      return tx(
+        "{a} makinesine ulaşılamadı: telefonda Tailscale açık mı, makine "
+        "açık mı?",
+        {'a': host.split('.').first},
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Köprünün makinesinde güvenlik duvarını Tailscale ağına açar; sudo
+  /// parolası gerekirse [parolaSor] ile sorulur (yanlışsa yeniden).
+  Future<Map<String, dynamic>> tsDuvarAc(
+    Future<String?> Function(bool yanlis) parolaSor,
+  ) async {
+    String? parola;
+    while (true) {
+      try {
+        return await istemci.iste('ts_duvar_ac', {'parola': ?parola});
+      } on KopruHatasi catch (e) {
+        final p = e.ayrinti?['parola'];
+        if (p == null) rethrow;
+        parola = await parolaSor(p == 'yanlis');
+        if (parola == null || parola.isEmpty) {
+          throw KopruHatasi(tx('Güvenlik duvarı açılmadı.'));
+        }
+      }
+    }
+  }
+
   /// Etkin profili Tailscale'den doğrudan bağlantıya geçirir: o makinedeki
   /// köprü (şu anki bağlantı üzerinden) Tailscale adresinde dinlemeye başlar,
-  /// adresi profile yazılır. SSH yolu yedek olarak kalır.
-  Future<void> tailscaleDogrudanAc() async {
+  /// adresi profile yazılır. SSH yolu yedek olarak kalır. Makinenin güvenlik
+  /// duvarı portu engelliyorsa önce o açılır.
+  Future<void> tailscaleDogrudanAc({
+    Future<String?> Function(bool yanlis)? parolaSor,
+  }) async {
     final p = profil;
     if (p == null) return;
-    final r = await istemci.iste('ts_dinle_ayar', {'acik': true});
+    var r = await istemci.iste('ts_dinle_ayar', {'acik': true});
+    if ((r['duvar'] as Map?)?['engelli'] == true && parolaSor != null) {
+      r = await tsDuvarAc(parolaSor);
+    }
     final adres = r['adres'] as String?;
     if (adres == null) {
       throw KopruHatasi(
@@ -347,10 +424,11 @@ class Calisma extends ChangeNotifier {
     }
     if (!await _ulasiliyor(adres, (r['port'] as num).toInt())) {
       throw KopruHatasi(
-        tx(
-          "Köprü Tailscale'de dinliyor ama bu telefondan ulaşılamadı: "
-          "telefonda Tailscale açık mı?",
-        ),
+        await tsUlasimNedeni(adres, (r['port'] as num).toInt()) ??
+            tx(
+              "Köprü Tailscale'de dinliyor ama bu telefondan ulaşılamadı: "
+              "telefonda Tailscale açık mı?",
+            ),
       );
     }
     _profilGuncelle(p['id'] as String, {
@@ -429,6 +507,9 @@ class Calisma extends ChangeNotifier {
     final y = KopruIstemci(port: port, token: '', host: adres);
     try {
       r = await y.eslesTailscale();
+    } on KopruHatasi catch (e) {
+      if (e.ayrinti?['ulasilamadi'] != true) rethrow;
+      throw KopruHatasi(await tsUlasimNedeni(adres, port) ?? e.mesaj);
     } finally {
       await y.kapat();
     }

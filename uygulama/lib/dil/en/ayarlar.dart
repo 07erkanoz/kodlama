@@ -605,4 +605,12 @@ const Map<String, String> enAyarlar = {
   "Daha önce eşleştim, yalnız bağlan": "I paired before, just connect",
   "{m} ajanlarına aç": "Open to {m} agents",
   "Ajanlara kapat": "Close to agents",
+  "{a} makinesine ulaşılıyor ama güvenlik duvarı {p} portunu engelliyor. O makinede Atölye › Ayarlar › Tailscale bölümünde \"Duvarda aç\"a dokun ya da orada şunu çalıştır:\nsudo firewall-cmd --permanent --zone=public --add-rich-rule='rule family=ipv4 source address=100.64.0.0/10 port port={p} protocol=tcp accept' && sudo firewall-cmd --reload": "{a} is reachable but its firewall blocks port {p}. On that machine, tap \"Open in firewall\" in Atölye › Settings › Tailscale, or run this there:\nsudo firewall-cmd --permanent --zone=public --add-rich-rule='rule family=ipv4 source address=100.64.0.0/10 port port={p} protocol=tcp accept' && sudo firewall-cmd --reload",
+  "{a} makinesine ulaşılıyor ama köprü Tailscale adresinde dinlemiyor. O makinede Atölye açık mı? Ayarlar › Tailscale'de \"Tailscale'den bağlanmaya izin ver\" açık olmalı.": "{a} is reachable but the bridge isn't listening on its Tailscale address. Is Atölye running there? \"Allow connecting over Tailscale\" must be on in Settings › Tailscale.",
+  "{a} adı çözülemedi: telefonda Tailscale açık mı, MagicDNS açık mı?": "Couldn't resolve {a}: is Tailscale on on the phone, and is MagicDNS on?",
+  "{a} makinesine ulaşılamadı: telefonda Tailscale açık mı, makine açık mı?": "Couldn't reach {a}: is Tailscale on on the phone, and is the machine on?",
+  "Güvenlik duvarı açılmadı.": "The firewall wasn't opened.",
+  "Güvenlik duvarı {p} portunu engelliyor; telefon Tailscale'den bağlanamaz.": "The firewall blocks port {p}; the phone can't connect over Tailscale.",
+  "Duvarda aç": "Open in firewall",
+  "Güvenlik duvarında Atölye köprüsünün portunu yalnız Tailscale ağına açmak için sudo parolan gerekiyor. Yalnız bu işte kullanılır, kaydedilmez.": "Your sudo password is needed to open the Atölye bridge's port in the firewall to the Tailscale network only. It's used for this only and isn't saved.",
 };

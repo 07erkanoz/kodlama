@@ -276,6 +276,7 @@ class KopruIstemci {
           "telefonda Tailscale açık olmalı.",
           {'a': host},
         ),
+        ayrinti: const {'ulasilamadi': true},
       );
     }
     try {

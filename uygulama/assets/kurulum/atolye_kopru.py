@@ -59,10 +59,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.53.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.54.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -4714,12 +4714,16 @@ def sunuculari_coz(liste: list[dict]) -> dict[str, dict]:
 # --- SSH hataları: ssh'nin İngilizce çıktısı anlaşılır bir Türkçe açıklamaya ve
 # uygulamanın çözüm sunabileceği bir türe çevrilir.
 
-class SshHatasi(RuntimeError):
-    """Uygulamaya `hata_ayrinti` ile giden SSH hatası (tür, sunucu, parmak izleri)."""
+class AyrintiliHata(RuntimeError):
+    """Uygulamaya `hata_ayrinti` ile giden hata: uygulama ayrıntıya göre çözüm sunar."""
 
     def __init__(self, mesaj: str, ayrinti: dict):
         super().__init__(mesaj)
         self.ayrinti = ayrinti
+
+
+class SshHatasi(AyrintiliHata):
+    """SSH hatası (tür, sunucu, parmak izleri)."""
 
 
 SSH_HATALARI = [
@@ -5825,6 +5829,103 @@ def tailscale_ayni_hesap(whois: dict | None, kendi_kullanici) -> bool:
     if dugum.get("Tags"):
         return False
     return (whois.get("UserProfile") or {}).get("ID") == kendi_kullanici
+
+
+# Güvenlik duvarı: Linux'ta firewalld açıksa (LifeOS, Fedora…) tailscale0 bir bölgeye atanmamışsa varsayılan
+# bölgeye (çoğunlukla public) düşer ve köprünün portu reddedilir; telefon "No route to host" alır. Bölge
+# dosyaları herkesçe okunur (firewall-cmd'nin sorguları oturumsuz süreçte polkit'te takılır), kural ise
+# sudo ile yalnız Tailscale ağından (100.64.0.0/10) gelenlere açılır.
+FIREWALLD_KOK = Path("/etc/firewalld")
+FIREWALLD_SISTEM = Path("/usr/lib/firewalld")
+TS_DUVAR_KAYNAGI = "100.64.0.0/10"
+
+
+def _port_kapsar(tanim: str | None, port: int) -> bool:
+    a, _, b = (tanim or "").partition("-")
+    try:
+        return int(a) <= port <= int(b or a)
+    except ValueError:
+        return False
+
+
+def firewalld_bolgesi(arayuz: str = "tailscale0", kok: Path = FIREWALLD_KOK) -> str:
+    """Arayüzün kalıcı ayardaki bölgesi; atanmamışsa varsayılan bölge."""
+    for f in sorted((kok / "zones").glob("*.xml")):
+        try:
+            if any(i.get("name") == arayuz for i in ET.parse(f).getroot().iter("interface")):
+                return f.stem
+        except (ET.ParseError, OSError):
+            continue
+    try:
+        m = re.search(r"^\s*DefaultZone\s*=\s*(\S+)", (kok / "firewalld.conf").read_text(), re.M)
+    except OSError:
+        m = None
+    return m.group(1) if m else "public"
+
+
+def duvar_izinli(xml: str, port: int) -> bool:
+    """Bölge tanımı Tailscale'den bu TCP portuna geleni kabul ediyor mu (hedef ACCEPT, port ya da
+    kaynağı Tailscale ağını kapsayan/kaynaksız kabul kuralı)."""
+    try:
+        kok = ET.fromstring(xml)
+    except ET.ParseError:
+        return False
+    if (kok.get("target") or "").upper() == "ACCEPT":
+        return True
+    if any(x.get("protocol") == "tcp" and _port_kapsar(x.get("port"), port) for x in kok.findall("port")):
+        return True
+    ts = ipaddress.ip_network(TS_DUVAR_KAYNAGI)
+    for k in kok.findall("rule"):
+        if k.find("accept") is None or (k.get("family") or "ipv4") != "ipv4":
+            continue
+        pt = k.find("port")
+        if pt is None or pt.get("protocol") != "tcp" or not _port_kapsar(pt.get("port"), port):
+            continue
+        kaynak = k.find("source")
+        if kaynak is None:
+            return True
+        if kaynak.get("invert") in ("true", "yes"):
+            continue
+        try:
+            if ts.subnet_of(ipaddress.ip_network(kaynak.get("address") or "", strict=False)):
+                return True
+        except (ValueError, TypeError):
+            continue
+    return False
+
+
+def duvar_kurali(port: int) -> str:
+    return f"rule family=ipv4 source address={TS_DUVAR_KAYNAGI} port port={int(port)} protocol=tcp accept"
+
+
+def duvar_durumu(port: int, kok: Path = FIREWALLD_KOK, sistem: Path = FIREWALLD_SISTEM,
+                 etkin: bool | None = None) -> dict | None:
+    """firewalld açıksa {engelli, bolge, komut}; değilse None."""
+    if etkin is None:
+        etkin = (sys.platform.startswith("linux") and not TERMUX and bool(shutil.which("firewall-cmd"))
+                 and subprocess.run(["systemctl", "is-active", "--quiet", "firewalld"],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
+    if not etkin:
+        return None
+    bolge = firewalld_bolgesi(kok=kok)
+    xml = ""
+    for d in (kok, sistem):
+        try:
+            xml = (d / "zones" / f"{bolge}.xml").read_text()
+            break
+        except OSError:
+            continue
+    komut = (f"sudo firewall-cmd --permanent --zone={shlex.quote(bolge)} "
+             f"--add-rich-rule={shlex.quote(duvar_kurali(port))} && sudo firewall-cmd --reload")
+    return {"engelli": not duvar_izinli(xml, port), "bolge": bolge, "komut": komut}
+
+
+DUVAR_BETIGI = (
+    'IFS= read -r P; C=\'firewall-cmd --permanent --zone="$Z" --add-rich-rule="$R" && firewall-cmd --reload\'; '
+    'if [ "$(id -u)" = 0 ]; then exec bash -c "$C"; fi; '
+    'if sudo -n true 2>/dev/null; then exec sudo -n env Z="$Z" R="$R" bash -c "$C"; fi; '
+    '[ -n "$P" ] || { echo ATOLYE_PAROLA_GEREK; exit 5; }; '
+    'printf "%s\\n" "$P" | sudo -S -p "" env Z="$Z" R="$R" bash -c "$C"')
 
 
 # ---------------------------------------------------------------- telefonun adb'si
@@ -10138,7 +10239,28 @@ class Kopru:
         return {"kurulu": bool(shutil.which("tailscale")), "bagli": (j or {}).get("BackendState") == "Running",
                 "acik": TS_DINLE_DOSYASI.exists(), "dinliyor": self._ts_sunucu is not None,
                 "adres": (kendi.get("DNSName") or "").rstrip(".") or None, "ip": self._ts_ip, "port": self.port,
-                "makine": socket.gethostname()}
+                "makine": socket.gethostname(),
+                "duvar": await asyncio.to_thread(duvar_durumu, self.port) if self.port else None}
+
+    async def ts_duvar_ac(self, parola: str | None) -> dict:
+        """Güvenlik duvarında köprünün portunu Tailscale ağına açar (sudo; parola gerekirse ayrıntıyla döner)."""
+        d = await asyncio.to_thread(duvar_durumu, self.port) if self.port else None
+        if not d or not d["engelli"]:
+            return await self.ts_dinle_durumu()
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", d["bolge"]):
+            raise ValueError(_t("geçersiz güvenlik duvarı bölgesi"))
+        if parola and ("\n" in parola or len(parola) > 500):
+            raise ValueError(_t("geçersiz parola"))
+        kod, out, err = await calistir(["bash", "-c", DUVAR_BETIGI], sure=60, girdi=((parola or "") + "\n").encode(),
+                                       ortam={"Z": d["bolge"], "R": duvar_kurali(self.port)})
+        metin = out + err
+        if "ATOLYE_PAROLA_GEREK" in metin:
+            raise AyrintiliHata(_t("Güvenlik duvarını değiştirmek için sudo parolası gerekiyor."), {"parola": "gerek"})
+        if "incorrect password" in metin or "Sorry, try again" in metin or "no password was provided" in metin:
+            raise AyrintiliHata(_t("sudo parolası yanlış."), {"parola": "yanlis"})
+        if kod != 0:
+            raise RuntimeError(_t("Güvenlik duvarı değiştirilemedi: {e}", e=(metin.strip().splitlines() or ["?"])[-1]))
+        return await self.ts_dinle_durumu()
 
     async def ts_ayni_hesap(self, ip: str) -> bool:
         """Tailnet'ten gelen bağlantının cihazı bu makinenin sahibinin mi (5 dk önbellekte)."""
@@ -12244,6 +12366,10 @@ class Kopru:
             return {"port": t.yerel_port}
         if op == "ts_dinle_durum":
             return await self.ts_dinle_durumu()
+        if op == "ts_duvar_ac":
+            if TERMUX:
+                raise ValueError(_t("telefondaki köprü Tailscale'de dinlemez"))
+            return await self.ts_duvar_ac(str(m.get("parola") or "") or None)
         if op == "ts_dinle_ayar":
             if TERMUX:
                 raise ValueError(_t("telefondaki köprü Tailscale'de dinlemez"))
@@ -13640,7 +13766,7 @@ class Kopru:
             yanit = {"no": m.get("no"), "sonuc": sonuc}
         except Exception as e:
             yanit = {"no": m.get("no"), "hata": str(e) or type(e).__name__}
-            if isinstance(e, SshHatasi):
+            if isinstance(e, AyrintiliHata):
                 yanit["hata_ayrinti"] = e.ayrinti
         try:
             await ws.send(json.dumps(yanit, ensure_ascii=False))
@@ -15636,6 +15762,9 @@ EN = {
     "sudo parolası yanlış.": "The sudo password is wrong.",
     "Tailscale'e bağlanılamadı: giriş yapılmadı ya da süre doldu.": "Couldn't connect to Tailscale: the sign-in wasn't completed or it timed out.",
     "geçersiz parola": "invalid password",
+    "geçersiz güvenlik duvarı bölgesi": "invalid firewall zone",
+    "Güvenlik duvarını değiştirmek için sudo parolası gerekiyor.": "Changing the firewall needs your sudo password.",
+    "Güvenlik duvarı değiştirilemedi: {e}": "Couldn't change the firewall: {e}",
     "Bu makineye Tailscale buradan kurulamaz (yalnız Linux).": "Tailscale can't be installed on this machine from here (Linux only).",
     "Sunucunun Tailscale adresi bilinmiyor; önce Tailscale'i kur.": "The server's Tailscale address is unknown; set up Tailscale first.",
     "{host} adresine bu cihazdan bağlanılamadı; kayıt değiştirilmedi. Bu cihazın da Tailscale ağında olduğundan emin ol.": "Couldn't connect to {host} from this device; the entry wasn't changed. Make sure this device is on the Tailscale network too.",

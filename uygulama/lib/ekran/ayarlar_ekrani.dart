@@ -2479,6 +2479,10 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                           'acik': v,
                         });
                         if (mounted) setState(() => _tsDinle = r);
+                        // Duvar engelliyorsa açılış tek dokunuşta bitsin
+                        if (v && (r['duvar'] as Map?)?['engelli'] == true) {
+                          await _tsDuvarAc();
+                        }
                       } catch (e) {
                         if (mounted) {
                           ScaffoldMessenger.of(context)
@@ -2489,10 +2493,74 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                       }
                     },
             ),
+          if (bagli &&
+              _tsDinle?['acik'] == true &&
+              (_tsDinle?['duvar'] as Map?)?['engelli'] == true)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.shield_outlined,
+                    size: 18,
+                    color: Color(0xFFF59E0B),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      tx(
+                        'Güvenlik duvarı {p} portunu engelliyor; telefon '
+                        'Tailscale\'den bağlanamaz.',
+                        {'p': _tsDinle!['port']},
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.tonal(
+                    onPressed: _tsDinleYaziliyor
+                        ? null
+                        : () async {
+                            setState(() => _tsDinleYaziliyor = true);
+                            try {
+                              await _tsDuvarAc();
+                            } catch (e) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(
+                                  context,
+                                ).showSnackBar(SnackBar(content: Text('$e')));
+                              }
+                            } finally {
+                              if (mounted) {
+                                setState(() => _tsDinleYaziliyor = false);
+                              }
+                            }
+                          },
+                    child: Text(tx('Duvarda aç')),
+                  ),
+                ],
+              ),
+            ),
           if (kur != null && kur.basladi) _sunucuKurulumDurumu(t, '', kur),
         ],
       ),
     );
+  }
+
+  /// Bu köprünün makinesinde güvenlik duvarını Tailscale ağına açar.
+  Future<void> _tsDuvarAc() async {
+    final r = await c.tsDuvarAc(
+      (yanlis) => sudoParolasiSor(
+        context,
+        makine: _tsDinle?['makine'] ?? tx('bu makine'),
+        aciklama: tx(
+          'Güvenlik duvarında Atölye köprüsünün portunu yalnız Tailscale '
+          'ağına açmak için sudo parolan gerekiyor. Yalnız bu işte '
+          'kullanılır, kaydedilmez.',
+        ),
+        yanlis: yanlis,
+      ),
+    );
+    if (mounted) setState(() => _tsDinle = r);
   }
 
   /// Sunucuya Tailscale kurar ve bağlar. Giriş adresi gelince tarayıcıda açılır
@@ -2511,72 +2579,17 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     await c.sunucuyaTailscale(ad, parola: parola);
   }
 
-  Future<String?> _sudoParolasi(String ad, {bool yanlis = false}) async {
-    final kutu = TextEditingController();
-    var gizli = true;
-    final tamam = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, yenile) => AlertDialog(
-          title: Text(
-            tx('{ad}: sudo parolası', {
-              'ad': ad.isEmpty ? (_kopruTs?['makine'] ?? tx('bu makine')) : ad,
-            }),
-          ),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  yanlis
-                      ? tx('Parola yanlıştı. Yeniden dene.')
-                      : tx(
-                          'Tailscale\'i kurmak için sunucudaki hesabının sudo '
-                          'parolası gerekiyor. Yalnız bu kurulumda kullanılır, '
-                          'kaydedilmez.',
-                        ),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: kutu,
-                  autofocus: true,
-                  obscureText: gizli,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: InputDecoration(
-                    labelText: tx('Parola'),
-                    suffixIcon: IconButton(
-                      tooltip: gizli ? tx('Göster') : tx('Gizle'),
-                      onPressed: () => yenile(() => gizli = !gizli),
-                      icon: Icon(
-                        gizli ? Icons.visibility : Icons.visibility_off,
-                      ),
-                    ),
-                  ),
-                  onSubmitted: (_) => Navigator.pop(context, true),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(tx('Vazgeç')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(tx('Devam')),
-            ),
-          ],
+  Future<String?> _sudoParolasi(String ad, {bool yanlis = false}) =>
+      sudoParolasiSor(
+        context,
+        makine: ad.isEmpty ? (_kopruTs?['makine'] ?? tx('bu makine')) : ad,
+        aciklama: tx(
+          'Tailscale\'i kurmak için sunucudaki hesabının sudo '
+          'parolası gerekiyor. Yalnız bu kurulumda kullanılır, '
+          'kaydedilmez.',
         ),
-      ),
-    );
-    final p = kutu.text;
-    kutu.dispose();
-    return tamam == true ? p : null;
-  }
+        yanlis: yanlis,
+      );
 
   Future<void> _sunucuyaKur(String ad, List<String> ajanlar) async {
     _kurIzlenen.add(ad);
@@ -4400,7 +4413,21 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                               ? FilledButton.tonalIcon(
                                   onPressed: _tsIs
                                       ? null
-                                      : () => _tsIsle(c.tailscaleDogrudanAc),
+                                      : () => _tsIsle(
+                                          () => c.tailscaleDogrudanAc(
+                                            parolaSor: (yanlis) =>
+                                                sudoParolasiSor(
+                                                  context,
+                                                  makine: '${p['ad']}',
+                                                  aciklama: tx(
+                                                    'Güvenlik duvarında Atölye köprüsünün portunu yalnız Tailscale '
+                                                    'ağına açmak için sudo parolan gerekiyor. Yalnız bu işte '
+                                                    'kullanılır, kaydedilmez.',
+                                                  ),
+                                                  yanlis: yanlis,
+                                                ),
+                                          ),
+                                        ),
                                   icon: const Icon(Icons.bolt, size: 18),
                                   label: Text(
                                     tx("{ad}: Tailscale'den doğrudan bağlan", {
@@ -4923,4 +4950,63 @@ class _TailscaleSecPenceresiState extends State<_TailscaleSecPenceresi> {
       ],
     );
   }
+}
+
+/// sudo parolası penceresi; parola yalnız o işte kullanılır, kaydedilmez.
+Future<String?> sudoParolasiSor(
+  BuildContext context, {
+  required String makine,
+  required String aciklama,
+  bool yanlis = false,
+}) async {
+  final kutu = TextEditingController();
+  var gizli = true;
+  final tamam = await showDialog<bool>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, yenile) => AlertDialog(
+        title: Text(tx('{ad}: sudo parolası', {'ad': makine})),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(yanlis ? tx('Parola yanlıştı. Yeniden dene.') : aciklama),
+              const SizedBox(height: 14),
+              TextField(
+                controller: kutu,
+                autofocus: true,
+                obscureText: gizli,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  labelText: tx('Parola'),
+                  suffixIcon: IconButton(
+                    tooltip: gizli ? tx('Göster') : tx('Gizle'),
+                    onPressed: () => yenile(() => gizli = !gizli),
+                    icon: Icon(gizli ? Icons.visibility : Icons.visibility_off),
+                  ),
+                ),
+                onSubmitted: (_) => Navigator.pop(context, true),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tx('Vazgeç')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tx('Devam')),
+          ),
+        ],
+      ),
+    ),
+  );
+  final p = kutu.text;
+  kutu.dispose();
+  return tamam == true ? p : null;
 }
