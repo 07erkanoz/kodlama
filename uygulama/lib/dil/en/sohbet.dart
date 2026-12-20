@@ -357,6 +357,7 @@ const Map<String, String> enSohbet = {
   "Masaüstü": "Desktop",
   "Ekrana sığdır": "Fit to screen",
   "Not bırakmak istediğin yere dokun.": "Tap where you want to leave a note.",
+  "Paylaşılamadı: {e}": "Couldn't share: {e}",
   "Not bırak": "Leave a note",
   "Ne değişsin? (ör. bunu büyüt, rengi koyulaştır)": "What should change? (e.g. make this bigger, darken the color)",
   "Notlar ajana gönderildi.": "Notes sent to the agent.",

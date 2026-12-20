@@ -59,10 +59,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.52.3"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.53.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -316,6 +316,934 @@ def onizleme_bilgisi(yol: str) -> dict:
         kardesler = html
     kardesler.sort(key=dogal_sira)
     return {"yol": str(p), "damga": damga, "kardesler": kardesler}
+
+
+# Ajanın diyagram_goster aracı: ajan JSON verir, bu şablon onu tek dosyalık, animasyonlu ve dokunulabilir bir
+# HTML diyagramına çevirir (yerleşim, akan oklar, odak, hikâye modu tarayıcıda hesaplanır; dış kaynak yok).
+# Şablon /*VERI*/null/*VERI*/ yerine JSON, /*YOL*/""/*YOL*/ yerine veri dosyasının göreli yolunu alır: ajan
+# diyagramı güncelleyince yalnız veri dosyası (alt klasörde) değişir, sayfa yeniden yüklenmeden dönüşür.
+DIYAGRAM_TURLERI = ("mimari", "akis", "sira", "zaman", "agac")
+DIYAGRAM_SABLON = r"""<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Diyagram</title>
+<style>
+:root{--bg:#fafaf8;--yuzey:#fff;--cizgi:#c9c7bf;--yazi:#1f1e1b;--soluk:#6b6a64;--vurgu:#2f6fdb;
+--mor:#eeedfe;--mor2:#534ab7;--mor3:#3c3489;--tur:#e1f5ee;--tur2:#0f6e56;--tur3:#085041;
+--mer:#faece7;--mer2:#993c1d;--mer3:#712b13;--gri:#f1efe8;--gri2:#888780;--gri3:#444441;
+--mav:#e6f1fb;--mav2:#185fa5;--mav3:#0c447c;--pem:#fbeaf0;--pem2:#993556;--pem3:#72243e;
+--yesil:#3b6d11;--kehri:#b26b00;--kirmizi:#c0302f;--akis:#1d9e75;--font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+@media (prefers-color-scheme:dark){:root{--bg:#181816;--yuzey:#22221f;--cizgi:#4a4944;--yazi:#ecebe6;--soluk:#a3a199;--vurgu:#6aa3ff;
+--mor:#2e2a66;--mor2:#afa9ec;--mor3:#eeedfe;--tur:#0b3d31;--tur2:#5dcaa5;--tur3:#e1f5ee;
+--mer:#5a2410;--mer2:#f0997b;--mer3:#faece7;--gri:#33332f;--gri2:#b4b2a9;--gri3:#f1efe8;
+--mav:#0c3560;--mav2:#85b7eb;--mav3:#e6f1fb;--pem:#5a1c33;--pem2:#ed93b1;--pem3:#fbeaf0;
+--yesil:#97c459;--kehri:#efa53a;--kirmizi:#f07c7b;--akis:#5dcaa5}}
+/* el çizimi: kâğıt (koyuda kara tahta), titrek kalem çizgisi, el yazısı */
+html[data-tema=el]{--bg:#fbf8ef;--yuzey:#fffdf6;--cizgi:#8d8673;--yazi:#2b2a26;--soluk:#6d675a;--akis:#d9480f;--vurgu:#d9480f;
+--mor:#ece8ff;--tur:#e3f6ec;--mer:#fde9df;--gri:#f2efe6;--mav:#e4f0fb;--pem:#fbe6ef;
+--font:"Segoe Print","Bradley Hand","Comic Sans MS","Chalkboard SE",cursive}
+@media (prefers-color-scheme:dark){html[data-tema=el]{--bg:#1f2621;--yuzey:#26302a;--cizgi:#c9d1c3;--yazi:#f1f3ea;--soluk:#b8c0b1;--akis:#ffd166;--vurgu:#ffd166;
+--mor:#2d3a33;--tur:#2d3a33;--mer:#2d3a33;--gri:#2d3a33;--mav:#2d3a33;--pem:#2d3a33;
+--mor2:#e6e3ff;--mor3:#f6f5ff;--tur2:#d6f5e6;--tur3:#f2fff8;--mer2:#ffe0d2;--mer3:#fff5ef;--gri2:#e2e2dc;--gri3:#fafaf5;--mav2:#dcebff;--mav3:#f3f8ff;--pem2:#ffdbe8;--pem3:#fff3f8}}
+/* blueprint: mavi teknik çizim kâğıdı */
+html[data-tema=blueprint]{--bg:#0f3d6e;--yuzey:#134a84;--cizgi:#8fc0ee;--yazi:#eaf4ff;--soluk:#a9cdf0;--akis:#ffffff;--vurgu:#ffe066;
+--mor:rgba(255,255,255,.06);--tur:rgba(255,255,255,.06);--mer:rgba(255,255,255,.06);--gri:rgba(255,255,255,.04);--mav:rgba(255,255,255,.06);--pem:rgba(255,255,255,.06);
+--mor2:#cfe6ff;--mor3:#ffffff;--tur2:#cfe6ff;--tur3:#ffffff;--mer2:#ffd8c2;--mer3:#ffffff;--gri2:#a9cdf0;--gri3:#eaf4ff;--mav2:#cfe6ff;--mav3:#ffffff;--pem2:#ffd1e3;--pem3:#ffffff;
+--yesil:#b9f18c;--kehri:#ffd166;--kirmizi:#ff8a8a;--font:ui-monospace,"SF Mono","Roboto Mono",Menlo,monospace}
+/* neon: koyu zemin, parlayan kenarlar */
+html[data-tema=neon]{--bg:#07070d;--yuzey:#11121b;--cizgi:#3a3d55;--yazi:#f2f3ff;--soluk:#9a9cc0;--akis:#2ef2c2;--vurgu:#ff5fa2;
+--mor:#151326;--tur:#0e1d1c;--mer:#22130f;--gri:#15161f;--mav:#0e1726;--pem:#221020;
+--mor2:#b18cff;--mor3:#e7dcff;--tur2:#2ef2c2;--tur3:#d6fff4;--mer2:#ff7a59;--mer3:#ffe2d8;--gri2:#8a8fa3;--gri3:#e4e6f2;--mav2:#4cc9ff;--mav3:#dcf4ff;--pem2:#ff5fa2;--pem3:#ffdcec;
+--yesil:#a6ff4d;--kehri:#ffc233;--kirmizi:#ff4d6d}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--yazi);font:15px/1.5 var(--font);-webkit-tap-highlight-color:transparent;transition:background .4s}
+html[data-tema=blueprint] #sahne{background-image:linear-gradient(rgba(255,255,255,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.07) 1px,transparent 1px),linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:80px 80px,80px 80px,16px 16px,16px 16px}
+html[data-tema=neon] .kutuK{filter:drop-shadow(0 0 3px rgba(180,140,255,.55)) drop-shadow(0 0 10px rgba(46,242,194,.18))}
+html[data-tema=neon] .b path.c{stroke:#4b4f73}
+header{padding:14px 16px 4px}
+h1{font-size:19px;font-weight:600;margin:0}
+header p{margin:4px 0 0;color:var(--soluk);font-size:14px}
+#sahne{position:relative;overflow:auto;padding:8px 0 4px;touch-action:pan-x pan-y pinch-zoom}
+#dunya{position:relative;transition:transform .6s cubic-bezier(.2,.8,.2,1);transform-origin:50% 40%}
+#dunya.uc{transform:perspective(1100px) rotateX(var(--rx,48deg)) rotateZ(var(--rz,-24deg)) scale(.86);transition:none}
+#dunya.uc svg{filter:drop-shadow(0 26px 22px rgba(0,0,0,.28))}
+#sahne.uc{touch-action:none;overflow:hidden}
+svg{display:block;margin:0 auto}
+svg text{font-family:var(--font)}
+.k{cursor:pointer;transition:opacity .3s;outline:none}
+.k rect:first-child{transform-box:fill-box;transform-origin:center}
+.halka,.kivilcim{transform-box:fill-box;transform-origin:center}
+.k.on rect:first-child{stroke-width:2.5}
+.b{transition:opacity .3s}
+.b path.c{fill:none;stroke:var(--cizgi);stroke-width:1.4}
+.b.on path.c{stroke:var(--vurgu);stroke-width:2.2}
+.solgun{opacity:.18}
+.ad{font-size:14px;font-weight:600}
+.alt{font-size:12px}
+.etk{font-size:12px;fill:var(--soluk)}
+.grup rect{fill:none;stroke:var(--cizgi);stroke-dasharray:5 4;stroke-width:1}
+.grup text{fill:var(--soluk);font-size:12px;font-weight:600}
+.rozet{font-size:10.5px;font-weight:700}
+.giris{opacity:0}
+@media (prefers-reduced-motion:no-preference){
+ .giris{animation:gir .5s cubic-bezier(.2,.8,.2,1) forwards}
+ .nabiz rect:first-child{animation:nabiz 1.2s ease-in-out infinite}
+}
+@media (prefers-reduced-motion:reduce){.giris{opacity:1}}
+@keyframes gir{from{opacity:0;transform:translateY(10px) scale(.94)}to{opacity:1;transform:none}}
+@keyframes nabiz{50%{stroke-width:4}}
+#alt{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--cizgi);padding:10px 14px 14px;transition:background .4s}
+.sira{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.sira + .sira{margin-top:8px}
+button{font:inherit;font-size:14px;color:var(--yazi);background:var(--yuzey);border:1px solid var(--cizgi);border-radius:10px;padding:7px 12px;min-height:38px}
+button.acik{border-color:var(--vurgu);color:var(--vurgu)}
+button:active{transform:scale(.97)}
+button[hidden]{display:none}
+#araclar button{font-size:13px;padding:5px 10px;min-height:34px}
+#yazi{margin:8px 0 0;min-height:22px;font-size:14px;color:var(--soluk)}
+#yazi b{color:var(--yazi);font-weight:600}
+#ilerleme{display:flex;gap:4px;margin-top:8px}
+#ilerleme i{flex:1;height:3px;border-radius:2px;background:var(--cizgi)}
+#ilerleme i.on{background:var(--vurgu)}
+#harita{position:fixed;right:10px;top:10px;width:92px;border:1px solid var(--cizgi);border-radius:8px;background:var(--yuzey);opacity:.92;z-index:5;overflow:hidden}
+#harita[hidden]{display:none}
+#harita img{display:block;width:100%}
+#harita i{position:absolute;left:0;right:0;border:2px solid var(--vurgu);border-radius:4px;background:color-mix(in srgb,var(--vurgu) 12%,transparent)}
+#bildirim{position:fixed;left:50%;top:12px;transform:translate(-50%,-30px);opacity:0;background:var(--yazi);color:var(--bg);padding:8px 14px;border-radius:20px;font-size:13.5px;transition:all .35s;z-index:9;pointer-events:none;max-width:90vw;text-align:center}
+#bildirim.gor{transform:translate(-50%,0);opacity:1}
+/* sunum sahnesi: başlık gizlenir, diyagram ekranı doldurur, altyazı büyür */
+body.sunum header{display:none}
+body.sunum #sahne{height:calc(100vh - 150px);display:flex;align-items:center;justify-content:center}
+body.sunum #dunya{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+body.sunum svg{width:100% !important;height:100% !important;min-width:0 !important}
+body.sunum #yazi{font-size:19px;line-height:1.4;color:var(--yazi);min-height:54px}
+body.sunum #araclar button:not(#sunum){display:none}
+body.kayit #alt .sira{visibility:hidden}
+</style></head>
+<body>
+<header><h1 id="baslik"></h1><p id="aciklama" hidden></p></header>
+<div id="sahne"><div id="dunya"></div></div>
+<div id="harita" hidden><img alt=""><i></i></div>
+<div id="bildirim"></div>
+<div id="alt">
+ <div class="sira" id="dugmeler">
+  <button id="oynat" hidden></button>
+  <button id="geri" hidden aria-label="geri">‹</button>
+  <button id="ileri" hidden aria-label="ileri">›</button>
+  <button id="yukari" hidden></button>
+  <button id="asagi" hidden></button>
+  <button id="sifirla" hidden></button>
+ </div>
+ <div class="sira" id="araclar">
+  <button id="tema"></button>
+  <button id="yol"></button>
+  <button id="uc">3B</button>
+  <button id="sunum"></button>
+  <button id="video"></button>
+  <button id="resim"></button>
+ </div>
+ <div id="ilerleme"></div>
+ <p id="yazi"></p>
+</div>
+<script>
+const VERI = /*VERI*/null/*VERI*/;
+const VERI_YOLU = /*YOL*/""/*YOL*/;
+(function(){
+"use strict";
+const ILK = VERI || {tur:"mimari",kutular:[],baglar:[]};
+const EN = /^en/i.test(ILK.dil||"");
+const M = EN ? {oynat:"▶ Play",dur:"❚❚ Pause",bastan:"↺ Replay",yukari:"Upstream",asagi:"Downstream",sifirla:"Show all",
+  ipucu:"Tap a box to see what it connects to.",yeni:"NEW",degisti:"CHANGED",silindi:"REMOVED",sorun:"ISSUE",bos:"Nothing to draw.",
+  tema:"Style",temalar:{sade:"Clean",el:"Sketch",blueprint:"Blueprint",neon:"Neon"},yol:"Route",yolBas:"Tap the start box.",yolHedef:"Now tap the target box.",
+  yolYok:"No route between these boxes.",adim:"steps",sunum:"Present",sunumCik:"Exit",video:"Video",resim:"Image",kayit:"Recording…",
+  kayitBitti:"Video ready",resimHazir:"Image ready",kayitYok:"This device can't record video.",guncel:"Updated",eklendi:"added",degisti2:"changed",silindi2:"removed",
+  uc:"Drag to tilt."}
+ : {oynat:"▶ Oynat",dur:"❚❚ Duraklat",bastan:"↺ Baştan",yukari:"Yukarı akış",asagi:"Aşağı akış",sifirla:"Tümünü göster",
+  ipucu:"Bir kutuya dokun: neye bağlı olduğu görünür.",yeni:"YENİ",degisti:"DEĞİŞTİ",silindi:"SİLİNDİ",sorun:"SORUN",bos:"Çizilecek bir şey yok.",
+  tema:"Görünüm",temalar:{sade:"Sade",el:"El çizimi",blueprint:"Blueprint",neon:"Neon"},yol:"Yol",yolBas:"Başlangıç kutusuna dokun.",yolHedef:"Şimdi hedef kutuya dokun.",
+  yolYok:"Bu iki kutu arasında yol yok.",adim:"adım",sunum:"Sunum",sunumCik:"Çık",video:"Video",resim:"Resim",kayit:"Kaydediliyor…",
+  kayitBitti:"Video hazır",resimHazir:"Resim hazır",kayitYok:"Bu cihaz video kaydedemiyor.",guncel:"Güncellendi",eklendi:"eklendi",degisti2:"değişti",silindi2:"silindi",
+  uc:"Eğmek için sürükle."};
+const AZ = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const NS = "http://www.w3.org/2000/svg";
+const $ = id => document.getElementById(id);
+const dunya = $("dunya");
+document.documentElement.lang = EN ? "en" : "tr";
+// giriş animasyonu bitince sınıfı kaldır: "forwards" opaklığı kilitler, odakta soluklaşma görünmez
+document.addEventListener("animationend", e => { const t = e.target; if (t.classList && t.classList.contains("giris")) t.classList.remove("giris"); });
+const RENK = {mor:"mor",tur:"tur",turkuaz:"tur",mercan:"mer",gri:"gri",mavi:"mav",pembe:"pem"};
+const SIRA_RENK = ["mor","tur","mer","mav","pem"];
+const DURUM = {yeni:"--yesil",degisti:"--kehri",silindi:"--kirmizi",sorun:"--kirmizi"};
+const TEMALAR = ["sade","el","blueprint","neon"];
+function el(ad, o, ana){ const e = document.createElementNS(NS, ad); for (const k in (o||{})) e.setAttribute(k, o[k]); if (ana) ana.appendChild(e); return e; }
+function bildir(s){ const b = $("bildirim"); b.textContent = s; b.classList.add("gor"); clearTimeout(bildir.z); bildir.z = setTimeout(() => b.classList.remove("gor"), 2600); }
+let tema = (() => { try { return localStorage.getItem("atolye-diyagram-tema"); } catch (e) { return null; } })() || ILK.tema || "sade";
+if (!TEMALAR.includes(tema)) tema = "sade";
+function temaUygula(){ if (tema === "sade") delete document.documentElement.dataset.tema; else document.documentElement.dataset.tema = tema;
+  $("tema").textContent = "◐ " + M.temalar[tema]; }
+temaUygula();
+
+let A = null;  // şu an çizili diyagram
+
+// ---- bir diyagramı çiz; "onceki" verilirse eskisinden yenisine dönüşerek geçer (doğan, kayan, dağılan kutular)
+function kur(D, onceki, secenek){
+secenek = secenek || {};
+$("baslik").textContent = D.baslik || "";
+document.title = D.baslik || "Diyagram";
+$("aciklama").textContent = D.aciklama || ""; $("aciklama").hidden = !D.aciklama;
+const svg = document.createElementNS(NS, "svg");
+svg.setAttribute("role", "img"); svg.style.visibility = "hidden";
+const eskiRect = new Map();
+if (onceki){
+  const es = onceki.svg, eb = es.getBoundingClientRect(), db = dunya.getBoundingClientRect();
+  for (const [id, e] of onceki.harita) eskiRect.set(id, e.rect);
+  Object.assign(es.style, {position:"absolute", left:(eb.left - db.left) + "px", top:(eb.top - db.top) + "px", width:eb.width + "px", minWidth:"0", pointerEvents:"none"});
+  dunya.insertBefore(svg, es);
+} else { dunya.innerHTML = ""; dunya.appendChild(svg); }
+const olcer = el("text", {class:"ad", x:-999, y:-999}, svg);
+function genislik(s, sinif){ olcer.setAttribute("class", sinif); olcer.textContent = s; return olcer.getComputedTextLength(); }
+function sar(s, sinif, en){
+  const kel = String(s||"").split(/\s+/).filter(Boolean), sat = []; let a = "";
+  for (const k of kel){ const d = a ? a+" "+k : k; if (a && genislik(d, sinif) > en){ sat.push(a); a = k; } else a = d; }
+  if (a) sat.push(a);
+  if (sat.length > 3){ sat.length = 3; sat[2] = sat[2].replace(/\s*\S*$/, "") + "…"; }
+  return sat;
+}
+const eskiK = onceki ? onceki.harita : new Map();
+const morf = !!onceki && !AZ;
+
+// ---- veri
+const tur = String(D.tur||"mimari").toLowerCase();
+const kutular = (D.kutular||[]).filter(k => k && k.id != null).map((k,i) => ({...k, id:String(k.id), i}));
+const harita = new Map(kutular.map(k => [k.id, k]));
+const gruplar = new Map((D.gruplar||[]).map((g,i) => [String(g.id), {...g, i}]));
+let baglar = (D.baglar||[]).map((b,i) => ({...b, kaynak:String(b.kaynak), hedef:String(b.hedef), i}))
+  .filter(b => harita.has(b.kaynak) && harita.has(b.hedef));
+if (tur === "agac") for (const k of kutular) if (k.ust != null && harita.has(String(k.ust)) && !baglar.some(b => b.hedef === k.id))
+  baglar.push({kaynak:String(k.ust), hedef:k.id, i:baglar.length});
+function renkOf(k){
+  if (k.renk && RENK[k.renk]) return RENK[k.renk];
+  if (k.grup != null && gruplar.has(String(k.grup))) return SIRA_RENK[gruplar.get(String(k.grup)).i % SIRA_RENK.length];
+  return k.tip === "dis" ? "gri" : (tur === "sira" ? "mor" : "tur");
+}
+const imza = k => JSON.stringify([k.ad, k.alt, k.durum, k.renk, k.grup, k.detay]);
+
+// ---- kutu ölçüleri
+const ENMAX = tur === "sira" ? 120 : 190;
+for (const k of kutular){
+  k.adS = sar(k.ad || k.id, "ad", ENMAX);
+  k.altS = k.alt ? sar(k.alt, "alt", ENMAX) : [];
+  let w = 0; for (const s of k.adS) w = Math.max(w, genislik(s, "ad")); for (const s of k.altS) w = Math.max(w, genislik(s, "alt"));
+  k.w = Math.max(tur === "sira" ? 84 : 110, Math.ceil(w) + 28);
+  k.h = 18 + k.adS.length*18 + k.altS.length*16 + (k.durum ? 6 : 0);
+  if (k.h < 46) k.h = 46;
+}
+
+let G = 0, Y = 0; // içerik genişliği/yüksekliği
+const katman = el("g", {}, svg), bagK = el("g", {}, katman), kutuK = el("g", {class:"kutuK"}, katman);
+const grupK = el("g", {}, katman); katman.insertBefore(grupK, bagK);
+if (tema === "el"){ bagK.setAttribute("filter", "url(#kalem)"); grupK.setAttribute("filter", "url(#kalem)"); }
+
+function kutuCiz(k, gecikme){
+  const r = renkOf(k);
+  const g = el("g", {class:"k" + (morf || secenek.sessiz ? "" : " giris"), id:"kutu-"+k.id, "aria-label":(k.ad||k.id)+(k.alt?": "+k.alt:""), tabindex:0}, kutuK);
+  g.style.animationDelay = (AZ?0:gecikme)+"ms";
+  g.style.transformBox = "fill-box"; g.style.transformOrigin = "center";
+  const rr = el("rect", {x:k.x-k.w/2, y:k.y-k.h/2, width:k.w, height:k.h, rx:tema === "el" ? 6 : 10,
+    fill:`var(--${r})`, stroke: k.durum && DURUM[k.durum] ? `var(${DURUM[k.durum]})` : `var(--${r}2)`, "stroke-width":k.durum?1.8:(tema === "el" ? 1.6 : 1)}, g);
+  if (k.durum === "silindi") rr.setAttribute("stroke-dasharray", "5 4");
+  if (tema === "el") rr.setAttribute("filter", "url(#kalem)");
+  let y = k.y - k.h/2 + 14 + (k.durum ? 4 : 0);
+  if (k.durum && DURUM[k.durum]){
+    const t = M[k.durum] || k.durum, tw = genislik(t, "rozet") + 12;
+    el("rect", {x:k.x+k.w/2-tw-6, y:k.y-k.h/2-9, width:tw, height:17, rx:8.5, fill:`var(${DURUM[k.durum]})`}, g);
+    const tt = el("text", {x:k.x+k.w/2-6-tw/2, y:k.y-k.h/2+0.5, "text-anchor":"middle", "dominant-baseline":"central", class:"rozet", fill:"var(--bg)"}, g);
+    tt.textContent = t;
+  }
+  for (const s of k.adS){ const t = el("text", {x:k.x, y:y+4, "text-anchor":"middle", "dominant-baseline":"central", class:"ad", fill:`var(--${r}3)`}, g); t.textContent = s; if (k.durum==="silindi") t.setAttribute("text-decoration","line-through"); y += 18; }
+  for (const s of k.altS){ const t = el("text", {x:k.x, y:y+3, "text-anchor":"middle", "dominant-baseline":"central", class:"alt", fill:`var(--${r}2)`}, g); t.textContent = s; y += 16; }
+  k.g = g;
+  g.addEventListener("click", () => dokun(k.id));
+  g.addEventListener("keydown", e => { if (e.key === "Enter") dokun(k.id); });
+}
+
+function okUcu(){
+  const d = el("defs", {}, svg);
+  for (const [ad, renk] of [["ok","var(--cizgi)"],["okv","var(--vurgu)"]]){
+    const m = el("marker", {id:ad, viewBox:"0 0 10 10", refX:9, refY:5, markerWidth:7, markerHeight:7, orient:"auto-start-reverse"}, d);
+    el("path", {d:"M1 1L9 5L1 9", fill:"none", stroke:renk, "stroke-width":1.6, "stroke-linecap":"round", "stroke-linejoin":"round"}, m);
+  }
+  // el çizimi: kalemin titrek çizgisi
+  const f = el("filter", {id:"kalem", x:"-5%", y:"-5%", width:"110%", height:"110%"}, d);
+  el("feTurbulence", {type:"fractalNoise", baseFrequency:"0.035", numOctaves:"2", seed:"3", result:"g"}, f);
+  el("feDisplacementMap", {in:"SourceGraphic", in2:"g", scale:"3.2", xChannelSelector:"R", yChannelSelector:"G"}, f);
+  svg.insertBefore(d, svg.firstChild);
+}
+
+function bagCiz(b, d, ex, ey, gecikme){
+  const g = el("g", {class:"b" + (morf || secenek.sessiz ? "" : " giris"), id:"bag-"+b.i}, bagK);
+  g.style.animationDelay = (AZ?0:gecikme)+"ms";
+  const p = el("path", {class:"c", d, "marker-end":"url(#ok)"}, g);
+  if (b.kesik) p.setAttribute("stroke-dasharray", "6 5");
+  if (b.etiket && ex != null){
+    const tw = genislik(b.etiket, "etk") + 10;
+    el("rect", {x:ex-tw/2, y:ey-9, width:tw, height:18, rx:6, fill:"var(--bg)"}, g);
+    const t = el("text", {x:ex, y:ey, "text-anchor":"middle", "dominant-baseline":"central", class:"etk"}, g); t.textContent = b.etiket;
+  }
+  b.g = g; b.p = p;
+}
+
+// ---- yerleşimler
+function katmanli(){
+  const saga = D.yon === "saga";
+  const ids = kutular.map(k => k.id);
+  const gercek = baglar.filter(b => b.kaynak !== b.hedef);
+  // 1) döngüleri kır (DFS geri kenarları), en uzun yol katmanlaması
+  const dur = new Map(), ters0 = new Set();
+  function dfs(u){ dur.set(u,1); for (const b of gercek) if (b.kaynak === u){ const v = b.hedef; if (dur.get(v) === 1) ters0.add(b.i); else if (!dur.has(v)) dfs(v); } dur.set(u,2); }
+  for (const i of ids.filter(i => !gercek.some(b => b.hedef === i)).concat(ids)) if (!dur.has(i)) dfs(i);
+  const gir = new Map(ids.map(i => [i, []])), cik = new Map(ids.map(i => [i, []]));
+  for (const b of gercek){ const [a,c] = ters0.has(b.i) ? [b.hedef,b.kaynak] : [b.kaynak,b.hedef]; cik.get(a).push(c); gir.get(c).push(a); }
+  const kat = new Map(), say = new Map(ids.map(i => [i, gir.get(i).length])), q = ids.filter(i => !say.get(i));
+  while (q.length){ const u = q.shift(); let l = 0; for (const p of gir.get(u)) l = Math.max(l, kat.get(p)+1); kat.set(u, l); for (const v of cik.get(u)){ say.set(v, say.get(v)-1); if (!say.get(v)) q.push(v); } }
+  for (const i of ids) if (!kat.has(i)) kat.set(i, 0);
+  // 2) gruplar bant olur: her grup ardışık katmanları tek başına kaplar (çerçeveler çakışmaz, dar ekrana sığar)
+  const grupOf = k => k.grup != null && gruplar.has(String(k.grup)) ? String(k.grup) : null;
+  const bantli = kutular.some(grupOf);
+  if (bantli){
+    const birim = new Map();
+    for (const k of kutular){ const a = grupOf(k) || ("~" + k.id); if (!birim.has(a)) birim.set(a, []); birim.get(a).push(k); }
+    const liste = [...birim.entries()].map(([a, ks]) => ({a, ks, ort: ks.reduce((s,k) => s + kat.get(k.id), 0)/ks.length, ilk: Math.min(...ks.map(k => k.i))}));
+    liste.sort((x,y) => (x.ort - y.ort) || (x.ilk - y.ilk));
+    let ofs = 0;
+    for (const b of liste){
+      const farkli = [...new Set(b.ks.map(k => kat.get(k.id)))].sort((x,y) => x-y);
+      for (const k of b.ks) kat.set(k.id, ofs + farkli.indexOf(kat.get(k.id)));
+      if (!b.a.startsWith("~")) gruplar.get(b.a).bant = [ofs, ofs + farkli.length - 1];
+      ofs += farkli.length;
+    }
+  }
+  // 3) kenar yönleri katmana göre: ileri, ters (yukarı giden) ya da yatay (aynı katman)
+  const dugum = new Map(kutular.map(k => [k.id, {id:k.id, k, kat:kat.get(k.id), w:k.w, h:k.h}]));
+  const zincir = new Map(); let n = 0;
+  for (const b of gercek){
+    const ka = kat.get(b.kaynak), kh = kat.get(b.hedef);
+    if (ka === kh){ zincir.set(b.i, {yatay:true}); continue; }
+    const ters = ka > kh, [a, c] = ters ? [b.hedef, b.kaynak] : [b.kaynak, b.hedef];
+    const yol = [a];
+    for (let l = kat.get(a)+1; l < kat.get(c); l++){ const id = "~"+(n++); dugum.set(id, {id, kat:l, w:10, h:10, sahte:true}); yol.push(id); }
+    yol.push(c); zincir.set(b.i, {yol, ters});
+  }
+  const L = Math.max(0, ...[...dugum.values()].map(d => d.kat)) + 1;
+  const kats = Array.from({length:L}, () => []);
+  for (const d of dugum.values()) kats[d.kat].push(d);
+  const kom = new Map([...dugum.keys()].map(i => [i, {ust:[], alt:[]}]));
+  for (const z of zincir.values()) if (z.yol) for (let j = 0; j+1 < z.yol.length; j++){ kom.get(z.yol[j]).alt.push(z.yol[j+1]); kom.get(z.yol[j+1]).ust.push(z.yol[j]); }
+  // 4) katman içi sıra: ağırlık merkezi, birkaç tur
+  kats.forEach(K => { K.sort((a,b) => (a.k?a.k.i:1e9) - (b.k?b.k.i:1e9)); K.forEach((d,j) => d.o = j); });
+  for (let t = 0; t < 8; t++){
+    const asagi = t % 2 === 0, sira = asagi ? [...kats.keys()].slice(1) : [...kats.keys()].reverse().slice(1);
+    for (const l of sira){ const K = kats[l];
+      for (const d of K){ const ks = asagi ? kom.get(d.id).ust : kom.get(d.id).alt; d.bc = ks.length ? ks.reduce((s,i) => s + dugum.get(i).o, 0)/ks.length : d.o; }
+      K.sort((a,b) => a.bc - b.bc); K.forEach((d,j) => d.o = j); }
+  }
+  // 5) konumlar: katmanlar ana eksende, katman içi çapraz eksende ortalı; sonra komşulara doğru çakışmasız kaydır
+  const ARA = saga ? 26 : 22, KATA = saga ? 84 : 62, BANT = 34;
+  const capraz = d => saga ? d.h : d.w, anaB = d => saga ? d.w : d.h;
+  const enB = K => K.reduce((s,d) => s + capraz(d), 0) + ARA*Math.max(0, K.length-1);
+  const maxB = Math.max(...kats.map(enB));
+  const sol = 30 + (bantli && saga ? 0 : (bantli ? 14 : 0));
+  let ana = 30; const anaKonum = [];
+  for (let l = 0; l < L; l++){
+    const K = kats[l];
+    if (bantli && [...gruplar.values()].some(g => g.bant && g.bant[0] === l)) ana += BANT - 8;
+    const kal = Math.max(10, ...K.map(anaB)); anaKonum[l] = [ana, ana + kal];
+    let p = sol + (maxB - enB(K))/2;
+    for (const d of K){ const b = capraz(d); if (saga){ d.y = p + b/2; d.x = ana + kal/2; } else { d.x = p + b/2; d.y = ana + kal/2; } p += b + ARA; }
+    ana += kal + KATA;
+    if (bantli && [...gruplar.values()].some(g => g.bant && g.bant[1] === l)) ana += 10;
+  }
+  const cK = d => saga ? d.y : d.x, cSet = (d, v) => { if (saga) d.y = v; else d.x = v; };
+  for (let it = 0; it < 6; it++){
+    const sira = it % 2 === 0 ? kats : kats.slice().reverse();
+    for (const K of sira){
+      for (const d of K){ const ks = kom.get(d.id).ust.concat(kom.get(d.id).alt); d.hd = ks.length ? ks.reduce((s,i) => s + cK(dugum.get(i)), 0)/ks.length : null; }
+      for (let j = 0; j < K.length; j++){ const d = K[j]; if (d.hd == null) continue;
+        const b = capraz(d), once = K[j-1], sonra = K[j+1];
+        const lo = once ? cK(once) + capraz(once)/2 + ARA + b/2 : sol + b/2;
+        const hi = sonra ? cK(sonra) - capraz(sonra)/2 - ARA - b/2 : Infinity;
+        cSet(d, Math.max(lo, Math.min(hi, d.hd))); }
+    }
+  }
+  for (const d of dugum.values()) if (d.k){ d.k.x = d.x; d.k.y = d.y; }
+  let mx = 0, my = 0; for (const d of dugum.values()){ mx = Math.max(mx, d.x + d.w/2); my = Math.max(my, d.y + d.h/2); }
+  G = mx + 30; Y = my + 30;
+  // 6) grup çerçeveleri: bandın tüm genişliği (aşağı) ya da yüksekliği (sağa)
+  for (const [gid, gr] of gruplar){
+    if (!gr.bant) continue;
+    const [b0, b1] = gr.bant; const a0 = anaKonum[b0][0] - BANT + 6, a1 = anaKonum[b1][1] + 12;
+    const g = el("g", {class:"grup giris"}, grupK);
+    if (saga){ el("rect", {x:a0 + 8, y:14, width:a1 - a0 - 8, height:my + 2, rx:14}, g); const t = el("text", {x:a0 + 20, y:30}, g); t.textContent = gr.ad || gid; }
+    else { el("rect", {x:14, y:a0 + 8, width:mx + 2, height:a1 - a0 - 8, rx:14}, g); const t = el("text", {x:26, y:a0 + 24}, g); t.textContent = gr.ad || gid; }
+  }
+  if (bantli){ if (saga) Y += 4; else G += 4; }
+  // 7) kenarlar
+  baglar.forEach((b, sir) => {
+    const gec = 250 + sir*50;
+    if (b.kaynak === b.hedef){ const k = harita.get(b.kaynak), x = k.x + k.w/2, y = k.y;
+      bagCiz(b, `M${x} ${y-8} C${x+40} ${y-30} ${x+40} ${y+30} ${x} ${y+8}`, x+44, y, gec); G = Math.max(G, x + 80); return; }
+    const z = zincir.get(b.i);
+    if (z.yatay){ const a = harita.get(b.kaynak), c = harita.get(b.hedef);
+      if (saga){ const yon = c.y > a.y ? 1 : -1, y0 = a.y + yon*a.h/2, y1 = c.y - yon*c.h/2; bagCiz(b, `M${a.x} ${y0} C${a.x} ${(y0+y1)/2} ${c.x} ${(y0+y1)/2} ${c.x} ${y1}`, (a.x+c.x)/2, (y0+y1)/2, gec); }
+      else { const yon = c.x > a.x ? 1 : -1, x0 = a.x + yon*a.w/2, x1 = c.x - yon*c.w/2; bagCiz(b, `M${x0} ${a.y} C${(x0+x1)/2} ${a.y} ${(x0+x1)/2} ${c.y} ${x1} ${c.y}`, (x0+x1)/2, (a.y+c.y)/2 - 12, gec); }
+      return; }
+    let yol = z.yol.map(id => dugum.get(id));
+    const pts = yol.map((d, j) => {
+      if (d.sahte) return [d.x, d.y];
+      const bas = j === 0;
+      return saga ? [d.x + (bas ? d.w/2 : -d.w/2), d.y] : [d.x, d.y + (bas ? d.h/2 : -d.h/2)];
+    });
+    // geri (yukarı) giden bağ yandan dolaşır: aynı iki kutu arasındaki ileri bağın üstüne binmesin
+    const kay = z.ters ? 12 : 0, bukum = z.ters ? 30 : 0;
+    if (z.ters){ pts.reverse(); for (const p of pts){ if (saga) p[1] += kay; else p[0] += kay; } }
+    let dd = `M${pts[0][0]} ${pts[0][1]}`;
+    for (let j = 1; j < pts.length; j++){ const [x0,y0] = pts[j-1], [x1,y1] = pts[j];
+      if (saga){ const m = (x0+x1)/2; dd += ` C${m} ${y0+bukum} ${m} ${y1+bukum} ${x1} ${y1}`; } else { const m = (y0+y1)/2; dd += ` C${x0+bukum} ${m} ${x1+bukum} ${m} ${x1} ${y1}`; } }
+    const j = Math.floor((pts.length-1)/2), o = pts[j], s2 = pts[j+1] || o;
+    bagCiz(b, dd, (o[0]+s2[0])/2 + (saga ? 0 : bukum*0.75), (o[1]+s2[1])/2 + (saga ? bukum*0.75 : 0), gec);
+  });
+  const sira = kutular.slice().sort((a,b) => saga ? (a.x-b.x)||(a.y-b.y) : (a.y-b.y)||(a.x-b.x));
+  sira.forEach((k, j) => kutuCiz(k, j*55));
+}
+
+function siraDiyagrami(){
+  const ARA = 26; let x = 30;
+  for (const k of kutular){ k.x = x + k.w/2; k.y = 30 + k.h/2; x += k.w + ARA; }
+  const ust = 30 + Math.max(...kutular.map(k => k.h));
+  let y = ust + 34;
+  const cizgiK = el("g", {}, bagK);
+  baglar.forEach((b, j) => { b.y = y; y += b.etiket ? 52 : 40; });
+  const alt = y + 4;
+  for (const k of kutular){ el("line", {x1:k.x, y1:30+k.h, x2:k.x, y2:alt, stroke:"var(--cizgi)", "stroke-dasharray":"4 5"}, cizgiK); }
+  baglar.forEach((b, j) => {
+    const a = harita.get(b.kaynak), c = harita.get(b.hedef);
+    let d, ex, ey;
+    if (a === c){ d = `M${a.x} ${b.y-6} h40 v20 h-36`; ex = a.x + 46; ey = b.y - 16; }
+    else { const yon = c.x > a.x ? 1 : -1; d = `M${a.x + yon*4} ${b.y} L${c.x - yon*6} ${b.y}`; ex = (a.x+c.x)/2; ey = b.y - 15; }
+    if (b.donus) b.kesik = true;
+    bagCiz(b, d, b.etiket ? ex : null, ey, 300 + j*120);
+  });
+  G = x + 4; Y = alt + 24;
+  kutular.forEach((k, j) => kutuCiz(k, j*60));
+}
+
+function zamanCizelgesi(){
+  const orta = 34; let y = 30;
+  const sirali = kutular.slice();
+  const cizgi = el("line", {x1:orta, y1:24, x2:orta, y2:24, stroke:"var(--cizgi)", "stroke-width":2}, bagK);
+  for (const k of sirali){ k.zamanS = k.zaman ? String(k.zaman) : ""; k.x = orta + 26 + k.w/2; k.y = y + (k.zamanS ? 20 : 0) + k.h/2; y = k.y + k.h/2 + 22; }
+  cizgi.setAttribute("y2", y - 12);
+  sirali.forEach((k, j) => {
+    const g = el("g", {class:"giris"}, bagK); g.style.animationDelay = (AZ?0:j*90)+"ms";
+    el("circle", {cx:orta, cy:k.y, r:6, fill:"var(--bg)", stroke: k.durum && DURUM[k.durum] ? `var(${DURUM[k.durum]})` : "var(--vurgu)", "stroke-width":2.5}, g);
+    el("line", {x1:orta+7, y1:k.y, x2:k.x-k.w/2, y2:k.y, stroke:"var(--cizgi)"}, g);
+    if (k.zamanS){ const t = el("text", {x:k.x-k.w/2, y:k.y-k.h/2-9, class:"etk", "font-weight":600}, g); t.textContent = k.zamanS; }
+    k.x = k.x; kutuCiz(k, j*90);
+  });
+  G = Math.max(...kutular.map(k => k.x + k.w/2)) + 30; Y = y + 10;
+  // kutular solda hizalı görünsün
+}
+
+function agac(){
+  const cocuk = new Map(kutular.map(k => [k.id, []])), ust = new Map();
+  for (const b of baglar){ if (!ust.has(b.hedef)){ ust.set(b.hedef, b.kaynak); cocuk.get(b.kaynak).push(b.hedef); } }
+  const kokler = kutular.filter(k => !ust.has(k.id)).map(k => k.id);
+  // dikey girintili ağaç: dar ekrana uygun
+  let y = 30; const GIR = 26; const sira = [];
+  (function gez(ids, d){ for (const id of ids){ const k = harita.get(id); k.x = 30 + d*GIR + k.w/2; k.y = y + k.h/2; y += k.h + 14; sira.push(k); gez(cocuk.get(id), d+1); } })(kokler, 0);
+  baglar.forEach((b, j) => { if (ust.get(b.hedef) !== b.kaynak) return; const a = harita.get(b.kaynak), c = harita.get(b.hedef);
+    const x = a.x - a.w/2 + 12; bagCiz(b, `M${x} ${a.y + a.h/2} L${x} ${c.y - 6} Q${x} ${c.y} ${x+6} ${c.y} L${c.x - c.w/2} ${c.y}`, null, null, 200 + j*50); });
+  sira.forEach((k, j) => kutuCiz(k, j*50));
+  G = Math.max(...kutular.map(k => k.x + k.w/2)) + 30; Y = y + 16;
+}
+
+
+okUcu();
+if (!kutular.length){ $("yazi").textContent = M.bos; }
+else if (tur === "sira") siraDiyagrami();
+else if (tur === "zaman") zamanCizelgesi();
+else if (tur === "agac") agac();
+else katmanli();
+olcer.remove();
+const VB0 = [0, 0, Math.ceil(G), Math.ceil(Y)];
+svg.setAttribute("viewBox", VB0.join(" "));
+// Genişlik CSS ile: sayfa yüklenirken WebView'in genişliği henüz doğru olmayabilir (innerWidth). Ekranı doldurur,
+// küçük diyagram en çok 1,4 kat büyür, büyüğü 0,62 kattan fazla küçülmez (o zaman yana kayar).
+svg.style.width = `min(100%, ${Math.ceil(G*1.4)}px)`; svg.style.minWidth = `${Math.ceil(G*0.62)}px`; svg.style.height = "auto";
+svg.style.visibility = "";
+
+// ---- hareket: akışın başından çıkan parlak sinyal oklar boyunca sırayla ilerler, arkasında sönen bir iz
+// bırakır; vardığı kutuda halka yayılır, kutu parlar, sonra oradan çıkan oklara dağılır. Döngü sürer.
+const HAREKET = !AZ && D.animasyon !== "yok" && kutular.length > 0 && typeof Element.prototype.animate === "function";
+const ISIK = getComputedStyle(document.documentElement).getPropertyValue("--akis").trim() || "#1d9e75";
+const EGRI = "cubic-bezier(.45,.05,.35,1)";
+const varis = new Map();  // kutu id → sinyalin vardığı saniye
+const GIRIS = morf ? 1.4 : 0.9;
+const animler = [];
+function zamanla(){
+  const HIZ = 240, sure = b => Math.max(0.45, Math.min(1.3, b.L / HIZ));
+  for (const b of baglar) if (b.p) b.L = b.p.getTotalLength();
+  if (tur === "sira"){ let t = 0; for (const b of baglar){ if (!b.p) continue; b.t0 = t; b.t1 = t + sure(b); t = b.t1 + 0.12;
+      if (!varis.has(b.kaynak)) varis.set(b.kaynak, b.t0); varis.set(b.hedef, b.t1); } return; }
+  if (tur === "zaman"){ kutular.forEach((k, j) => varis.set(k.id, j*0.55)); return; }
+  const gir = new Set(baglar.filter(b => b.kaynak !== b.hedef).map(b => b.hedef));
+  let kok = kutular.filter(k => !gir.has(k.id)).map(k => k.id); if (!kok.length) kok = [kutular[0].id];
+  for (const id of kok) varis.set(id, 0);
+  const bekleyen = new Set(baglar.filter(b => b.p));
+  for (let n = 0; n < baglar.length + kutular.length + 2 && bekleyen.size; n++){
+    let en = null; for (const b of bekleyen){ if (!varis.has(b.kaynak)) continue; if (!en || varis.get(b.kaynak) < varis.get(en.kaynak)) en = b; }
+    if (!en){ const b = bekleyen.values().next().value; varis.set(b.kaynak, Math.max(0, ...varis.values()) + 0.3); continue; }
+    bekleyen.delete(en); en.t0 = varis.get(en.kaynak) + 0.08; en.t1 = en.t0 + sure(en);
+    if (!varis.has(en.hedef) || varis.get(en.hedef) > en.t1) varis.set(en.hedef, en.t1);
+  }
+  for (const k of kutular) if (!varis.has(k.id)) varis.set(k.id, Math.max(0, ...varis.values()) + 0.2);
+}
+function isikYolu(b, ters, ana){  // bir bağın üstünde kayan parlak kuyruk ve iz (yolu kendi döngüsünde ya da bir kez)
+  const L = b.L || b.p.getTotalLength(), C = Math.min(34, L*0.45), d = b.p.getAttribute("d");
+  const iz = el("path", {d, fill:"none", stroke:ISIK, "stroke-width":2.6, "stroke-linecap":"round", "stroke-dasharray":`${L} ${L}`, "stroke-dashoffset":ters ? -L : L, opacity:0, "pointer-events":"none"}, ana || b.g);
+  const kuy = el("path", {d, fill:"none", stroke:ISIK, "stroke-width":5, "stroke-linecap":"round", "stroke-dasharray":`${C} ${L+C}`, "stroke-dashoffset":C, opacity:0, "pointer-events":"none"}, ana || b.g);
+  kuy.style.filter = `drop-shadow(0 0 5px ${ISIK}) drop-shadow(0 0 2px ${ISIK})`;
+  if (!ana){ b.g.insertBefore(iz, b.p.nextSibling); b.g.insertBefore(kuy, iz.nextSibling); }  // etiketin altında kalsın
+  return {iz, kuy, L, C, bas: ters ? -L : C, bit: ters ? C : -L, izBas: ters ? -L : L};
+}
+function halka(x, y, ana, r){ return el("circle", {cx:x, cy:y, r:r||16, fill:"none", stroke:ISIK, "stroke-width":2, opacity:0, class:"halka", "pointer-events":"none"}, ana); }
+function parla(k){ return k.g.querySelector("rect"); }
+function oyna(){
+  zamanla();
+  const T = Math.max(2.4, Math.max(0, ...varis.values(), ...baglar.map(b => b.t1 || 0)) + 1.8);
+  const ms = T * 1000, o = x => Math.max(0, Math.min(1, x / T)), opt = {duration: ms, iterations: Infinity, delay: GIRIS*1000};
+  for (const b of baglar){
+    if (!b.p || b.t0 == null) continue;
+    const {iz, kuy, L, C} = isikYolu(b), s0 = o(b.t0), s1 = o(b.t1), son = o(b.t1 + 0.8);
+    animler.push(iz.animate([{offset:0, strokeDashoffset:L, opacity:0}, {offset:s0, strokeDashoffset:L, opacity:0},
+      {offset:Math.min(s1, s0+0.001), strokeDashoffset:L, opacity:0.5, easing:EGRI}, {offset:s1, strokeDashoffset:0, opacity:0.5},
+      {offset:Math.max(s1, son), strokeDashoffset:0, opacity:0}, {offset:1, strokeDashoffset:0, opacity:0}], opt));
+    animler.push(kuy.animate([{offset:0, strokeDashoffset:C, opacity:0}, {offset:s0, strokeDashoffset:C, opacity:0},
+      {offset:Math.min(s1, s0+0.001), strokeDashoffset:C, opacity:1, easing:EGRI}, {offset:s1, strokeDashoffset:-L, opacity:1},
+      {offset:Math.min(1, s1+0.001), strokeDashoffset:-L, opacity:0}, {offset:1, strokeDashoffset:-L, opacity:0}], opt));
+    const u = b.p.getPointAtLength(L), h = halka(u.x, u.y, b.g);
+    animler.push(h.animate([{offset:0, opacity:0, transform:"scale(.15)"}, {offset:s1, opacity:0, transform:"scale(.15)"},
+      {offset:Math.min(1, s1+0.001), opacity:0.8, transform:"scale(.15)", easing:"ease-out"}, {offset:Math.max(s1, o(b.t1+0.7)), opacity:0, transform:"scale(1.3)"},
+      {offset:1, opacity:0, transform:"scale(1.3)"}], opt));
+  }
+  for (const k of kutular){
+    if (!varis.has(k.id)) continue;
+    const a = o(varis.get(k.id));
+    animler.push(parla(k).animate([{offset:0, filter:"none", transform:"scale(1)"}, {offset:a, filter:"none", transform:"scale(1)"},
+      {offset:Math.min(1, o(varis.get(k.id)+0.18)), filter:`drop-shadow(0 0 9px ${ISIK})`, transform:"scale(1.06)"},
+      {offset:Math.min(1, o(varis.get(k.id)+0.9)), filter:"none", transform:"scale(1)"}, {offset:1, filter:"none", transform:"scale(1)"}], opt));
+  }
+}
+function ciz(gecikme){  // oklar sırayla çizilerek belirir
+  for (const b of baglar){
+    if (!b.p || b.kesik) continue; const L = b.p.getTotalLength();
+    b.p.animate([{strokeDasharray:`${L} ${L}`, strokeDashoffset:L}, {strokeDasharray:`${L} ${L}`, strokeDashoffset:0}],
+      {duration:650, delay:(gecikme||250) + (b.t0 || 0)*260, easing:"cubic-bezier(.3,.7,.2,1)", fill:"backwards"});
+  }
+  if (tema === "el") for (const k of kutular){  // kalemle çiziliyormuş gibi: kutu kenarları da çizilerek gelir
+    const r = parla(k), L = 2*(k.w + k.h);
+    r.animate([{strokeDasharray:`${L} ${L}`, strokeDashoffset:L, fillOpacity:0}, {strokeDasharray:`${L} ${L}`, strokeDashoffset:0, fillOpacity:0, offset:.75}, {strokeDasharray:`${L} ${L}`, strokeDashoffset:0, fillOpacity:1}],
+      {duration:900, delay:(gecikme||100) + (varis.get(k.id) || 0)*220, easing:"ease-in-out", fill:"backwards"});
+  }
+}
+if (HAREKET){ oyna(); if (!morf) ciz(); }
+
+// ---- dönüşüm: eski diyagramdan yenisine. Kalan kutular yeni yerine kayar, değişenler parlar, yeniler halkayla
+// doğar, silinenler kıvılcımlarla dağılır; eski oklar söner, yenileri çizilerek gelir.
+let ozet = null;
+if (onceki){
+  const yeni = [], degisen = [], silinen = [];
+  for (const k of kutular){ const e = eskiK.get(k.id); if (!e) yeni.push(k); else if (e.imza !== imza(k)) degisen.push(k); }
+  for (const [id, e] of eskiK) if (!harita.has(id)) silinen.push(e);
+  ozet = {yeni: yeni.length, degisen: degisen.length, silinen: silinen.length};
+  const es = onceki.svg;
+  if (!morf){ es.remove(); }
+  else {
+    // eski yerinde sabit (üstte, dokunulmaz); kalan kutular eski ekran konumlarından yenilerine kayar
+    const olc = svg.getBoundingClientRect().width / VB0[2];
+    for (const k of kutular){
+      const e = eskiK.get(k.id); if (!e) continue;
+      const er = eskiRect.get(k.id), nr = k.g.getBoundingClientRect();
+      const dx = ((er.left + er.width/2) - (nr.left + nr.width/2)) / olc, dy = ((er.top + er.height/2) - (nr.top + nr.height/2)) / olc;
+      if (e.g) e.g.remove();
+      if (Math.abs(dx) + Math.abs(dy) > 1) k.g.animate([{transform:`translate(${dx}px,${dy}px)`}, {transform:"none"}], {duration:750, easing:"cubic-bezier(.5,0,.2,1)"});
+    }
+    for (const k of degisen){
+      parla(k).animate([{filter:"none"}, {filter:`drop-shadow(0 0 12px ${ISIK}) brightness(1.15)`, offset:.35}, {filter:"none"}], {duration:1100, delay:700});
+      k.g.animate([{transform:"scale(1)"}, {transform:"scale(1.1)", offset:.35}, {transform:"scale(1)"}], {duration:700, delay:700, easing:"cubic-bezier(.3,1.6,.5,1)"});
+    }
+    yeni.forEach((k, j) => {
+      k.g.animate([{transform:"scale(.2)", opacity:0}, {transform:"scale(1.12)", opacity:1, offset:.6}, {transform:"scale(1)", opacity:1}],
+        {duration:650, delay:500 + j*90, easing:"cubic-bezier(.3,1.4,.5,1)", fill:"backwards"});
+      const h = halka(k.x, k.y, kutuK, Math.max(k.w, k.h)*0.6); kutuK.insertBefore(h, kutuK.firstChild);
+      h.animate([{opacity:0.9, transform:"scale(.3)"}, {opacity:0, transform:"scale(1.6)"}], {duration:900, delay:560 + j*90, easing:"ease-out", fill:"backwards"})
+        .finished.then(() => h.remove(), () => {});
+    });
+    // silinenler: eski katmanda büzülüp dağılır, etrafa kıvılcımlar saçılır
+    for (const e of silinen){
+      if (!e.g) continue;
+      e.g.style.transformBox = "fill-box"; e.g.style.transformOrigin = "center";
+      e.g.animate([{transform:"scale(1)", opacity:1, filter:"none"}, {transform:"scale(.55) rotate(-4deg)", opacity:0, filter:"blur(3px)"}], {duration:650, easing:"ease-in", fill:"forwards"});
+      const kv = el("g", {}, es);
+      for (let i = 0; i < 10; i++){
+        const a = (i/10)*Math.PI*2, r = 26 + (i%3)*10;
+        const c = el("circle", {cx:e.x, cy:e.y, r:2.6, fill:ISIK, class:"kivilcim"}, kv);
+        c.animate([{transform:"translate(0,0)", opacity:1}, {transform:`translate(${Math.cos(a)*r}px,${Math.sin(a)*r}px)`, opacity:0}], {duration:700, delay:120, easing:"cubic-bezier(.2,.8,.3,1)", fill:"both"});
+      }
+    }
+    // eski oklar ve çerçeveler söner
+    for (const g of es.querySelectorAll(".b, .grup")) g.animate([{opacity:1}, {opacity:0}], {duration:350, fill:"forwards"});
+    for (const g of svg.querySelectorAll(".grup")) g.animate([{opacity:0}, {opacity:1}], {duration:500, delay:500, fill:"backwards"});
+    for (const b of baglar) if (b.g) b.g.animate([{opacity:0}, {opacity:1}], {duration:400, delay:450, fill:"backwards"});
+    if (HAREKET) ciz(520);
+    setTimeout(() => es.remove(), 1300);
+    const parca = [];
+    if (yeni.length) parca.push(`${yeni.length} ${M.eklendi}`);
+    if (degisen.length) parca.push(`${degisen.length} ${M.degisti2}`);
+    if (silinen.length) parca.push(`${silinen.length} ${M.silindi2}`);
+    bildir(M.guncel + (parca.length ? ": " + parca.join(", ") : ""));
+  }
+}
+
+// ---- kamera: hikâye adımlarında ve yol izlemede görüntü ilgili kutulara yumuşakça yakınlaşır
+let vb = VB0.slice(), kameraIs = 0;
+function kamera(hedef){
+  const bas = vb.slice(), t0 = performance.now(), sure = AZ ? 0 : 700, is = ++kameraIs;
+  const adim = t => { if (is !== kameraIs) return; const x = sure ? Math.min(1, (t - t0)/sure) : 1, e = x < .5 ? 4*x*x*x : 1 - Math.pow(-2*x + 2, 3)/2;
+    vb = bas.map((v, i) => v + (hedef[i] - v)*e); svg.setAttribute("viewBox", vb.map(v => v.toFixed(1)).join(" ")); if (x < 1) requestAnimationFrame(adim); else haritaGuncelle(); };
+  requestAnimationFrame(adim);
+}
+function kameraKutular(ids){
+  const ks = kutular.filter(k => ids.has(k.id)); if (!ks.length) return kamera(VB0);
+  const x0 = Math.min(...ks.map(k => k.x - k.w/2)) - 36, x1 = Math.max(...ks.map(k => k.x + k.w/2)) + 36;
+  const y0 = Math.min(...ks.map(k => k.y - k.h/2)) - 36, y1 = Math.max(...ks.map(k => k.y + k.h/2)) + 36;
+  const oran = VB0[3] / VB0[2], enAz = VB0[2] / 2.2;     // en çok 2,2 kat yakınlaş, en-boy oranı korunur
+  const w = Math.max(x1 - x0, enAz, (y1 - y0) / oran), h = w * oran;
+  if (w >= VB0[2]) return kamera(VB0);
+  const cx = (x0 + x1)/2, cy = (y0 + y1)/2;
+  kamera([Math.max(0, Math.min(VB0[2] - w, cx - w/2)), Math.max(0, Math.min(VB0[3] - h, cy - h/2)), w, h]);
+}
+
+// ---- odak ve erişim
+const ileriK = new Map(kutular.map(k => [k.id, []])), geriK = new Map(kutular.map(k => [k.id, []]));
+for (const b of baglar){ ileriK.get(b.kaynak).push(b); geriK.get(b.hedef).push(b); }
+let secili = null, yolKip = 0, yolBas = null, yolAnim = [];
+function temizle(){ for (const k of kutular){ k.g.classList.remove("solgun","on","nabiz"); } for (const b of baglar){ if (!b.g) continue; b.g.classList.remove("solgun","on"); b.p.setAttribute("marker-end","url(#ok)"); } }
+function goster(kset, bset, ana){
+  for (const k of kutular){ k.g.classList.toggle("solgun", !kset.has(k.id)); k.g.classList.toggle("on", ana === k.id); }
+  for (const b of baglar){ if (!b.g) continue; const v = bset.has(b.i); b.g.classList.toggle("solgun", !v); b.g.classList.toggle("on", v); b.p.setAttribute("marker-end", v ? "url(#okv)" : "url(#ok)"); }
+}
+function erisim(id, yon){
+  const ks = new Set([id]), bs = new Set(), q = [id];
+  while (q.length){ const u = q.shift(); for (const b of (yon === "asagi" ? ileriK : geriK).get(u)){ bs.add(b.i); const v = yon === "asagi" ? b.hedef : b.kaynak; if (!ks.has(v)){ ks.add(v); q.push(v); } } }
+  return [ks, bs];
+}
+function dokun(id){ if (yolKip) return yolSec(id); odakla(id, "komsu"); }
+function odakla(id, kip){
+  durdur(); yolTemizle();
+  if (kip === "komsu" && secili === id){ secili = null; temizle(); bilgi(null); return; }
+  secili = id; const k = harita.get(id);
+  let ks, bs;
+  if (kip === "komsu"){ ks = new Set([id]); bs = new Set(); for (const b of ileriK.get(id).concat(geriK.get(id))){ bs.add(b.i); ks.add(b.kaynak); ks.add(b.hedef); } }
+  else [ks, bs] = erisim(id, kip);
+  goster(ks, bs, id); bilgi(k);
+  $("yukari").hidden = !geriK.get(id).length || tur === "sira"; $("asagi").hidden = !ileriK.get(id).length || tur === "sira"; $("sifirla").hidden = false;
+}
+function bilgi(k){
+  const y = $("yazi");
+  if (!k){ y.textContent = M.ipucu; $("yukari").hidden = $("asagi").hidden = $("sifirla").hidden = true; return; }
+  y.innerHTML = ""; const b = document.createElement("b"); b.textContent = k.ad || k.id; y.appendChild(b);
+  const ek = k.detay || k.alt; if (ek) y.appendChild(document.createTextNode(" — " + ek));
+}
+
+// ---- yol izleme: iki kutu seç, aradaki en kısa yol ışıkla izlenir, yol üstündeki kutular sırayla yanar
+function yolTemizle(){ for (const a of yolAnim) try { a.cancel(); } catch (e) {} yolAnim = []; for (const x of svg.querySelectorAll(".yolIsik")) x.remove(); }
+function yolBul(a, z){
+  for (const yonlu of [true, false]){
+    const once = new Map([[a, null]]), q = [a];
+    while (q.length){ const u = q.shift(); if (u === z) break;
+      const ks = ileriK.get(u).map(b => [b, b.hedef, false]).concat(yonlu ? [] : geriK.get(u).map(b => [b, b.kaynak, true]));
+      for (const [b, v, ters] of ks) if (!once.has(v)){ once.set(v, [u, b, ters]); q.push(v); } }
+    if (once.has(z)){ const yol = []; let v = z; while (once.get(v)){ const [u, b, ters] = once.get(v); yol.unshift({b, ters, u, v}); v = u; } return yol; }
+  }
+  return null;
+}
+function yolSec(id){
+  if (!yolBas){ yolBas = id; temizle(); goster(new Set([id]), new Set(), id); $("yazi").textContent = M.yolHedef; return; }
+  const yol = yolBul(yolBas, id); const bas = yolBas; yolBas = null; yolKip = 0; $("yol").classList.remove("acik");
+  if (!yol || !yol.length){ $("yazi").textContent = M.yolYok; temizle(); return; }
+  const ks = new Set([bas, ...yol.map(p => p.v)]), bs = new Set(yol.map(p => p.b.i));
+  goster(ks, bs, null); kameraKutular(ks); $("sifirla").hidden = false;
+  $("yazi").textContent = [bas, ...yol.map(p => p.v)].map(i => harita.get(i).ad || i).join(" → ") + `  (${yol.length} ${M.adim})`;
+  if (AZ) return;
+  let t = 700; const ana = el("g", {class:"yolIsik"}, bagK);
+  const kutuYak = (k, gec) => yolAnim.push(parla(k).animate([{filter:"none"}, {filter:`drop-shadow(0 0 10px ${ISIK})`, offset:.3}, {filter:`drop-shadow(0 0 5px ${ISIK})`}], {duration:600, delay:gec, fill:"forwards"}));
+  kutuYak(harita.get(bas), t);
+  for (const p of yol){
+    const L = p.b.p.getTotalLength(), dur = Math.max(450, Math.min(1200, L*4));
+    const {iz, kuy, C, bas: b0, bit, izBas} = isikYolu(p.b, p.ters, ana);
+    yolAnim.push(kuy.animate([{strokeDashoffset:b0, opacity:1}, {strokeDashoffset:bit, opacity:1}], {duration:dur, delay:t, easing:EGRI, fill:"both"}));
+    yolAnim.push(kuy.animate([{opacity:1}, {opacity:0}], {duration:200, delay:t + dur, fill:"forwards"}));
+    yolAnim.push(iz.animate([{strokeDashoffset:izBas, opacity:.75}, {strokeDashoffset:0, opacity:.75}], {duration:dur, delay:t, easing:EGRI, fill:"both"}));
+    t += dur; kutuYak(harita.get(p.v), t);
+  }
+}
+
+// ---- hikâye: adım verilmemişse sinyalin sırasına göre kendiliğinden kurulur
+let adimlar = (D.adimlar||[]).map(a => typeof a === "string" ? {metin:a} : a).filter(a => a && (a.metin || a.kutular));
+const anlat = k => (k.ad||k.id) + (k.detay||k.alt ? " — " + (k.detay||k.alt) : "");
+if (!adimlar.length && tur === "sira") adimlar = baglar.map(b => ({metin:(harita.get(b.kaynak).ad||b.kaynak)+" → "+(harita.get(b.hedef).ad||b.hedef)+(b.etiket?": "+b.etiket:""), baglar:[b.i], kutular:[b.kaynak,b.hedef]}));
+if (!adimlar.length && kutular.length > 1){
+  if (!varis.size) zamanla();
+  const kume = new Map(); for (const k of kutular){ const t = Math.round((varis.get(k.id) || 0)*4)/4; if (!kume.has(t)) kume.set(t, []); kume.get(t).push(k); }
+  adimlar = [...kume.entries()].sort((a,b) => a[0]-b[0]).map(([, ks]) => ({metin: ks.map(anlat).join(" · "), kutular: ks.map(k => k.id)}));
+}
+let ai = -1, zaman = null;
+const il = $("ilerleme"); il.innerHTML = "";
+function bagNo(x){ if (typeof x === "number") return x; const m = String(x).split(/\s*(?:>|→|->)\s*/); const b = baglar.find(b => b.kaynak === m[0] && b.hedef === m[1]); return b ? b.i : -1; }
+function adimGoster(i){
+  yolTemizle(); ai = i; const a = adimlar[i]; const ks = new Set((a.kutular||[]).map(String)), bs = new Set((a.baglar||[]).map(bagNo));
+  for (const b of baglar) if (ks.has(b.kaynak) && ks.has(b.hedef) && !(a.baglar)) bs.add(b.i);
+  for (const i2 of bs){ const b = baglar.find(x => x.i === i2); if (b){ ks.add(b.kaynak); ks.add(b.hedef); } }
+  if (ks.size) goster(ks, bs, null); else temizle();
+  kameraKutular(ks);
+  for (const k of kutular) k.g.classList.toggle("nabiz", ks.has(k.id) && !AZ);
+  $("yazi").textContent = a.metin || "";
+  [...il.children].forEach((e, j) => e.classList.toggle("on", j <= i));
+  $("geri").hidden = $("ileri").hidden = false; $("sifirla").hidden = false;
+  $("yukari").hidden = $("asagi").hidden = true; secili = null;
+}
+function adimSuresi(){ return Math.max(1800, 900 + 45*(adimlar[ai]?.metin||"").length); }
+function durdur(){ if (zaman){ clearTimeout(zaman); zaman = null; } $("oynat").textContent = ai >= adimlar.length-1 ? M.bastan : M.oynat; }
+function oynat(bitince){
+  secili = null; if (ai >= adimlar.length-1) ai = -1;
+  adimGoster(ai+1); $("oynat").textContent = M.dur;
+  const sonraki = () => { if (ai >= adimlar.length-1){ durdur(); if (bitince) bitince(); return; } adimGoster(ai+1); zaman = setTimeout(sonraki, adimSuresi()); };
+  zaman = setTimeout(sonraki, adimSuresi());
+}
+function hikayeSifirla(){ ai = -1; [...il.children].forEach(e => e.classList.remove("on")); $("geri").hidden = $("ileri").hidden = true; if (adimlar.length) $("oynat").textContent = M.oynat; }
+const ob = $("oynat"); ob.hidden = !adimlar.length;
+if (adimlar.length){
+  for (let j = 0; j < adimlar.length; j++) il.appendChild(document.createElement("i"));
+  ob.textContent = M.oynat;
+  ob.onclick = () => { if (zaman){ durdur(); return; } oynat(); };
+  $("geri").onclick = () => { durdur(); adimGoster(Math.max(0, ai-1)); };
+  $("ileri").onclick = () => { durdur(); adimGoster(Math.min(adimlar.length-1, ai+1)); };
+}
+$("geri").hidden = $("ileri").hidden = true;
+$("yukari").textContent = M.yukari; $("asagi").textContent = M.asagi; $("sifirla").textContent = M.sifirla;
+$("yukari").onclick = () => secili && odakla(secili, "yukari");
+$("asagi").onclick = () => secili && odakla(secili, "asagi");
+$("sifirla").onclick = () => { durdur(); yolTemizle(); secili = null; yolKip = 0; yolBas = null; $("yol").classList.remove("acik"); temizle(); bilgi(null); hikayeSifirla(); kamera(VB0); };
+$("yol").textContent = "⤳ " + M.yol;
+$("yol").onclick = () => { durdur(); yolTemizle(); secili = null; temizle(); yolKip = yolKip ? 0 : 1; yolBas = null;
+  $("yol").classList.toggle("acik", !!yolKip); $("yazi").textContent = yolKip ? M.yolBas : M.ipucu; };
+bilgi(null);
+setTimeout(haritaGuncelle, 900);
+
+// eski diyagramın kutu konumları: bir sonraki dönüşüm buradan kayar
+const ekran = new Map();
+for (const k of kutular) ekran.set(k.id, {get rect(){ return k.g.getBoundingClientRect(); }, g:k.g, x:k.x, y:k.y, imza:imza(k)});
+return {svg, harita: ekran, durdur, oynat, adimlar, hikayeSifirla, adimGoster, kamera: () => kamera(VB0), get ai(){ return ai; }, VB0,
+  kapat(){ durdur(); for (const a of animler) try { a.cancel(); } catch (e) {} }};
+}
+
+// ---- mini harita: diyagram ekrana sığmıyorsa köşede küçük kopyası, görünen bölge çerçeveli; dokununca oraya gider
+function haritaGuncelle(){
+  const h = $("harita"); if (!A) return;
+  const r = A.svg.getBoundingClientRect(), buyuk = r.height > innerHeight * 1.25 && !document.body.classList.contains("sunum");
+  h.hidden = !buyuk; if (!buyuk) return;
+  if (h.dataset.surum !== String(haritaGuncelle.surum)){
+    const kopya = A.svg.cloneNode(true); kopya.setAttribute("viewBox", A.VB0.join(" ")); kopya.querySelectorAll(".giris").forEach(x => x.classList.remove("giris"));
+    const st = document.querySelector("style").textContent, cs = getComputedStyle(document.documentElement);
+    const degisken = [...st.matchAll(/--[a-z0-9]+(?=:)/g)].map(m => m[0]).filter((v, i, a) => a.indexOf(v) === i).map(v => `${v}:${cs.getPropertyValue(v)}`).join(";");
+    const stil = document.createElementNS(NS, "style"); stil.textContent = `svg{${degisken}}` + st.replace(/@media[^{]*\{[^{}]*(\{[^{}]*\}[^{}]*)*\}/g, "");
+    kopya.insertBefore(stil, kopya.firstChild); kopya.setAttribute("xmlns", NS); kopya.removeAttribute("style");
+    h.querySelector("img").src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(kopya));
+    h.dataset.surum = String(haritaGuncelle.surum);
+  }
+  const ust = Math.max(0, -r.top) / r.height, boy = Math.min(1, innerHeight / r.height);
+  const cer = h.querySelector("i"), ih = h.querySelector("img").getBoundingClientRect().height || 1;
+  cer.style.top = (ust * ih) + "px"; cer.style.height = Math.max(12, boy * ih) + "px";
+}
+haritaGuncelle.surum = 0;
+addEventListener("scroll", () => requestAnimationFrame(haritaGuncelle), {passive:true});
+$("harita").onclick = e => { if (!A) return; const h = $("harita").getBoundingClientRect(), r = A.svg.getBoundingClientRect();
+  const oran = (e.clientY - h.top) / h.height; scrollTo({top: scrollY + r.top + oran * r.height - innerHeight/2, behavior: AZ ? "auto" : "smooth"}); };
+
+// ---- 3B: diyagram düzlemi eğilir, parmakla sürükleyince döner
+let rx = 48, rz = -24, surukle = null;
+$("uc").onclick = () => { const s = $("sahne"), acik = !dunya.classList.contains("uc");
+  dunya.style.transition = "transform .6s cubic-bezier(.2,.8,.2,1)";
+  dunya.classList.toggle("uc", acik); s.classList.toggle("uc", acik); $("uc").classList.toggle("acik", acik); if (acik) bildir(M.uc);
+  setTimeout(() => dunya.style.transition = "", 650); };
+$("sahne").addEventListener("pointerdown", e => { if (!dunya.classList.contains("uc")) return; surukle = {x: e.clientX, y: e.clientY, rx, rz}; });
+addEventListener("pointermove", e => { if (!surukle) return;
+  rz = Math.max(-60, Math.min(60, surukle.rz + (e.clientX - surukle.x) * 0.35)); rx = Math.max(0, Math.min(68, surukle.rx - (e.clientY - surukle.y) * 0.3));
+  dunya.style.setProperty("--rx", rx + "deg"); dunya.style.setProperty("--rz", rz + "deg"); });
+addEventListener("pointerup", () => surukle = null);
+
+// ---- görünüm (tema)
+$("tema").onclick = () => { tema = TEMALAR[(TEMALAR.indexOf(tema) + 1) % TEMALAR.length]; try { localStorage.setItem("atolye-diyagram-tema", tema); } catch (e) {}
+  temaUygula(); yeniden(); };
+function yeniden(){ const D = A ? A.D : ILK; if (A) A.kapat(); A = kur(D, null); A.D = D; haritaGuncelle.surum++; }
+
+// ---- sunum sahnesi: başlık gizlenir, diyagram ekranı doldurur, hikâye kendiliğinden oynar; dokununca ilerler
+function sunum(ac){
+  document.body.classList.toggle("sunum", ac); $("sunum").textContent = ac ? "✕ " + M.sunumCik : "▣ " + M.sunum;
+  haritaGuncelle();
+  if (ac && A.adimlar.length){ A.hikayeSifirla(); A.oynat(); }
+}
+$("sunum").textContent = "▣ " + M.sunum;
+$("sunum").onclick = () => sunum(!document.body.classList.contains("sunum"));
+$("sahne").addEventListener("click", e => { if (document.body.classList.contains("sunum") && !e.target.closest(".k") && A.adimlar.length && !document.body.classList.contains("kayit")){
+  A.durdur(); A.adimGoster(Math.min(A.adimlar.length - 1, A.ai + 1)); } });
+addEventListener("keydown", e => { if (e.key === "Escape" && document.body.classList.contains("sunum")) sunum(false); });
+
+// ---- kare: o anki görünüm (animasyonların anlık hâli dahil) bir tuvale çizilir; video ve resim bundan yapılır
+const KOPYA_OZ = ["opacity","transform","transform-origin","transform-box","filter","stroke-dashoffset","stroke-dasharray","stroke","stroke-width","fill","fill-opacity","visibility","font-size","font-weight","font-family","text-decoration"];
+function kareSvg(){
+  const s = A.svg, k = s.cloneNode(true), aa = s.querySelectorAll("*"), bb = k.querySelectorAll("*");
+  for (let i = 0; i < aa.length; i++){
+    const c = getComputedStyle(aa[i]); let st = "";
+    for (const p of KOPYA_OZ){ const v = c.getPropertyValue(p); if (v) st += `${p}:${v};`; }
+    bb[i].setAttribute("style", st); bb[i].removeAttribute("class");
+  }
+  k.setAttribute("xmlns", NS); const r = s.getBoundingClientRect();
+  k.setAttribute("width", Math.round(r.width)); k.setAttribute("height", Math.round(r.height)); k.removeAttribute("style");
+  return {metin: new XMLSerializer().serializeToString(k), w: r.width, h: r.height};
+}
+function kareCiz(tuval, yazi){
+  return new Promise(ok => {
+    const {metin, w, h} = kareSvg(), img = new Image(), x = tuval.getContext("2d"), cs = getComputedStyle(document.documentElement);
+    img.onload = () => {
+      const W = tuval.width, H = tuval.height, altH = yazi != null ? Math.round(H*0.16) : 0, alan = H - altH;
+      x.fillStyle = cs.getPropertyValue("--bg").trim() || "#fff"; x.fillRect(0, 0, W, H);
+      const o = Math.min(W*0.94 / w, alan*0.94 / h); x.drawImage(img, (W - w*o)/2, (alan - h*o)/2, w*o, h*o);
+      if (altH){ x.fillStyle = cs.getPropertyValue("--yazi").trim() || "#222"; x.font = `600 ${Math.round(altH*0.26)}px ${cs.getPropertyValue("--font")}`;
+        x.textAlign = "center"; x.textBaseline = "middle"; const t = String(yazi || ""); x.fillText(t.length > 70 ? t.slice(0, 69) + "…" : t, W/2, alan + altH/2, W*0.92);
+        x.font = `${Math.round(altH*0.16)}px ${cs.getPropertyValue("--font")}`; x.fillStyle = cs.getPropertyValue("--soluk").trim() || "#888";
+        x.fillText($("baslik").textContent || "", W/2, alan + altH*0.82, W*0.92); }
+      ok();
+    };
+    img.onerror = () => ok();
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(metin);
+  });
+}
+function adSlug(){ return ($("baslik").textContent || "diyagram").toLowerCase().replace(/[^a-z0-9ğüşıöç]+/gi, "-").replace(/^-|-$/g, "") || "diyagram"; }
+async function teslim(blob, ad, tur2){
+  if (window.AtolyeDosya){  // Atölye önizlemesi: uygulamaya parça parça gönder, paylaş penceresi açılsın
+    const b64 = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.readAsDataURL(blob); });
+    const id = Math.random().toString(36).slice(2), P = 400000, n = Math.ceil(b64.length / P) || 1;
+    for (let i = 0; i < n; i++) AtolyeDosya.postMessage(JSON.stringify({id, ad, tur: tur2, parca: i, toplam: n, veri: b64.slice(i*P, (i+1)*P)}));
+    return;
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = ad; document.body.appendChild(a); a.click(); a.remove();
+}
+$("resim").textContent = "▢ " + M.resim;
+$("resim").onclick = async () => {
+  const r = A.svg.getBoundingClientRect(), o = Math.min(3, 2000 / Math.max(r.width, r.height)), t = document.createElement("canvas");
+  t.width = Math.round(r.width*o + 60); t.height = Math.round(r.height*o + 60); await kareCiz(t, null);
+  t.toBlob(b => { if (b){ teslim(b, adSlug() + ".png", "image/png"); bildir(M.resimHazir); } }, "image/png");
+};
+$("video").textContent = "● " + M.video;
+$("video").onclick = async () => {
+  const tur2 = ["video/webm;codecs=vp9","video/webm;codecs=vp8","video/webm","video/mp4"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+  const t = document.createElement("canvas"); t.width = 1080; t.height = 1350;
+  if (!tur2 || !t.captureStream){ bildir(M.kayitYok); return; }
+  const yayin = t.captureStream(0), iz = yayin.getVideoTracks()[0], kay = new MediaRecorder(yayin, {mimeType: tur2, videoBitsPerSecond: 4000000}), par = [];
+  kay.ondataavailable = e => { if (e.data.size) par.push(e.data); };
+  const bitti = new Promise(ok => kay.onstop = ok);
+  sunum(true); document.body.classList.add("kayit"); bildir(M.kayit);
+  A.durdur(); A.hikayeSifirla(); A.kamera();
+  await new Promise(ok => setTimeout(ok, 750));
+  kay.start(); let calis = true;
+  (async function dongu(){ while (calis){ const t0 = performance.now(); await kareCiz(t, $("yazi").textContent); if (iz.requestFrame) iz.requestFrame();
+    await new Promise(ok => setTimeout(ok, Math.max(0, 66 - (performance.now() - t0)))); } })();
+  await new Promise(ok => { if (A.adimlar.length) A.oynat(ok); else setTimeout(ok, 6000); });
+  await new Promise(ok => setTimeout(ok, 1600));
+  calis = false; await new Promise(ok => setTimeout(ok, 120)); kay.stop(); await bitti;
+  document.body.classList.remove("kayit"); sunum(false);
+  const blob = new Blob(par, {type: tur2.split(";")[0]});
+  await teslim(blob, adSlug() + (tur2.includes("mp4") ? ".mp4" : ".webm"), tur2.split(";")[0]); bildir(M.kayitBitti);
+};
+
+// ---- ilk çizim ve canlı güncelleme: ajan diyagramı değiştirince veri dosyası yenilenir, sayfa yeniden
+// yüklenmeden dönüşür
+A = kur(ILK, null); A.D = ILK;
+let sonVeri = JSON.stringify(ILK);
+async function denetle(){
+  if (!VERI_YOLU || document.hidden || document.body.classList.contains("kayit")) return;
+  try {
+    const r = await fetch(VERI_YOLU + (VERI_YOLU.includes("?") ? "&" : "?") + "t=" + Date.now(), {cache: "no-store"});
+    if (!r.ok) return;
+    const D = await r.json(), m = JSON.stringify(D);
+    if (m === sonVeri) return;
+    sonVeri = m; const eski = A; eski.kapat(); A = kur(D, eski); A.D = D; haritaGuncelle.surum++;
+  } catch (e) {}
+}
+if (VERI_YOLU) setInterval(denetle, 1500);
+if (/[?#&]oynat\b/.test(location.href) && A.adimlar.length) A.oynat();
+})();
+</script>
+</body></html>
+"""
+
+
+def diyagram_verisi(veri) -> dict:
+    """Ajanın verdiği diyagramı denetler ve sadeleştirir; hatada ajana ne düzelteceğini söyler."""
+    if isinstance(veri, str):
+        try:
+            veri = json.loads(veri)
+        except ValueError as h:
+            raise ValueError(_t("diyagram JSON değil: {h}", h=h))
+    if not isinstance(veri, dict):
+        raise ValueError(_t("diyagram bir nesne olmalı: {{tur, kutular, baglar}}"))
+    tur = str(veri.get("tur") or "mimari").strip().lower()
+    if tur not in DIYAGRAM_TURLERI:
+        raise ValueError(_t("bilinmeyen diyagram türü: {tur} (mimari, akis, sira, zaman, agac)", tur=tur))
+    kutular = veri.get("kutular")
+    if not isinstance(kutular, list) or not kutular:
+        raise ValueError(_t("kutular boş: en az bir kutu ver ({{id, ad}})"))
+    if len(kutular) > 150:
+        raise ValueError(_t("çok kutu ({n}); 150'yi geçme, büyük yapıyı birkaç diyagrama böl", n=len(kutular)))
+    ids = set()
+    for k in kutular:
+        if not isinstance(k, dict) or k.get("id") in (None, ""):
+            raise ValueError(_t("her kutunun bir id'si olmalı"))
+        if str(k["id"]) in ids:
+            raise ValueError(_t("aynı id iki kez: {id}", id=k["id"]))
+        ids.add(str(k["id"]))
+    baglar = veri.get("baglar") or []
+    if not isinstance(baglar, list) or len(baglar) > 300:
+        raise ValueError(_t("baglar bir liste olmalı (en çok 300)"))
+    for b in baglar:
+        if not isinstance(b, dict) or str(b.get("kaynak")) not in ids or str(b.get("hedef")) not in ids:
+            raise ValueError(_t("bağın kaynak ya da hedefi olmayan bir kutu: {b}", b=kisa(json.dumps(b, ensure_ascii=False), 120)))
+    izinli = ("tur", "baslik", "aciklama", "yon", "animasyon", "tema", "kutular", "baglar", "gruplar", "adimlar")
+    out = {a: veri[a] for a in izinli if a in veri}
+    out["tur"], out["dil"] = tur, DIL
+    return out
+
+
+def _js_json(v) -> str:
+    return json.dumps(v, ensure_ascii=False).replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
+def diyagram_html(veri: dict, veri_yolu: str = "") -> str:
+    return (DIYAGRAM_SABLON.replace("/*VERI*/null/*VERI*/", _js_json(veri), 1)
+            .replace('/*YOL*/""/*YOL*/', _js_json(veri_yolu), 1)
+            .replace("<!doctype html>", f"<!doctype html><!--atolye-diyagram {SURUM}-->", 1))
 
 
 def goreli(yol: str, cwd: Path) -> str:
@@ -6198,6 +7126,8 @@ TELEFON_ADB_NOTU = (
 TASARIM_NOTU = (
     "HTML mockup ya da ekran tasarımı hazırlarsan oturumlar aracının tasarim_goster işleviyle kullanıcıya "
     "göster: Atölye'de cihaz çerçevesinde önizler, sayfaya not bırakabilir. Yalnız göstermek için PNG'ye çevirme."
+    " Bir sistemin yapısını, bir akışı ya da yaptığın değişikliği anlatırken diyagram_goster ile animasyonlu, "
+    "dokunulabilir bir diyagram göster; ASCII çizim yapma."
 )
 
 
@@ -10273,6 +11203,49 @@ class Kopru:
                             "çevirmene gerek yok. Kullanıcı sayfaya not bırakırsa \"[Önizleme notları]\" mesajı "
                             "olarak gelir.", n=len(out))}
 
+    async def diyagram_goster(self, o: "Oturum", veri, baslik: str, ad: str) -> dict:
+        """Ajanın "diyagram_goster" aracı: JSON'dan animasyonlu, dokunulabilir bir HTML diyagram üretir ve
+        tasarım önizlemesinde gösterir. Aynı adla yeniden çağrılırsa dosya değişir, açık önizleme yenilenir."""
+        v = diyagram_verisi(veri)
+        if baslik and not v.get("baslik"):
+            v["baslik"] = baslik
+        ad = (ad or v.get("baslik") or "diyagram").strip().lower().translate(str.maketrans("çğıöşüâîû", "cgiosuaiu"))
+        ad = re.sub(r"[^a-z0-9_]+", "-", ad).strip("-")[:48] or "diyagram"
+        kok = EV / "teslim" / "diyagram"
+        klasor = kok / re.sub(r"[^A-Za-z0-9_-]", "_", str(getattr(o, "id", "") or "oturum"))[:40]
+        klasor.mkdir(parents=True, exist_ok=True)
+        sinir = time.time() - 7 * 86400  # bir haftadan eski diyagramlar silinir
+        for f in kok.rglob("*"):
+            try:
+                if f.is_file() and f.stat().st_mtime < sinir:
+                    f.unlink()
+            except OSError:
+                pass
+        yol, vy = klasor / f"{ad}.html", klasor / "veri" / f"{ad}.json"
+        vy.parent.mkdir(exist_ok=True)
+        yeni = not yol.exists() or ad not in getattr(o, "diyagramlar", set())
+        # Veri alt klasörde: önizleme yalnız aynı klasördeki dosyaların değişimine bakar, sayfa yeniden yüklenmez;
+        # açık sayfa veri dosyasını okuyup yeni hâline dönüşerek geçer. Şablon eskiyse (köprü güncellendi) HTML de yazılır.
+        for hedef, icerik in ((vy, json.dumps(v, ensure_ascii=False)), (yol, diyagram_html(v, f"veri/{ad}.json"))):
+            if hedef == yol and not yeni and yol.exists() and f"<!--atolye-diyagram {SURUM}-->" in yol.read_text(encoding="utf-8", errors="replace")[:80]:
+                continue
+            tmp = hedef.with_suffix(".tmp")
+            tmp.write_text(icerik, encoding="utf-8")
+            os.replace(tmp, hedef)
+        if not hasattr(o, "diyagramlar"):
+            o.diyagramlar = set()
+        o.diyagramlar.add(ad)
+        n = len(v["kutular"])
+        if yeni:
+            await self.tasarim_goster(o, [str(yol)], v.get("baslik") or baslik or ad, "")
+            return {"metin": _t("Diyagram ({n} kutu) kullanıcının sohbetinde önizleme kartı olarak duruyor: "
+                                "animasyonlu, kutulara dokunulabilir. Değiştirmek için aynı ad ile yeniden çağır, "
+                                "açık önizleme kendiliğinden yenilenir. Kullanıcı bir kutuya not bırakırsa "
+                                "\"[Önizleme notları]\" mesajı olarak gelir; notta kutunun id'si kutu-<id> diye geçer.",
+                                n=n)}
+        return {"metin": _t("Diyagram güncellendi ({n} kutu); kullanıcının açık önizlemesinde yeni hâline dönüşerek geçer (yeni kutular doğar, silinenler dağılır).",
+                            n=n)}
+
     async def kullaniciya_gonder(self, o: "Oturum", yol: str, aciklama: str, makine: str) -> dict:
         """Ajanın "kullaniciya_gonder" aracı: oturumun ürettiği bir dosyayı (APK, rapor, arşiv) kullanıcıya verir.
         Makine yoksa dosya köprünün teslim klasörüne kopyalanır, sohbete kart düşer: Android'de APK kurulur,
@@ -10952,6 +11925,12 @@ class Kopru:
                 raise ValueError(_t("ana oturum bulunamadı"))
             return await self.tasarim_goster(ana, m.get("yollar"), str(m.get("baslik") or ""),
                                              str(m.get("cihaz") or ""))
+        if op == "yan_diyagram":
+            ana = self.oturumlar.get(m.get("ana") or "")
+            if not ana:
+                raise ValueError(_t("ana oturum bulunamadı"))
+            return await self.diyagram_goster(ana, m.get("diyagram"), str(m.get("baslik") or ""),
+                                              str(m.get("ad") or ""))
         if op == "yan_incele":
             ana = self.oturumlar.get(m.get("ana") or "")
             if not ana:
@@ -13639,6 +14618,30 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
              "cihaz": {"type": "string", "enum": ["telefon", "katlanir_ic", "katlanir_dis", "tablet", "masaustu"],
                        "description": _t("Önizlemenin açılacağı cihaz boyutu (kullanıcı değiştirebilir).")}},
              "required": ["yollar"]}},
+        {"name": "diyagram_goster",
+         "description": (_t("Bir yapıyı ya da süreci kullanıcıya animasyonlu, dokunulabilir bir diyagramla gösterir "
+                         "(Atölye'de önizleme kartı açılır): mimari, akış, sıra (istek/cevap), zaman çizelgesi ya "
+                         "da ağaç. Sen yalnız kutuları ve bağları JSON olarak verirsin; yerleşimi, akan okları, "
+                         "dokununca bağlantıları vurgulamayı ve adım adım oynatmayı Atölye yapar. Bir sistemin "
+                         "nasıl çalıştığını anlatırken, bir planı ya da yaptığın değişikliği (durum: yeni, "
+                         "degisti, silindi, sorun) özetlerken uzun metin yerine bunu kullan.")),
+         "inputSchema": {"type": "object", "properties": {
+             "diyagram": {"type": "object", "description": _t(
+                 "{tur, baslik, aciklama, kutular, baglar, gruplar, adimlar, yon}. tur: mimari | akis | sira | "
+                 "zaman | agac. kutular: [{id, ad, alt (kısa alt yazı), detay (dokununca görünen açıklama), grup, "
+                 "renk (mor, turkuaz, mercan, mavi, pembe, gri), durum (yeni, degisti, silindi, sorun), zaman "
+                 "(zaman çizelgesinde), ust (ağaçta ebeveyn id)}]. baglar: [{kaynak, hedef, etiket, kesik, "
+                 "donus (sırada cevap oku)}]; sırada mesaj sırası bağların sırasıdır. gruplar: [{id, ad}] "
+                 "(kutuyu çerçeveye alır). adimlar: [{metin, kutular: [id], baglar: [\"a>b\"]}] hikâye modu. "
+                 "yon: asagi (varsayılan, telefona uygun) | saga. tema (isteğe bağlı başlangıç görünümü): sade | el | blueprint | neon. Kutu adlarını kısa tut (1-4 kelime)."),
+                 "properties": {"tur": {"type": "string", "enum": list(DIYAGRAM_TURLERI)},
+                                "kutular": {"type": "array", "items": {"type": "object"}},
+                                "baglar": {"type": "array", "items": {"type": "object"}}},
+                 "required": ["kutular"]},
+             "baslik": {"type": "string", "description": _t("Kartta ve diyagramın üstünde görünecek başlık.")},
+             "ad": {"type": "string", "description": _t("Dosya adı (ör. mimari); aynı adla yeniden çağırmak açık "
+                                                       "diyagramı günceller.")}},
+             "required": ["diyagram"]}},
         {"name": "incelet",
          "description": (_t("Çapraz inceleme açıksa: bu turdaki değişikliklerini inceleyen ajana (Claude, Codex ya da "
                          "Antigravity) verir ve raporu bekler (birkaç dakika sürebilir). Rapor bu aracın sonucu "
@@ -13654,7 +14657,7 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
     islem = {"oturum_baslat": "yan_ac", "ajan_modelleri": "yan_modeller", "oturumlar": "yan_liste", "oturum_durumu": "yan_durum",
              "oturuma_yaz": "yan_yaz", "oturumu_durdur": "yan_durdur", "incelet": "yan_incele",
              "kullaniciya_calistir": "yan_terminal", "kullaniciya_gonder": "yan_teslim",
-             "tasarim_goster": "yan_onizleme"}
+             "tasarim_goster": "yan_onizleme", "diyagram_goster": "yan_diyagram"}
 
     def yaz(o):
         sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
@@ -13680,7 +14683,7 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
                 if prm.get("name") not in islem:
                     raise RuntimeError(_t("bilinmeyen araç"))
                 sonuc = asyncio.run(iste({"op": islem[prm["name"]], **(prm.get("arguments") or {})}))
-                if prm["name"] in ("incelet", "kullaniciya_calistir", "kullaniciya_gonder", "tasarim_goster") and isinstance(sonuc, dict) and sonuc.get("metin"):
+                if prm["name"] in ("incelet", "kullaniciya_calistir", "kullaniciya_gonder", "tasarim_goster", "diyagram_goster") and isinstance(sonuc, dict) and sonuc.get("metin"):
                     metin, hata = sonuc["metin"], False  # rapor düz metin: ajan doğrudan okusun
                 else:
                     metin, hata = json.dumps(sonuc, ensure_ascii=False, indent=1) if sonuc else "tamam", False
@@ -13697,6 +14700,36 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    "diyagram JSON değil: {h}":
+        "the diagram is not JSON: {h}",
+    "diyagram bir nesne olmalı: {{tur, kutular, baglar}}":
+        "the diagram must be an object: {{tur, kutular, baglar}}",
+    "bilinmeyen diyagram türü: {tur} (mimari, akis, sira, zaman, agac)":
+        "unknown diagram type: {tur} (mimari, akis, sira, zaman, agac)",
+    "kutular boş: en az bir kutu ver ({{id, ad}})":
+        "kutular is empty: give at least one box ({{id, ad}})",
+    "çok kutu ({n}); 150'yi geçme, büyük yapıyı birkaç diyagrama böl":
+        "too many boxes ({n}); stay under 150, split a large structure into several diagrams",
+    "her kutunun bir id'si olmalı":
+        "every box needs an id",
+    "aynı id iki kez: {id}":
+        "duplicate id: {id}",
+    "baglar bir liste olmalı (en çok 300)":
+        "baglar must be a list (at most 300)",
+    "bağın kaynak ya da hedefi olmayan bir kutu: {b}":
+        "a link's source or target is not a box: {b}",
+    "Diyagram ({n} kutu) kullanıcının sohbetinde önizleme kartı olarak duruyor: animasyonlu, kutulara dokunulabilir. Değiştirmek için aynı ad ile yeniden çağır, açık önizleme kendiliğinden yenilenir. Kullanıcı bir kutuya not bırakırsa \"[Önizleme notları]\" mesajı olarak gelir; notta kutunun id'si kutu-<id> diye geçer.":
+        "The diagram ({n} boxes) is in the user's chat as a preview card: animated, with tappable boxes. To change it, call again with the same ad; the open preview refreshes by itself. If the user leaves a note on a box it arrives as an \"[Önizleme notları]\" message; the box id appears as kutu-<id>.",
+    "Diyagram güncellendi ({n} kutu); kullanıcının açık önizlemesinde yeni hâline dönüşerek geçer (yeni kutular doğar, silinenler dağılır).":
+        "Diagram updated ({n} boxes); the user's open preview morphs into the new version (new boxes appear, removed ones dissolve).",
+    "Bir yapıyı ya da süreci kullanıcıya animasyonlu, dokunulabilir bir diyagramla gösterir (Atölye'de önizleme kartı açılır): mimari, akış, sıra (istek/cevap), zaman çizelgesi ya da ağaç. Sen yalnız kutuları ve bağları JSON olarak verirsin; yerleşimi, akan okları, dokununca bağlantıları vurgulamayı ve adım adım oynatmayı Atölye yapar. Bir sistemin nasıl çalıştığını anlatırken, bir planı ya da yaptığın değişikliği (durum: yeni, degisti, silindi, sorun) özetlerken uzun metin yerine bunu kullan.":
+        "Shows the user a structure or process as an animated, tappable diagram (a preview card opens in Atölye): architecture, flow, sequence (request/response), timeline or tree. You only give boxes and links as JSON; Atölye does the layout, flowing arrows, highlighting connections on tap and step-by-step playback. Use this instead of long text when explaining how a system works, or summarizing a plan or a change you made (durum: yeni, degisti, silindi, sorun).",
+    "{tur, baslik, aciklama, kutular, baglar, gruplar, adimlar, yon}. tur: mimari | akis | sira | zaman | agac. kutular: [{id, ad, alt (kısa alt yazı), detay (dokununca görünen açıklama), grup, renk (mor, turkuaz, mercan, mavi, pembe, gri), durum (yeni, degisti, silindi, sorun), zaman (zaman çizelgesinde), ust (ağaçta ebeveyn id)}]. baglar: [{kaynak, hedef, etiket, kesik, donus (sırada cevap oku)}]; sırada mesaj sırası bağların sırasıdır. gruplar: [{id, ad}] (kutuyu çerçeveye alır). adimlar: [{metin, kutular: [id], baglar: [\"a>b\"]}] hikâye modu. yon: asagi (varsayılan, telefona uygun) | saga. tema (isteğe bağlı başlangıç görünümü): sade | el | blueprint | neon. Kutu adlarını kısa tut (1-4 kelime).":
+        "{tur, baslik, aciklama, kutular, baglar, gruplar, adimlar, yon}. tur: mimari (architecture) | akis (flow) | sira (sequence) | zaman (timeline) | agac (tree). kutular: [{id, ad (label), alt (short subtitle), detay (shown on tap), grup, renk (mor, turkuaz, mercan, mavi, pembe, gri), durum (yeni, degisti, silindi, sorun), zaman (timeline date), ust (parent id in a tree)}]. baglar: [{kaynak (source), hedef (target), etiket (label), kesik (dashed), donus (reply arrow in a sequence)}]; in a sequence the message order is the order of baglar. gruplar: [{id, ad}] (frames boxes). adimlar: [{metin, kutular: [id], baglar: [\"a>b\"]}] story mode. yon: asagi (default, phone-friendly) | saga. tema (optional starting style): sade | el (sketch) | blueprint | neon. Keep box labels short (1-4 words). Write labels in the user's language.",
+    "Kartta ve diyagramın üstünde görünecek başlık.":
+        "Title shown on the card and above the diagram.",
+    "Dosya adı (ör. mimari); aynı adla yeniden çağırmak açık diyagramı günceller.":
+        "File name (e.g. architecture); calling again with the same name updates the open diagram.",
     "Plan Atölye'de kullanıcıya gösterildi; onayı oradaki plan kartından verecek. Şimdi başka araç çağırmadan turu tek kısa cümleyle bitir. Kullanıcı onaylayınca ayrı bir mesajla uygulamanı isteyecek.": "The plan was shown to the user in Atölye; they will approve it from the plan card there. Now end the turn with one short sentence without calling another tool. Once approved, the user will ask you to implement it in a separate message.",
     "uzak sunucudaki oturumun planı buradan kaydedilemez": "a remote session's plan can't be saved from here",
     "plan boş": "plan is empty",
@@ -13955,10 +14988,13 @@ EN = {
         "[Atölye's note, not shown to the user: the adb connection to the user's phone was closed; don't use the "
         "phone over adb.]\n\n",
     "HTML mockup ya da ekran tasarımı hazırlarsan oturumlar aracının tasarim_goster işleviyle kullanıcıya "
-    "göster: Atölye'de cihaz çerçevesinde önizler, sayfaya not bırakabilir. Yalnız göstermek için PNG'ye çevirme.":
+    "göster: Atölye'de cihaz çerçevesinde önizler, sayfaya not bırakabilir. Yalnız göstermek için PNG'ye çevirme."
+    " Bir sistemin yapısını, bir akışı ya da yaptığın değişikliği anlatırken diyagram_goster ile animasyonlu, "
+    "dokunulabilir bir diyagram göster; ASCII çizim yapma.":
         "If you make HTML mockups or screen designs, show them to the user with the tasarim_goster function of "
         "the oturumlar tool: Atölye previews them in a device frame and the user can leave notes on the page. "
-        "Don't convert them to PNG just to show them.",
+        "Don't convert them to PNG just to show them. When explaining a system's structure, a flow or a change "
+        "you made, show an animated, tappable diagram with diyagram_goster; don't draw ASCII art.",
     "HTML mockup'ları, ekran tasarımlarını ya da görselleri kullanıcıya Atölye'de "
     "önizletir: sohbette kart çıkar, kullanıcı cihaz çerçevesinde (telefon, katlanır iç/dış "
     "ekran, tablet) gezer; dosyayı değiştirdikçe önizleme kendiliğinden yenilenir. Kullanıcı "

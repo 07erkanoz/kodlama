@@ -6,3 +6,6 @@ Future<void> baskaUygulamadaAc(Uri adres, String ad) =>
 
 Future<void> paylas(Uri adres, String ad) =>
     launchUrl(adres, mode: LaunchMode.externalApplication);
+
+/// Web'de gömülü önizleme yok; sayfa dosyayı kendisi indirir.
+Future<void> baytlariPaylas(List<int> bayt, String ad) async {}

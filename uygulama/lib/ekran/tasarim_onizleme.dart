@@ -10,6 +10,7 @@ import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../model/sohbet.dart';
 import '../model/yol.dart';
+import '../servis/dosya_disari.dart';
 import 'canli_onizleme.dart' show gomuluTarayiciVar;
 
 /// Önizlemenin cihaz boyutları (mantıksal piksel, dikey).
@@ -162,7 +163,9 @@ class _TasarimOnizlemeState extends State<TasarimOnizleme> {
       else if (x.classList && x.classList.length) p += '.' + Array.prototype.slice.call(x.classList, 0, 2).join('.');
       yol.unshift(p); x = x.parentElement;
     }
-    var metin = ((el.innerText || el.getAttribute('alt') || el.getAttribute('aria-label') || '') + '')
+    var etiketli = el.closest ? el.closest('[aria-label]') : null;  // SVG'de innerText yok (diyagram kutuları)
+    var metin = ((el.innerText || el.getAttribute('alt') || el.getAttribute('aria-label') ||
+        (etiketli && etiketli !== document.body ? etiketli.getAttribute('aria-label') : '') || el.textContent || '') + '')
       .replace(/\s+/g, ' ').trim().slice(0, 80);
     AtolyeNot.postMessage(JSON.stringify({x: e.pageX, y: e.pageY,
       gx: Math.round(100 * e.clientX / innerWidth), gy: Math.round(100 * e.clientY / innerHeight),
@@ -188,6 +191,11 @@ class _TasarimOnizlemeState extends State<TasarimOnizleme> {
       ..addJavaScriptChannel(
         'AtolyeNot',
         onMessageReceived: (m) => _notAl(m.message),
+      )
+      // Diyagram sayfası video ya da resim üretince parça parça (base64) buraya gönderir; paylaş penceresi açılır.
+      ..addJavaScriptChannel(
+        'AtolyeDosya',
+        onMessageReceived: (m) => _dosyaParcasi(m.message),
       )
       ..setNavigationDelegate(
         NavigationDelegate(
@@ -296,6 +304,35 @@ class _TasarimOnizlemeState extends State<TasarimOnizleme> {
             duration: const Duration(seconds: 2),
           ),
         );
+    }
+  }
+
+  final Map<String, List<String?>> _parcalar = {};
+
+  Future<void> _dosyaParcasi(String ham) async {
+    Map<String, dynamic> m;
+    try {
+      m = jsonDecode(ham) as Map<String, dynamic>;
+    } catch (_) {
+      return;
+    }
+    final id = m['id'] as String? ?? '';
+    final toplam = (m['toplam'] as num?)?.toInt() ?? 1;
+    final no = (m['parca'] as num?)?.toInt() ?? 0;
+    if (id.isEmpty || toplam < 1 || toplam > 400 || no < 0 || no >= toplam) return;
+    final p = _parcalar.putIfAbsent(id, () => List<String?>.filled(toplam, null));
+    if (p.length != toplam) return;
+    p[no] = m['veri'] as String? ?? '';
+    if (p.any((x) => x == null)) return;
+    _parcalar.remove(id);
+    final ad = (m['ad'] as String? ?? 'diyagram').split('/').last;
+    try {
+      await baytlariPaylas(base64Decode(p.join()), ad.isEmpty ? 'diyagram' : ad);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tx('Paylaşılamadı: {e}', {'e': e}))),
+      );
     }
   }
 

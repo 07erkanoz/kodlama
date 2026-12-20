@@ -50,3 +50,16 @@ Future<void> paylas(Uri adres, String ad) async {
   final f = await _indir(adres, ad);
   await SharePlus.instance.share(ShareParams(files: [XFile(f.path)]));
 }
+
+/// Sayfanın ürettiği bir dosyayı (diyagram videosu, resmi) geçici klasöre yazar ve paylaş penceresiyle verir.
+Future<void> baytlariPaylas(List<int> bayt, String ad) async {
+  final klasor = Directory('${(await getTemporaryDirectory()).path}/atolye');
+  await klasor.create(recursive: true);
+  final f = File('${klasor.path}/${ad.replaceAll(RegExp(r'[^\w.\-ğüşıöçĞÜŞİÖÇ]'), '_')}');
+  await f.writeAsBytes(bayt, flush: true);
+  if (Platform.isAndroid || Platform.isIOS) {
+    await SharePlus.instance.share(ShareParams(files: [XFile(f.path)]));
+  } else if (!await launchUrl(Uri.file(f.path))) {
+    throw Exception(tx('açacak uygulama bulunamadı'));
+  }
+}
