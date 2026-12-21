@@ -545,6 +545,28 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                           );
                         },
                       ),
+                      if (uzakMasaustuVar(c)) ...[
+                        const SizedBox(height: 20),
+                        Card(
+                          clipBehavior: Clip.antiAlias,
+                          child: ListTile(
+                            leading: Icon(
+                              Icons.desktop_windows_outlined,
+                              color: r.primary,
+                            ),
+                            title: Text(
+                              tx('{m} masaüstünü kullan', {
+                                'm': c.kopruEtiketi,
+                              }),
+                            ),
+                            subtitle: Text(
+                              tx('Ekranı canlı gör; dokun, sürükle, yaz.'),
+                            ),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => uzakMasaustunuAc(context, c),
+                          ),
+                        ),
+                      ],
                       if (c.projeler.isNotEmpty) ...[
                         const SizedBox(height: 36),
                         _BolumBasligi(
@@ -646,23 +668,6 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                           ),
                         ),
                       ],
-                      if (c.yetenek('canli_masaustu') && c.profil != null)
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            onPressed: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => CanliMasaustu(calisma: c),
-                              ),
-                            ),
-                            icon: const Icon(Icons.cast_connected, size: 18),
-                            label: Text(
-                              tx('{m} masaüstünü canlı aç', {
-                                'm': c.kopruEtiketi,
-                              }),
-                            ),
-                          ),
-                        ),
                     ],
                   ),
                 ),

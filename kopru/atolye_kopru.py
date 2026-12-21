@@ -60,10 +60,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.56.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.57.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -2349,6 +2349,95 @@ class LifeosEkran:
 LIFEOS_EKRAN = LifeosEkran()
 
 
+class LifeosCanli:
+    """`lifeos ekran canlı`: canlı uzak masaüstünün kalıcı süreci (JSON satırları). Görüntü ve girdi birbirini
+    beklemez. Ajanların araçları (LifeosEkran) her eylemden sonra öğe listesini okuduğu için hareket başına ~430 ms
+    tutuyor ve o sırada görüntüyü de bekletiyordu; burada 1 ms'den kısa. Süreç kapanınca LifeOS'un sanal faresi ve
+    klavyesi de gider: telefon koparsa basılı tuş kalmaz."""
+    BOS_SURE = 60  # sn: istek gelmezse kapanır
+
+    def __init__(self):
+        self.p: asyncio.subprocess.Process | None = None
+        self.no = 0
+        self.bekleyen: dict[int, asyncio.Future] = {}
+        self.kilit = asyncio.Lock()
+        self.son = 0.0
+
+    async def _ac(self, exe: str):
+        async with self.kilit:
+            if self.p and self.p.returncode is None:
+                return
+            env = {k: v for k, v in masaustu_ortami().items() if k not in ("LIFEOS_READONLY", "LIFEOS_YZ_PROJE")}
+            self.p = p = await asyncio.create_subprocess_exec(
+                exe, "ekran", "canlı", stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE, env=env, limit=64 * 1024 * 1024, start_new_session=True)
+            self.son = time.monotonic()
+            asyncio.create_task(self._oku(p))
+            asyncio.create_task(self._bosta_kapat(p))
+
+    async def _oku(self, p):
+        while satir := await p.stdout.readline():
+            try:
+                y = json.loads(satir)
+            except ValueError:
+                continue
+            f = self.bekleyen.pop(y.get("no"), None)
+            if f and not f.done():
+                f.set_result(y)
+        hata = (await p.stderr.read()).decode(errors="replace")
+        await p.wait()
+        if self.p is p:
+            self.p = None
+        for f in self.bekleyen.values():
+            if not f.done():
+                f.set_exception(AyrintiliHata(
+                    _t("Uzak masaüstü için bu bilgisayarın LifeOS'unu güncelle (Mağaza › Güncellemeler)."),
+                    {"lifeos_eski": True}) if "usage:" in hata.lower() or "kullanım:" in hata.lower() or p.returncode == 2
+                    else RuntimeError(_t("Uzak masaüstü kapandı: {e}", e=kisa(hata.strip(), 200) or p.returncode)))
+        self.bekleyen.clear()
+
+    async def _bosta_kapat(self, p):
+        while p.returncode is None:
+            await asyncio.sleep(10)
+            if time.monotonic() - self.son > self.BOS_SURE:
+                return await self.kapat()
+
+    async def iste(self, exe: str, istek: dict, sure: float = 15) -> dict:
+        if not self.p or self.p.returncode is not None:
+            await self._ac(exe)
+        self.son = time.monotonic()
+        self.no += 1
+        no, f = self.no, asyncio.get_running_loop().create_future()
+        self.bekleyen[no] = f
+        try:
+            # Yazma beklemesiz: aynı anda gelen girdiler geliş sırasıyla gider
+            self.p.stdin.write((json.dumps({"no": no, **istek}, ensure_ascii=False) + "\n").encode())
+            y = await asyncio.wait_for(f, sure)
+        except asyncio.TimeoutError:
+            raise RuntimeError(_t("Uzak masaüstü yanıt vermedi")) from None
+        finally:
+            self.bekleyen.pop(no, None)
+        if y.get("hata"):
+            if y.get("kapali"):
+                raise AyrintiliHata(_t("LifeOS'ta bilgisayar kontrolü kapalı."), {"lifeos_kapali": True})
+            raise RuntimeError(y["hata"])
+        y.pop("no", None)
+        return y
+
+    async def kapat(self):
+        p, self.p = self.p, None
+        if p and p.returncode is None:
+            with contextlib.suppress(OSError, ConnectionError):
+                p.stdin.close()
+            try:
+                await asyncio.wait_for(p.wait(), 4)
+            except asyncio.TimeoutError:
+                await grubu_kapat(p, 2)
+
+
+LIFEOS_CANLI = LifeosCanli()
+
+
 def ekran_destegi() -> str | None:
     """Bu makinede ekran denetimi: "portal" (Wayland/X11, KDE ya da GNOME portalı), "android" (telefonda
     Atölye uygulaması bağlı), None: yapılamaz."""
@@ -4364,13 +4453,89 @@ def claude_yedek_modeli(model: str | None) -> str:
     return "opus" if "sonnet" in m else "sonnet"
 
 
+# Claude'un "opus" ve "sonnet" adları, Claude Code'un bildiği en yeni modele gider; 5.6'yı 2.1.354 öğrendi (21.12.2026).
+# Bu makinedeki sürüm daha eskiyse Atölye modeli açık kimliğiyle ister: eski sürüm de kimliği olduğu gibi iletir.
+CLAUDE_YENI_MODELLER = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6"}
+CLAUDE_YENI_MODEL_SURUMU = (2, 1, 354)
+_CLAUDE_SURUMLERI: dict[str, tuple[int, ...]] = {}  # programın yolu ve tarihi → sürüm
+
+
+def _claude_anahtari(komut: str) -> str:
+    yol = shutil.which(komut) or komut
+    try:
+        return f"{yol}|{os.stat(yol).st_mtime_ns}"  # güncellenince yeniden bakılır
+    except OSError:
+        return yol
+
+
+async def claude_surumunu_oku(komut: str = "claude"):
+    anahtar = _claude_anahtari(komut)
+    if anahtar not in _CLAUDE_SURUMLERI:
+        kod, out, _ = await calistir([komut, "--version"], sure=20)
+        if kod == 0 and (e := re.match(r"\s*(\d+)\.(\d+)\.(\d+)", out)):
+            _CLAUDE_SURUMLERI[anahtar] = tuple(int(x) for x in e.groups())
+
+
+def claude_model_kimligi(model: str | None, komut: str = "claude") -> str | None:
+    """Bu makinedeki Claude Code'a verilecek model (sürümü önce claude_surumunu_oku ile öğrenilir)."""
+    surum = _CLAUDE_SURUMLERI.get(_claude_anahtari(komut))
+    if surum and surum < CLAUDE_YENI_MODEL_SURUMU:
+        return CLAUDE_YENI_MODELLER.get(model or claude_varsayilani() or "", model)
+    return model
+
+
+def claude_varsayilani() -> str | None:
+    """Model seçilmemiş sohbetin modeli: Claude'un kendi ayarı, yoksa böyle bir sohbette bildirdiği."""
+    if (m := cli_varsayilani("claude")[0]):
+        return m
+    try:
+        return json.loads((EV / "claude_modelleri.json").read_text()).get("varsayilan")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def claude_model_surumleri() -> dict[str, str]:
+    """"opus" → "5.6": bilinen sürümler, sohbetlerde Claude'un bildirdiği daha yenisiyle (yeni model çıkınca ad
+    kendiliğinden güncellenir)."""
+    out = {"opus": "5.6", "sonnet": "5.6", "haiku": "5.5", "fable": "5.2"}
+    try:
+        for ad, v in json.loads((EV / "claude_modelleri.json").read_text()).items():
+            if ad != "varsayilan" and [int(x) for x in v.split(".")] > [int(x) for x in out.get(ad, "0").split(".")]:
+                out[ad] = v
+    except (OSError, ValueError, AttributeError):
+        pass
+    return out
+
+
+def claude_modelini_ogren(secilen: str | None, gercek: str | None):
+    e = re.match(r"claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)", gercek or "")
+    if not e or secilen not in (None, "", e.group(1)):
+        return
+    dosya = EV / "claude_modelleri.json"
+    try:
+        eski = json.loads(dosya.read_text())
+    except (OSError, ValueError):
+        eski = {}
+    ad, v = e.group(1), ".".join(x for x in e.groups()[1:] if x)
+    yeni = dict(eski)
+    if [int(x) for x in v.split(".")] > [int(x) for x in claude_model_surumleri().get(ad, "0").split(".")]:
+        yeni[ad] = v
+    if not secilen:
+        yeni["varsayilan"] = ad
+    if yeni != eski:
+        with contextlib.suppress(OSError):
+            dosya.write_text(json.dumps(yeni))
+
+
 _CLAUDE_BAYRAKLARI: dict[str, set[str]] = {}
 YENI_CLAUDE_BAYRAKLARI = ("--fallback-model", "--json-schema", "--prompt-suggestions", "--fork-session")
 
 
 async def claude_bayraklari(k, sunucu: str | None, komut: str) -> set[str]:
     """Bu makinedeki Claude'un desteklediği yeni bayraklar (eski Claude bilinmeyen bayrakla açılmaz)."""
-    anahtar = f"{sunucu or ''}|{komut}"
+    if not sunucu:
+        await claude_surumunu_oku(komut)
+    anahtar = f"{sunucu or ''}|{komut if sunucu else _claude_anahtari(komut)}"
     if anahtar in _CLAUDE_BAYRAKLARI:
         return _CLAUDE_BAYRAKLARI[anahtar]
     args = [komut, "--help"]
@@ -5569,7 +5734,51 @@ case "$(uname -s)-$(uname -m)" in
 esac
 mkdir -p "$HOME/.local/bin"
 hata=0
+# Root gereken adım: root'uz, parolasız sudo ya da uygulamada sorulan parola (ATOLYE_P; kurulum betiklerine geçmez).
+P="${ATOLYE_P:-}"; unset ATOLYE_P
+kok() {
+  if [ "$(id -u)" = 0 ]; then "$@"
+  elif sudo -n true 2>/dev/null; then sudo -n "$@"
+  elif [ -n "$P" ]; then printf '%s\n' "$P" | LC_ALL=C sudo -S -p "" "$@"
+  else echo ATOLYE_PAROLA_GEREK; exit 5; fi
+}
+# Kurulu ajan nasıl kurulduysa öyle güncellenir: yanına ikinci bir kopya konmaz. 0: güncellendi, 1: güncellenemedi,
+# 2: paketle ya da npm ile kurulmamış (aşağıdaki resmi kurulum günceller).
+paketle_guncelle() {
+  yol="$(command -v "$1" 2>/dev/null)" || return 2
+  gercek="$(readlink -f "$yol")"
+  case "$gercek" in "$HOME"/*) case "$gercek" in */node_modules/*) ;; *) return 2 ;; esac ;; esac
+  case "$gercek" in */node_modules/*)
+    case "$1" in claude) npmad=@anthropic-ai/claude-code ;; codex) npmad=@openai/codex ;; opencode) npmad=opencode-ai ;; *) return 2 ;; esac
+    command -v npm >/dev/null 2>&1 || return 2
+    adim "$1 güncelleniyor (npm)"
+    if [ -w "$(npm root -g)" ]; then npm install -g "$npmad@latest" --no-fund --no-audit
+    else kok npm install -g "$npmad@latest" --no-fund --no-audit; fi
+    return $? ;;
+  esac
+  if command -v pacman >/dev/null 2>&1 && paket="$(pacman -Qoq "$gercek" 2>/dev/null)"; then
+    if ! pacman -Si "$paket" >/dev/null 2>&1; then
+      adim "$1 sistem paketi ($paket)"
+      echo "Bu paketi LifeOS Mağaza'sı güncelliyor (Mağaza › Güncellemeler); üreticinin kararlı sürümünü izler."
+      return 0
+    fi
+    adim "$1 güncelleniyor (pacman: $paket)"
+    kok pacman -Sy --needed --noconfirm "$paket"; return $?
+  fi
+  if command -v dpkg >/dev/null 2>&1 && paket="$(dpkg -S "$gercek" 2>/dev/null | head -1 | cut -d: -f1)" && [ -n "$paket" ]; then
+    adim "$1 güncelleniyor (apt: $paket)"
+    kok apt-get update -q && kok env DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade "$paket"; return $?
+  fi
+  if command -v rpm >/dev/null 2>&1 && paket="$(rpm -qf --qf '%{NAME}' "$gercek" 2>/dev/null)"; then
+    adim "$1 güncelleniyor (dnf: $paket)"
+    kok dnf upgrade -y "$paket"; return $?
+  fi
+  return 2
+}
 for ajan in $ATOLYE_AJANLAR; do
+  paketle_guncelle "$ajan" </dev/null; sonuc=$?
+  if [ $sonuc = 0 ]; then hash -r; tamam "$ajan $("$ajan" --version 2>/dev/null </dev/null | head -1)"; continue; fi
+  if [ $sonuc = 1 ] || [ $sonuc -gt 2 ]; then uyar "$ajan güncellenemedi"; hata=1; continue; fi
   case "$ajan" in
     claude)
       adim "Claude Code kuruluyor (resmi kurulum)"
@@ -5602,6 +5811,70 @@ done
 exit $hata
 """
 
+def sunucu_kur_komutu(ajanlar: list[str]) -> str:
+    """Ajanları kuran ya da güncelleyen komut (sunucuda SSH ile, köprünün makinesinde doğrudan). sudo parolası (varsa)
+    stdin'in ilk satırıdır: komut satırında ve kayıtta görünmez."""
+    b64 = base64.b64encode(SUNUCU_KUR_BETIK.encode()).decode()
+    return (f'IFS= read -r ATOLYE_P; export ATOLYE_P ATOLYE_AJANLAR={shlex.quote(" ".join(ajanlar))}; '
+            f'exec bash -c "$(printf %s {b64} | base64 -d)"')
+
+
+# Ajanların yayımlanan son sürümü (uygulamada "yeni sürüm var"): paket kaydına yalnız paketin adı gider.
+AJAN_KAYITLARI = {"claude": "https://registry.npmjs.org/@anthropic-ai/claude-code/latest",
+                  "codex": "https://registry.npmjs.org/@openai/codex/latest",
+                  "opencode": "https://registry.npmjs.org/opencode-ai/latest"}
+CLAUDE_KARARLI = "https://downloads.claude.ai/claude-code-releases/stable"
+_SON_SURUMLER: dict = {}  # "zaman", ajan → sürüm
+
+
+def surum_sayilari(metin: str | None) -> tuple[int, ...] | None:
+    e = re.search(r"(\d+)\.(\d+)\.(\d+)", metin or "")
+    return tuple(int(x) for x in e.groups()) if e else None
+
+
+def _son_surumleri_oku() -> dict:
+    import urllib.request
+    out = {}
+
+    def al(adres: str) -> str:
+        with urllib.request.urlopen(adres, timeout=8) as y:
+            return y.read(200000).decode()
+    for ad, adres in AJAN_KAYITLARI.items():
+        try:
+            out[ad] = str(json.loads(al(adres))["version"])
+        except Exception:  # noqa: BLE001 — ağ yok: sürüm uyarısı da yok
+            pass
+    # LifeOS'un claude-code paketi üreticinin kararlı kanalını izler: ondan yenisi oraya henüz gelmez
+    if not TERMUX and shutil.which("pacman") and shutil.which("claude"):
+        r = subprocess.run(["pacman", "-Qoq", os.path.realpath(shutil.which("claude"))], capture_output=True, text=True)
+        if r.returncode == 0:
+            try:
+                out["claude_yerel"] = al(CLAUDE_KARARLI).strip()
+            except Exception:  # noqa: BLE001
+                out["claude_yerel"] = None
+    return out
+
+
+async def son_surumler() -> dict:
+    """Son sürümler (6 saat saklanır); ilk çağrı beklemez, arka planda okunur."""
+    if time.monotonic() - _SON_SURUMLER.get("zaman", -1e9) > (6 * 3600 if len(_SON_SURUMLER) > 1 else 300):
+        _SON_SURUMLER["zaman"] = time.monotonic()
+
+        async def oku():
+            _SON_SURUMLER.update(await asyncio.to_thread(_son_surumleri_oku))
+        _SON_SURUMLER["gorev"] = asyncio.create_task(oku())
+    return _SON_SURUMLER
+
+
+def yeni_surum(ajan: str, kurulu: str | None, son: dict, yerel: bool = False) -> str | None:
+    """Kurulu olandan yeni sürüm varsa o. Termux'un Codex paketi npm'den geç gelir: orada söylenmez."""
+    if yerel and TERMUX and ajan == "codex":
+        return None
+    aday = son["claude_yerel"] if yerel and ajan == "claude" and "claude_yerel" in son else son.get(ajan)
+    k, y = surum_sayilari(kurulu), surum_sayilari(aday)
+    return aday if k and y and y > k else None
+
+
 # Sunucuda hangi araçlar var, hangi ajanlara giriş yapılmış (kimlik dosyası ya da anahtar).
 SUNUCU_DENE_BETIK = (
     'echo "ATOLYE_SSHPORT ${SSH_CONNECTION##* }"; '
@@ -5614,6 +5887,7 @@ SUNUCU_DENE_BETIK = (
     '"agy:$HOME/.config/antigravity/credential-user-scope" '
     '"opencode:${XDG_DATA_HOME:-$HOME/.local/share}/opencode/auth.json"; do '
     '[ -f "${a#*:}" ] && echo "ATOLYE_GIRIS ${a%%:*}"; done; '
+    'for a in claude codex agy opencode; do command -v $a >/dev/null 2>&1 && { v="$(timeout 10 $a --version 2>/dev/null </dev/null | head -1)"; echo "ATOLYE_SURUM $a $v"; } & done; wait; '
     '[ -n "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && echo "ATOLYE_GIRIS claude"; '
     '[ -n "${OPENAI_API_KEY:-}" ] && echo "ATOLYE_GIRIS codex"; '
     '[ -n "${GEMINI_API_KEY:-}" ] && echo "ATOLYE_GIRIS agy"; '
@@ -5716,7 +5990,11 @@ async def sunucu_durumu(s: dict, sure: float = 25) -> tuple[int, str, str, dict]
     araclar = [Path(x).name for x in out.split() if x.startswith("/")]
     girisli = {x.split()[1] for x in out.splitlines() if x.startswith("ATOLYE_GIRIS ") and len(x.split()) > 1}
     # OpenCode'un ücretsiz modelleri girişsiz çalışır: kuruluysa kullanılabilir
-    ajanlar = [{"ad": a, "kurulu": a in araclar, "giris": a in girisli or (a == "opencode" and a in araclar)}
+    surum = {x.split(" ", 2)[1]: x.split(" ", 2)[2] for x in out.splitlines()
+             if x.startswith("ATOLYE_SURUM ") and len(x.split(" ", 2)) == 3}
+    son = await son_surumler()
+    ajanlar = [{"ad": a, "kurulu": a in araclar, "giris": a in girisli or (a == "opencode" and a in araclar),
+                "surum": surum.get(a) or None, "yeni_surum": yeni_surum(a, surum.get(a), son)}
                for a in SUNUCU_AJANLARI]
     github = {"kurulu": "gh" in araclar, "giris": "github" in girisli}
     ts = next((tailscale_satiri(x) for x in out.splitlines() if x.startswith("ATOLYE_TS ")), None)
@@ -7212,6 +7490,9 @@ class ClaudeOturum(Oturum):
         self.yapili: dict | None = None  # --json-schema ile gelen yapılı yanıt (inceleme kararı)
         self.altlar: dict[str, dict] = {}  # çalışan alt ajanlar: başlatan araç kimliği → açıklama, tür, arka
 
+    def _model_kimligi(self) -> str | None:
+        return self.model if self.sunucu else claude_model_kimligi(self.model, self.komut("claude"))
+
     def _altlari_yay(self):
         self.k.yayinla({"ev": "oturum", "oturum": self.id, "ozet": self.ozet()})
 
@@ -7221,7 +7502,9 @@ class ClaudeOturum(Oturum):
              "--include-partial-messages", "--permission-prompt-tool", "stdio",
              "--permission-mode", CLAUDE_MOD.get(self.mod, "default")]
         if self.model:
-            a += ["--model", self.model]
+            a += ["--model", self._model_kimligi()]
+        elif (m_ := self._model_kimligi()):
+            a += ["--model", m_]
         if self.effort:
             a += ["--effort", self.effort]
         if "--fallback-model" in self._bayrak:
@@ -7331,7 +7614,8 @@ class ClaudeOturum(Oturum):
             tamam = await self._kontrol({"subtype": "set_permission_mode",
                                          "mode": CLAUDE_MOD.get(self.mod, "default")}) is not None and tamam
         if "model" in degisen:
-            y = await self._kontrol({"subtype": "set_model", **({"model": self.model} if self.model else {})})
+            m_ = self._model_kimligi()
+            y = await self._kontrol({"subtype": "set_model", **({"model": m_} if m_ else {})})
             if y is not None and y.get("model"):
                 self._ana_model = y["model"]
             tamam = y is not None and tamam
@@ -7374,6 +7658,7 @@ class ClaudeOturum(Oturum):
                 self.sid = ev["session_id"]
                 self.k.oturumlari_kaydet()
             self._ana_model = ev.get("model") or self._ana_model
+            claude_modelini_ogren(self.model, ev.get("model"))
             self.yay({"ev": "bilgi", "model": ev.get("model"), "araclar": len(ev.get("tools") or [])}, kaydet=False)
         elif t == "prompt_suggestion" and ev.get("suggestion"):
             self.yay({"ev": "oneri", "metin": kisa(str(ev["suggestion"]), 300)}, kaydet=False)
@@ -9716,6 +10001,9 @@ CLAUDE_MODELLERI = [
     {"id": "fable", "ad": "Fable", "aciklama": "Uzun ve derin işler"},
     {"id": "haiku", "ad": "Haiku", "aciklama": "En hızlı, basit işler"},
 ]
+# Bağlı uygulamaların Claude modeli; kullanıcı Ayarlar › Bağlı uygulamalar'dan değiştirir. Folio (dilekçe, dosya):
+# kullanıcının isteğiyle (22.12.2026) en güçlü model, yüksek eforla.
+DIS_MODELLER = {p: {"model": "opus", "effort": "high"} for p in ("com.erkanoz.evrak_convert", "com.erkanoz.lifeos_ofis")}
 CLAUDE_EFFORTLARI = ["low", "medium", "high", "xhigh", "max"]
 
 
@@ -10736,24 +11024,31 @@ class Kopru:
             raise ValueError(_t("sunucu bulunamadı"))
         return s
 
-    async def sunucu_kur(self, ad: str, ajanlar: list[str]):
-        s = self._sunucu(ad)
+    async def sunucu_kur(self, ad: str, ajanlar: list[str], parola: str | None = None):
+        """Ajanları kurar ya da günceller: [ad] sunucusunda, boşsa köprünün kendi makinesinde (Termux'un kendi kurulum
+        betiği var). sudo gerekirse "bitti" olayı parola=True ile döner, uygulama sorup yeniden başlatır."""
+        if not ad and (TERMUX or not sys.platform.startswith("linux")):
+            raise ValueError(_t("Bu makinede ajanlar buradan güncellenemez."))
+        s = self._sunucu(ad) if ad else None
+        if parola and ("\n" in parola or len(parola) > 500):
+            raise ValueError(_t("geçersiz parola"))
         ajanlar = [a for a in dict.fromkeys(ajanlar) if a in SUNUCU_AJANLARI]
         if not ajanlar:
             raise ValueError(_t("kurulacak ajan seçilmedi"))
         d = self._skur.get(ad)
         if d and not d["bitti"]:
             raise ValueError(_t("Bu sunucuda bir kurulum zaten sürüyor."))
-        ic = f"ATOLYE_AJANLAR={shlex.quote(' '.join(ajanlar))} bash -s"
+        komut = sunucu_kur_komutu(ajanlar)
+        argv = [*ssh_hedef(s), "--", uzak_bash(komut)] if s else ["bash", "-c", komut]
         surec = await asyncio.create_subprocess_exec(
-            *ssh_hedef(s), "--", uzak_bash(ic), stdin=asyncio.subprocess.PIPE,
+            *argv, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
             env={**os.environ, **KOMUT_ORTAMI}, start_new_session=True, limit=16 * 1024 * 1024)
         durum = {"surec": surec, "satirlar": deque(maxlen=200), "adim": "", "bitti": False, "kod": None,
                  "ajanlar": ajanlar}
         self._skur[ad] = durum
         self.yayinla({"ev": "sunucu_kurulum", "sunucu": ad, "tur": "basladi", "ajanlar": ajanlar})
-        surec.stdin.write(SUNUCU_KUR_BETIK.encode())
+        surec.stdin.write(((parola or "") + "\n").encode())
         await surec.stdin.drain()
         surec.stdin.close()
         asyncio.create_task(self._sunucu_kur_oku(ad, durum))
@@ -10787,7 +11082,7 @@ class Kopru:
         asyncio.create_task(self._sunucu_kur_oku(ad, durum))
 
     def _tailscale_satiri(self, ad: str, durum: dict, satir: str) -> bool:
-        """Tailscale kurulumunun özel satırları; işlendiyse True (ekranda gösterilmez)."""
+        """Kurulumun özel satırları (sudo parolası; Tailscale'inkiler); işlendiyse True (ekranda gösterilmez)."""
         if satir.startswith("ATOLYE_TS "):
             durum["tailscale"] = tailscale_satiri(satir)
             return True
@@ -10800,7 +11095,7 @@ class Kopru:
         if "incorrect password" in satir or "Sorry, try again" in satir or "no password was provided" in satir:
             durum["parola"] = "yanlis"
             return True
-        if durum["url"] is None and (m := re.search(r"https://\S+/a/\S+|https://login\.tailscale\.com/\S+", satir)):
+        if durum.get("is") == "tailscale" and durum["url"] is None and (m := re.search(r"https://\S+/a/\S+|https://login\.tailscale\.com/\S+", satir)):
             durum["url"] = m.group(0)
             self.yayinla({"ev": "sunucu_kurulum", "sunucu": ad, "tur": "url", "url": durum["url"]})
             return True
@@ -10927,12 +11222,12 @@ class Kopru:
                 if durum.get("zaman_asimi") else
                 _t("SSH bağlantısı kurulamadı.") if kod == 255 else _t("Kurulum tamamlanamadı."))
         olay = {"ev": "sunucu_kurulum", "sunucu": ad, "tur": "bitti", "kod": kod, "hata": hata}
-        if durum.get("is") == "tailscale" and not durum.get("zaman_asimi"):
+        if not durum.get("zaman_asimi"):
             if kod != 0 and durum.get("parola"):
                 olay["parola"] = True
                 olay["hata"] = (_t("Sunucuda sudo parolası gerekiyor.") if durum["parola"] == "gerek"
                                 else _t("sudo parolası yanlış."))
-            elif kod == 4:
+            elif kod == 4 and durum.get("is") == "tailscale":
                 olay["hata"] = _t("Tailscale'e bağlanılamadı: giriş yapılmadı ya da süre doldu.")
         if durum.get("is") == "tailscale":
             olay.update({"is": "tailscale", "tailscale": durum.get("tailscale")})
@@ -10958,7 +11253,7 @@ class Kopru:
                 satir = temiz(ham).rstrip()[:400]
                 if not satir.strip() or set(satir.strip()) <= set("#=-. %0123456789"):
                     continue  # boş ve yalnız ilerleme çubuğu olan satırlar
-                if durum.get("is") == "tailscale" and self._tailscale_satiri(ad, durum, satir):
+                if self._tailscale_satiri(ad, durum, satir):
                     continue
                 tur = olay_turu(satir)
                 metin = satir[4:] if tur == "adim" else satir[2:] if tur in ("tamam", "uyari") else satir
@@ -11983,14 +12278,12 @@ class Kopru:
         f.write_text(adres + ("\n" + cihaz if cihaz else "") + "\n")
         return {"adres": adres}
 
-    # --- canlı uzak masaüstü: telefon kareyi ister (kendi hızında, bağlantı yavaşsa kendiliğinden seyrekleşir),
-    # köprü LifeOS'un ekran motorundan alır (KWin'den ~10 ms, izin penceresi yok); dokunuşlar LifeOS'un sanal fare ve
-    # klavyesine gider. Kullanıcının kendisi kullanır: ajan onayı sorulmaz, LifeOS'ta bilgisayar kontrolü açık olmalı.
-    CANLI_EYLEM = {"tikla": "screen_click", "sag": "screen_click", "cift": "screen_click", "kaydir": "screen_scroll",
-                   "surukle": "screen_drag", "yaz": "screen_type", "tus": "screen_key", "tasi": "screen_move"}
-
+    # --- canlı uzak masaüstü: telefon kareyi kendi hızında ister (elindeki karenin işaretiyle: ekran değişmediyse veri
+    # gitmez), dokunuşlar LifeOS'un sanal fare ve klavyesine gider. Kullanıcının kendisi kullanır: ajan onayı
+    # sorulmaz; LifeOS'ta bilgisayar kontrolü açık olmalı.
     async def canli_masaustu(self, op: str, m: dict) -> dict:
-        exe = lifeos_ekrani()
+        exe = await asyncio.to_thread(lifeos_ekrani) if LIFEOS_CANLI.p is None else shutil.which(
+            os.environ.get("ATOLYE_LIFEOS") or "lifeos")
         if exe is None:
             raise RuntimeError(_t("Canlı masaüstü şimdilik yalnız LifeOS'ta (güncel lifeos paketiyle) çalışıyor."))
         if op == "canli_masaustu_ac":
@@ -11998,30 +12291,14 @@ class Kopru:
             if kod != 0:
                 raise RuntimeError(kisa((err or out).strip(), 300) or _t("Bilgisayar kontrolü açılamadı"))
             return {"acik": True}
-        try:
-            if op == "canli_masaustu_kare":
-                icerik = await LIFEOS_EKRAN.cagir(exe, "screen_frame", {
-                    "width": max(320, min(1920, int(m.get("en") or 1280))),
-                    "quality": max(30, min(90, int(m.get("kalite") or 65)))})
-                resim = next((b for b in icerik if b.get("type") == "image"), None)
-                if not resim:
-                    raise RuntimeError(_t("LifeOS ekran görüntüsü vermedi (lifeos paketini güncelle)"))
-                bilgi = next((json.loads(b["text"]) for b in icerik if b.get("type") == "text"
-                              and b.get("text", "").startswith("{")), {})
-                return {"veri": resim["data"], "tur": resim.get("mimeType") or "image/jpeg",
-                        "genislik": bilgi.get("genislik"), "yukseklik": bilgi.get("yukseklik")}
-            eylem = str(m.get("eylem") or "")
-            arac = self.CANLI_EYLEM.get(eylem)
-            if not arac:
-                raise ValueError(_t("bilinmeyen ekran eylemi"))
-            a = self._lifeos_argumanlari({**{k: m.get(k) for k in ("x", "y", "x2", "y2", "metin", "tuslar", "miktar")},
-                                          "dugme": "sag" if eylem == "sag" else None, "cift": eylem == "cift" or None})
-            await LIFEOS_EKRAN.cagir(exe, arac, a)
+        if op == "canli_masaustu_kapat":
+            await LIFEOS_CANLI.kapat()
             return {}
-        except RuntimeError as e:
-            if "ekran denetim aç" in str(e):
-                raise AyrintiliHata(_t("LifeOS'ta bilgisayar kontrolü kapalı."), {"lifeos_kapali": True})
-            raise
+        if op == "canli_masaustu_girdi":
+            await LIFEOS_CANLI.iste(exe, {"op": "girdi", "olaylar": m.get("olaylar")}, sure=40)
+            return {}
+        return await LIFEOS_CANLI.iste(exe, {"op": "kare", "en": int(m.get("en") or 1280), "kalite": int(m.get("kalite") or 60),
+                                             "son": m.get("son"), "bekle": int(m.get("bekle") or 0)})
 
     async def masaustu_ajani_ac(self, kimlik: str, yeniden: bool) -> dict:
         """Masaüstündeki yapay zekâ uygulamasını açar; yeniden=True ise çalışanı kapatıp yeniden açar. Ekran
@@ -12432,11 +12709,20 @@ class Kopru:
         # yanıt gittikten sonra aynı komut satırıyla yeniden başla
         asyncio.get_running_loop().call_later(0.6, kendini_yeniden_baslat)
 
+    def dis_model(self, paket: str) -> dict:
+        """Kullanıcının bağlı uygulamaya verdiği Claude modeli: {model, effort}; boş model: uygulama kendisi seçer."""
+        x = self.dis_istemci_listesi().get(paket) or {}
+        if "model" in x:
+            return {"model": x["model"] or None, "effort": x.get("effort") or None}
+        return dict(DIS_MODELLER.get(paket) or {"model": None, "effort": None})
+
     async def modeller(self, ajan: str) -> list[dict]:
         """Seçilebilecek modeller; ajanın kendi ayarındaki varsayılan model işaretli (uygulama "Varsayılan
         model" yerine onun adını gösterir)."""
         liste = [dict(m) for m in await self._modeller(ajan)]
         model, effort = cli_varsayilani(ajan)
+        if not model and ajan == "claude":
+            model = claude_varsayilani()
         if not model and ajan == "opencode" and liste:
             model = await opencode_varsayilani()
         if not model:
@@ -12459,7 +12745,8 @@ class Kopru:
     async def _modeller(self, ajan: str) -> list[dict]:
         """Seçilebilecek modeller ve her birinin effort düzeyleri."""
         if ajan == "claude":
-            return [dict(m, aciklama=_t(m["aciklama"]), effortlar=CLAUDE_EFFORTLARI, varsayilan_effort=None)
+            surumler = claude_model_surumleri()
+            return [dict(m, ad=" ".join(x for x in (m["ad"], surumler.get(m["id"])) if x), aciklama=_t(m["aciklama"]), effortlar=CLAUDE_EFFORTLARI, varsayilan_effort=None)
                     for m in CLAUDE_MODELLERI]
         if ajan == "agy":
             return await agy_modelleri()
@@ -12703,10 +12990,12 @@ class Kopru:
         adlar = ("claude", "codex", "agy", "opencode")
         yollar = [shutil.which(ad) for ad in adlar]
         surumler = await asyncio.gather(*(self._ajan_surumu(y) if y else asyncio.sleep(0) for y in yollar))
+        son = await son_surumler()
         out = []
         for ad, yol, surum in zip(adlar, yollar, surumler):
             sorun = self.giris_sorunlari.get(ad)
-            out.append({"ad": ad, "kurulu": bool(yol), "surum": surum, "giris": giris_var(ad),
+            out.append({"ad": ad, "kurulu": bool(yol), "surum": surum,
+                        "yeni_surum": yeni_surum(ad, surum, son, yerel=True), "giris": giris_var(ad),
                         "hesap": giris_hesabi(ad), "giris_sorunu": sorun[0] if sorun else None})
         return out
 
@@ -13041,10 +13330,22 @@ class Kopru:
         if op in ("yan_ac", "yan_modeller", "yan_liste", "yan_durum", "yan_yaz", "yan_durdur"):
             return await self.yan_istek(m)
         if op == "dis_istemciler":
-            return {"istemciler": [{k: v for k, v in x.items() if k != "token"} | {
+            return {"istemciler": [{k: v for k, v in x.items() if k != "token"} | self.dis_model(x["paket"]) | {
                 "bagli": any(a == x["paket"] for a in self.dis.values()),
                 "oturum": sum(1 for o in self.oturumlar.values() if o.istemci == x["paket"])}
                 for x in self.dis_istemci_listesi().values()]}
+        if op == "dis_istemci_model":
+            hepsi = self.dis_istemci_listesi()
+            x = hepsi.get(str(m.get("paket") or ""))
+            if not x:
+                raise ValueError(_t("bağlı uygulama yok"))
+            x["model"], x["effort"] = m.get("model") or None, m.get("effort") or None
+            if x["model"] and x["model"] not in {y["id"] for y in CLAUDE_MODELLERI}:
+                raise ValueError(_t("geçersiz model adı"))
+            if x["effort"] and x["effort"] not in CLAUDE_EFFORTLARI:
+                raise ValueError(_t("geçersiz effort"))
+            self._dis_yaz(hepsi)
+            return self.dis_model(x["paket"])
         if op == "dis_istemci_kaldir":
             await self.dis_istemci_kaldir(str(m.get("paket") or ""))
             return {}
@@ -13732,7 +14033,7 @@ class Kopru:
             self.sunuculari_yaz(hepsi)
             return {"kimlik": s.get("kimlik") is not False}
         if op == "sunucu_kur":
-            await self.sunucu_kur(m.get("ad") or "", list(m.get("ajanlar") or []))
+            await self.sunucu_kur(m.get("ad") or "", list(m.get("ajanlar") or []), str(m.get("parola") or "") or None)
             return {}
         if op == "sunucu_tailscale":
             await self.sunucu_tailscale(m.get("ad") or "", str(m.get("parola") or "") or None)
@@ -13778,7 +14079,7 @@ class Kopru:
         if op == "tur_listesi":
             return {"turlar": [{k: v for k, v in x.items() if k not in ("ust", "once", "sonra")} | {
                 "geri_alindi": bool(x.get("yedek"))} for x in self._oturum(m).turlar()]}
-        if op in ("canli_masaustu_kare", "canli_masaustu_eylem", "canli_masaustu_ac"):
+        if op in ("canli_masaustu_kare", "canli_masaustu_girdi", "canli_masaustu_ac", "canli_masaustu_kapat"):
             return await self.canli_masaustu(op, m)
         if op == "masaustu_ajanlari":
             if TERMUX or WINDOWS or not sys.platform.startswith("linux"):
@@ -14682,7 +14983,9 @@ class Kopru:
         metin = m.get("metin")
         if not isinstance(metin, str) or not metin.strip():
             raise ValueError(_t("metin boş"))
-        model, effort = m.get("model") or None, m.get("effort") or None
+        verilen = self.dis_model(paket) if ajan == "claude" else {}
+        model = verilen.get("model") or m.get("model") or None
+        effort = (verilen.get("effort") if verilen.get("model") else None) or m.get("effort") or None
         if model is not None and not re.fullmatch(r"[\w.:\[\]][\w.:\[\]\-/]{0,79}", str(model)):
             raise ValueError(_t("geçersiz model adı"))
         if effort is not None and not re.fullmatch(r"[a-z]{1,20}", str(effort)):
@@ -14699,6 +15002,8 @@ class Kopru:
         klasor = Path(tempfile.mkdtemp(prefix="tek_tur_", dir=self.dis_klasor(paket)))
         cikti = klasor.parent / f"{klasor.name}.son"  # codex'in yanıtı (klasör boş kalsın)
         if ajan == "claude":
+            await claude_surumunu_oku(yol)
+            model = claude_model_kimligi(model, yol)
             args = [yol, "-p", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config",
                     "--setting-sources", "", *(["--model", model] if model else []),
                     *(["--effort", effort] if effort else []), "--tools", ""]
@@ -14784,8 +15089,11 @@ class Kopru:
             dis_mcp = m.get("mcp") or None
             if dis_mcp is not None and not re.fullmatch(r"[a-z_]{1,30}", str(dis_mcp)):
                 raise ValueError(_t("mcp adı küçük harf ve _ olmalı"))
+            verilen = self.dis_model(paket) if ajan == "claude" else {}
+            if not verilen.get("model"):
+                verilen = {"model": m.get("model") or None, "effort": m.get("effort") or None}
             o = SURUCULER[ajan](self, {"id": uuid.uuid4().hex[:12], "ajan": ajan, "cwd": str(self.dis_klasor(paket)),
-                                        "mod": mod, "model": m.get("model") or None, "effort": m.get("effort") or None,
+                                        "mod": mod, "model": verilen["model"], "effort": verilen.get("effort"),
                                         "baslik": kisa(str(m.get("baslik") or "Folio"), 60), "istemci": paket,
                                         "dis_mcp": dis_mcp})
             self.oturumlar[o.id] = o
@@ -15903,6 +16211,11 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    "Bu makinede ajanlar buradan güncellenemez.": "Agents can't be updated from here on this machine.",
+    "bağlı uygulama yok": "no such connected app",
+    "Uzak masaüstü için bu bilgisayarın LifeOS'unu güncelle (Mağaza › Güncellemeler).": "Update this computer's LifeOS for the remote desktop (Store › Updates).",
+    "Uzak masaüstü kapandı: {e}": "The remote desktop closed: {e}",
+    "Uzak masaüstü yanıt vermedi": "The remote desktop didn't answer",
     "Bu bilgisayarın masaüstünde iş yaparken: bir uygulamayı açmak için `kstart --application <.desktop kimliği>` kullan (LifeOS'ta lifeos MCP'sinin app_open aracı); setsid, nohup, gio launch ya da gtk-launch ile açma: köprünün içinden açılan uygulama köprü yeniden başlayınca kapanır. Kullanıcının uygulamalarının ve sisteminin ayarlarını (ör. Claude Desktop'un ayarları) yalnız açıkça istediğinde değiştir; ne istediğinden emin değilsen dokunmadan sor. Ağır işler (Gradle, Android derlemesi, ekran görüntüsü testleri) belleği doldurup masaüstünü kapatabilir: Android emülatörü çalıştırma, aynı anda tek ağır iş çalıştır.": "When working on this computer's desktop: open an app with `kstart --application <.desktop id>` (on LifeOS, the lifeos MCP's app_open tool); don't open it with setsid, nohup, gio launch or gtk-launch: an app opened from inside the bridge closes when the bridge restarts. Change the settings of the user's apps and system (e.g. Claude Desktop's settings) only when they clearly ask; if you're not sure what they want, ask before touching anything. Heavy work (Gradle, Android builds, screenshot tests) can fill the memory and close the desktop: don't run an Android emulator, run one heavy job at a time.",
     "Bu bilgisayar LifeOS: bilgisayarda bir şey yapmak (uygulama açmak, ekranı görmek, tıklamak, yazmak) için önce lifeos MCP'sinin araçlarını kullan (app_open, screen_shot, screen_elements, screen_click, screen_type…); izin penceresi çıkmaz. Kullanıcı bir iş isterse (hesap makinesi, not, takvim…) önce LifeOS'un kendi uygulamasını kullan; paket kurmayı ancak öyle bir uygulama yoksa ve kullanıcı isterse öner.": "This computer runs LifeOS: to do something on it (open an app, see the screen, click, type) use the lifeos MCP's tools first (app_open, screen_shot, screen_elements, screen_click, screen_type…); no permission window comes. When the user asks for something (calculator, notes, calendar…) use LifeOS's own app first; suggest installing a package only if there is no such app and the user wants it.",
     "Claude Desktop çöktü; Atölye yeniden açtı. Açık sohbetler kaldığı yerden sürer.": "Claude Desktop crashed; Atölye opened it again. Open chats continue where they left off.",

@@ -12,6 +12,7 @@ import '../model/sohbet.dart';
 import '../servis/guncelleme.dart';
 import '../servis/termux.dart';
 import 'calisma_alani.dart';
+import 'canli_masaustu.dart';
 import 'canli_onizleme.dart';
 import 'hafiza_sayfasi.dart';
 import 'baslangic_ekrani.dart';
@@ -270,6 +271,12 @@ AppBar _ustCubukIci(
     ),
     actions: [
       if (!ozelPencereCubugu && c.kotalar.isNotEmpty) KotaDugmesi(calisma: c),
+      if (uzakMasaustuVar(c))
+        IconButton(
+          tooltip: tx('{m} masaüstünü kullan', {'m': c.kopruEtiketi}),
+          onPressed: () => uzakMasaustunuAc(context, c),
+          icon: const Icon(Icons.desktop_windows_outlined),
+        ),
       if (s != null)
         IconButton(
           tooltip: tx('Çalışma alanı'),

@@ -60,7 +60,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.56.0';
+  static const gerekenKopruSurumu = '0.57.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -1182,12 +1182,22 @@ class Calisma extends ChangeNotifier {
   }
 
   /// Sunucuya ajan kurulumunu başlatır; ilerleme [sunucuKurulum]'a gelir.
-  Future<void> sunucuyaKur(String sunucu, List<String> ajanlar) async {
+  /// [sunucu] boşsa köprünün kendi makinesi. sudo gerekirse kurulum
+  /// `parola: true` ile biter; ekran sorup [parola] ile yeniden çağırır.
+  Future<void> sunucuyaKur(
+    String sunucu,
+    List<String> ajanlar, {
+    String? parola,
+  }) async {
     final d = sunucuKurulum.putIfAbsent(sunucu, KurulumDurumu.new);
     d.isle({'tur': 'basladi', 'ajanlar': ajanlar});
     notifyListeners();
     try {
-      await istemci.iste('sunucu_kur', {'ad': sunucu, 'ajanlar': ajanlar});
+      await istemci.iste('sunucu_kur', {
+        'ad': sunucu,
+        'ajanlar': ajanlar,
+        'parola': ?parola,
+      });
     } catch (e) {
       if (_zatenSuruyor(e)) {
         await sunucuKurulumDurumunuYukle(sunucu);

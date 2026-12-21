@@ -236,15 +236,22 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         _kurIzlenen.remove(ad);
         Future.microtask(() async {
           if (ad.isEmpty) {
-            await _kopruTsYenile();
+            if (k!.tur == 'tailscale') {
+              await _kopruTsYenile();
+            } else {
+              await c.yenile(); // ajanların yeni sürümü
+            }
           } else {
             // _yap kullanılmaz: o an süren başka bir işin _calisan'ını ezmesin.
             await _sunucuyuSina(ad);
             if (mounted) setState(() {});
           }
-          if (!mounted || k!.tur != 'tailscale') return;
-          if (k.parola) {
-            await _tailscaleKur(ad, parolaSor: true, yanlis: k.kod != 5);
+          if (!mounted || !k!.parola) return;
+          final yanlis = k.kod != 5;
+          if (k.tur == 'tailscale') {
+            await _tailscaleKur(ad, parolaSor: true, yanlis: yanlis);
+          } else {
+            await _ajanlariParolaylaKur(ad, k.ajanlar, yanlis: yanlis);
           }
         });
       }
@@ -891,7 +898,13 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                                     ? tx('yükleniyor…')
                                     : tx('köprüye bağlı değil'))
                               : a['kurulu'] == true
-                              ? (a['surum'] as String? ?? tx('kurulu'))
+                              ? [
+                                  a['surum'] as String? ?? tx('kurulu'),
+                                  if (a['yeni_surum'] != null)
+                                    tx('yeni sürüm: {v}', {
+                                      'v': a['yeni_surum'],
+                                    }),
+                                ].join(' · ')
                               : tx('kurulu değil'),
                           style: t.textTheme.bodySmall?.copyWith(
                             color: bilinmiyor || a['kurulu'] == true
@@ -924,7 +937,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                     ListenableBuilder(
                       listenable: c.kurulum,
                       builder: (context, _) =>
-                          (a['kurulu'] == true
+                          (a['kurulu'] == true && a['yeni_surum'] == null
                           ? OutlinedButton.new
                           : FilledButton.new)(
                             onPressed: c.kurulum.calisiyor
@@ -936,9 +949,21 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                           ),
                     ),
                   ],
-                  // Termux dışında (masaüstü, başka makinenin köprüsü) OpenCode
-                  // o makinede terminalde resmi betikle kurulur.
-                  if (!termux &&
+                  // Termux dışında (masaüstü, başka makinenin köprüsü) köprü
+                  // o makinede kurar; paketle kuruluysa sudo parolasını sorar.
+                  if (!termux && !bilinmiyor && c.yetenek('ajan_guncelle')) ...[
+                    const SizedBox(width: 4),
+                    (a['kurulu'] == true && a['yeni_surum'] == null
+                        ? OutlinedButton.new
+                        : FilledButton.new)(
+                      onPressed: c.sunucuKurulum['']?.calisiyor == true
+                          ? null
+                          : () => _sunucuyaKur('', [a['ad'] as String]),
+                      child: Text(
+                        a['kurulu'] == true ? tx('Güncelle') : tx('Kur'),
+                      ),
+                    ),
+                  ] else if (!termux &&
                       !bilinmiyor &&
                       a['ad'] == 'opencode' &&
                       a['kurulu'] != true) ...[
@@ -956,6 +981,9 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
             if (a['kurulu'] == true && c.yetenek('gorev_varsayilani'))
               _gorevSatiri(t, a['ad'] as String),
           ],
+          if (c.sunucuKurulum[''] case final k?
+              when k.basladi && k.tur != 'tailscale')
+            _sunucuKurulumDurumu(t, '', k),
           if (c.yetenek('mcp'))
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -1803,6 +1831,10 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       for (final a in ajanlar)
         if (a['kurulu'] != true) a['ad'] as String,
     ];
+    final eskiler = [
+      for (final a in ajanlar)
+        if (a['yeni_surum'] != null) a['ad'] as String,
+    ];
     Widget satir(Map<String, dynamic> a) {
       final ajan = a['ad'] as String;
       final kurulu = a['kurulu'] == true;
@@ -1812,6 +1844,9 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
           : giris
           ? (tx('giriş var'), const Color(0xFF22C55E))
           : (tx('giriş yok'), r.error);
+      final surum = RegExp(r'\d+\.\d+\.\d+')
+          .stringMatch(a['surum'] as String? ?? '');
+      final yeni = a['yeni_surum'] as String?;
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(
@@ -1824,10 +1859,18 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
             ),
             Expanded(
               child: Text(
-                durum,
+                [
+                  durum,
+                  if (surum != null) yeni == null ? surum : '$surum → $yeni',
+                ].join(' · '),
                 style: t.textTheme.bodySmall?.copyWith(color: renk),
               ),
             ),
+            if (yeni != null)
+              TextButton(
+                onPressed: mesgul ? null : () => _sunucuyaKur(ad, [ajan]),
+                child: Text(tx('Güncelle')),
+              ),
             if (!kurulu)
               TextButton(
                 onPressed: mesgul ? null : () => _sunucuyaKur(ad, [ajan]),
@@ -1885,6 +1928,15 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
             _sunucuKimlikSatiri(t, ad, _sunucuGh[ad], mesgul),
           if (c.yetenek('tailscale') && _sunucuTs.containsKey(ad))
             _sunucuTailscaleSatiri(t, ad, _sunucuTs[ad]!, mesgul),
+          if (eskiler.length > 1 && !kuruluyor)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: mesgul ? null : () => _sunucuyaKur(ad, eskiler),
+                icon: const Icon(Icons.system_update_alt, size: 18),
+                label: Text(tx('Hepsini güncelle')),
+              ),
+            ),
           if (eksik.length > 1 && !kuruluyor)
             Align(
               alignment: Alignment.centerLeft,
@@ -2540,7 +2592,8 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                 ],
               ),
             ),
-          if (kur != null && kur.basladi) _sunucuKurulumDurumu(t, '', kur),
+          if (kur != null && kur.basladi && kur.tur == 'tailscale')
+            _sunucuKurulumDurumu(t, '', kur),
         ],
       ),
     );
@@ -2591,9 +2644,34 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         yanlis: yanlis,
       );
 
-  Future<void> _sunucuyaKur(String ad, List<String> ajanlar) async {
+  /// Ajanları kurar ya da günceller; [ad] boşsa köprünün kendi makinesinde.
+  Future<void> _sunucuyaKur(
+    String ad,
+    List<String> ajanlar, {
+    String? parola,
+  }) async {
     _kurIzlenen.add(ad);
-    await c.sunucuyaKur(ad, ajanlar);
+    await c.sunucuyaKur(ad, ajanlar, parola: parola);
+  }
+
+  /// CLI o makinede sistem paketiyle kuruluysa güncellemesi sudo ister.
+  Future<void> _ajanlariParolaylaKur(
+    String ad,
+    List<String> ajanlar, {
+    required bool yanlis,
+  }) async {
+    final parola = await sudoParolasiSor(
+      context,
+      makine: ad.isEmpty ? c.kopruEtiketi : ad,
+      aciklama: tx(
+        '{a} bu makinede sistem genelinde kurulu; güncellemek için sudo '
+        'parolası gerekiyor. Yalnız bu güncellemede kullanılır, kaydedilmez.',
+        {'a': ajanlar.map(ajanKisaAdi).join(', ')},
+      ),
+      yanlis: yanlis,
+    );
+    if (parola == null || parola.isEmpty) return;
+    await _sunucuyaKur(ad, ajanlar, parola: parola);
   }
 
   Future<void> _sunucuGiris(String ad, String ajan) async {
@@ -3954,6 +4032,57 @@ class _BagliUygulamalarBolumuState extends State<_BagliUygulamalarBolumu> {
     await _yukle();
   }
 
+  /// Uygulamanın Claude modeli: boşsa uygulama kendisi seçer.
+  Widget _model(Map<String, dynamic> x) {
+    final c = widget.calisma;
+    Future<void> yaz(String? model, String? effort) async {
+      setState(() {
+        x['model'] = model;
+        x['effort'] = effort;
+      });
+      try {
+        await c.istemci.iste('dis_istemci_model', {
+          'paket': x['paket'],
+          'model': model ?? '',
+          'effort': effort ?? '',
+        });
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('$e')));
+        }
+        await _yukle();
+      }
+    }
+
+    final model = x['model'] as String?;
+    return Wrap(
+      spacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (model == null)
+          TextButton(
+            onPressed: () => yaz('opus', 'high'),
+            child: Text(tx('Modeli uygulama seçiyor · değiştir')),
+          )
+        else ...[
+          modelCipi(
+            calisma: c,
+            ajan: 'claude',
+            model: model,
+            effort: x['effort'] as String?,
+            altBaslik: x['etiket'] as String?,
+            sec: (m, e) => yaz(m, e),
+          ),
+          TextButton(
+            onPressed: () => yaz(null, null),
+            child: Text(tx('Uygulama seçsin')),
+          ),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
@@ -3985,8 +4114,9 @@ class _BagliUygulamalarBolumuState extends State<_BagliUygulamalarBolumu> {
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             )
           : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final x in liste)
+                for (final x in liste) ...[
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(
@@ -4013,6 +4143,8 @@ class _BagliUygulamalarBolumuState extends State<_BagliUygulamalarBolumu> {
                       onPressed: () => _kaldir(x),
                     ),
                   ),
+                  if (widget.calisma.yetenek('dis_model')) _model(x),
+                ],
               ],
             ),
     );
