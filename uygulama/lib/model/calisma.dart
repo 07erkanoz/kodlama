@@ -60,7 +60,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.57.0';
+  static const gerekenKopruSurumu = '0.57.1';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -117,7 +117,8 @@ class Calisma extends ChangeNotifier {
 
   List<Map<String, dynamic>> sunucular = [];
 
-  /// Ajana göre seçilebilecek modeller (köprüden, bir kez yüklenir).
+  /// Ajana göre seçilebilecek modeller (köprüden; her bağlanışta tazelenir:
+  /// köprü güncellenmiş ya da başka bir makinenin köprüsüne geçilmiş olabilir).
   final modeller = <String, List<Map<String, dynamic>>>{};
   Map<String, String> effortAdlari = const {};
   final _modelYukleniyor = <String>{};
@@ -156,6 +157,9 @@ class Calisma extends ChangeNotifier {
     // Terminaller açıldıkları köprüye bağlı: yeni köprüde yeniden açılsınlar. Açık bir
     // terminal sayfası varsa kendi oturumunu tutmaya devam eder (dispose edilmez).
     _terminaller.clear();
+    // Başka makinenin köprüsü: onun modelleri (eskisininkiler gösterilmez).
+    modeller.clear();
+    _modelHatasi.clear();
     istemci = KopruIstemci(
       port: port,
       token: token,
@@ -718,6 +722,12 @@ class Calisma extends ChangeNotifier {
         _olayAkisi.add({'ev': 'onaylar_esitle', 'onaylar': onaylar});
       }
       yenile();
+      // Köprü güncellenmiş ya da yeniden başlamış olabilir: model adları
+      // (sürüm numaralarıyla) yeniden alınır.
+      _modelHatasi.clear();
+      for (final ajan in modeller.keys.toList()) {
+        unawaited(modelleriYukle(ajan, tazele: true));
+      }
       // Bağlantı koptuysa (telefon uyudu, köprü yeniden başladı) arada kaçan
       // olaylar köprüden gelir; gelemediyse açık sohbet geçmişten yüklenir.
       if (_baglanmisti && !istemci.devam) secili?.gecmisiYukle();
@@ -993,8 +1003,8 @@ class Calisma extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> modelleriYukle(String ajan) async {
-    if (modeller.containsKey(ajan)) return;
+  Future<void> modelleriYukle(String ajan, {bool tazele = false}) async {
+    if (modeller.containsKey(ajan) && !tazele) return;
     final hata = _modelHatasi[ajan];
     if (hata != null && DateTime.now().difference(hata).inSeconds < 60) return;
     if (!_modelYukleniyor.add(ajan)) return;

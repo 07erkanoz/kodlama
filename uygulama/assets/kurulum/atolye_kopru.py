@@ -60,7 +60,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.57.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.57.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle"]
@@ -9172,6 +9172,18 @@ async def opencode_modelleri() -> list[dict]:
     return liste
 
 
+def surumlu_ad(kimlik: str, ad: str) -> str:
+    """Adında sürüm yoksa kimliktekini ekler: gemini-4-neon "Gemini Neon" → "Gemini 4 Neon"."""
+    if re.search(r"\d", ad):
+        return ad
+    e = re.match(r"^([a-z]+)-(\d+(?:[.-]\d+)?)-", kimlik)
+    if not e:
+        return ad
+    surum = e.group(2).replace("-", ".")
+    ilk, _, kalan = ad.partition(" ")
+    return f"{ilk} {surum} {kalan}".strip() if ilk.lower() == e.group(1) else f"{ad} {surum}"
+
+
 async def agy_modelleri() -> list[dict]:
     """`agy models`: "gemini-4-neon-high<TAB>Gemini 4 Neon (High)" satırları; düşünme düzeyi adın sonunda.
     Model başına bir satır, düzeyleri effort olarak."""
@@ -9195,6 +9207,7 @@ async def agy_modelleri() -> list[dict]:
             x["effortlar"].append(duzey)
     for x in modeller.values():
         x["varsayilan_effort"] = "high" if "high" in x["effortlar"] else (x["effortlar"] or [None])[0]
+        x["ad"] = surumlu_ad(x["id"], x["ad"])
     _AGY_MODELLER = (simdi(), list(modeller.values()))
     return _AGY_MODELLER[1]
 

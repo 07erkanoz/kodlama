@@ -115,6 +115,45 @@ atolyeye_don() {
     -f 0x10200000 -n tr.com.lifeos.atolye/.MainActivity >/dev/null 2>&1 || true
 }
 
+# Termux yarım yükseltmeyi desteklemez: depo tazelenip yalnız bazı paketler kurulursa yenileri, yükseltilmeyen
+# kütüphaneleri arar (22.12.2026: nodejs ve git yeni openssl'in libcrypto.so.4'ünü istedi, openssl eski kaldı;
+# node, git ve Claude kurulumu çalışmaz oldu). Depo her tazelenişte paketlerin hepsi yükseltilir.
+tazele() {
+  pkg update -y || return 1
+  local sonuc=0
+  "${APT[@]}" full-upgrade || { uyar "bazı paketler yükseltilemedi; onarılıyor"; onar || sonuc=1; }
+  kopru_kitapligi
+  return $sonuc
+}
+
+# Yükseltme Python'u yeni sürüme geçirdiyse köprünün kitaplığı eskisinde kalır: köprü bir sonraki açılışta başlamaz.
+kopru_kitapligi() {
+  python -c 'import websockets.asyncio.server' >/dev/null 2>&1 && return 0
+  pip install --upgrade --quiet websockets || uyar "köprünün kitaplığı (websockets) kurulamadı"
+}
+
+# Kırık kurulumu (yarım yükseltme, yarım kalmış dpkg) onarır.
+onar() {
+  dpkg --configure -a || true
+  "${APT[@]}" --fix-broken install || true
+  local sonuc=0
+  "${APT[@]}" full-upgrade || sonuc=1
+  kopru_kitapligi
+  return $sonuc
+}
+
+# Program "CANNOT LINK" diyorsa (eksik kütüphane) önce onarılır, sonra yeniden denenir.
+calisiyor_mu() {
+  local cikti
+  cikti="$("$@" 2>&1)" && return 0
+  case "$cikti" in
+    *"CANNOT LINK"*|*"not found: needed by"*)
+      uyar "$1 eksik bir kütüphane istiyor (yarım yükseltme); paketler onarılıyor"
+      onar && "$@" >/dev/null 2>&1 ;;
+    *) return 1 ;;
+  esac
+}
+
 faz_onyukleme() {
   dosyalari_al
   dis_uygulamalara_izin
@@ -177,7 +216,7 @@ claude_kur() {
 
   echo "Termux glibc deposu ve araçları kuruluyor…"
   "${APT[@]}" install glibc-repo || return 1
-  pkg update -y || return 1
+  tazele || return 1
   "${APT[@]}" install glibc-runner patchelf || return 1
   local glibc="$PREFIX/glibc" ld="$PREFIX/glibc/lib/$GLIBC_LD"
   if [ ! -f "$ld" ]; then
@@ -244,7 +283,7 @@ opencode_kur() {
   fi
   echo "Termux glibc deposu ve araçları kuruluyor…"
   "${APT[@]}" install glibc-repo || return 1
-  pkg update -y || return 1
+  tazele || return 1
   "${APT[@]}" install glibc-runner python curl ripgrep || return 1
   local ld="$PREFIX/glibc/lib/$GLIBC_LD" hedef="$HOME/.atolye/opencode" gecici bilgi ad url ozet
   if [ ! -f "$ld" ]; then
@@ -378,11 +417,15 @@ RC
 }
 
 faz_paketler() {
-  adim "Depo listesi tazeleniyor"
-  pkg update -y || uyar "depo listesi tazelenemedi, devam ediliyor"
+  adim "Depo tazeleniyor, paketler yükseltiliyor"
+  tazele || uyar "paketlerin hepsi yükseltilemedi, devam ediliyor"
 
   adim "Geliştirme araçları kuruluyor (Node.js, Git, GitHub CLI, OpenSSH)"
   "${APT[@]}" install nodejs-lts git gh openssh
+  if ! calisiyor_mu node --version || ! calisiyor_mu git --version; then
+    uyar "Node.js ya da Git çalışmıyor; Termux'ta 'pkg upgrade' çalıştırıp yeniden dene."
+    exit 1
+  fi
   tamam "node $(node --version), $(git --version | cut -d' ' -f3)"
   # Bulutta APK derlemesinin imza anahtarı için openssl komutu (paket adı sürüme göre değişti).
   command -v openssl >/dev/null 2>&1 || "${APT[@]}" install openssl-tool 2>/dev/null \
