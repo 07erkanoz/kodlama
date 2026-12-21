@@ -133,6 +133,11 @@ class Ayarlar {
   /// Sesli konuşmada bekleyen onay "onayla / hep onayla / reddet" diye verilebilir.
   bool get sesleOnay => _p.getBool('sesleOnay') ?? true;
   set sesleOnay(bool v) => _p.setBool('sesleOnay', v);
+
+  /// Bu telefon, bağlı olunan makinedeki (ofis, ev) ajanlara açık: oradaki
+  /// Claude/Codex telefonu kullanabilir (ör. sesle "WhatsApp'ı aç").
+  bool get telefonuAjanlaraAc => _p.getBool('telefonuAjanlaraAc') ?? false;
+  set telefonuAjanlaraAc(bool v) => _p.setBool('telefonuAjanlaraAc', v);
   bool get yanki => _p.getBool('yanki') ?? false;
   set yanki(bool v) => _p.setBool('yanki', v);
   String get yankiIsci => _p.getString('yankiIsci') ?? 'claude';

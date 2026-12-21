@@ -60,7 +60,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.54.0';
+  static const gerekenKopruSurumu = '0.55.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -165,6 +165,11 @@ class Calisma extends ChangeNotifier {
           EkranHizmeti.destekleniyor &&
           port == ayarlar.port &&
           host == '127.0.0.1',
+      // Bilgisayardaki köprüye (profil): kullanıcı telefonu oradaki ajanlara açtıysa.
+      cihazTelefon:
+          EkranHizmeti.destekleniyor &&
+          ayarlar.telefonuAjanlaraAc &&
+          !(port == ayarlar.port && host == '127.0.0.1'),
     );
     istemci.durum.addListener(_durumDegisti);
     _olayAbone = istemci.olaylar.listen(_olay);

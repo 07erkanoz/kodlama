@@ -10,6 +10,8 @@ import '../model/calisma.dart';
 import '../servis/kopru_istemci.dart';
 import '../servis/masaustu_kopru.dart';
 import '../servis/termux.dart';
+import 'canli_masaustu.dart';
+import 'claude_sohbetleri.dart';
 import 'klonla_penceresi.dart';
 import 'kurulum_paneli.dart';
 import '../model/yol.dart';
@@ -628,6 +630,39 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                           ),
                         ),
                       ],
+                      if (c.yetenek('claude_oturumlari')) ...[
+                        const SizedBox(height: 12),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: () => claudeSohbetleriniAc(context, c),
+                            icon: const Icon(
+                              Icons.desktop_windows_outlined,
+                              size: 18,
+                            ),
+                            label: Text(
+                              tx('Bilgisayardaki Claude sohbetlerini sürdür'),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (c.yetenek('canli_masaustu') && c.profil != null)
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => CanliMasaustu(calisma: c),
+                              ),
+                            ),
+                            icon: const Icon(Icons.cast_connected, size: 18),
+                            label: Text(
+                              tx('{m} masaüstünü canlı aç', {
+                                'm': c.kopruEtiketi,
+                              }),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),

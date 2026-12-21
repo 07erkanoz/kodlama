@@ -13,6 +13,7 @@ import '../servis/guncelleme.dart';
 import '../servis/termux.dart';
 import 'calisma_alani.dart';
 import 'canli_onizleme.dart';
+import 'hafiza_sayfasi.dart';
 import 'baslangic_ekrani.dart';
 import 'dosya_paneli.dart';
 import 'onizleme.dart';
@@ -310,6 +311,13 @@ AppBar _ustCubukIci(
                 ),
               );
             }
+            if (v == 'hafiza') {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => HafizaSayfasi(calisma: c, oturum: s.id),
+                ),
+              );
+            }
             if (v == 'onizle') {
               Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => CanliOnizleme(calisma: c)),
@@ -360,6 +368,8 @@ AppBar _ustCubukIci(
             PopupMenuItem(value: 'yeni', child: Text(tx('Yeni oturum'))),
             if (s.sunucu == null && c.yetenek('terminal'))
               const PopupMenuItem(value: 'terminal', child: Text('Terminal')),
+            if (s.sunucu == null && !s.yanki && c.yetenek('hafiza'))
+              PopupMenuItem(value: 'hafiza', child: Text(tx('Proje hafızası'))),
             PopupMenuItem(
               value: 'onizle',
               child: Text(tx('Yerel sunucuyu önizle')),

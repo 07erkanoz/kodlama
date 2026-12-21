@@ -95,6 +95,76 @@ class EkranHizmeti : AccessibilityService() {
         }
     }
 
+    private var onayKutusu: View? = null
+
+    /** Gönderme, silme gibi adımlardan önce: telefonun üstünde (açık uygulamanın önünde) "Evet / Hayır" sorusu.
+     *  60 sn yanıt gelmezse hayır sayılır. */
+    fun onaySor(metin: String, sonuc: (Boolean) -> Unit) = ana.post {
+        onayKapat()
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val yogunluk = resources.displayMetrics.density
+        var bitti = false
+        val zamanAsimi = Runnable { if (!bitti) { bitti = true; onayKapat(); sonuc(false) } }
+        fun ver(evet: Boolean) {
+            if (bitti) return
+            bitti = true
+            ana.removeCallbacks(zamanAsimi)
+            onayKapat()
+            sonuc(evet)
+        }
+        val kutu = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val d = (16 * yogunluk).toInt()
+            setPadding(d, d, d, (8 * yogunluk).toInt())
+            background = GradientDrawable().apply {
+                setColor(Color.argb(245, 30, 30, 40)); cornerRadius = 18 * yogunluk
+            }
+            addView(TextView(this@EkranHizmeti).apply {
+                text = Dil.m(this@EkranHizmeti, "Atölye onay istiyor", "Atölye needs your OK")
+                setTextColor(Color.argb(200, 255, 255, 255)); textSize = 12f
+            })
+            addView(TextView(this@EkranHizmeti).apply {
+                text = metin
+                setTextColor(Color.WHITE); textSize = 16f
+                setPadding(0, (6 * yogunluk).toInt(), 0, (6 * yogunluk).toInt())
+            })
+            addView(LinearLayout(this@EkranHizmeti).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+                addView(Button(this@EkranHizmeti).apply {
+                    text = Dil.m(this@EkranHizmeti, "Hayır", "No")
+                    setOnClickListener { ver(false) }
+                })
+                addView(Button(this@EkranHizmeti).apply {
+                    text = Dil.m(this@EkranHizmeti, "Evet, yap", "Yes, do it")
+                    setOnClickListener { ver(true) }
+                })
+            })
+        }
+        val lp = WindowManager.LayoutParams(
+            (resources.displayMetrics.widthPixels * 0.9).toInt(), WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply { gravity = Gravity.CENTER; dimAmount = 0.4f; flags = flags or WindowManager.LayoutParams.FLAG_DIM_BEHIND }
+        try {
+            wm.addView(kutu, lp)
+            onayKutusu = kutu
+            ana.postDelayed(zamanAsimi, 60_000)
+        } catch (_: Exception) {
+            ver(false)
+        }
+    }
+
+    private fun onayKapat() {
+        val v = onayKutusu ?: return
+        onayKutusu = null
+        try {
+            (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(v)
+        } catch (_: Exception) {
+        }
+    }
+
     fun seritGizle() {
         ana.removeCallbacks(seridiKapat)
         val v = serit ?: return
@@ -116,6 +186,7 @@ class EkranHizmeti : AccessibilityService() {
 
     override fun onDestroy() {
         seritGizle()
+        onayKapat()
         etkin = null
         super.onDestroy()
     }
@@ -459,6 +530,7 @@ class EkranKanali(private val etkinlik: Activity, haberci: BinaryMessenger) {
                 }
                 "yaz" -> bitir(true, h.yaz(call.argument<String>("metin") ?: ""))
                 "tus" -> bitir(true, h.tus(call.argument<String>("tus") ?: ""))
+                "onay" -> h.onaySor(call.argument<String>("metin") ?: "") { bitir(it, null) }
                 else -> result.notImplemented()
             }
         }

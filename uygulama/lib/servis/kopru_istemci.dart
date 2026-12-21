@@ -29,6 +29,7 @@ class KopruIstemci {
     required this.port,
     required this.token,
     this.cihazEkran = false,
+    this.cihazTelefon = false,
     this.host = '127.0.0.1',
   });
 
@@ -42,6 +43,9 @@ class KopruIstemci {
   /// Bu telefonun kendi köprüsü (Termux): köprü ekran isteklerini (telefon
   /// kontrolü) bu istemciye gönderebilir.
   final bool cihazEkran;
+
+  /// Bilgisayardaki köprüye: bu telefon oradaki ajanlara açık (telefon MCP'si).
+  final bool cihazTelefon;
 
   final durum = ValueNotifier(BaglantiDurumu.kapali);
   final _olaylar = StreamController<Map<String, dynamic>>.broadcast();
@@ -126,7 +130,8 @@ class KopruIstemci {
         'dil': Dil.kod,
         if (_kopruKimlik != null) 'kimlik': _kopruKimlik,
         if (_sira != null) 'son': _sira,
-        if (cihazEkran) 'cihaz': ['ekran'],
+        if (cihazEkran || cihazTelefon)
+          'cihaz': [if (cihazEkran) 'ekran', if (cihazTelefon) 'telefon'],
       }, selam: true);
       if (yanit['hata'] != null) {
         durum.value = BaglantiDurumu.yetkisiz;

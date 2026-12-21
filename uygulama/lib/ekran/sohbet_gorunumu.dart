@@ -1371,6 +1371,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
           .takeWhile((x) => x is! KullaniciOge)
           .contains(oge),
       kuyrukVar: widget.calisma.yetenek('kuyruk'),
+      hasatVar: widget.calisma.yetenek('hasat'),
     ),
     _TurKaydiBlok(:final oge) => _TurKaydiSatiri(
       oge: oge,

@@ -3682,6 +3682,77 @@ class _BilgisayarKontroluBolumuState extends State<_BilgisayarKontroluBolumu> {
   bool get _telefon =>
       EkranHizmeti.destekleniyor && widget.calisma.profil == null;
 
+  /// Bilgisayardaki köprüye bağlı telefon: oradaki ajanlara açılabilir.
+  bool get _uzaktanTelefon =>
+      EkranHizmeti.destekleniyor &&
+      widget.calisma.profil != null &&
+      widget.calisma.yetenek('telefon_ajan');
+
+  Widget _telefonuAc(ThemeData t, bool hizmetAcik) {
+    final c = widget.calisma;
+    final acik = c.ayarlar.telefonuAjanlaraAc;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(tx('Bu telefonu ajanlara aç')),
+          subtitle: Text(
+            tx(
+              '{m} üzerindeki Claude, Codex ve diğer ajanlar bu telefonu da '
+              'kullanabilir: uygulama açar, okur, dokunur, yazar. Sohbette ya '
+              'da Codex ile sesli konuşurken "telefonda WhatsApp\'ı aç, Ali\'ye '
+              'yaz" diyebilirsin. Her sohbette ilk kullanımda onayın sorulur; '
+              'ödeme adımlarına hiç dokunulmaz, gönderme ve silme telefonda '
+              'ayrıca sorulur. Üstteki şeritten "Durdur" ile kesersin.',
+              {'m': c.kopruEtiketi},
+            ),
+          ),
+          value: acik,
+          onChanged: _yaziliyor
+              ? null
+              : (v) async {
+                  setState(() => _yaziliyor = true);
+                  c.ayarlar.telefonuAjanlaraAc = v;
+                  try {
+                    await c.yenidenKur();
+                  } catch (_) {}
+                  if (mounted) setState(() => _yaziliyor = false);
+                },
+        ),
+        if (acik && !hizmetAcik)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.error_outline, color: t.colorScheme.error),
+            title: Text(tx('Erişilebilirlik hizmeti kapalı')),
+            subtitle: Text(
+              tx(
+                'Ayarlar › Erişilebilirlik › Atölye telefon kontrolü\'nü aç. '
+                'Açılmıyorsa önce Atölye\'nin uygulama bilgisinde ⋮ › '
+                '"Kısıtlı ayarlara izin ver"i seç (GitHub\'dan kurulan '
+                'uygulamalarda Android ister).',
+              ),
+            ),
+            trailing: FilledButton.tonal(
+              onPressed: () async {
+                await EkranHizmeti.ayarAc();
+              },
+              child: Text(tx('Aç')),
+            ),
+          ),
+        if (acik)
+          Text(
+            tx(
+              'Yeni açılan sohbetlerde geçerlidir; açık sohbette ajan telefon '
+              'araçlarını görmüyorsa yeni sohbet aç.',
+            ),
+            style: t.textTheme.bodySmall,
+          ),
+      ],
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -3694,7 +3765,7 @@ class _BilgisayarKontroluBolumuState extends State<_BilgisayarKontroluBolumu> {
         istek == null ? 'ekran_durum' : 'ekran_ayar',
         istek ?? {},
       );
-      final h = _telefon ? await EkranHizmeti.durum() : null;
+      final h = EkranHizmeti.destekleniyor ? await EkranHizmeti.durum() : null;
       if (mounted) {
         setState(() {
           _d = r;
@@ -3737,6 +3808,8 @@ class _BilgisayarKontroluBolumuState extends State<_BilgisayarKontroluBolumu> {
           ? Text(_hata!, style: TextStyle(color: t.colorScheme.error))
           : d == null
           ? const LinearProgressIndicator()
+          : !destek && _uzaktanTelefon
+          ? _telefonuAc(t, hizmetAcik)
           : !destek
           ? Text(
               tx(
@@ -3765,6 +3838,7 @@ class _BilgisayarKontroluBolumuState extends State<_BilgisayarKontroluBolumu> {
                           if (mounted) setState(() => _yaziliyor = false);
                         },
                 ),
+                if (_uzaktanTelefon) _telefonuAc(t, hizmetAcik),
                 if (_telefon) ...[
                   ListTile(
                     contentPadding: EdgeInsets.zero,

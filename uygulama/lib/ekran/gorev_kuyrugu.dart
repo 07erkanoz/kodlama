@@ -22,6 +22,7 @@ class GorevKuyrugu extends StatefulWidget {
 class _GorevKuyruguState extends State<GorevKuyrugu> {
   Calisma get c => widget.calisma;
   Map<String, dynamic>? _kuyruk;
+  Map<String, dynamic> _firsatlar = const {};
   String? _hata;
   StreamSubscription? _abone;
 
@@ -48,6 +49,9 @@ class _GorevKuyruguState extends State<GorevKuyrugu> {
       if (!mounted) return;
       setState(() {
         _kuyruk = (r['kuyruk'] as Map).cast<String, dynamic>();
+        if (r['firsatlar'] is Map) {
+          _firsatlar = (r['firsatlar'] as Map).cast<String, dynamic>();
+        }
         _hata = null;
       });
     } catch (e) {
@@ -87,6 +91,38 @@ class _GorevKuyruguState extends State<GorevKuyrugu> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        for (final MapEntry(key: ajan, value: f) in _firsatlar.entries)
+          if (f is Map)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.hourglass_bottom,
+                    size: 18,
+                    color: Color(0xFFF59E0B),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      tx(
+                        '{a}: {p} kotasının %{b}\'i {s} içinde sıfırlanacak; '
+                        'kullanılmazsa boşa gider. "Yalnız boşa gidecek '
+                        'kotayla" eklenen görevler şimdi çalışır.',
+                        {
+                          'a': ajanKisaAdi(ajan),
+                          'p': f['pencere'],
+                          'b': f['bos'],
+                          's': sureMetni((f['kalan'] as num? ?? 0).toInt()),
+                        },
+                      ),
+                      style: t.textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+            ),
         if (gorevler.isEmpty)
           Text(
             tx(
@@ -110,6 +146,10 @@ class _GorevKuyruguState extends State<GorevKuyrugu> {
                 if (g['devredildi'] == true) tx('kota dolu, yedeğe devredildi'),
                 if (g['not'] == 'kota')
                   tx('kota dolu, sıfırlanmasını bekliyor'),
+                if (g['not'] == 'hasat' && g['durum'] == 'bekliyor')
+                  tx('boşa gidecek kotayı bekliyor'),
+                if (g['hasat'] == true && g['durum'] != 'bekliyor')
+                  tx('kota hasadı'),
                 if (g['yedek_ajan'] != null && g['durum'] == 'bekliyor')
                   tx('yedek: {a}', {
                     'a': ajanKisaAdi(g['yedek_ajan'] as String),
@@ -199,6 +239,7 @@ class _GorevPenceresiState extends State<_GorevPenceresi> {
   String _ajan = 'claude';
   String? _yedek;
   String _mod = 'otomatik';
+  bool _hasat = false;
   late String _hedef = widget.calisma.projeler.isNotEmpty
       ? 'yerel:${widget.calisma.projeler.first['yol']}'
       : 'yerel:${widget.calisma.kok ?? ''}';
@@ -339,6 +380,20 @@ class _GorevPenceresiState extends State<_GorevPenceresi> {
                 ],
                 onChanged: (v) => setState(() => _mod = v ?? _mod),
               ),
+              if (c.yetenek('hasat'))
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _hasat,
+                  onChanged: (v) => setState(() => _hasat = v),
+                  title: Text(tx('Yalnız boşa gidecek kotayla')),
+                  subtitle: Text(
+                    tx(
+                      'Ajanın haftalık kotası bir gün içinde sıfırlanacakken '
+                      'boşta kalan kısmı varsa kendiliğinden başlar; yoksa '
+                      'bekler. Kotanı başka işlerden yemez.',
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -358,6 +413,7 @@ class _GorevPenceresiState extends State<_GorevPenceresi> {
               'baslik': _baslik.text.trim(),
               'ajan': _ajan,
               'yedek_ajan': ?_yedek,
+              if (_hasat) 'hasat': true,
               'mod': _mod,
               'sunucu': uzak ? deger : null,
               'cwd': uzak ? null : deger,
@@ -540,4 +596,13 @@ class _BildirimAyarlariState extends State<BildirimAyarlari> {
       ],
     );
   }
+}
+
+/// "18 saat", "2 saat 10 dk", "25 dk".
+String sureMetni(int sn) {
+  if (sn >= 3 * 3600) return tx('{s} saat', {'s': (sn / 3600).round()});
+  if (sn >= 3600) {
+    return tx('{s} saat {d} dk', {'s': sn ~/ 3600, 'd': (sn % 3600) ~/ 60});
+  }
+  return tx('{d} dk', {'d': sn < 60 ? 1 : sn ~/ 60});
 }

@@ -23,6 +23,7 @@ import asyncio
 import base64
 import codecs
 import contextlib
+import contextvars
 import csv
 import hashlib
 import ipaddress
@@ -59,10 +60,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.54.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.55.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -2055,6 +2056,52 @@ EKRAN_EN = 1280  # modele giden görüntünün en fazla genişliği (koordinatla
 # Telefonda (Termux) ekranı Atölye uygulaması yönetir (Android erişilebilirlik hizmeti): bağlanırken "cihaz":
 # ["ekran"] diyen istemciler; değer bağlanma zamanı (en son bağlanan seçilir).
 ANDROID_EKRAN: dict = {}
+# Bilgisayardaki (ofis, ev) köprünün ajanı telefonu kullanırken (telefon MCP'si): ekran işlemleri bu istekte
+# bilgisayarın ekranına değil, bağlı telefondaki Atölye uygulamasına gider.
+TELEFON_HEDEF: contextvars.ContextVar[bool] = contextvars.ContextVar("telefon_hedef", default=False)
+# Telefon bir kez "ajanlara açıldı" mı: açıldıysa bu makinedeki sohbetlere telefon araçları verilir.
+TELEFON_AJAN_DOSYASI = EV / "telefon_ajan"
+
+# Telefonda dokunulacak öğenin yazısına göre güvenlik: ödeme adımlarına hiç dokunulmaz, gönderme/silme gibi
+# geri alınamaz adımlar telefonun üstünde çıkan onayla yapılır.
+ODEME_DESENI = re.compile(
+    r"\b(öde|ödeme(yi)?\s+(yap|tamamla|onayla)|ödemeye\s+geç|satın\s+al|sipariş(i)?\s+(ver|onayla|tamamla)|"
+    r"sepeti\s+onayla|para\s+gönder|para\s+transferi|havale|eft|abone\s+ol|aboneliği\s+başlat|"
+    r"pay|pay\s+now|buy|buy\s+now|purchase|checkout|check\s+out|place\s+order|confirm\s+(payment|order)|"
+    r"send\s+money|subscribe|start\s+subscription)\b", re.I)
+ONAYLI_DESENI = re.compile(
+    r"\b(gönder|yolla|sil|kalıcı\s+olarak\s+sil|kaldır|yayınla|paylaş|tweetle|send|delete|remove|publish|"
+    r"post|share|tweet|reply\s+all)\b", re.I)
+
+
+def telefon_oge_yazisi(agac: str, no: int | None = None, x: float | None = None, y: float | None = None) -> str:
+    """Telefonun öğe listesinden ([n] Tür "yazı" (x,y) …) dokunulacak öğenin yazısı. Yazısı yoksa hemen
+    ardından gelen (içindeki) öğelerin yazıları; koordinatla dokunuşta en yakın yazılı öğe (60 px içinde)."""
+    satirlar = []
+    for satir in (agac or "").splitlines():
+        e = re.match(r"\[(\d+)\]\s+\S+\s+(?:\"(.*)\"\s+)?\((-?\d+),(-?\d+)\)(.*)$", satir)
+        if e:
+            tiklanir = bool(re.search(r"\b(tıklanır|clickable)\b", e.group(5) or ""))
+            satirlar.append((int(e.group(1)), e.group(2) or "", int(e.group(3)), int(e.group(4)), tiklanir))
+    if no is not None:
+        i = next((i for i, s in enumerate(satirlar) if s[0] == no), None)
+        if i is None:
+            return ""
+        if satirlar[i][1]:
+            return satirlar[i][1]
+        # yazısız düğme: hemen ardından gelen, kendisi tıklanmayan (içindeki) öğelerin yazısı
+        yazilar = []
+        for s in satirlar[i + 1:i + 4]:
+            if s[4]:
+                break
+            if s[1]:
+                yazilar.append(s[1])
+        return " ".join(yazilar)
+    if x is None or y is None:
+        return ""
+    yakin = [(abs(s[2] - x) + abs(s[3] - y), s[1]) for s in satirlar if s[1]]
+    yakin = [a for a in yakin if a[0] <= 60]
+    return min(yakin)[1] if yakin else ""
 EKRAN_BOSTA = 120  # bu kadar saniye eylem olmazsa portal oturumu kapanır (masaüstündeki gösterge söner)
 
 
@@ -2077,6 +2124,100 @@ def plan_akisi_acik() -> bool:
 
 
 PLAN_DOSYASI = Path(".atolye") / "plan.md"
+
+# ---------------------------------------------------------------- ortak proje hafızası
+#
+# Projenin kökünde .atolye/hafiza.md: Claude, Codex ve Antigravity aynı dosyayı paylaşır, kullanıcı elle
+# düzenleyebilir. "Kararlar" ve "Bilinenler"i ajanlar hafizaya_yaz aracıyla ekler; "Son çalışmalar"ı köprü
+# kendisi tutar (dosya değiştiren her sohbetin tek satırı, yapay zekâ harcamadan). Yeni bir ajan bağlamı
+# başlarken dosya ilk mesajın başına eklenir (sistem istemi değişmez, önbellek bozulmaz); sohbet sürerken
+# başka bir ajanın eklediği satırlar bir sonraki mesajla iletilir.
+HAFIZA_DOSYASI = Path(".atolye") / "hafiza.md"
+HAFIZA_BOLUMLERI = {"karar": ("Kararlar", "Decisions"), "bilgi": ("Bilinenler", "Known facts"),
+                    "calisma": ("Son çalışmalar", "Recent work")}
+HAFIZA_SINIRI = {"karar": 40, "bilgi": 60, "calisma": 12}
+HAFIZA_NOT_SINIRI = 8000  # ajana giden en çok karakter
+HAFIZA_SATIR_SINIRI = 400
+
+
+def hafiza_bos() -> str:
+    return (_t("# Proje hafızası") + "\n\n" + "<!-- " + _t(
+        "Atölye: Claude, Codex ve Antigravity bu dosyayı paylaşır; yeni sohbetin ajanı başta okur. "
+        "Elle düzenleyebilirsin.") + " -->\n" + "".join(
+        f"\n## {_t(v[0])}\n" for v in HAFIZA_BOLUMLERI.values()))
+
+
+def hafiza_coz(metin: str) -> list[list]:
+    """Dosya → [[başlık satırı ya da None, [satırlar]], …]; başlıklar sırasıyla korunur."""
+    parcalar: list[list] = [[None, []]]
+    for satir in metin.splitlines():
+        if satir.startswith("## "):
+            parcalar.append([satir, []])
+        else:
+            parcalar[-1][1].append(satir)
+    return parcalar
+
+
+def _hafiza_bolum_turu(baslik: str | None) -> str | None:
+    ad = (baslik or "")[3:].strip().casefold()
+    return next((k for k, adlar in HAFIZA_BOLUMLERI.items() if ad in {a.casefold() for a in adlar}), None)
+
+
+def hafiza_ekle(metin: str, tur: str, satir: str, anahtar: str | None = None) -> str:
+    """Bölüme madde ekler. "calisma"da en yeni başta ve aynı anahtarlı (oturum) eski satırın yerine geçer;
+    diğerlerinde sona eklenir, aynısı varsa eklenmez. Sınırı aşan en eski maddeler düşer."""
+    parcalar = hafiza_coz(metin or hafiza_bos())
+    bolum = next((p for p in parcalar if _hafiza_bolum_turu(p[0]) == tur), None)
+    if bolum is None:
+        bolum = [f"## {_t(HAFIZA_BOLUMLERI[tur][0])}", []]
+        parcalar.append(bolum)
+    maddeler = [x for x in bolum[1] if x.startswith("- ")]
+    diger = [x for x in bolum[1] if not x.startswith("- ") and x.strip()]
+    yeni = "- " + " ".join(satir.split())[:HAFIZA_SATIR_SINIRI]
+    isaret = f"<!-- o:{anahtar} -->" if anahtar else None
+    if isaret:
+        yeni += " " + isaret
+        maddeler = [x for x in maddeler if not x.endswith(isaret)]
+    if tur == "calisma":
+        maddeler = [yeni] + maddeler
+        maddeler = maddeler[:HAFIZA_SINIRI[tur]]
+    else:
+        govde = yeni.split(": ", 1)[-1]
+        if any(x.split(": ", 1)[-1] == govde for x in maddeler):
+            return hafiza_yaz_metni(parcalar)
+        maddeler = (maddeler + [yeni])[-HAFIZA_SINIRI[tur]:]
+    bolum[1] = diger + maddeler
+    return hafiza_yaz_metni(parcalar)
+
+
+def hafiza_yaz_metni(parcalar: list[list]) -> str:
+    out: list[str] = []
+    for baslik, satirlar in parcalar:
+        if baslik is not None:
+            if out and out[-1] != "":
+                out.append("")
+            out.append(baslik)
+        out.extend(satirlar if baslik is None else [x for x in satirlar if x.strip()])
+    return "\n".join(out).strip() + "\n"
+
+
+def hafiza_maddeleri(metin: str) -> set[str]:
+    return {x.strip() for x in (metin or "").splitlines() if x.startswith("- ")}
+
+
+def hafiza_bolum_maddeleri(metin: str, turler: tuple[str, ...] = ("karar", "bilgi")) -> list[str]:
+    return [x.strip() for b, satirlar in hafiza_coz(metin or "") if _hafiza_bolum_turu(b) in turler
+            for x in satirlar if x.startswith("- ")]
+
+
+def hafiza_ajana(metin: str) -> str:
+    """Ajana gidecek biçim: yorumlar ve oturum işaretleri atılır, boş bölümler gösterilmez, uzunsa kesilir."""
+    temiz = re.sub(r"<!--.*?-->", "", metin or "", flags=re.S)
+    parcalar = [p for p in hafiza_coz(temiz) if p[0] is None or any(x.strip() for x in p[1])]
+    sonuc = "\n".join(x.rstrip() for x in hafiza_yaz_metni(parcalar).splitlines()).strip()
+    if len(sonuc) > HAFIZA_NOT_SINIRI:
+        sonuc = sonuc[:HAFIZA_NOT_SINIRI].rsplit("\n", 1)[0] + "\n…"
+    return sonuc if hafiza_maddeleri(sonuc) else ""
 
 
 def masaustu_ortami() -> dict[str, str]:
@@ -2211,6 +2352,8 @@ LIFEOS_EKRAN = LifeosEkran()
 def ekran_destegi() -> str | None:
     """Bu makinede ekran denetimi: "portal" (Wayland/X11, KDE ya da GNOME portalı), "android" (telefonda
     Atölye uygulaması bağlı), None: yapılamaz."""
+    if TELEFON_HEDEF.get():
+        return "android" if ANDROID_EKRAN else None
     if TERMUX:
         return "android" if ANDROID_EKRAN else None
     if WINDOWS:
@@ -2231,6 +2374,55 @@ def ekran_destegi() -> str | None:
     except ImportError:
         return None
     return "portal"
+
+
+# Telefondan açılıp yeniden başlatılabilen masaüstü yapay zekâ uygulamaları (.desktop kimliği, görünen ad). Bellek
+# dolup kapanan Claude Desktop'u ekran kontrolü olmadan geri açmak için (21.12.2026).
+MASAUSTU_AJANLARI = (("com.anthropic.Claude", "Claude Desktop"), ("chatgpt", "ChatGPT / Codex"),
+                     ("antigravity-app", "Antigravity"))
+
+
+def _desktop_dosyasi(kimlik: str) -> Path | None:
+    dizinler = [Path.home() / ".local/share/applications"] + [
+        Path(d) / "applications" for d in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if d]
+    return next((d / f"{kimlik}.desktop" for d in dizinler if (d / f"{kimlik}.desktop").is_file()), None)
+
+
+def _desktop_programi(dosya: Path) -> str | None:
+    """.desktop'un Exec'indeki programın adı (ör. claude-desktop)."""
+    try:
+        bolum = dosya.read_text(errors="replace").split("[Desktop Action", 1)[0]
+    except OSError:
+        return None
+    e = re.search(r"^Exec=(\S+)", bolum, re.M)
+    return Path(e.group(1).strip('"')).name if e else None
+
+
+def masaustu_ajan_surecleri(program: str) -> list[int]:
+    """Uygulamanın ana süreçleri (Electron'un --type= alt süreçleri dışında)."""
+    out = []
+    for d in Path("/proc").iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            arg = (d / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if not arg or not arg[0]:
+            continue
+        if Path(arg[0].decode(errors="replace")).name == program and not any(a.startswith(b"--type=") for a in arg):
+            out.append(int(d.name))
+    return sorted(out)
+
+
+def masaustu_ajanlari() -> list[dict]:
+    out = []
+    for kimlik, ad in MASAUSTU_AJANLARI:
+        dosya = _desktop_dosyasi(kimlik)
+        program = _desktop_programi(dosya) if dosya else None
+        if program:
+            out.append({"kimlik": kimlik, "ad": ad, "calisiyor": bool(masaustu_ajan_surecleri(program))})
+    return out
 
 
 def masaustu_uygulamasi(ad: str) -> tuple[str, str] | None:
@@ -3520,7 +3712,29 @@ def ekran_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
                                str(o.k.port), o.id, dil_argumani()]}}
 
 
-def ekran_mcp(ev: Path, port: int, oturum: str):
+def telefon_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
+    """Telefon araçları (telefon MCP'si): bilgisayardaki köprünün ana oturumları, bu makineye bir telefon "ajanlara
+    açıldıysa" bağlı telefonu kullanır (ör. sesle "WhatsApp'ı aç"). Telefonun köprüsünde (Termux) ekran MCP'si
+    zaten telefonu kullanır."""
+    if (TERMUX or o.sunucu or o.istemci or isinstance(o, Yardimci) or not o.k.port
+            or not TELEFON_AJAN_DOSYASI.exists()):
+        return {}
+    return {"telefon": {"command": sys.executable,
+                        "args": [*kendi_komutu()[1:], "--telefon-mcp", str(EV.resolve()),
+                                 str(o.k.port), o.id, dil_argumani()]}}
+
+
+TELEFON_MCP_NOTU = (
+    "Kullanıcının Android telefonu bu makineye bağlıyken telefon araçlarıyla (telefon MCP'si: ekran_ogeleri, "
+    "tikla, yaz, kaydir, uygulama_ac, toplu…) telefonu kullanabilirsin: kullanıcı \"telefonda şunu yap\" derse "
+    "(çoğu zaman sesli konuşmadan) bunları kullan, bilgisayarın ekranını değil. Önce ekran_ogeleri ile bak, öğeye "
+    "no ile dokun; aradığın öğe görünmüyorsa kaydırıp yeniden bak. Ödeme, satın alma ve para gönderme adımlarına "
+    "Atölye dokunmaz: o son adımı kullanıcıya bırak. Gönderme, silme, paylaşma gibi adımlarda telefonda kullanıcıya "
+    "onay sorulur; reddederse yapma. Kısa adımlarla ilerle, her adımdan sonra ne olduğunu kısaca söyle."
+)
+
+
+def ekran_mcp(ev: Path, port: int, oturum: str, telefon: bool = False):
     """--ekran-mcp: ajana ekran araçları (stdio MCP). Her çağrı köprüye gider; köprü onayı ve ölçeklemeyi yapar.
     Köprüyle bağlantı açık kalır (her çağrıda yeniden bağlanıp selamlaşılmaz); kendi iş parçacığındaki döngü
     canlı tutar. Koparsa sonraki çağrı yeniden bağlanır. İstek gönderildikten sonra kopan bağlantıda eylem
@@ -3549,7 +3763,8 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
         w = baglanti["w"]
         baglanti["no"] += 1
         no = baglanti["no"]
-        veri = json.dumps({"no": no, "ana": oturum, **m}, ensure_ascii=False)
+        veri = json.dumps({"no": no, "ana": oturum, **m, **({"hedef": "telefon"} if telefon else {})},
+                          ensure_ascii=False)
         if w is None:
             w = await baglan()
         try:
@@ -3639,6 +3854,19 @@ def ekran_mcp(ev: Path, port: int, oturum: str):
                          "items": {"type": "object", "properties": adim_ozellik, "required": ["eylem"]}},
              **goruntu}, "required": ["adimlar"]}},
     ]
+    if telefon:  # bilgisayardaki ajan kullanıcının telefonunu kullanır: imleç yok, açıklamalar telefona göre
+        araclar = [a for a in araclar if a["name"] != "imleci_tasi"]
+        for a in araclar:
+            if a["name"] == "ekran_ogeleri":
+                a["description"] = _t("Kullanıcının TELEFONUNDA (Android) öndeki uygulamanın düğme, alan, liste gibi "
+                                      "öğelerini numaralı metin olarak verir (resim yok: hızlı). Telefonu kullanırken "
+                                      "önce bunu dene; öğeye tikla/yaz aracında no ile eriş.")
+            elif a["name"] == "ekran_goruntusu":
+                a["description"] = _t("Kullanıcının TELEFONUNUN ekran görüntüsü (öğe listesiyle). Görsel olarak bakman "
+                                      "gerektiğinde kullan; koordinatları son görüntüye göre ver. Parola alanlarına "
+                                      "yazma. Üstteki \"Atölye ekranı kullanıyor\" şeridini yok say.")
+            else:
+                a["description"] = _t("Telefonda: ") + a["description"]
     EYLEM = {"tikla": "tikla", "imleci_tasi": "tasi", "yaz": "yaz", "tus": "tus", "kaydir": "kaydir",
              "surukle": "surukle", "uygulama_ac": "uygulama_ac", "bekle": "bekle"}
 
@@ -4594,6 +4822,67 @@ def agy_kota_pencereleri(gruplar: list) -> list[dict]:
                                "sifirlanma": sifir})
     # grup içinde önce 5 saatlik, sonra haftalık (Claude ve Codex'teki sıra)
     return sorted(pencereler, key=lambda w: (w["ad"].split(" · ")[1], not w["ad"].startswith("5")))
+
+
+# ---------------------------------------------------------------- kota hasadı
+#
+# Haftalık kota sıfırlanınca kullanılmayan kısmı boşa gider. "Hasat" görevleri (kuyrukta "yalnız boşa gidecek
+# kotayla" işaretli) ancak ajanın bir penceresi yakında sıfırlanacakken ve yeterince boşken başlar. 5 saatlik
+# pencere isteğe bağlıdır: onu harcamak haftalık kotadan da yer, haftalık sınırın altında kalınıyorsa açılır.
+HASAT_VARSAYILAN = {"hafta_saat": 24, "hafta_bos": 15, "bes_saat": False, "bes_dk": 90, "bes_bos": 40,
+                    "hafta_tavan": 75, "haber": True}
+HASAT_TAZE_SN = 45 * 60  # kota bundan eskiyse hasat kararı verilmez, önce yeniden okunur
+
+
+def hasat_ayari() -> dict:
+    try:
+        d = json.loads((EV / "hasat.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    return {**HASAT_VARSAYILAN, **{k: v for k, v in (d if isinstance(d, dict) else {}).items()
+                                   if k in HASAT_VARSAYILAN}}
+
+
+def hasat_firsati(pencereler: list[dict] | None, ayar: dict, simdi_: float) -> dict | None:
+    """Ajanın yakında sıfırlanacak, boşta duran kotası: {pencere, bos (%), kalan (sn), sifirlanma}; yoksa None.
+    Dolu (%100) bir pencere varsa iş başlamaz zaten: fırsat yok."""
+    pencereler = [w for w in pencereler or [] if isinstance(w, dict)]
+    if not pencereler or any((w.get("kullanim") or 0) >= 100 for w in pencereler):
+        return None
+
+    def aile(w):  # agy: "hafta · Gemini" → Gemini; Claude/Codex: tek aile
+        return str(w.get("ad") or "").partition(" · ")[2]
+
+    def kalan(w):
+        s = w.get("sifirlanma")
+        return (s - simdi_) if isinstance(s, (int, float)) and s else None
+
+    adaylar = []
+    for w in pencereler:
+        ad, k, bos = str(w.get("ad") or ""), kalan(w), 100 - (w.get("kullanim") or 0)
+        if k is None or k <= 0:
+            continue
+        if ad.startswith("hafta") and k <= ayar["hafta_saat"] * 3600 and bos >= ayar["hafta_bos"]:
+            # aynı ailenin 5 saatlik penceresi neredeyse doluysa şimdi başlamanın anlamı yok
+            if all((x.get("kullanim") or 0) < 95 for x in pencereler
+                   if str(x.get("ad") or "").startswith("5") and aile(x) == aile(w)):
+                adaylar.append((k, w, bos))
+        elif (ad.startswith("5") and ayar["bes_saat"] and k <= ayar["bes_dk"] * 60 and bos >= ayar["bes_bos"]
+              and all((x.get("kullanim") or 0) < ayar["hafta_tavan"] for x in pencereler
+                      if str(x.get("ad") or "").startswith("hafta") and aile(x) == aile(w))):
+            adaylar.append((k, w, bos))
+    if not adaylar:
+        return None
+    k, w, bos = min(adaylar, key=lambda a: a[0])
+    return {"pencere": w.get("ad"), "bos": bos, "kalan": int(k), "sifirlanma": w.get("sifirlanma")}
+
+
+def sure_metni(sn: float) -> str:
+    sn = max(0, int(sn))
+    if sn >= 3600:
+        return _t("{s} saat", s=round(sn / 3600)) if sn >= 3 * 3600 else _t("{s} saat {d} dk", s=sn // 3600,
+                                                                            d=(sn % 3600) // 60)
+    return _t("{d} dk", d=max(1, sn // 60))
 
 
 def izin_ozeti(izinler: dict) -> str:
@@ -6182,6 +6471,106 @@ class Tunel:
 # ---------------------------------------------------------------- oturum
 
 
+# ---------------------------------------------------------------- bilgisayardaki Claude sohbetleri
+#
+# Claude Desktop'un Code sekmesi ve Claude Code (CLI) sohbetlerini ~/.claude/projects/<klasör>/<kimlik>.jsonl'de tutar.
+# Atölye bunları listeler, seçileni kendi sohbeti olarak sürdürür: `claude --resume <kimlik> --fork-session` ile bir
+# kopya açılır (masaüstündeki sohbet o an açık olsa da iki yazar aynı dosyayı bozmaz). Masaüstü uygulaması kapansa ya
+# da ekranına ulaşılamasa da yarım iş telefondan sürer (21.12.2026: Claude Desktop bellekten kapandı).
+CLAUDE_PROJELERI = Path.home() / ".claude" / "projects"
+
+
+def _jsonl_satirlari(yol: Path, bas: int = 0, boy: int = 262144) -> list[dict]:
+    konum = 0
+    try:
+        with open(yol, "rb") as f:
+            if bas < 0:
+                konum = max(0, yol.stat().st_size + bas)
+                f.seek(konum)
+            ham = f.read(boy)
+    except OSError:
+        return []
+    satirlar = ham.split(b"\n")
+    if konum > 0:
+        satirlar = satirlar[1:]  # ortadan okununca yarım kalan ilk satır
+    out = []
+    for s_ in satirlar:
+        try:
+            j = json.loads(s_)
+        except ValueError:
+            continue
+        if isinstance(j, dict):
+            out.append(j)
+    return out
+
+
+def _claude_ileti_metni(e: dict) -> str | None:
+    """Kullanıcının ya da Claude'un düz metni; araç sonucu, sistem notu, iç mesaj değilse."""
+    m = e.get("message") or {}
+    icerik = m.get("content")
+    if isinstance(icerik, str):
+        metin = icerik
+    elif isinstance(icerik, list):
+        if any(isinstance(c, dict) and c.get("type") == "tool_result" for c in icerik):
+            return None
+        metin = "\n".join(c.get("text") or "" for c in icerik if isinstance(c, dict) and c.get("type") == "text")
+    else:
+        return None
+    metin = metin.strip()
+    if not metin or metin.startswith("<") or e.get("isMeta") or e.get("isSidechain"):
+        return None
+    return metin
+
+
+def claude_oturum_ozeti(yol: Path) -> dict | None:
+    bas = _jsonl_satirlari(yol, 0, 262144)
+    son = _jsonl_satirlari(yol, -524288, 524288)
+    cwd = next((e.get("cwd") for e in bas + son if e.get("cwd")), None)
+    if not cwd:
+        return None
+    baslik = next((e.get("customTitle") for e in reversed(son) if e.get("type") == "custom-title"
+                   and e.get("customTitle")), None) or next(
+        (e.get("summary") for e in reversed(son) if e.get("type") == "summary" and e.get("summary")), None)
+    if not baslik:
+        ilk = next((t for e in bas if e.get("type") == "user" and (t := _claude_ileti_metni(e))), None)
+        baslik = " ".join((ilk or Path(cwd).name).split())
+    son_ileti = next((t for e in reversed(son) if e.get("type") in ("user", "assistant")
+                      and (t := _claude_ileti_metni(e))), "")
+    try:
+        st = yol.stat()
+    except OSError:
+        return None
+    return {"sid": yol.stem, "cwd": cwd, "baslik": kisa(baslik, 80), "son": kisa(" ".join(son_ileti.split()), 160),
+            "nereden": next((e.get("entrypoint") for e in bas if e.get("entrypoint")), None),
+            "guncelleme": st.st_mtime, "boyut": st.st_size}
+
+
+def claude_oturumlari(sinir: int = 40) -> list[dict]:
+    """Bu makinedeki Claude Code sohbetleri, en yeni başta (geçici klasörlerdekiler ve boşlar dışında)."""
+    try:
+        dosyalar = [f for d in CLAUDE_PROJELERI.iterdir() if d.is_dir() and not d.name.startswith("-tmp")
+                    for f in d.glob("*.jsonl") if f.stat().st_size > 2048]
+    except OSError:
+        return []
+    out = []
+    for f in sorted(dosyalar, key=lambda f: f.stat().st_mtime, reverse=True):
+        o = claude_oturum_ozeti(f)
+        if o and Path(o["cwd"]).is_dir():
+            out.append(o)
+        if len(out) >= sinir:
+            break
+    return out
+
+
+def claude_son_iletiler(yol: Path, sayi: int = 30) -> list[tuple[str, str]]:
+    """Sohbetin son iletileri: [("kullanici" | "ajan", metin)], eskiden yeniye."""
+    out = []
+    for e in _jsonl_satirlari(yol, -2097152, 2097152):
+        if e.get("type") in ("user", "assistant") and (t := _claude_ileti_metni(e)):
+            out.append(("kullanici" if e["type"] == "user" else "ajan", t))
+    return out[-sayi:]
+
+
 class Oturum:
     """Bir sohbet: bir ajan, bir çalışma klasörü, CLI'ın kendi oturum kimliği."""
 
@@ -6192,6 +6581,10 @@ class Oturum:
         self.cwd = Path(veri["cwd"])
         self.baslik: str = veri.get("baslik") or self.cwd.name
         self.sid: str | None = veri.get("sid")
+        if veri.get("catal"):
+            self._catal = True
+        if veri.get("kaynak_sid"):
+            self.kaynak_sid = veri["kaynak_sid"]
         self.mod: str = veri.get("mod", "otomatik")
         self.model: str | None = veri.get("model")
         self.effort: str | None = veri.get("effort")
@@ -6270,6 +6663,9 @@ class Oturum:
             "raporlar": self.raporlar,
             "inceleme": self.inceleme, "inceleyen": self.inceleyen, "incelenen": self.incelenen,
             "plan_oncesi": self.plan_oncesi,
+            # bilgisayardaki bir Claude sohbetinden alındı ve ilk turu henüz çatal olarak açılmadı (--fork-session)
+            **({"catal": True} if getattr(self, "_catal", False) else {}),
+            **({"kaynak_sid": self.kaynak_sid} if getattr(self, "kaynak_sid", None) else {}),
         }
 
     def ozet(self) -> dict:
@@ -6693,7 +7089,7 @@ class ClaudeOturum(Oturum):
         rehber = self.rehber()
         if (not_ := atolye_notu(self)):
             rehber = not_ + (f"\n\n{rehber}" if rehber else "")
-        tanim = {**oturum_mcp_tanimi(self), **ekran_mcp_tanimi(self)}
+        tanim = {**oturum_mcp_tanimi(self), **ekran_mcp_tanimi(self), **telefon_mcp_tanimi(self)}
         dis = istemci_mcp_tanimi(self)
         mak = makine_mcp_tanimi(self)
         if tanim or dis or mak:
@@ -7232,14 +7628,24 @@ TASARIM_NOTU = (
 )
 
 
+HAFIZA_NOTU = (
+    "Projenin ortak hafızası .atolye/hafiza.md (Claude, Codex ve Antigravity paylaşır; yeni sohbetin başında sana "
+    "verilir). Kalıcı bir karar alındığında (kullanıcının tercihi, seçilen yol, yapılmayacak iş) ya da sonraki "
+    "ajanın bilmesi gereken bir şey öğrendiğinde (derleme/test komutu, tuzak, ortam gerçeği) oturumlar aracının "
+    "hafizaya_yaz işleviyle tek satır ekle. Sıradan iş adımlarını, geçici durumu ve kodda zaten görüneni yazma; "
+    "çalışılan dosyaları Atölye kendisi kaydeder."
+)
+
+
 def atolye_notu(o: "Oturum") -> str:
     """Kodlama oturumunun ajanına Atölye ortamı: kullanıcı neyi görür, çıktılar ona nasıl ulaşır."""
     if o.asistan or o.yanki or o.incelenen or o.istemci or isinstance(o, Yardimci) or o.mod == "inceleme":
         return ""
     if o.sunucu:
         return _t(ATOLYE_UZAK_NOTU)
-    return (_t(ATOLYE_NOTU) + ("\n- " + _t(TASARIM_NOTU) if oturum_mcp_tanimi(o) else "")
-            + ("" if TERMUX else "\n- " + _t(TELEFON_ADB_NOTU, dosya=str(EV / "telefon_adb"))))
+    return (_t(ATOLYE_NOTU) + ("\n- " + _t(TASARIM_NOTU) + "\n- " + _t(HAFIZA_NOTU) if oturum_mcp_tanimi(o) else "")
+            + ("" if TERMUX else "\n- " + _t(TELEFON_ADB_NOTU, dosya=str(EV / "telefon_adb")))
+            + ("\n- " + _t(TELEFON_MCP_NOTU) if telefon_mcp_tanimi(o) else ""))
 
 
 def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
@@ -7579,6 +7985,7 @@ class CodexOturum(Oturum):
         mcp = {} if self.sunucu or self.istemci else cihaz_mcp_tanimlari(self)
         mcp.update(oturum_mcp_tanimi(self))
         mcp.update(ekran_mcp_tanimi(self))
+        mcp.update(telefon_mcp_tanimi(self))
         mcp.update(istemci_mcp_tanimi(self))
         for ad, t in mcp.items():
             # default_tools_approval_mode: Codex Atölye'nin kendi araçları (makineler, oturumlar, cihaz_*,
@@ -8428,6 +8835,7 @@ class AcpOturum(Oturum):
         tanim.update({} if self.sunucu or self.istemci else cihaz_mcp_tanimlari(self))
         tanim.update(oturum_mcp_tanimi(self))
         tanim.update(ekran_mcp_tanimi(self))
+        tanim.update(telefon_mcp_tanimi(self))
         tanim.update(istemci_mcp_tanimi(self))
         return [{"name": ad, "command": t["command"], "args": t["args"],
                  "env": [{"name": k, "value": str(v)} for k, v in (t.get("env") or {}).items()]}
@@ -9482,6 +9890,21 @@ class Kopru:
             if g.get("durum") != "bekliyor":
                 continue
             ajan = g["ajan"]
+            if g.get("hasat"):
+                secilen = next((a for a in (g["ajan"], g.get("yedek_ajan")) if a and self.hasat_firsati(a)), None)
+                if secilen is None:
+                    if g.get("not") != "hasat":
+                        g["not"], degisti = "hasat", True
+                    continue
+                if secilen != g["ajan"]:
+                    ajan = secilen
+                    g["devredildi"] = True
+                f = self.hasat_firsati(ajan)
+                g["hasat_firsat"] = f
+                asyncio.create_task(self.bildir(_t("Atölye · kota hasadı"), _t(
+                    "{ajan}: {pencere} kotasının %{bos}'i {sure} içinde sıfırlanacak; «{baslik}» başlatıldı.",
+                    ajan=ajanin_adi(ajan), pencere=f["pencere"], bos=f["bos"], sure=sure_metni(f["kalan"]),
+                    baslik=kisa(g.get("baslik") or g["metin"].splitlines()[0], 60)), "kota"))
             dolu = self.kota_dolu(ajan)
             if dolu and g.get("yedek_ajan") and not self.kota_dolu(g["yedek_ajan"]):
                 ajan = g["yedek_ajan"]
@@ -9510,6 +9933,46 @@ class Kopru:
         if degisti:
             self.kuyruk_kaydet(d)
 
+    def hasat_firsati(self, ajan: str) -> dict | None:
+        """Ajanın şu an hasat edilebilir kotası (kota bilgisi tazeyse)."""
+        pencereler = self.kotalar.get(ajan) or []
+        if not pencereler or time.time() - min((w.get("okundu") or 0) for w in pencereler) > HASAT_TAZE_SN:
+            return None
+        return hasat_firsati(pencereler, hasat_ayari(), time.time())
+
+    async def hasat_dongusu(self):
+        """Hasat görevi bekliyorsa (ya da boşa gidecek kota haberi açıksa) kotaları uygulama kapalıyken de
+        tazeler; kuyrukta hasat görevi yokken boşa gidecek kota için bir kez haber verir."""
+        haber_verilen: set = set()
+        while True:
+            await asyncio.sleep(600)
+            try:
+                ayar = hasat_ayari()
+                bekleyen = [g for g in self.kuyruk()["gorevler"] if g.get("hasat") and g.get("durum") == "bekliyor"]
+                if not bekleyen and not ayar["haber"]:
+                    continue
+                if time.time() - self._kota_okundu > 20 * 60:
+                    self.kotalari_tazele(zorla=True)
+                    if self._kota_gorevi:
+                        await asyncio.wait({self._kota_gorevi}, timeout=180)
+                if bekleyen or not ayar["haber"]:
+                    continue
+                for ajan in list(self.kotalar):
+                    f = self.hasat_firsati(ajan)
+                    if not f or f["bos"] < 20:
+                        continue
+                    anahtar = (ajan, f["pencere"], f["sifirlanma"])
+                    if anahtar in haber_verilen:
+                        continue
+                    haber_verilen.add(anahtar)
+                    metin = _t("{ajan}: {pencere} kotasının %{bos}'i {sure} içinde sıfırlanacak ve kullanılmazsa boşa "
+                               "gidecek. Kuyruğa \"yalnız boşa gidecek kotayla\" bir iş eklersen kendiliğinden başlar.",
+                               ajan=ajanin_adi(ajan), pencere=f["pencere"], bos=f["bos"], sure=sure_metni(f["kalan"]))
+                    self.yayinla({"ev": "hasat_firsati", "ajan": ajan, **f, "metin": metin})
+                    asyncio.create_task(self.bildir(_t("Atölye · kota hasadı"), metin, "kota"))
+            except Exception as e:
+                print("hasat:", e, file=sys.stderr)
+
     async def kuyruk_islem(self, op: str, m: dict) -> dict:
         d = self.kuyruk()
         L = d["gorevler"]
@@ -9522,6 +9985,7 @@ class Kopru:
                       "mod": m.get("mod") or "otomatik", "model": m.get("model") or None,
                       "effort": m.get("effort") or None,
                       "yedek_ajan": m.get("yedek_ajan") if m.get("yedek_ajan") in SURUCULER else None,
+                      "hasat": bool(m.get("hasat")) or None,
                       "durum": "bekliyor", "eklenme": simdi()})
         elif op == "kuyruk_sil":
             g = next((x for x in L if x["id"] == m.get("id")), None)
@@ -9540,9 +10004,17 @@ class Kopru:
                 d["paralel"] = max(1, min(3, int(m["paralel"] or 1)))
         elif op == "kuyruk_temizle":
             d["gorevler"] = [x for x in L if x.get("durum") in ("bekliyor", "calisiyor")]
-        if op != "kuyruk_listesi":
+        elif op == "hasat_ayar":
+            EV.mkdir(parents=True, exist_ok=True)
+            yeni = {**hasat_ayari(), **{k: m[k] for k in HASAT_VARSAYILAN if k in m}}
+            for k, v in HASAT_VARSAYILAN.items():
+                yeni[k] = bool(yeni[k]) if isinstance(v, bool) else max(1, min(168 if k == "hafta_saat" else 100
+                                                                              if k != "bes_dk" else 300, int(yeni[k])))
+            (EV / "hasat.json").write_text(json.dumps(yeni), encoding="utf-8")
+        if op not in ("kuyruk_listesi", "hasat_ayar"):
             self.kuyruk_kaydet(d)
-        return {"kuyruk": d}
+        return {"kuyruk": d, "hasat": hasat_ayari(),
+                "firsatlar": {a: f for a in list(self.kotalar) if (f := self.hasat_firsati(a))}}
 
     # --- Sunucudaki geliştirme sunucusunu önizleme (SSH yerel tüneli) ve sunucuda derleme
 
@@ -10708,9 +11180,20 @@ class Kopru:
         return {"durum": "bitti", "kod": kod,
                 "metin": _t("Kullanıcı komutu çalıştırdı; çıkış kodu {kod}.\nÇıktı (son kısım):\n{cikti}", kod=kod, cikti=kisa(cikti[-4000:], 4000))}
 
-    async def ekran_durdur(self):
+    async def ekran_durdur(self, telefon: bool = False):
         """Kullanıcı ekran kontrolünü durdurdu (masaüstünde şerit, telefonda kayan düğme): ekranı kullanan ajanlar
-        durur, izinler geri alınır, uzaktan kontrol oturumu kapanır."""
+        durur, izinler geri alınır, uzaktan kontrol oturumu kapanır. telefon: bilgisayardaki köprüye bağlı
+        telefonun şeridinden: yalnız telefonu kullanan ajanlar durur, bilgisayarın ekranına dokunulmaz."""
+        if telefon:
+            for o in list(self.oturumlar.values()):
+                if getattr(o, "telefon_izinli", False):
+                    o.telefon_izinli = False
+                    if o.durum == "calisiyor":
+                        with contextlib.suppress(Exception):
+                            await o.durdur()
+                    o.yay({"ev": "uyari", "bilgi": True,
+                           "metin": _t("Telefon kontrolünü durdurdun; ajan durduruldu.")})
+            return
         for o in list(self.oturumlar.values()):
             if getattr(o, "ekran_izinli", False):
                 o.ekran_izinli = False
@@ -10726,25 +11209,98 @@ class Kopru:
             await calistir([lifeos, "ekran", "denetim", "durdur"], sure=15, ortam=masaustu_ortami())
 
     async def ekran_istegi(self, op: str, m: dict) -> dict:
+        """Ekran MCP'sinden (bu makinenin ekranı) ya da telefon MCP'sinden (hedef=telefon: bilgisayardaki ajan
+        bağlı telefonu kullanır) gelen istek."""
+        if m.get("hedef") != "telefon" or TERMUX:
+            return await self._ekran_istegi(op, m)
+        o = self.oturumlar.get(str(m.get("ana") or ""))
+        if not o:
+            raise ValueError(_t("oturum bulunamadı"))
+        TELEFON_HEDEF.set(True)
+        if not ANDROID_EKRAN:
+            for _ in range(20):  # ajan başka uygulama açınca Atölye'nin bağlantısı kısa süre kopabilir
+                await asyncio.sleep(0.5)
+                if ANDROID_EKRAN:
+                    break
+            else:
+                raise RuntimeError(_t(
+                    "Telefon bu makineye bağlı değil: telefonda Atölye açık olmalı ve Ayarlar › Ajanlar ve izinler › "
+                    "\"Bu telefonu ajanlara aç\" açık olmalı (Android'de Erişilebilirlik › Atölye telefon kontrolü de). "
+                    "Kullanıcıya bunu söyle."))
+        if not getattr(o, "telefon_izinli", False):
+            karar = await o.kopru_onayi(_t("Telefon kontrolü"),
+                                        _t("{ajan} telefonunun ekranını görmek, dokunmak ve yazmak istiyor",
+                                           ajan=ajanin_adi(o.ajan)), {})
+            if karar not in ("izin", "hep"):
+                raise PermissionError(_t("Kullanıcı telefon kontrolüne izin vermedi; telefonu kullanma."))
+            o.telefon_izinli = True
+        # Bilgisayarın ekranıyla telefonun ölçeği karışmasın
+        o.ekran_olcek, o._tel_olcek = getattr(o, "_tel_olcek", None), getattr(o, "ekran_olcek", None)
+        try:
+            adimlar = (m.get("adimlar") if op == "ekran_toplu" else [{**m, "eylem": m.get("eylem")}]) \
+                if op in ("ekran_toplu", "ekran_eylem") else []
+            for adim in adimlar if isinstance(adimlar, list) else []:
+                if isinstance(adim, dict) and adim.get("eylem") == "tikla":
+                    await self._telefon_dokunus_denetimi(o, adim)
+            r = await self._ekran_istegi(op, m)
+        finally:
+            o._tel_olcek, o.ekran_olcek = getattr(o, "ekran_olcek", None), o._tel_olcek
+        agac = r.get("metin") or r.get("agac")
+        if isinstance(agac, str) and agac.strip():
+            o._tel_agac = agac
+        return r
+
+    async def _telefon_dokunus_denetimi(self, o: "Oturum", adim: dict):
+        """Ödeme düğmesine dokunulmaz; gönderme/silme gibi adımlar telefonun üstündeki onayla yapılır."""
+        agac = getattr(o, "_tel_agac", "") or ""
+        if adim.get("oge") is not None:
+            yazi = telefon_oge_yazisi(agac, no=int(adim["oge"]))
+        else:
+            try:
+                yazi = telefon_oge_yazisi(agac, x=float(adim.get("x")), y=float(adim.get("y")))
+            except (TypeError, ValueError):
+                yazi = ""
+        if not yazi:
+            return
+        if ODEME_DESENI.search(yazi):
+            raise PermissionError(_t("«{yazi}» bir ödeme adımı: Atölye ödeme, satın alma ve para gönderme adımlarına "
+                                     "dokunmaz. Kullanıcıya bu son adımı kendisinin yapmasını söyle.", yazi=kisa(yazi, 60)))
+        if ONAYLI_DESENI.search(yazi):
+            try:
+                y = await self.cihaz_istegi("onay", {"metin": _t("{ajan} «{yazi}» düğmesine dokunmak istiyor.",
+                                                                ajan=ajanin_adi(o.ajan), yazi=kisa(yazi, 60))},
+                                            sure=75)
+                evet = (y.get("sonuc") if isinstance(y, dict) else y) is True
+            except RuntimeError as e:
+                if "MissingPlugin" in str(e) or "notImplemented" in str(e) or "No implementation" in str(e):
+                    evet = await o.kopru_onayi(_t("Telefon kontrolü"), _t("«{yazi}» düğmesine dokunulsun mu?",
+                                                                         yazi=kisa(yazi, 60)), {}) in ("izin", "hep")
+                else:
+                    raise
+            if not evet:
+                raise PermissionError(_t("Kullanıcı «{yazi}» adımını onaylamadı; yapma ve ne yapmak istediğini "
+                                         "sor.", yazi=kisa(yazi, 60)))
+
+    async def _ekran_istegi(self, op: str, m: dict) -> dict:
         """Ajanın ekran MCP'sinden: görüntü ya da eylem. İlk kullanımda onay kartı; koordinatlar modelin gördüğü
         (küçültülmüş) görüntüden masaüstü akışının boyutuna çevrilir."""
         o = self.oturumlar.get(str(m.get("ana") or ""))
         if not o:
             raise ValueError(_t("oturum bulunamadı"))
-        if not ekran_ayari().get("acik"):
+        if not TELEFON_HEDEF.get() and not ekran_ayari().get("acik"):
             raise PermissionError(_t("Telefon kontrolü kapalı: kullanıcı Atölye'de Ayarlar › Ajanlar ve izinler › "
                                      "Telefon kontrolü'nü açmalı (ve Android'de Erişilebilirlik › Atölye telefon "
                                      "kontrolü hizmetini).") if TERMUX else
                                   _t("Bilgisayar kontrolü kapalı: kullanıcı Atölye'de Ayarlar › Ajanlar ve izinler › "
                                      "Bilgisayar kontrolü'nü açmalı."))
-        if not getattr(o, "ekran_izinli", False):
+        if not TELEFON_HEDEF.get() and not getattr(o, "ekran_izinli", False):
             karar = await o.kopru_onayi(_t("Bilgisayar kontrolü"),
                                         _t("{ajan} ekranını görmek, fareyi ve klavyeyi kullanmak istiyor",
                                            ajan=ajanin_adi(o.ajan)), {})
             if karar not in ("izin", "hep"):
                 raise PermissionError(_t("Kullanıcı bilgisayar kontrolüne izin vermedi; ekranı kullanma."))
             o.ekran_izinli = True
-        if (lifeos := lifeos_ekrani()) is not None:
+        if not TELEFON_HEDEF.get() and (lifeos := lifeos_ekrani()) is not None:
             return await self._lifeos_ekran(o, lifeos, op, m)
         if TERMUX and not ANDROID_EKRAN:
             # Ajan başka bir uygulama açınca Atölye arka plana düşer; bağlantısı kısa süre kopabilir: geri gelsin
@@ -11255,6 +11811,170 @@ class Kopru:
         cihaz = re.sub(r"[^\w .-]", "", str(m.get("cihaz") or ""))[:60]
         f.write_text(adres + ("\n" + cihaz if cihaz else "") + "\n")
         return {"adres": adres}
+
+    # --- canlı uzak masaüstü: telefon kareyi ister (kendi hızında, bağlantı yavaşsa kendiliğinden seyrekleşir),
+    # köprü LifeOS'un ekran motorundan alır (KWin'den ~10 ms, izin penceresi yok); dokunuşlar LifeOS'un sanal fare ve
+    # klavyesine gider. Kullanıcının kendisi kullanır: ajan onayı sorulmaz, LifeOS'ta bilgisayar kontrolü açık olmalı.
+    CANLI_EYLEM = {"tikla": "screen_click", "sag": "screen_click", "cift": "screen_click", "kaydir": "screen_scroll",
+                   "surukle": "screen_drag", "yaz": "screen_type", "tus": "screen_key", "tasi": "screen_move"}
+
+    async def canli_masaustu(self, op: str, m: dict) -> dict:
+        exe = lifeos_ekrani()
+        if exe is None:
+            raise RuntimeError(_t("Canlı masaüstü şimdilik yalnız LifeOS'ta (güncel lifeos paketiyle) çalışıyor."))
+        if op == "canli_masaustu_ac":
+            kod, out, err = await calistir([exe, "ekran", "denetim", "aç"], sure=15, ortam=masaustu_ortami())
+            if kod != 0:
+                raise RuntimeError(kisa((err or out).strip(), 300) or _t("Bilgisayar kontrolü açılamadı"))
+            return {"acik": True}
+        try:
+            if op == "canli_masaustu_kare":
+                icerik = await LIFEOS_EKRAN.cagir(exe, "screen_frame", {
+                    "width": max(320, min(1920, int(m.get("en") or 1280))),
+                    "quality": max(30, min(90, int(m.get("kalite") or 65)))})
+                resim = next((b for b in icerik if b.get("type") == "image"), None)
+                if not resim:
+                    raise RuntimeError(_t("LifeOS ekran görüntüsü vermedi (lifeos paketini güncelle)"))
+                bilgi = next((json.loads(b["text"]) for b in icerik if b.get("type") == "text"
+                              and b.get("text", "").startswith("{")), {})
+                return {"veri": resim["data"], "tur": resim.get("mimeType") or "image/jpeg",
+                        "genislik": bilgi.get("genislik"), "yukseklik": bilgi.get("yukseklik")}
+            eylem = str(m.get("eylem") or "")
+            arac = self.CANLI_EYLEM.get(eylem)
+            if not arac:
+                raise ValueError(_t("bilinmeyen ekran eylemi"))
+            a = self._lifeos_argumanlari({**{k: m.get(k) for k in ("x", "y", "x2", "y2", "metin", "tuslar", "miktar")},
+                                          "dugme": "sag" if eylem == "sag" else None, "cift": eylem == "cift" or None})
+            await LIFEOS_EKRAN.cagir(exe, arac, a)
+            return {}
+        except RuntimeError as e:
+            if "ekran denetim aç" in str(e):
+                raise AyrintiliHata(_t("LifeOS'ta bilgisayar kontrolü kapalı."), {"lifeos_kapali": True})
+            raise
+
+    async def masaustu_ajani_ac(self, kimlik: str, yeniden: bool) -> dict:
+        """Masaüstündeki yapay zekâ uygulamasını açar; yeniden=True ise çalışanı kapatıp yeniden açar. Ekran
+        kontrolü gerekmez: uygulama masaüstü oturumunda başlatılır (systemd-run ile ayrı bir birim; köprü yeniden
+        başlasa da uygulama kapanmaz)."""
+        if kimlik not in dict(MASAUSTU_AJANLARI):
+            raise ValueError(_t("bilinmeyen uygulama"))
+        dosya = _desktop_dosyasi(kimlik)
+        program = _desktop_programi(dosya) if dosya else None
+        if not program:
+            raise ValueError(_t("{ad} bu makinede kurulu değil", ad=dict(MASAUSTU_AJANLARI)[kimlik]))
+        surecler = masaustu_ajan_surecleri(program)
+        if surecler and yeniden:
+            for pid in surecler:
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGTERM)
+            for _ in range(40):  # 10 sn: kapansın
+                await asyncio.sleep(0.25)
+                if not masaustu_ajan_surecleri(program):
+                    break
+            else:
+                for pid in masaustu_ajan_surecleri(program):
+                    with contextlib.suppress(OSError):
+                        os.kill(pid, signal.SIGKILL)
+                await asyncio.sleep(1)
+        elif surecler:
+            return {"calisiyor": True, "acildi": False}
+        env = masaustu_ortami()
+        komut = ["gio", "launch", str(dosya)] if shutil.which("gio") else ["gtk-launch", kimlik]
+        if shutil.which("systemd-run"):
+            komut = ["systemd-run", "--user", "--collect", "--quiet", f"--unit=atolye-{kimlik.replace('.', '-')}-"
+                     f"{int(time.time())}", *komut]
+        kod, out, err = await calistir(komut, sure=20, ortam={k: env[k] for k in env if os.environ.get(k) != env[k]})
+        if kod != 0:
+            raise RuntimeError(_t("Uygulama açılamadı: {e}", e=kisa((err or out).strip(), 300)))
+        for _ in range(60):  # 15 sn: süreç görünsün
+            await asyncio.sleep(0.25)
+            if masaustu_ajan_surecleri(program):
+                return {"calisiyor": True, "acildi": True}
+        raise RuntimeError(_t("{ad} başlatıldı ama açılmadı (bellek dolu olabilir).", ad=dict(MASAUSTU_AJANLARI)[kimlik]))
+
+    def hafiza_yolu(self, o: "Oturum") -> Path | None:
+        """Oturumun projesinin ortak hafıza dosyası; hafızası olmayan oturumda (uzak, Yankı, Asistan, inceleme,
+        yan uygulama) None."""
+        if (o.sunucu or o.istemci or o.incelenen or isinstance(o, Yardimci) or getattr(o, "yanki", False)
+                or getattr(o, "asistan", False) or o.mod == "inceleme"):
+            return None
+        kok = getattr(o, "_hafiza_kok", None)
+        if kok is None:
+            kok = o._hafiza_kok = Path(git_kok(o.cwd) or o.cwd)
+        return kok / HAFIZA_DOSYASI
+
+    @staticmethod
+    def _hafiza_oku(yol: Path) -> str:
+        try:
+            return yol.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return ""
+
+    def hafiza_notu(self, o: "Oturum") -> str:
+        """Ajana gidecek mesajın başına eklenecek hafıza notu. Yeni ajan bağlamında (henüz oturum kimliği yok)
+        hafızanın tamamı ve kayıtlı plan; sürerken yalnız başka ajanların yeni eklediği karar ve bilgiler."""
+        yol = self.hafiza_yolu(o)
+        if yol is None:
+            return ""
+        metin = self._hafiza_oku(yol)
+        maddeler = set(hafiza_bolum_maddeleri(metin))
+        gorulen = getattr(o, "_hafiza_gorulen", None)
+        o._hafiza_gorulen = (gorulen or set()) | maddeler
+        if gorulen is None:
+            if o.sid:  # köprü yeniden başladı, sohbet sürüyor: ajan hafızayı zaten aldı
+                return ""
+            parca = []
+            if (ajana := hafiza_ajana(metin)):
+                parca.append(_t("Bu projenin ortak hafızası ({yol}; Claude, Codex ve Antigravity paylaşır, "
+                                "önceki sohbetlerden kalan kararlar ve bilgiler):", yol=str(HAFIZA_DOSYASI))
+                             + "\n" + ajana)
+            plan = yol.parent.parent / PLAN_DOSYASI
+            if plan.is_file():
+                parca.append(_t("Kayıtlı bir plan var: {yol} (iş onunla ilgiliyse oku).", yol=str(PLAN_DOSYASI)))
+            if not parca:
+                return ""
+            return _t("[Atölye'nin notu, kullanıcı görmez]\n{not_}\n[Not sonu]\n\n", not_="\n\n".join(parca))
+        yeni = [x for x in hafiza_bolum_maddeleri(metin) if x not in gorulen]
+        if not yeni:
+            return ""
+        temiz = "\n".join(re.sub(r"\s*<!--.*?-->", "", x) for x in yeni[-10:])
+        return _t("[Atölye'nin notu, kullanıcı görmez: bu sohbet sürerken başka bir ajan proje hafızasına "
+                  "ekledi]\n{satirlar}\n[Not sonu]\n\n", satirlar=temiz)
+
+    def hafizaya_yaz(self, o: "Oturum", tur: str, metin: str) -> str:
+        """Ajanın hafizaya_yaz aracı: karar ya da bilgi maddesi ekler."""
+        yol = self.hafiza_yolu(o)
+        if yol is None:
+            raise ValueError(_t("bu sohbetin proje hafızası yok"))
+        if tur not in ("karar", "bilgi"):
+            raise ValueError(_t("tur karar ya da bilgi olmalı"))
+        metin = " ".join(str(metin or "").split())
+        if not metin:
+            raise ValueError(_t("boş madde"))
+        satir = f"{time.strftime('%Y-%m-%d')} · {ajanin_adi(o.ajan)}: {metin}"
+        yol.parent.mkdir(parents=True, exist_ok=True)
+        yeni = hafiza_ekle(self._hafiza_oku(yol), tur, satir)
+        yol.write_text(yeni, encoding="utf-8")
+        o._hafiza_gorulen = (getattr(o, "_hafiza_gorulen", None) or set()) | set(hafiza_bolum_maddeleri(yeni))
+        return _t("Proje hafızasına yazıldı ({yol}).", yol=str(HAFIZA_DOSYASI))
+
+    def hafiza_calisma(self, o: "Oturum"):
+        """Tur sonu: dosya değiştiren sohbetin "Son çalışmalar" satırını yazar (yapay zekâsız)."""
+        yol = self.hafiza_yolu(o)
+        if yol is None or not o.bildirilen:
+            return
+        kok = yol.parent.parent
+        dosyalar = sorted({goreli(y, kok) for y in o.bildirilen} - {str(HAFIZA_DOSYASI), str(PLAN_DOSYASI)})
+        dosyalar = [d for d in dosyalar if not d.startswith(".atolye/") and not d.startswith("..")]
+        if not dosyalar:
+            return
+        onceki = getattr(o, "_hafiza_dosyalar", set())
+        o._hafiza_dosyalar = tum = onceki | set(dosyalar)
+        liste = sorted(tum)
+        ozet = ", ".join(liste[:4]) + (f" (+{len(liste) - 4})" if len(liste) > 4 else "")
+        satir = f"{time.strftime('%Y-%m-%d %H:%M')} · {ajanin_adi(o.ajan)} · «{kisa(o.baslik, 60)}» · {ozet}"
+        yol.parent.mkdir(parents=True, exist_ok=True)
+        yol.write_text(hafiza_ekle(self._hafiza_oku(yol), "calisma", satir, anahtar=o.id), encoding="utf-8")
 
     def telefon_adb_notu(self, o: "Oturum") -> str:
         """Telefonun adb bağlantısı açıldı ya da kapandıysa sohbetin bir sonraki mesajına eklenecek not. Sohbet
@@ -12047,6 +12767,29 @@ class Kopru:
                 raise ValueError(_t("ana oturum bulunamadı"))
             return await self.tasarim_goster(ana, m.get("yollar"), str(m.get("baslik") or ""),
                                              str(m.get("cihaz") or ""))
+        if op == "yan_hafiza":
+            ana = self.oturumlar.get(m.get("ana") or "")
+            if not ana:
+                raise ValueError(_t("ana oturum bulunamadı"))
+            return {"metin": self.hafizaya_yaz(ana, str(m.get("tur") or ""), str(m.get("metin") or ""))}
+        if op == "hafiza_oku":
+            o = self._oturum(m)
+            yol = self.hafiza_yolu(o)
+            if yol is None:
+                return {"var": False, "destek": False, "metin": "", "yol": None}
+            metin = self._hafiza_oku(yol)
+            return {"var": bool(metin), "destek": True, "metin": metin or hafiza_bos(), "yol": str(yol)}
+        if op == "hafiza_kaydet":
+            o = self._oturum(m)
+            yol = self.hafiza_yolu(o)
+            if yol is None:
+                raise ValueError(_t("bu sohbetin proje hafızası yok"))
+            metin = str(m.get("metin") or "")
+            if len(metin.encode()) > 256 * 1024:
+                raise ValueError(_t("hafıza çok uzun"))
+            yol.parent.mkdir(parents=True, exist_ok=True)
+            yol.write_text(metin.rstrip() + "\n", encoding="utf-8")
+            return {"yol": str(yol)}
         if op == "yan_diyagram":
             ana = self.oturumlar.get(m.get("ana") or "")
             if not ana:
@@ -12215,7 +12958,11 @@ class Kopru:
                 o.yay({"ev": "kullanici", "metin": metin, "ekler": ekler})
                 if ws is not None or not m.get("_ic"):
                     o._inc_sayac, o._inc_istek, o._inc_bekleyen = 0, metin, None
-            ajana = self.telefon_adb_notu(o) + metin  # sohbette görünmez, yalnız ajana gider
+            try:
+                hafiza = self.hafiza_notu(o)
+            except Exception:
+                hafiza = ""
+            ajana = hafiza + self.telefon_adb_notu(o) + metin  # sohbette görünmez, yalnız ajana gider
             if o.inceleme_acik() and not m.get("_ic"):
                 await o.gonder(inceleme_notu(o) + ajana, ekler)
             else:
@@ -12224,7 +12971,7 @@ class Kopru:
         if op in ("ekran_goruntusu", "ekran_eylem", "ekran_ogeleri", "ekran_toplu"):
             return await self.ekran_istegi(op, m)
         if op == "ekran_durdur":
-            await self.ekran_durdur()
+            await self.ekran_durdur(telefon=not TERMUX and ws in ANDROID_EKRAN)
             return {}
         if op == "cihaz_yanit":
             f = self._cihaz_bekleyen.get(str(m.get("rid") or ""))
@@ -12769,7 +13516,7 @@ class Kopru:
             return {}
         if op == "uzak_derle":
             return await self.uzak_derle(m.get("sunucu") or "", m.get("klasor") or "~", m.get("komut") or None)
-        if op.startswith("kuyruk_"):
+        if op.startswith("kuyruk_") or op == "hasat_ayar":
             return await self.kuyruk_islem(op, m)
         if op == "bildirim_ayari":
             a = self.bildirim_ayari()
@@ -12794,6 +13541,54 @@ class Kopru:
         if op == "tur_listesi":
             return {"turlar": [{k: v for k, v in x.items() if k not in ("ust", "once", "sonra")} | {
                 "geri_alindi": bool(x.get("yedek"))} for x in self._oturum(m).turlar()]}
+        if op in ("canli_masaustu_kare", "canli_masaustu_eylem", "canli_masaustu_ac"):
+            return await self.canli_masaustu(op, m)
+        if op == "masaustu_ajanlari":
+            if TERMUX or WINDOWS or not sys.platform.startswith("linux"):
+                return {"uygulamalar": []}
+            return {"uygulamalar": await asyncio.to_thread(masaustu_ajanlari)}
+        if op == "masaustu_ajani_ac":
+            return await self.masaustu_ajani_ac(str(m.get("kimlik") or ""), bool(m.get("yeniden")))
+        if op == "claude_oturumlari":
+            if TERMUX:
+                return {"oturumlar": []}
+            alinan = {getattr(x, "kaynak_sid", None) for x in self.oturumlar.values()} | {
+                x.sid for x in self.oturumlar.values()}
+            liste = await asyncio.to_thread(claude_oturumlari, int(m.get("sinir") or 40))
+            return {"oturumlar": [{**o, "atolyede": o["sid"] in alinan} for o in liste]}
+        if op == "claude_oturumu_al":
+            sid = str(m.get("sid") or "")
+            if not re.fullmatch(r"[0-9a-fA-F-]{8,64}", sid):
+                raise ValueError(_t("geçersiz oturum kimliği"))
+            yol = next(iter(CLAUDE_PROJELERI.glob(f"*/{sid}.jsonl")), None)
+            ozet = await asyncio.to_thread(claude_oturum_ozeti, yol) if yol else None
+            if not ozet:
+                raise ValueError(_t("Bu Claude sohbeti bulunamadı"))
+            cwd = guvenli_yol(ozet["cwd"])
+            if not cwd.is_dir():
+                raise ValueError(_t("klasör yok"))
+            anahtar = proje_anahtari(None, None, cwd)
+            o = ClaudeOturum(self, {"id": uuid.uuid4().hex[:12], "ajan": "claude", "cwd": str(cwd), "sid": sid,
+                                    "mod": m.get("mod") or self.proje_izni(anahtar).get("mod") or "otomatik",
+                                    "baslik": kisa("↺ " + ozet["baslik"], 60), "catal": True,
+                                    "olusturma": simdi(), "guncelleme": simdi()})
+            o.kaynak_sid = sid
+            iletiler = await asyncio.to_thread(claude_son_iletiler, yol)
+            with open(EV / "kayit" / f"{o.id}.jsonl", "w", encoding="utf-8") as f:
+                for rol, metin in iletiler:
+                    olay = ({"ev": "kullanici", "metin": metin, "ekler": []} if rol == "kullanici"
+                            else {"ev": "metin", "anahtar": uuid.uuid4().hex, "metin": metin})
+                    f.write(json.dumps({"oturum": o.id, "zaman": ozet["guncelleme"], **olay}, ensure_ascii=False) + "\n")
+                f.write(json.dumps({"oturum": o.id, "zaman": simdi(), "ev": "uyari", "bilgi": True, "metin": _t(
+                    "Bilgisayardaki Claude sohbetinden alındı: Claude konuşmanın tamamını biliyor, kaldığı yerden "
+                    "sürer. Kopya olarak açılır; masaüstündeki sohbet olduğu gibi kalır.")}, ensure_ascii=False) + "\n")
+            if iletiler:
+                o.son_metin = kisa(" ".join(iletiler[-1][1].split()), 240)
+            self.oturumlar[o.id] = o
+            self.oturumlari_kaydet()
+            ozet_o = o.ozet()
+            self.yayinla({"ev": "oturum", "oturum": o.id, "ozet": ozet_o, "yeni": True})
+            return {"oturum": ozet_o}
         if op == "oturum_catalla":
             o = self._oturum(m)
             if not isinstance(o, ClaudeOturum) or isinstance(o, ClaudeYardimci) or o.incelenen or not o.sid:
@@ -12949,8 +13744,12 @@ class Kopru:
             self.istemciler.add(ws)
             if not getattr(self, "_kota_dongusu", None) or self._kota_dongusu.done():
                 self._kota_dongusu = asyncio.create_task(self._kotalari_izle())
-            if TERMUX and "ekran" in (ilk.get("cihaz") or []):
+            if (TERMUX and "ekran" in (ilk.get("cihaz") or [])) or (not TERMUX and "telefon" in (ilk.get("cihaz") or [])):
                 ANDROID_EKRAN[ws] = time.monotonic()
+                if not TERMUX and not TELEFON_AJAN_DOSYASI.exists():
+                    with contextlib.suppress(OSError):
+                        EV.mkdir(parents=True, exist_ok=True)
+                        TELEFON_AJAN_DOSYASI.touch()
             try:
                 await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {
                     "surum": SURUM, "kimlik": self.kimlik, "sira": self.sira,
@@ -13007,6 +13806,10 @@ class Kopru:
     # rapor gider. Ana oturum o an çalışıyorsa rapor bekler, turu bitince iletilir.
 
     async def tur_bitti(self, o: "Oturum", olay: dict):
+        try:
+            await asyncio.to_thread(self.hafiza_calisma, o)
+        except Exception as e:
+            print(f"hafıza yazılamadı: {e}", file=sys.stderr, flush=True)
         try:
             if o.incelenen:
                 await self.inceleme_bitti(o, olay)
@@ -13893,6 +14696,7 @@ async def ana(port: int, token: str):
     asyncio.get_running_loop().create_task(mcp_beyanlari())
     zamanlayici = asyncio.create_task(k.zamanlayici())
     asyncio.get_running_loop().create_task(k.kuyruk_dongusu())
+    asyncio.get_running_loop().create_task(k.hasat_dongusu())
     asyncio.get_running_loop().create_task(k.kimlik_dongusu())
     asyncio.get_running_loop().create_task(k.ts_dongusu())
     asyncio.get_running_loop().create_task(k.ts_dinleyici_dongusu())
@@ -14768,6 +15572,16 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
              "ad": {"type": "string", "description": _t("Dosya adı (ör. mimari); aynı adla yeniden çağırmak açık "
                                                        "diyagramı günceller.")}},
              "required": ["diyagram"]}},
+        {"name": "hafizaya_yaz",
+         "description": (_t("Projenin ortak hafızasına (.atolye/hafiza.md) tek satır ekler; bu projede sonra açılan "
+                         "her sohbetin ajanı (Claude, Codex, Antigravity) onu başta okur. Kalıcı kararları ve "
+                         "sonraki ajanın bilmesi gereken gerçekleri yaz; iş adımlarını ve geçici durumu yazma.")),
+         "inputSchema": {"type": "object", "properties": {
+             "tur": {"type": "string", "enum": ["karar", "bilgi"],
+                     "description": _t("karar: alınan karar ya da kullanıcının tercihi; bilgi: komut, tuzak, ortam "
+                                       "gerçeği.")},
+             "metin": {"type": "string", "description": _t("Kısa, kendi başına anlaşılır tek cümle.")}},
+             "required": ["tur", "metin"]}},
         {"name": "incelet",
          "description": (_t("Çapraz inceleme açıksa: bu turdaki değişikliklerini inceleyen ajana (Claude, Codex ya da "
                          "Antigravity) verir ve raporu bekler (birkaç dakika sürebilir). Rapor bu aracın sonucu "
@@ -14783,7 +15597,7 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
     islem = {"oturum_baslat": "yan_ac", "ajan_modelleri": "yan_modeller", "oturumlar": "yan_liste", "oturum_durumu": "yan_durum",
              "oturuma_yaz": "yan_yaz", "oturumu_durdur": "yan_durdur", "incelet": "yan_incele",
              "kullaniciya_calistir": "yan_terminal", "kullaniciya_gonder": "yan_teslim",
-             "tasarim_goster": "yan_onizleme", "diyagram_goster": "yan_diyagram"}
+             "tasarim_goster": "yan_onizleme", "diyagram_goster": "yan_diyagram", "hafizaya_yaz": "yan_hafiza"}
 
     def yaz(o):
         sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
@@ -14809,7 +15623,7 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
                 if prm.get("name") not in islem:
                     raise RuntimeError(_t("bilinmeyen araç"))
                 sonuc = asyncio.run(iste({"op": islem[prm["name"]], **(prm.get("arguments") or {})}))
-                if prm["name"] in ("incelet", "kullaniciya_calistir", "kullaniciya_gonder", "tasarim_goster", "diyagram_goster") and isinstance(sonuc, dict) and sonuc.get("metin"):
+                if prm["name"] in ("incelet", "kullaniciya_calistir", "kullaniciya_gonder", "tasarim_goster", "diyagram_goster", "hafizaya_yaz") and isinstance(sonuc, dict) and sonuc.get("metin"):
                     metin, hata = sonuc["metin"], False  # rapor düz metin: ajan doğrudan okusun
                 else:
                     metin, hata = json.dumps(sonuc, ensure_ascii=False, indent=1) if sonuc else "tamam", False
@@ -14826,6 +15640,53 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    "Canlı masaüstü şimdilik yalnız LifeOS'ta (güncel lifeos paketiyle) çalışıyor.": "The live desktop works only on LifeOS for now (with an up-to-date lifeos package).",
+    "Bilgisayar kontrolü açılamadı": "Computer control couldn't be turned on",
+    "LifeOS ekran görüntüsü vermedi (lifeos paketini güncelle)": "LifeOS gave no picture (update the lifeos package)",
+    "LifeOS'ta bilgisayar kontrolü kapalı.": "Computer control is off in LifeOS.",
+    "bilinmeyen uygulama": "unknown app",
+    "{ad} bu makinede kurulu değil": "{ad} isn't installed on this machine",
+    "{ad} başlatıldı ama açılmadı (bellek dolu olabilir).": "{ad} was started but didn't come up (memory may be full).",
+    "geçersiz oturum kimliği": "invalid session id",
+    "Bu Claude sohbeti bulunamadı": "This Claude chat wasn't found",
+    "Bilgisayardaki Claude sohbetinden alındı: Claude konuşmanın tamamını biliyor, kaldığı yerden sürer. Kopya olarak açılır; masaüstündeki sohbet olduğu gibi kalır.": "Taken from the Claude chat on the computer: Claude knows the whole conversation and continues where it left off. It opens as a copy; the chat on the desktop stays as it is.",
+    "Kullanıcının Android telefonu bu makineye bağlıyken telefon araçlarıyla (telefon MCP'si: ekran_ogeleri, tikla, yaz, kaydir, uygulama_ac, toplu…) telefonu kullanabilirsin: kullanıcı \"telefonda şunu yap\" derse (çoğu zaman sesli konuşmadan) bunları kullan, bilgisayarın ekranını değil. Önce ekran_ogeleri ile bak, öğeye no ile dokun; aradığın öğe görünmüyorsa kaydırıp yeniden bak. Ödeme, satın alma ve para gönderme adımlarına Atölye dokunmaz: o son adımı kullanıcıya bırak. Gönderme, silme, paylaşma gibi adımlarda telefonda kullanıcıya onay sorulur; reddederse yapma. Kısa adımlarla ilerle, her adımdan sonra ne olduğunu kısaca söyle.": "While the user's Android phone is connected to this machine you can use it with the phone tools (phone MCP: ekran_ogeleri, tikla, yaz, kaydir, uygulama_ac, toplu…): when the user says \"do this on the phone\" (often from the voice conversation), use these, not this computer's screen. Look with ekran_ogeleri first and tap elements by no; if what you need isn't visible, scroll and look again. Atölye never touches payment, purchase or money-transfer steps: leave that last step to the user. Sending, deleting, sharing and similar steps are confirmed by the user on the phone; if they decline, don't do it. Go in short steps and say briefly what happened after each.",
+    "Kullanıcının TELEFONUNDA (Android) öndeki uygulamanın düğme, alan, liste gibi öğelerini numaralı metin olarak verir (resim yok: hızlı). Telefonu kullanırken önce bunu dene; öğeye tikla/yaz aracında no ile eriş.": "Lists the buttons, fields, lists and other elements of the foreground app on the user's PHONE (Android) as numbered text (no image: fast). Try this first when using the phone; reach elements by no in tikla/yaz.",
+    "Kullanıcının TELEFONUNUN ekran görüntüsü (öğe listesiyle). Görsel olarak bakman gerektiğinde kullan; koordinatları son görüntüye göre ver. Parola alanlarına yazma. Üstteki \"Atölye ekranı kullanıyor\" şeridini yok say.": "Screenshot of the user's PHONE (with the element list). Use it when you need to look visually; give coordinates relative to the latest image. Don't type into password fields. Ignore the \"Atölye is using the screen\" strip at the top.",
+    "Telefon bu makineye bağlı değil: telefonda Atölye açık olmalı ve Ayarlar › Ajanlar ve izinler › \"Bu telefonu ajanlara aç\" açık olmalı (Android'de Erişilebilirlik › Atölye telefon kontrolü de). Kullanıcıya bunu söyle.": "The phone isn't connected to this machine: Atölye must be open on the phone with Settings › Agents & permissions › \"Open this phone to agents\" on (and on Android, Accessibility › Atölye phone control). Tell the user this.",
+    "Telefon kontrolü": "Phone control",
+    "{ajan} telefonunun ekranını görmek, dokunmak ve yazmak istiyor": "{ajan} wants to see your phone's screen, tap and type",
+    "Kullanıcı telefon kontrolüne izin vermedi; telefonu kullanma.": "The user didn't allow phone control; don't use the phone.",
+    "«{yazi}» bir ödeme adımı: Atölye ödeme, satın alma ve para gönderme adımlarına dokunmaz. Kullanıcıya bu son adımı kendisinin yapmasını söyle.": "«{yazi}» is a payment step: Atölye doesn't touch payment, purchase or money-transfer steps. Tell the user to do this last step themselves.",
+    "{ajan} «{yazi}» düğmesine dokunmak istiyor.": "{ajan} wants to tap «{yazi}».",
+    "«{yazi}» düğmesine dokunulsun mu?": "Tap «{yazi}»?",
+    "Kullanıcı «{yazi}» adımını onaylamadı; yapma ve ne yapmak istediğini sor.": "The user didn't approve «{yazi}»; don't do it, and ask what they want.",
+    "Telefon kontrolünü durdurdun; ajan durduruldu.": "You stopped phone control; the agent was stopped.",
+    "Telefonda: ": "On the phone: ",
+    "{s} saat": "{s} h",
+    "{s} saat {d} dk": "{s} h {d} min",
+    "{d} dk": "{d} min",
+    "Atölye · kota hasadı": "Atölye · quota harvest",
+    "{ajan}: {pencere} kotasının %{bos}'i {sure} içinde sıfırlanacak; «{baslik}» başlatıldı.": "{ajan}: {bos}% of the {pencere} quota resets in {sure}; started «{baslik}».",
+    "{ajan}: {pencere} kotasının %{bos}'i {sure} içinde sıfırlanacak ve kullanılmazsa boşa gidecek. Kuyruğa \"yalnız boşa gidecek kotayla\" bir iş eklersen kendiliğinden başlar.": "{ajan}: {bos}% of the {pencere} quota resets in {sure} and will be wasted if unused. Add a task to the queue with \"only with quota that would go unused\" and it starts by itself.",
+    "# Proje hafızası": "# Project memory",
+    "Atölye: Claude, Codex ve Antigravity bu dosyayı paylaşır; yeni sohbetin ajanı başta okur. Elle düzenleyebilirsin.": "Atölye: Claude, Codex and Antigravity share this file; a new chat's agent reads it first. You can edit it by hand.",
+    "Kararlar": "Decisions",
+    "Bilinenler": "Known facts",
+    "Son çalışmalar": "Recent work",
+    "Bu projenin ortak hafızası ({yol}; Claude, Codex ve Antigravity paylaşır, önceki sohbetlerden kalan kararlar ve bilgiler):": "This project's shared memory ({yol}; shared by Claude, Codex and Antigravity, decisions and facts from earlier chats):",
+    "Kayıtlı bir plan var: {yol} (iş onunla ilgiliyse oku).": "There is a saved plan: {yol} (read it if the work relates to it).",
+    "[Atölye'nin notu, kullanıcı görmez]\n{not_}\n[Not sonu]\n\n": "[Note from Atölye, the user doesn't see this]\n{not_}\n[End of note]\n\n",
+    "[Atölye'nin notu, kullanıcı görmez: bu sohbet sürerken başka bir ajan proje hafızasına ekledi]\n{satirlar}\n[Not sonu]\n\n": "[Note from Atölye, the user doesn't see this: while this chat was going on, another agent added to the project memory]\n{satirlar}\n[End of note]\n\n",
+    "bu sohbetin proje hafızası yok": "this chat has no project memory",
+    "tur karar ya da bilgi olmalı": "tur must be karar or bilgi",
+    "boş madde": "empty entry",
+    "Proje hafızasına yazıldı ({yol}).": "Written to the project memory ({yol}).",
+    "hafıza çok uzun": "the memory is too long",
+    "Projenin ortak hafızası .atolye/hafiza.md (Claude, Codex ve Antigravity paylaşır; yeni sohbetin başında sana verilir). Kalıcı bir karar alındığında (kullanıcının tercihi, seçilen yol, yapılmayacak iş) ya da sonraki ajanın bilmesi gereken bir şey öğrendiğinde (derleme/test komutu, tuzak, ortam gerçeği) oturumlar aracının hafizaya_yaz işleviyle tek satır ekle. Sıradan iş adımlarını, geçici durumu ve kodda zaten görüneni yazma; çalışılan dosyaları Atölye kendisi kaydeder.": "The project's shared memory is .atolye/hafiza.md (shared by Claude, Codex and Antigravity; given to you at the start of a new chat). When a lasting decision is made (the user's preference, the chosen approach, work not to do) or you learn something the next agent should know (build/test command, pitfall, environment fact), add one line with the sessions tool's hafizaya_yaz. Don't write routine steps, temporary state or what the code already shows; Atölye records the files worked on itself.",
+    "Projenin ortak hafızasına (.atolye/hafiza.md) tek satır ekler; bu projede sonra açılan her sohbetin ajanı (Claude, Codex, Antigravity) onu başta okur. Kalıcı kararları ve sonraki ajanın bilmesi gereken gerçekleri yaz; iş adımlarını ve geçici durumu yazma.": "Adds one line to the project's shared memory (.atolye/hafiza.md); the agent of every later chat in this project (Claude, Codex, Antigravity) reads it first. Write lasting decisions and facts the next agent should know; not work steps or temporary state.",
+    "karar: alınan karar ya da kullanıcının tercihi; bilgi: komut, tuzak, ortam gerçeği.": "karar: a decision made or the user's preference; bilgi: a command, pitfall or environment fact.",
+    "Kısa, kendi başına anlaşılır tek cümle.": "One short, self-contained sentence.",
     "diyagram JSON değil: {h}":
         "the diagram is not JSON: {h}",
     "diyagram bir nesne olmalı: {{tur, kutular, baglar}}":
@@ -16264,6 +17125,9 @@ def main():
         return
     if len(sys.argv) == 5 and sys.argv[1] == "--ekran-mcp":
         ekran_mcp(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4])
+        return
+    if len(sys.argv) == 5 and sys.argv[1] == "--telefon-mcp":
+        ekran_mcp(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4], telefon=True)
         return
     if len(sys.argv) == 5 and sys.argv[1] == "--oturumlar-mcp":
         oturumlar_mcp(Path(sys.argv[2]), int(sys.argv[3]), sys.argv[4])

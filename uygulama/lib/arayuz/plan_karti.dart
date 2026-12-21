@@ -61,6 +61,7 @@ class PlanKarti extends StatefulWidget {
     required this.sohbet,
     required this.sonPlan,
     required this.kuyrukVar,
+    this.hasatVar = false,
   });
   final PlanOge oge;
   final Sohbet sohbet;
@@ -69,6 +70,7 @@ class PlanKarti extends StatefulWidget {
   /// bunda etkin.
   final bool sonPlan;
   final bool kuyrukVar;
+  final bool hasatVar;
 
   @override
   State<PlanKarti> createState() => _PlanKartiState();
@@ -104,11 +106,13 @@ class _PlanKartiState extends State<PlanKarti> {
 
   Future<void> _bol() async {
     final adimlar = planAdimlari(p.metin);
-    final secilen = await showDialog<List<String>>(
+    final secim = await showDialog<(List<String>, bool)>(
       context: context,
-      builder: (_) => _KuyrugaBolPenceresi(adimlar: adimlar),
+      builder: (_) =>
+          _KuyrugaBolPenceresi(adimlar: adimlar, hasatVar: widget.hasatVar),
     );
-    if (secilen == null || secilen.isEmpty) return;
+    if (secim == null || secim.$1.isEmpty) return;
+    final (secilen, hasat) = secim;
     await _yap(() async {
       await s.planKaydet(p);
       final mod = s.planOncesi != null && s.planOncesi != 'plan'
@@ -122,6 +126,7 @@ class _PlanKartiState extends State<PlanKarti> {
           'mod': mod,
           'model': s.model,
           'effort': s.effort,
+          if (hasat) 'hasat': true,
           'baslik': tx('Plan {n}/{toplam}: {adim}', {
             'n': i + 1,
             'toplam': secilen.length,
@@ -248,8 +253,9 @@ class _PlanKartiState extends State<PlanKarti> {
 }
 
 class _KuyrugaBolPenceresi extends StatefulWidget {
-  const _KuyrugaBolPenceresi({required this.adimlar});
+  const _KuyrugaBolPenceresi({required this.adimlar, this.hasatVar = false});
   final List<String> adimlar;
+  final bool hasatVar;
 
   @override
   State<_KuyrugaBolPenceresi> createState() => _KuyrugaBolPenceresiState();
@@ -257,6 +263,7 @@ class _KuyrugaBolPenceresi extends StatefulWidget {
 
 class _KuyrugaBolPenceresiState extends State<_KuyrugaBolPenceresi> {
   late final _secili = List<bool>.filled(widget.adimlar.length, true);
+  bool _hasat = false;
 
   @override
   Widget build(BuildContext context) {
@@ -298,6 +305,19 @@ class _KuyrugaBolPenceresiState extends State<_KuyrugaBolPenceresi> {
                 ],
               ),
             ),
+            if (widget.hasatVar)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _hasat,
+                onChanged: (v) => setState(() => _hasat = v),
+                title: Text(tx('Yalnız boşa gidecek kotayla')),
+                subtitle: Text(
+                  tx(
+                    'Adımlar, ajanın kotası sıfırlanmak üzereyken boşta '
+                    'kalan kısmıyla kendiliğinden çalışır.',
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -309,10 +329,13 @@ class _KuyrugaBolPenceresiState extends State<_KuyrugaBolPenceresi> {
         FilledButton(
           onPressed: n == 0
               ? null
-              : () => Navigator.pop(context, [
-                  for (final (i, a) in widget.adimlar.indexed)
-                    if (_secili[i]) a,
-                ]),
+              : () => Navigator.pop(context, (
+                  [
+                    for (final (i, a) in widget.adimlar.indexed)
+                      if (_secili[i]) a,
+                  ],
+                  _hasat,
+                )),
           child: Text(tx('{n} adımı ekle', {'n': n})),
         ),
       ],
