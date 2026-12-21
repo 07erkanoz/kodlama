@@ -2920,6 +2920,11 @@ class _TerminalIstekKarti extends StatelessWidget {
         r.onSurfaceVariant,
         tx('Terminal çalıştırılmadan kapatıldı'),
       ),
+      'iptal' => (
+        Icons.cancel_outlined,
+        r.onSurfaceVariant,
+        tx('İptal edildi; komut çalıştırılmadı'),
+      ),
       'zaman_asimi' => (
         Icons.schedule_rounded,
         const Color(0xFFD97706),

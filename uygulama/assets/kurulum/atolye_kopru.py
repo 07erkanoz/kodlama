@@ -60,7 +60,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.55.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.56.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu"]
@@ -2376,6 +2376,120 @@ def ekran_destegi() -> str | None:
     return "portal"
 
 
+def masaustu_baslatma_komutu(dosya: str) -> list[str]:
+    """Masaüstü uygulamasını köprünün süreç grubunun (cgroup) DIŞINDA başlatan komut. Köprünün içinden `gio launch`
+    ile açılan Claude Desktop'un GPU, ağ ve sayfa süreçleri köprünün cgroup'unda kaldı; köprü yeniden başlayınca
+    systemd onları da öldürdü, uygulama kapandı (21.12.2026). KDE'nin kstart'ı uygulamayı systemd'nin kendi
+    birimi olarak başlatır ve hemen döner; yoksa systemd-run ile ayrı bir kapsam."""
+    kimlik = Path(dosya).stem
+    if shutil.which("kstart"):
+        return ["kstart", "--application", kimlik]
+    if shutil.which("systemd-run"):
+        return ["systemd-run", "--user", "--scope", "--quiet", "--collect",
+                f"--unit=app-atolye-{re.sub(r'[^A-Za-z0-9_-]', '-', kimlik)}-{uuid.uuid4().hex[:8]}",
+                "gio" if shutil.which("gio") else "gtk-launch", *(["launch", dosya] if shutil.which("gio") else [kimlik])]
+    return ["gio", "launch", dosya] if shutil.which("gio") else ["gtk-launch", kimlik]
+
+
+CGROUP_KOKU = Path("/sys/fs/cgroup")
+
+
+def _cgroup(pid: int) -> str | None:
+    try:
+        for satir in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
+            if satir.startswith("0::"):
+                return satir[3:]
+    except OSError:
+        pass
+    return None
+
+
+def _ppid(pid: int) -> int:
+    try:
+        return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _ortamda(pid: int, ad: bytes) -> bool:
+    try:
+        return any(x.startswith(ad + b"=") for x in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"))
+    except OSError:
+        return False
+
+
+def kopru_cgroup_kurtar() -> list[tuple[int, str]]:
+    """Köprünün cgroup'una düşmüş masaüstü uygulaması süreçlerini kendi yerlerine taşır (köprü yeniden başlayınca
+    onları öldürmesin). Ebeveyni başka bir cgroup'ta olan süreç ebeveyninin yanına gider (Claude Desktop'un zygote'u,
+    GPU ve ağ süreçleri); sahipsiz kalmış (systemd'ye devredilmiş) ve bir .desktop'tan başlatılmış (GIO_LAUNCHED_
+    DESKTOP_FILE) ya da başka bir uygulamanın klasöründen çalışan süreç de o uygulamanın yanına. Ajanların kendi
+    işleri (derleme, sunucu, terminal) köprüde kalır."""
+    kendi = _cgroup(os.getpid())
+    if not kendi or not (CGROUP_KOKU / kendi.lstrip("/") / "cgroup.procs").exists():
+        return []
+    yonetici = _ppid(os.getpid())  # systemd --user (servisin ebeveyni)
+    tasinan: list[tuple[int, str]] = []
+    for _ in range(6):
+        try:
+            pidler = [int(x) for x in (CGROUP_KOKU / kendi.lstrip("/") / "cgroup.procs").read_text().split()]
+        except (OSError, ValueError):
+            return tasinan
+        degisti = False
+        for pid in pidler:
+            if pid == os.getpid():
+                continue
+            ebeveyn = _ppid(pid)
+            hedef = None
+            if ebeveyn and ebeveyn not in (1, yonetici):
+                ecg = _cgroup(ebeveyn)
+                if ecg and ecg != kendi and "/app.slice/" in ecg:
+                    hedef = ecg
+            elif ebeveyn == yonetici:
+                try:
+                    klasor = str(Path(os.readlink(f"/proc/{pid}/exe")).parent)
+                except OSError:
+                    klasor = ""
+                hedef = next((cg for p_, cg in _uygulama_klasorleri().items() if klasor and p_ == klasor), None)
+                if hedef is None and _ortamda(pid, b"GIO_LAUNCHED_DESKTOP_FILE"):
+                    hedef = "yeni"
+            if not hedef:
+                continue
+            try:
+                if hedef == "yeni":
+                    subprocess.run(["busctl", "--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                                    "org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))",
+                                    f"app-atolye-kurtarilan-{pid}.scope", "fail", "1", "PIDs", "au", "1", str(pid), "0"],
+                                   capture_output=True, timeout=10, check=True)
+                else:
+                    (CGROUP_KOKU / hedef.lstrip("/") / "cgroup.procs").write_text(str(pid))
+                tasinan.append((pid, hedef))
+                degisti = True
+            except (OSError, subprocess.SubprocessError):
+                continue
+        if not degisti:
+            break
+    return tasinan
+
+
+def _uygulama_klasorleri() -> dict[str, str]:
+    """Kendi kapsamında (app.slice) çalışan uygulamaların program klasörü → cgroup'u."""
+    out: dict[str, str] = {}
+    for d in Path("/proc").iterdir():
+        if not d.name.isdigit():
+            continue
+        cg = _cgroup(int(d.name))
+        if not cg or "/app.slice/app-" not in cg or "atolye-kurtarilan" in cg:
+            continue
+        try:
+            klasor = str(Path(os.readlink(d / "exe")).parent)
+        except OSError:
+            continue
+        if klasor.startswith(("/usr/bin", "/bin", "/usr/local/bin")):
+            continue  # ortak klasör: hangi uygulamaya ait olduğu buradan anlaşılmaz
+        out.setdefault(klasor, cg)
+    return out
+
+
 # Telefondan açılıp yeniden başlatılabilen masaüstü yapay zekâ uygulamaları (.desktop kimliği, görünen ad). Bellek
 # dolup kapanan Claude Desktop'u ekran kontrolü olmadan geri açmak için (21.12.2026).
 MASAUSTU_AJANLARI = (("com.anthropic.Claude", "Claude Desktop"), ("chatgpt", "ChatGPT / Codex"),
@@ -2413,6 +2527,24 @@ def masaustu_ajan_surecleri(program: str) -> list[int]:
         if Path(arg[0].decode(errors="replace")).name == program and not any(a.startswith(b"--type=") for a in arg):
             out.append(int(d.name))
     return sorted(out)
+
+
+CLAUDE_DESKTOP_GUNLUGU = Path.home() / ".config" / "Claude" / "logs" / "main.log"
+# Claude Desktop'un çöktüğünü (kullanıcının kapatmadığını) gösteren günlük satırları
+CLAUDE_COKME_IZLERI = ("terminal crash loop", "process gone (reason=killed", "reason=crashed", "GPU process isn't usable",
+                       "render process gone")
+
+
+def claude_desktop_coktu_mu(yol: Path = CLAUDE_DESKTOP_GUNLUGU) -> bool:
+    """Son açılışından sonra günlüğünde çökme izi var mı (kullanıcı kapattıysa iz olmaz, yeniden açılmaz)."""
+    try:
+        with open(yol, "rb") as f:
+            f.seek(max(0, yol.stat().st_size - 131072))
+            son = f.read().decode(errors="replace")
+    except OSError:
+        return False
+    son = son.rsplit("Starting app", 1)[-1]
+    return any(iz in son for iz in CLAUDE_COKME_IZLERI)
 
 
 def masaustu_ajanlari() -> list[dict]:
@@ -5877,6 +6009,21 @@ YENILENDI=0
 if [ "$YENILE" = 1 ] && acik; then
   if systemctl --user is-active --quiet atolye-kopru.service 2>/dev/null; then
     chmod 644 "$YENI"; mv -f "$YENI" "$EVD/kopru/atolye_kopru.py"
+    # Bir ajan çalışıyorsa (derleme, test…) köprü şimdi yeniden başlamaz: işi ve çocuk süreçleri kesilmesin
+    # (21.12.2026: güncelleme çalışan derlemelerin ortasında köprüyü yeniden başlattı). Yeni dosya yerinde;
+    # köprü işler bitince kendisi yeniden başlar.
+    mesgul="$( (curl -s -m 3 "http://127.0.0.1:$PORT/mesgul" || python3 -c "import urllib.request as u;print(u.urlopen('http://127.0.0.1:$PORT/mesgul',timeout=3).read().decode())") 2>/dev/null)"
+    case "$mesgul" in
+      evet*)
+        : > "$EVD/kopru/.yeniden_bekliyor"
+        echo ATOLYE_DURUM=ertelendi
+        YENILE=ertelendi
+        ;;
+    esac
+  fi
+  if [ "$YENILE" = ertelendi ]; then
+    YENILENDI=1
+  elif systemctl --user is-active --quiet atolye-kopru.service 2>/dev/null; then
     systemctl --user restart atolye-kopru.service
     i=0; while ! acik && [ $i -lt 120 ]; do sleep 0.25; i=$((i+1)); done
     if ! acik; then
@@ -5931,7 +6078,7 @@ else
   kok="$HOME/projeler"; [ -d "$HOME/Projeler" ] && kok="$HOME/Projeler"
   if [ "$SERVIS" = 1 ] && command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
     mkdir -p "$HOME/.config/systemd/user"
-    printf '%s\n' '[Unit]' 'Description=Atölye köprüsü' '' '[Service]' "Environment=ATOLYE_KOK=$kok"       "ExecStart=$py $EVD/kopru/atolye_kopru.py --port $PORT" 'Restart=on-failure' 'RestartSec=5' 'RestartPreventExitStatus=4' ''       '[Install]' 'WantedBy=default.target' > "$HOME/.config/systemd/user/atolye-kopru.service"
+    printf '%s\n' '[Unit]' 'Description=Atölye köprüsü' '' '[Service]' "Environment=ATOLYE_KOK=$kok"       "ExecStart=$py $EVD/kopru/atolye_kopru.py --port $PORT" 'Restart=on-failure' 'RestartSec=5' 'RestartPreventExitStatus=4' 'MemoryHigh=45%' 'MemoryMax=65%' 'OOMScoreAdjust=300' ''       '[Install]' 'WantedBy=default.target' > "$HOME/.config/systemd/user/atolye-kopru.service"
     systemctl --user daemon-reload
     systemctl --user enable --now atolye-kopru.service >/dev/null 2>&1
     loginctl enable-linger "$(id -un)" >/dev/null 2>&1 && echo ATOLYE_LINGER=1 || echo ATOLYE_LINGER=0
@@ -7637,6 +7784,22 @@ HAFIZA_NOTU = (
 )
 
 
+MASAUSTU_NOTU = (
+    "Bu bilgisayarın masaüstünde iş yaparken: bir uygulamayı açmak için `kstart --application <.desktop kimliği>` "
+    "kullan (LifeOS'ta lifeos MCP'sinin app_open aracı); setsid, nohup, gio launch ya da gtk-launch ile açma: köprünün "
+    "içinden açılan uygulama köprü yeniden başlayınca kapanır. Kullanıcının uygulamalarının ve sisteminin ayarlarını "
+    "(ör. Claude Desktop'un ayarları) yalnız açıkça istediğinde değiştir; ne istediğinden emin değilsen dokunmadan "
+    "sor. Ağır işler (Gradle, Android derlemesi, ekran görüntüsü testleri) belleği doldurup masaüstünü kapatabilir: "
+    "Android emülatörü çalıştırma, aynı anda tek ağır iş çalıştır."
+)
+LIFEOS_NOTU = (
+    "Bu bilgisayar LifeOS: bilgisayarda bir şey yapmak (uygulama açmak, ekranı görmek, tıklamak, yazmak) için önce "
+    "lifeos MCP'sinin araçlarını kullan (app_open, screen_shot, screen_elements, screen_click, screen_type…); izin "
+    "penceresi çıkmaz. Kullanıcı bir iş isterse (hesap makinesi, not, takvim…) önce LifeOS'un kendi uygulamasını "
+    "kullan; paket kurmayı ancak öyle bir uygulama yoksa ve kullanıcı isterse öner."
+)
+
+
 def atolye_notu(o: "Oturum") -> str:
     """Kodlama oturumunun ajanına Atölye ortamı: kullanıcı neyi görür, çıktılar ona nasıl ulaşır."""
     if o.asistan or o.yanki or o.incelenen or o.istemci or isinstance(o, Yardimci) or o.mod == "inceleme":
@@ -7645,7 +7808,9 @@ def atolye_notu(o: "Oturum") -> str:
         return _t(ATOLYE_UZAK_NOTU)
     return (_t(ATOLYE_NOTU) + ("\n- " + _t(TASARIM_NOTU) + "\n- " + _t(HAFIZA_NOTU) if oturum_mcp_tanimi(o) else "")
             + ("" if TERMUX else "\n- " + _t(TELEFON_ADB_NOTU, dosya=str(EV / "telefon_adb")))
-            + ("\n- " + _t(TELEFON_MCP_NOTU) if telefon_mcp_tanimi(o) else ""))
+            + ("\n- " + _t(TELEFON_MCP_NOTU) if telefon_mcp_tanimi(o) else "")
+            + ("" if TERMUX or WINDOWS or not sys.platform.startswith("linux") else "\n- " + _t(MASAUSTU_NOTU))
+            + ("\n- " + _t(LIFEOS_NOTU) if not TERMUX and shutil.which("lifeos") else ""))
 
 
 def oturum_mcp_tanimi(o: "Oturum") -> dict[str, dict]:
@@ -11157,6 +11322,8 @@ class Kopru:
         istek = {"ev": "terminal_istek", "tid": t.id, "komut": komut, "neden": neden, "sunucu": o.sunucu,
                  "durum": "bekliyor"}
         o.yay(istek)
+        # ajan aracı iptal ederse (kullanıcı başka bir şey yazdı) bekleyiş biter, kart "iptal" olur
+        o.__dict__.setdefault("_terminal_bekleyen", []).append(bitti)
         try:
             kod = await asyncio.wait_for(asyncio.shield(bitti), 570)
         except asyncio.TimeoutError:
@@ -11166,6 +11333,11 @@ class Kopru:
         finally:
             if dinle in t.dinleyiciler:
                 t.dinleyiciler.remove(dinle)
+            with contextlib.suppress(ValueError):
+                o._terminal_bekleyen.remove(bitti)
+        if kod == "iptal":
+            o.yay({**istek, "durum": "iptal"})
+            return {"durum": "iptal", "metin": _t("İptal edildi.")}
         if kod is None:
             o.yay({**istek, "durum": "kapandi"})
             return {"durum": "kapandi", "metin": _t("Kullanıcı terminali komutu çalıştırmadan kapattı.")}
@@ -11542,8 +11714,7 @@ class Kopru:
                 return {"acilan": bulunan[1]}
             env = masaustu_ortami()
             # NO_AT_BRIDGE'siz: GTK uygulaması öğelerini yayınlasın (ekran_ogeleri onları görsün)
-            kod, out, err = await calistir(["gio", "launch", bulunan[0]] if shutil.which("gio")
-                                           else ["gtk-launch", Path(bulunan[0]).stem], sure=15,
+            kod, out, err = await calistir(masaustu_baslatma_komutu(bulunan[0]), sure=15,
                                            ortam={**{k: env[k] for k in env if os.environ.get(k) != env[k]},
                                                   "NO_AT_BRIDGE": None})
             if kod != 0:
@@ -11879,10 +12050,11 @@ class Kopru:
         elif surecler:
             return {"calisiyor": True, "acildi": False}
         env = masaustu_ortami()
-        komut = ["gio", "launch", str(dosya)] if shutil.which("gio") else ["gtk-launch", kimlik]
-        if shutil.which("systemd-run"):
-            komut = ["systemd-run", "--user", "--collect", "--quiet", f"--unit=atolye-{kimlik.replace('.', '-')}-"
-                     f"{int(time.time())}", *komut]
+        komut = masaustu_baslatma_komutu(str(dosya))
+        if komut[:2] == ["systemd-run", "--user"]:  # --scope ön planda kalır: beklenmez
+            subprocess.Popen(komut, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True, env={**os.environ, **env})
+            komut = ["true"]
         kod, out, err = await calistir(komut, sure=20, ortam={k: env[k] for k in env if os.environ.get(k) != env[k]})
         if kod != 0:
             raise RuntimeError(_t("Uygulama açılamadı: {e}", e=kisa((err or out).strip(), 300)))
@@ -12169,6 +12341,65 @@ class Kopru:
         else:
             raise ValueError(_t("bilinmeyen işlem: {op}", op=op))
         return {}
+
+    def mesgul(self) -> int:
+        """Çalışan ajan sayısı (yan oturumlar, kuyruk ve Yankı'nın işçileri dahil)."""
+        return sum(1 for o in self.oturumlar.values() if o.durum == "calisiyor")
+
+    async def claude_desktop_bekcisi(self):
+        """Claude Desktop çökerse (kullanıcı kapatmadıysa) yeniden açar ve haber verir; saatte en çok 3 kez."""
+        if TERMUX or WINDOWS or not sys.platform.startswith("linux"):
+            return
+        dosya = _desktop_dosyasi("com.anthropic.Claude")
+        program = _desktop_programi(dosya) if dosya else None
+        if not program:
+            return
+        onceki, acilislar = None, []
+        while True:
+            await asyncio.sleep(30)
+            try:
+                calisiyor = bool(await asyncio.to_thread(masaustu_ajan_surecleri, program))
+                if onceki and not calisiyor and await asyncio.to_thread(claude_desktop_coktu_mu):
+                    acilislar = [t for t in acilislar if time.time() - t < 3600]
+                    if len(acilislar) < 3:
+                        acilislar.append(time.time())
+                        await asyncio.sleep(3)
+                        await self.masaustu_ajani_ac("com.anthropic.Claude", False)
+                        metin = _t("Claude Desktop çöktü; Atölye yeniden açtı. Açık sohbetler kaldığı yerden sürer.")
+                        calisiyor = True
+                    else:
+                        metin = _t("Claude Desktop bir saatte üç kez çöktü; artık kendiliğinden açılmıyor. "
+                                   "Atölye'de başlangıç ekranından açabilirsin.")
+                    print(f"bekçi: {metin}", file=sys.stderr, flush=True)
+                    self.yayinla({"ev": "masaustu_ajani", "kimlik": "com.anthropic.Claude", "metin": metin})
+                    asyncio.create_task(self.bildir(_t("Atölye · Claude Desktop"), metin, "hata", zorla=False))
+                onceki = calisiyor
+            except Exception as e:  # noqa: BLE001
+                print(f"bekçi: {e}", file=sys.stderr, flush=True)
+
+    async def cgroup_bekcisi(self):
+        """Köprünün cgroup'una düşen masaüstü uygulamalarını (ajan setsid/nohup/gio ile açtıysa) yerlerine taşır."""
+        if TERMUX or WINDOWS or not sys.platform.startswith("linux") or not os.environ.get("INVOCATION_ID"):
+            return
+        while True:
+            try:
+                for pid, hedef in await asyncio.to_thread(kopru_cgroup_kurtar):
+                    print(f"cgroup: {pid} köprüden {hedef} yerine taşındı", file=sys.stderr, flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"cgroup: {e}", file=sys.stderr, flush=True)
+            await asyncio.sleep(20)
+
+    async def ertelenen_yeniden_baslama(self):
+        """Güncelleme bir ajan çalışırken geldiyse yeni dosya yerindedir: işler bitince köprü kendisi yeniden başlar."""
+        bekleyen = Path(__file__).resolve().with_name(".yeniden_bekliyor")
+        while True:
+            await asyncio.sleep(15)
+            if bekleyen.exists() and not self.mesgul() and not getattr(self, "_guncelleniyor", False):
+                with contextlib.suppress(OSError):
+                    bekleyen.unlink()
+                print("güncelleme: işler bitti, köprü yeniden başlıyor", file=sys.stderr, flush=True)
+                self._guncelleniyor = True
+                kendini_yeniden_baslat()
 
     def kopru_yaz(self, kopru: str, rehber: str | None):
         if any(o.durum == "calisiyor" for o in self.oturumlar.values()):
@@ -12755,6 +12986,12 @@ class Kopru:
             if not ana:
                 raise ValueError(_t("ana oturum bulunamadı"))
             return await self.kullaniciya_calistir(ana, str(m.get("komut") or ""), str(m.get("neden") or ""))
+        if op == "yan_terminal_iptal":
+            ana = self.oturumlar.get(m.get("ana") or "")
+            for f in list(getattr(ana, "_terminal_bekleyen", []) if ana else []):
+                if not f.done():
+                    f.set_result("iptal")
+            return {}
         if op == "yan_teslim":
             ana = self.oturumlar.get(m.get("ana") or "")
             if not ana:
@@ -14597,6 +14834,10 @@ class Kopru:
         if u.path == "/saglik":
             basliklar["Content-Type"] = "text/plain"
             return Response(200, "OK", basliklar, b"atolye " + SURUM.encode())
+        if u.path == "/mesgul":  # güncelleme betiği: köprü şimdi yeniden başlayabilir mi
+            basliklar["Content-Type"] = "text/plain"
+            n = self.mesgul()
+            return Response(200, "OK", basliklar, (f"evet {n}" if n else "hayir").encode())
         if u.path == "/istemci":
             # Atölye'nin Android izin ekranı: kullanıcı onaylayınca uygulamaya ayrı bir anahtar üretir.
             if not secrets.compare_digest(istek.headers.get("X-Atolye-Token", ""), self.token):
@@ -14697,6 +14938,10 @@ async def ana(port: int, token: str):
     zamanlayici = asyncio.create_task(k.zamanlayici())
     asyncio.get_running_loop().create_task(k.kuyruk_dongusu())
     asyncio.get_running_loop().create_task(k.hasat_dongusu())
+    asyncio.get_running_loop().create_task(k.ertelenen_yeniden_baslama())
+    asyncio.get_running_loop().create_task(k.cgroup_bekcisi())
+    asyncio.get_running_loop().create_task(k.claude_desktop_bekcisi())
+    asyncio.get_running_loop().create_task(asyncio.to_thread(kaynak_sinirlari))
     asyncio.get_running_loop().create_task(k.kimlik_dongusu())
     asyncio.get_running_loop().create_task(k.ts_dongusu())
     asyncio.get_running_loop().create_task(k.ts_dinleyici_dongusu())
@@ -15599,16 +15844,43 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
              "kullaniciya_calistir": "yan_terminal", "kullaniciya_gonder": "yan_teslim",
              "tasarim_goster": "yan_onizleme", "diyagram_goster": "yan_diyagram", "hafizaya_yaz": "yan_hafiza"}
 
-    def yaz(o):
-        sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
+    import threading
+    yazma = threading.Lock()
+    calisan: dict = {}  # istek kimliği → araç adı (iptal edilen terminal isteği köprüde de kapansın)
 
+    def yaz(o):
+        with yazma:
+            sys.stdout.write(json.dumps(o, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+    def cagri(no, prm):
+        try:
+            if prm.get("name") not in islem:
+                raise RuntimeError(_t("bilinmeyen araç"))
+            sonuc = asyncio.run(iste({"op": islem[prm["name"]], **(prm.get("arguments") or {})}))
+            if prm["name"] in ("incelet", "kullaniciya_calistir", "kullaniciya_gonder", "tasarim_goster", "diyagram_goster", "hafizaya_yaz") and isinstance(sonuc, dict) and sonuc.get("metin"):
+                metin, hata = sonuc["metin"], False  # rapor düz metin: ajan doğrudan okusun
+            else:
+                metin, hata = json.dumps(sonuc, ensure_ascii=False, indent=1) if sonuc else "tamam", False
+        except Exception as h:
+            metin, hata = str(h) or type(h).__name__, True
+        finally:
+            calisan.pop(no, None)
+        yaz({"jsonrpc": "2.0", "id": no, "result": {"content": [{"type": "text", "text": metin}], "isError": hata}})
+
+    # Her çağrı kendi iş parçacığında: kullanıcının terminalde çalıştırmasını bekleyen bir araç (dakikalarca sürer)
+    # sonraki çağrıları bekletmez (21.12.2026: asılı bir kullaniciya_calistir arkasında kullaniciya_gonder takıldı).
     for satir in sys.stdin:
         try:
             m = json.loads(satir)
         except ValueError:
             continue
         no, yontem = m.get("id"), m.get("method")
+        if yontem == "notifications/cancelled":
+            iptal = (m.get("params") or {}).get("requestId")
+            if calisan.get(iptal) == "kullaniciya_calistir":
+                threading.Thread(target=lambda: asyncio.run(iste({"op": "yan_terminal_iptal"})), daemon=True).start()
+            continue
         if no is None:
             continue
         if yontem == "initialize":
@@ -15619,17 +15891,8 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
             yaz({"jsonrpc": "2.0", "id": no, "result": {"tools": araclar}})
         elif yontem == "tools/call":
             prm = m.get("params") or {}
-            try:
-                if prm.get("name") not in islem:
-                    raise RuntimeError(_t("bilinmeyen araç"))
-                sonuc = asyncio.run(iste({"op": islem[prm["name"]], **(prm.get("arguments") or {})}))
-                if prm["name"] in ("incelet", "kullaniciya_calistir", "kullaniciya_gonder", "tasarim_goster", "diyagram_goster", "hafizaya_yaz") and isinstance(sonuc, dict) and sonuc.get("metin"):
-                    metin, hata = sonuc["metin"], False  # rapor düz metin: ajan doğrudan okusun
-                else:
-                    metin, hata = json.dumps(sonuc, ensure_ascii=False, indent=1) if sonuc else "tamam", False
-            except Exception as h:
-                metin, hata = str(h) or type(h).__name__, True
-            yaz({"jsonrpc": "2.0", "id": no, "result": {"content": [{"type": "text", "text": metin}], "isError": hata}})
+            calisan[no] = prm.get("name")
+            threading.Thread(target=cagri, args=(no, prm), daemon=True).start()
         elif yontem == "ping":
             yaz({"jsonrpc": "2.0", "id": no, "result": {}})
         else:
@@ -15640,6 +15903,11 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    "Bu bilgisayarın masaüstünde iş yaparken: bir uygulamayı açmak için `kstart --application <.desktop kimliği>` kullan (LifeOS'ta lifeos MCP'sinin app_open aracı); setsid, nohup, gio launch ya da gtk-launch ile açma: köprünün içinden açılan uygulama köprü yeniden başlayınca kapanır. Kullanıcının uygulamalarının ve sisteminin ayarlarını (ör. Claude Desktop'un ayarları) yalnız açıkça istediğinde değiştir; ne istediğinden emin değilsen dokunmadan sor. Ağır işler (Gradle, Android derlemesi, ekran görüntüsü testleri) belleği doldurup masaüstünü kapatabilir: Android emülatörü çalıştırma, aynı anda tek ağır iş çalıştır.": "When working on this computer's desktop: open an app with `kstart --application <.desktop id>` (on LifeOS, the lifeos MCP's app_open tool); don't open it with setsid, nohup, gio launch or gtk-launch: an app opened from inside the bridge closes when the bridge restarts. Change the settings of the user's apps and system (e.g. Claude Desktop's settings) only when they clearly ask; if you're not sure what they want, ask before touching anything. Heavy work (Gradle, Android builds, screenshot tests) can fill the memory and close the desktop: don't run an Android emulator, run one heavy job at a time.",
+    "Bu bilgisayar LifeOS: bilgisayarda bir şey yapmak (uygulama açmak, ekranı görmek, tıklamak, yazmak) için önce lifeos MCP'sinin araçlarını kullan (app_open, screen_shot, screen_elements, screen_click, screen_type…); izin penceresi çıkmaz. Kullanıcı bir iş isterse (hesap makinesi, not, takvim…) önce LifeOS'un kendi uygulamasını kullan; paket kurmayı ancak öyle bir uygulama yoksa ve kullanıcı isterse öner.": "This computer runs LifeOS: to do something on it (open an app, see the screen, click, type) use the lifeos MCP's tools first (app_open, screen_shot, screen_elements, screen_click, screen_type…); no permission window comes. When the user asks for something (calculator, notes, calendar…) use LifeOS's own app first; suggest installing a package only if there is no such app and the user wants it.",
+    "Claude Desktop çöktü; Atölye yeniden açtı. Açık sohbetler kaldığı yerden sürer.": "Claude Desktop crashed; Atölye opened it again. Open chats continue where they left off.",
+    "Claude Desktop bir saatte üç kez çöktü; artık kendiliğinden açılmıyor. Atölye'de başlangıç ekranından açabilirsin.": "Claude Desktop crashed three times in an hour; it's no longer reopened automatically. You can open it from Atölye's start screen.",
+    "Atölye · Claude Desktop": "Atölye · Claude Desktop",
     "Canlı masaüstü şimdilik yalnız LifeOS'ta (güncel lifeos paketiyle) çalışıyor.": "The live desktop works only on LifeOS for now (with an up-to-date lifeos package).",
     "Bilgisayar kontrolü açılamadı": "Computer control couldn't be turned on",
     "LifeOS ekran görüntüsü vermedi (lifeos paketini güncelle)": "LifeOS gave no picture (update the lifeos package)",
@@ -17074,6 +17342,37 @@ def windows_hazirla():
 
 
 GUNLUK: str | None = None
+
+
+# Köprünün (ve ajanlarının: derleme, test, Gradle…) belleği masaüstünü boğmasın. 21.12.2026: ajanın Android
+# derlemeleri köprüyü 10,9 GB'a, takası 6,5/8 GB'a çıkardı; Claude Desktop'un GPU süreci açılamadı, uygulama kapandı.
+# MemoryHigh'ta köprünün süreçleri yavaşlar ve belleğini geri verir, MemoryMax'ta en büyüğü (köprünün içinden)
+# kapanır; bellek yine biterse çekirdek önce köprünün süreçlerini seçer (oom_score_adj), masaüstünü değil.
+KOPRU_BELLEK = {"MemoryHigh": "45%", "MemoryMax": "65%"}
+KOPRU_OOM = 300
+
+
+def kaynak_sinirlari():
+    if TERMUX or WINDOWS or not sys.platform.startswith("linux"):
+        return
+    try:
+        with open("/proc/self/oom_score_adj", "r+") as f:
+            if int(f.read().strip() or 0) < KOPRU_OOM:
+                f.seek(0)
+                f.write(str(KOPRU_OOM))
+    except (OSError, ValueError):
+        pass
+    if not os.environ.get("INVOCATION_ID") or not shutil.which("systemctl"):
+        return  # systemd servisi değil (elle başlatılmış)
+    try:
+        birim = subprocess.run(["systemctl", "--user", "show", "-p", "Id", "-p", "MemoryHigh", "-p", "MemoryMax",
+                                "atolye-kopru.service"], capture_output=True, text=True, timeout=10).stdout
+        if "Id=atolye-kopru.service" not in birim or "MemoryHigh=infinity" not in birim:
+            return  # başka bir birim ya da sınır zaten konmuş (kullanıcının kendi değerine dokunulmaz)
+        subprocess.run(["systemctl", "--user", "set-property", "atolye-kopru.service",
+                        *(f"{k}={v}" for k, v in KOPRU_BELLEK.items())], capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def kendini_yeniden_baslat():

@@ -649,4 +649,5 @@ const Map<String, String> enAyarlar = {
   "Geri sil": "Backspace",
   "Başlat menüsü": "Start menu",
   "{m} masaüstünü canlı aç": "Open the {m} desktop live",
+  "İptal edildi; komut çalıştırılmadı": "Cancelled; the command wasn't run",
 };
