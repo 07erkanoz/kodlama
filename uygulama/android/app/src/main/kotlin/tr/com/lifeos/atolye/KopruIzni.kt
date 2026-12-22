@@ -19,8 +19,12 @@ import org.json.JSONObject
  * Atölye'nin projelerini, sunucularını ve oturumlarını göremez. İzin Atölye
  * Ayarlar > Bağlı uygulamalar'dan kaldırılır.
  *
- * Sonuç: RESULT_OK ile "port", "token", "surum"; olmazsa RESULT_CANCELED ile
- * "hata" (insan okuyabilir).
+ * İsteğe bağlı ekler (sdk/BELGE.md): "aciklama" (ne için), "ajanlar" ("claude,codex"), "model", "effort"
+ * (öneri; kullanıcı Ayarlar'dan değiştirir). "uyandir" = true: izin daha önce verildiyse sorulmaz, köprü
+ * kapalıysa başlatılır ve güncel port ile anahtar döner.
+ *
+ * Sonuç: RESULT_OK ile "port", "token", "surum", "protokol"; olmazsa RESULT_CANCELED ile
+ * "hata" (insan okuyabilir) ve "kod" (sabit: izin_verilmedi, kopru_kapali, kurulu_degil, gecersiz_istek).
  */
 class KopruIzni : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,27 +39,43 @@ class KopruIzni : Activity() {
         } catch (_: Exception) {
             paket
         }
+        if (intent.getBooleanExtra("uyandir", false)) {
+            iste(paket, etiket, true)
+            return
+        }
+        sor(paket, etiket)
+    }
+
+    private fun ek(ad: String, enCok: Int) =
+        (intent.getStringExtra(ad) ?: "").replace(Regex("\\s+"), " ").trim().take(enCok)
+
+    private fun sor(paket: String, etiket: String) {
+        val neden = ek("aciklama", 200).let { if (it.isEmpty()) "" else "“$it”\n\n" }
+        val adlar = mapOf("claude" to "Claude Code", "codex" to "Codex", "opencode" to "OpenCode", "agy" to "Antigravity")
+        val istenen = ek("ajanlar", 100).split(",").mapNotNull { adlar[it.trim()] }.ifEmpty { listOf("Claude Code", "Codex") }
+        val ajanlar = istenen.joinToString(", ")
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(Dil.m(this, "$etiket Atölye'ye bağlanmak istiyor", "$etiket wants to connect to Atölye"))
             .setMessage(
-                if (Dil.ingilizce(this))
-                    "$etiket will be able to ask Claude Code and Codex on this phone through Atölye's bridge. " +
+                neden + if (Dil.ingilizce(this))
+                    "$etiket will be able to ask $ajanlar on this phone through Atölye's bridge. " +
                         "It only sees its own chats; your projects, servers and chats in Atölye stay closed to it. " +
                         "$etiket will ask you about agent steps that need approval.\n\n" +
                         "You can revoke this any time in Atölye › Settings › Connected apps.\n\n$paket"
                 else
-                    "$etiket, telefondaki Claude Code ve Codex'e Atölye'nin köprüsü üzerinden soru " +
+                    "$etiket, telefondaki ajanlara ($ajanlar) Atölye'nin köprüsü üzerinden soru " +
                         "sorabilecek. Yalnız kendi sohbetlerini görür; Atölye'deki projelerin, sunucuların ve " +
                         "sohbetlerin ona kapalıdır. Ajanların onay isteyen adımlarını $etiket sana sorar.\n\n" +
                         "İzni istediğin zaman Atölye › Ayarlar › Bağlı uygulamalar'dan kaldırabilirsin.\n\n$paket",
             )
-            .setPositiveButton(Dil.m(this, "İzin ver", "Allow")) { _, _ -> izinVer(paket, etiket) }
-            .setNegativeButton(Dil.m(this, "Reddet", "Deny")) { _, _ -> bitir(null, Dil.m(this, "Kullanıcı izin vermedi.", "The user denied permission.")) }
-            .setOnCancelListener { bitir(null, Dil.m(this, "Kullanıcı izin vermedi.", "The user denied permission.")) }
+            .setPositiveButton(Dil.m(this, "İzin ver", "Allow")) { _, _ -> iste(paket, etiket, false) }
+            .setNegativeButton(Dil.m(this, "Reddet", "Deny")) { _, _ -> bitir(null, Dil.m(this, "Kullanıcı izin vermedi.", "The user denied permission."), "izin_verilmedi") }
+            .setOnCancelListener { bitir(null, Dil.m(this, "Kullanıcı izin vermedi.", "The user denied permission."), "izin_verilmedi") }
             .show()
     }
 
-    private fun izinVer(paket: String, etiket: String) {
+    /** Köprüden uygulamanın anahtarını ister. [yalnizVarsa]: izin verilmemişse sormaya döner. */
+    private fun iste(paket: String, etiket: String, yalnizVarsa: Boolean) {
         val tercihler = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
         val anaAnahtar = tercihler.getString("flutter.token", null)
         val port = try {
@@ -64,25 +84,27 @@ class KopruIzni : Activity() {
             8765L
         }
         if (anaAnahtar.isNullOrEmpty()) {
-            bitir(null, Dil.m(this, "Atölye henüz kurulmamış: Atölye'yi açıp köprüyü kur.", "Atölye is not set up yet: open Atölye and set up the bridge."))
+            bitir(null, Dil.m(this, "Atölye henüz kurulmamış: Atölye'yi açıp köprüyü kur.", "Atölye is not set up yet: open Atölye and set up the bridge."), "kurulu_degil")
             return
         }
         Thread {
             val sonuc = try {
                 val adres = URL(
                     "http://127.0.0.1:$port/istemci?paket=" + URLEncoder.encode(paket, "UTF-8") +
-                        "&etiket=" + URLEncoder.encode(etiket, "UTF-8"),
+                        "&etiket=" + URLEncoder.encode(etiket, "UTF-8") +
+                        (if (yalnizVarsa) "&yalniz_varsa=1" else "") +
+                        listOf("aciklama" to 200, "ajanlar" to 100, "model" to 80, "effort" to 20)
+                            .map { it.first to ek(it.first, it.second) }.filter { it.second.isNotEmpty() }
+                            .joinToString("") { "&${it.first}=" + URLEncoder.encode(it.second, "UTF-8") },
                 )
-                val b = adres.openConnection() as HttpURLConnection
-                b.connectTimeout = 4000
-                b.readTimeout = 8000
-                b.setRequestProperty("X-Atolye-Token", anaAnahtar)
+                val b = baglan(adres, anaAnahtar)
                 val kod = b.responseCode
                 val govde = (if (kod in 200..299) b.inputStream else b.errorStream)
                     ?.bufferedReader()?.use { it.readText() } ?: ""
                 b.disconnect()
                 when {
                     kod in 200..299 -> JSONObject(govde)
+                    kod == 410 -> null
                     kod == 404 -> throw Exception(
                         Dil.m(this, "Atölye köprüsü eski: Atölye'yi açıp köprüyü güncelle.", "Atölye's bridge is outdated: open Atölye and update the bridge."),
                     )
@@ -94,26 +116,62 @@ class KopruIzni : Activity() {
                 e
             }
             runOnUiThread {
-                if (sonuc is JSONObject) {
+                if (sonuc == null) {
+                    sor(paket, etiket) // uyandırma istendi ama izin yok (ya da kaldırılmış)
+                } else if (sonuc is JSONObject) {
                     bitir(
                         Intent()
                             .putExtra("port", port.toInt())
                             .putExtra("token", sonuc.getString("token"))
-                            .putExtra("surum", sonuc.optString("surum")),
+                            .putExtra("surum", sonuc.optString("surum"))
+                            .putExtra("protokol", sonuc.optInt("protokol", 0)),
                         null,
                     )
                 } else {
-                    bitir(null, (sonuc as Exception).message ?: Dil.m(this, "bağlanılamadı", "could not connect"))
+                    bitir(null, (sonuc as Exception).message ?: Dil.m(this, "bağlanılamadı", "could not connect"), "kopru_kapali")
                 }
             }
         }.start()
     }
 
-    private fun bitir(veri: Intent?, hata: String?) {
+    /** Köprüye bağlanır; kapalıysa Termux'ta başlatıp açılmasını bekler (en çok 25 sn). */
+    private fun baglan(adres: URL, anahtar: String): HttpURLConnection {
+        fun dene() = (adres.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 4000
+            readTimeout = 8000
+            setRequestProperty("X-Atolye-Token", anahtar)
+            connect()
+        }
+        try {
+            return dene()
+        } catch (e: java.io.IOException) {
+            if (!kopruyuBaslat()) throw e
+            for (i in 1..25) {
+                Thread.sleep(1000)
+                try { return dene() } catch (_: java.io.IOException) {}
+            }
+            throw e
+        }
+    }
+
+    private fun kopruyuBaslat(): Boolean = try {
+        androidx.core.content.ContextCompat.startForegroundService(this, Intent().apply {
+            setClassName("com.termux", "com.termux.app.RunCommandService")
+            action = "com.termux.RUN_COMMAND"
+            putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/atolye-kopru")
+            putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
+            putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
+        })
+        true
+    } catch (_: Exception) {
+        false // Termux yok ya da komut izni verilmemiş
+    }
+
+    private fun bitir(veri: Intent?, hata: String?, kod: String = "gecersiz_istek") {
         if (veri != null) {
             setResult(RESULT_OK, veri)
         } else {
-            setResult(RESULT_CANCELED, Intent().putExtra("hata", hata))
+            setResult(RESULT_CANCELED, Intent().putExtra("hata", hata).putExtra("kod", kod))
         }
         finish()
     }

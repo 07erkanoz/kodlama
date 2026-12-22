@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="ekran_hizmeti_ad">Atölye phone control</string>
-    <string name="ekran_hizmeti_aciklama">With your approval, agents in Atölye (Claude, Codex…) can see the screen, read its elements, tap, scroll and type. Nothing happens while "Computer control" is off in Atölye or until you approve.</string>
+    <string name="ekran_hizmeti_aciklama">With your approval, agents in Atölye (Claude, Codex…) can see the screen, read its elements, tap, scroll and type. Nothing happens while "Computer control" is off in Atölye or until you approve. While you connect the phone (adb) it also reads the pairing code in Settings.</string>
 </resources>

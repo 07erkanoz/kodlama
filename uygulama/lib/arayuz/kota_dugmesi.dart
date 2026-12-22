@@ -2,44 +2,32 @@ import 'package:flutter/material.dart';
 
 import '../ekran/oturum_listesi.dart';
 import '../model/calisma.dart';
+import '../model/kota.dart';
 import '../dil/dil.dart';
 import 'ortak.dart';
 
 /// Telefonun üst çubuğunda kullanım: en dolu sınırın yüzdesini gösteren küçük
-/// bir halka. Dokununca bütün sınırlar (Claude, Codex; birden çok makine varsa
-/// her makineninki) alttan açılan bir panelde görünür.
+/// bir halka. Dokununca bütün sınırlar alttan açılan bir panelde görünür; başka
+/// bir makinede başka bir hesap varsa onunkiler de.
 class KotaDugmesi extends StatelessWidget {
   const KotaDugmesi({super.key, required this.calisma});
   final Calisma calisma;
 
-  /// Halkada 5 saatlik sınırların en dolusu; haftalık bir sınır %90'ı
-  /// geçtiyse o (daha acil). Sıfırlanmış sınırlar 0 sayılır.
-  static int _enCok(Map<String, List<dynamic>> kotalar) {
-    var kisa = 0, uzun = 0;
-    for (final l in kotalar.values) {
-      for (final p in l.whereType<Map>()) {
-        final k = kotaYuzdesi(p);
-        if (kisaKota(p)) {
-          if (k > kisa) kisa = k;
-        } else if (k > uzun) {
-          uzun = k;
-        }
-      }
-    }
-    return uzun >= 90 && uzun > kisa ? uzun : kisa;
-  }
-
   @override
   Widget build(BuildContext context) {
     final r = Theme.of(context).colorScheme;
-    final en = _enCok(calisma.kotalar);
+    // Sol menüdeki özetle ve kullanım sayfasıyla aynı kural: en dolu sınır.
+    final sinir = enDoluSinir(calisma.guncelKotalar);
+    final en = sinir == null ? 0 : kotaYuzdesi(sinir.pencere);
     final renk = en >= 90
         ? r.error
         : en >= 70
         ? const Color(0xFFF59E0B)
         : r.primary;
     return IconButton(
-      tooltip: tx('Kullanım sınırları · 5 saatlik %{n}', {'n': en}),
+      tooltip: sinir == null
+          ? tx('Kullanım sınırları')
+          : '${ajanAdi(sinir.ajan)} · ${sinir.pencere['ad']} · ${tx('%{n}', {'n': en})}',
       onPressed: () => _ac(context),
       icon: SizedBox.square(
         dimension: 26,
@@ -78,7 +66,9 @@ class KotaDugmesi extends StatelessWidget {
             final t = Theme.of(context);
             final digerleri = [
               for (final m in calisma.arkaMakineler.values)
-                if (m.kotalar.isNotEmpty) m,
+                if (farkliHesaplar(calisma.kotalar, m.kotalar) case final k
+                    when k.isNotEmpty)
+                  (ad: m.ad, kotalar: k),
             ];
             return SingleChildScrollView(
               padding: const EdgeInsets.only(bottom: 12),
@@ -104,10 +94,7 @@ class KotaDugmesi extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          for (final ajan in [
-                            for (final a in ['claude', 'codex'])
-                              if (m.kotalar.containsKey(a)) a,
-                          ])
+                          for (final ajan in kotaSirasi(m.kotalar))
                             for (final p in m.kotalar[ajan]!.whereType<Map>())
                               KotaSatiri(ajan: ajan, p: p),
                         ],

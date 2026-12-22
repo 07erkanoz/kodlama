@@ -50,4 +50,33 @@ void main() {
       ),
     );
   });
+
+  test('ayarlar başka makineye ayrı bağlanır, etkin makine değişmez', () async {
+    final c = await kur();
+    c.ayarlar.kopruProfilleri = [
+      {
+        'id': 'p1',
+        'ad': 'ofis',
+        'ts_adres': '127.0.0.1',
+        'ts_port': port,
+        'token': token,
+      },
+    ];
+    final onceki = c.istemci;
+    final h = c.hedefCalismasi('p1');
+    for (var i = 0; i < 100 && !h.yetenek('uygulama_izni'); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(h.baglanti, BaglantiDurumu.bagli);
+    expect(h.yetenek('uygulama_izni'), isTrue);
+    expect(
+      (c.etkinMakine, c.profil, c.ayarlar.etkinProfil),
+      ('yerel', null, null),
+    );
+    expect(c.istemci, same(onceki));
+    expect(c.hedefCalismasi('p1'), same(h));
+    c.hedefleriKapat();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(h.istemci.durum.value, isNot(BaglantiDurumu.bagli));
+  }, skip: port == null ? 'deneme köprüsü yok' : false);
 }

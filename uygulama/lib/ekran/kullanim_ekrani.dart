@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../arayuz/ortak.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
-import 'oturum_listesi.dart' show KotaSatiri;
+import 'oturum_listesi.dart' show KotaSinirlari;
 
 /// Kullanım: güncel kota pencereleri, son günlerin tur/jeton grafiği ve
 /// toplamlar (oturum kayıtlarından; Claude'un maliyeti API karşılığıdır).
@@ -56,20 +56,13 @@ class _KullanimEkraniState extends State<KullanimEkrani> {
             for (final g in d['gunler'] as List)
               (g as Map).cast<String, dynamic>(),
           ];
-          final kotalar = (d['kotalar'] as Map? ?? {}).cast<String, dynamic>();
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              if (kotalar.isNotEmpty) ...[
+              if (widget.calisma.guncelKotalar.isNotEmpty) ...[
                 Text(tx('Kullanım sınırları'), style: t.textTheme.titleSmall),
                 const SizedBox(height: 8),
-                // Claude ve Codex önce; köprünün okuduğu diğerleri (Antigravity) ardından.
-                for (final a in [
-                  ..._ajanlar.where(kotalar.containsKey),
-                  ...kotalar.keys.where((k) => !_ajanlar.contains(k)),
-                ])
-                  for (final p in (kotalar[a] as List? ?? const []).cast<Map>())
-                    KotaSatiri(ajan: a, p: p),
+                KotaSinirlari(calisma: widget.calisma),
                 const SizedBox(height: 16),
               ],
               Row(
@@ -94,6 +87,17 @@ class _KullanimEkraniState extends State<KullanimEkrani> {
                     onSelectionChanged: (s) => setState(() => _olcu = s.first),
                   ),
                 ],
+              ),
+              Text(
+                tx(
+                  'Yalnız Atölye\'nin {m} üzerindeki sohbetleri. Yukarıdaki '
+                  'sınırlar hesabının tamamıdır: Claude Desktop, terminal ve '
+                  'öteki cihazlardaki kullanım da oraya yazılır.',
+                  {'m': widget.calisma.kopruEtiketi},
+                ),
+                style: t.textTheme.bodySmall?.copyWith(
+                  color: r.onSurfaceVariant,
+                ),
               ),
               const SizedBox(height: 12),
               _Grafik(gunler: gunler, olcu: _olcu),

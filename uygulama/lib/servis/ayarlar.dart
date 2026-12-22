@@ -138,6 +138,13 @@ class Ayarlar {
   /// Claude/Codex telefonu kullanabilir (ör. sesle "WhatsApp'ı aç").
   bool get telefonuAjanlaraAc => _p.getBool('telefonuAjanlaraAc') ?? false;
   set telefonuAjanlaraAc(bool v) => _p.setBool('telefonuAjanlaraAc', v);
+
+  /// Telefonun adb'siyle hep açık tutulacağı makine (köprü profilinin kimliği):
+  /// Wi-Fi ya da köprü kopsa da Atölye bağlantıyı kendisi geri kurar. null: kapalı.
+  String? get adbHedef => _p.getString('adbHedef');
+  set adbHedef(String? v) =>
+      v == null ? _p.remove('adbHedef') : _p.setString('adbHedef', v);
+
   bool get yanki => _p.getBool('yanki') ?? false;
   set yanki(bool v) => _p.setBool('yanki', v);
   String get yankiIsci => _p.getString('yankiIsci') ?? 'claude';

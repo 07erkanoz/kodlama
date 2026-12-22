@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Android 11+: Atölye kurulu mu görülebilsin. Uygulamanın manifestine kendiliğinden katılır. -->
+    <queries>
+        <package android:name="tr.com.lifeos.atolye"/>
+    </queries>
+</manifest>

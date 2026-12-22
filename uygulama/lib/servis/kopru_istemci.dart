@@ -224,6 +224,9 @@ class KopruIstemci {
     'derleme_baslat',
     'derleme_indir',
     'kopru_guncelle',
+    'adb_kur',
+    'adb_esle',
+    'adb_baglan',
     'mcp_ekle',
   };
 

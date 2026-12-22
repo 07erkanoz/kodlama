@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../ekran/oturum_arama.dart';
 import '../ekran/widget_ayarlari.dart';
-import '../arayuz/ortak.dart' show kotaYuzdesi;
+import 'kota.dart';
 import '../servis/bildirim.dart';
 import '../servis/kopru_istemci.dart';
 import 'bildirim_yoneticisi.dart';
@@ -123,12 +123,7 @@ class WidgetYoneticisi {
     // Kota: her ajanın en dolu penceresi.
     final kota = <String, dynamic>{};
     for (final a in const ['claude', 'codex']) {
-      Map? enDolu;
-      for (final p in (c.kotalar[a] ?? const []).whereType<Map>()) {
-        if (enDolu == null || kotaYuzdesi(p) > kotaYuzdesi(enDolu)) {
-          enDolu = p;
-        }
-      }
+      final enDolu = enDoluKota(c.guncelKotalar, a);
       if (enDolu != null) {
         kota[a] = {
           'yuzde': kotaYuzdesi(enDolu),

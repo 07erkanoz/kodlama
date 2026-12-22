@@ -7,6 +7,7 @@ import 'dil/dil.dart';
 import 'arayuz/tam_ekran.dart';
 import 'arayuz/tema.dart';
 import 'ekran/ana_ekran.dart';
+import 'ekran/uygulama_izni.dart';
 import 'ekran/kurulum_ekrani.dart';
 import 'ekran/paylasim_yoneticisi.dart';
 import 'model/bildirim_yoneticisi.dart';
@@ -54,11 +55,15 @@ class _AtolyeUygulamasiState extends State<AtolyeUygulamasi>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (_kurulumBitti) widget.calisma.baslat();
+    _uygulamaIzni = UygulamaIzniDinleyici(widget.calisma, widget.gezgin);
   }
+
+  late final UygulamaIzniDinleyici _uygulamaIzni;
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _uygulamaIzni.dispose();
     super.dispose();
   }
 

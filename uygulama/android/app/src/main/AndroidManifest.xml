@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Köprü 127.0.0.1 üzerinde; dışarıya ağ: indirme sayfaları ve sesli konuşmanın WebRTC bağlantısı. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Termux'un tanımladığı izin: kullanıcı onaylarsa Termux'ta komut çalıştırılabilir. -->
@@ -23,6 +24,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <!-- Telefonu adb'ye bağlama: kablosuz hata ayıklamayı Atölye yeniden açabilsin. Android bunu kurarken vermez;
+         kullanıcı telefonunu ilk kez bağlayınca köprü adb ile verir. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions"/>
     <!-- Kullanıcı isterse pil kısıtlamasından muaf tutulmak için sistemin sorusunu açar. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <!-- Telefon kontrolü: ajan bir uygulamayı adıyla açabilsin (Android 11+ diğer uygulamaları ancak böyle görür). -->
@@ -96,6 +100,9 @@
         </service>
         <receiver
             android:name=".OnayAlici"
+            android:exported="false" />
+        <receiver
+            android:name=".AdbKodAlici"
             android:exported="false" />
         <!-- Ana ekran widget'ı: iki kayıt (küçük 2×2, ayrıntılı 4×3); ikisi de serbestçe boyutlanır. -->
         <receiver

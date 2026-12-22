@@ -39,7 +39,8 @@ import kotlin.math.roundToInt
  * Kullanıcı Ayarlar > Erişilebilirlik'ten açar; Atölye'deki "Bilgisayar kontrolü" de açık olmalı ve
  * her sohbette ilk kullanımda onay kartı çıkar. Hizmet yalnız istendiğinde iş yapar; dinlediği pencere
  * olaylarından yalnız son olayın zamanını tutar (eylemden sonra ekranın durulduğunu anlamak için, sabit
- * beklemeler yerine). Olayların içeriği okunmaz, saklanmaz.
+ * beklemeler yerine). Olayların içeriği okunmaz, saklanmaz. Tek istisna: kullanıcı "Telefonu bağla"ya basınca
+ * birkaç dakika Ayarlar'ın adb eşleştirme penceresindeki kod beklenir (AdbEsleme).
  */
 class EkranHizmeti : AccessibilityService() {
     companion object {
@@ -206,6 +207,7 @@ class EkranHizmeti : AccessibilityService() {
         val simdi = SystemClock.uptimeMillis()
         sonOlay = simdi
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) sonPencere = simdi
+        if (AdbEsleme.bekliyor) AdbEsleme.tara(this)
     }
 
     /** Sayfa geçiş animasyonunun süresi (ms): kullanıcının animasyon ölçeğine göre; kapalıysa 0. */
@@ -457,6 +459,7 @@ class EkranKanali(private val etkinlik: Activity, haberci: BinaryMessenger) {
     init {
         val kanal = MethodChannel(haberci, "atolye/ekran")
         EkranHizmeti.durdurulunca = { etkinlik.runOnUiThread { kanal.invokeMethod("durdur", null) } }
+        AdbEsleme.kanal = kanal
         kanal.setMethodCallHandler { call, result ->
             fun bitir(deger: Any?, hata: String?) = etkinlik.runOnUiThread {
                 if (hata != null) result.error("ekran", hata, null) else result.success(deger)
@@ -470,19 +473,31 @@ class EkranKanali(private val etkinlik: Activity, haberci: BinaryMessenger) {
                 result.success(true)
                 return@setMethodCallHandler
             }
-            if (call.method == "gelistiriciAc") {
-                // Kablosuz hata ayıklamanın eşleştirme kodu penceresi Ayarlar arka plana düşünce kapanır:
-                // bölünmüş ekrandaysa Ayarlar yan tarafta açılsın, kod Atölye'ye yazılırken görünsün.
-                val niyet = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
-                try {
-                    etkinlik.startActivity(niyet)
-                    result.success(true)
-                } catch (e: Exception) {
-                    etkinlik.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    result.success(false)
+            when (call.method) {
+                "adbEslemeBasla" -> {
+                    val acildi = try { AdbEsleme.basla(etkinlik) } catch (_: Exception) { false }
+                    // Geliştirici seçenekleri kapalı: "Yapı numarası"nın olduğu sayfa açılır.
+                    if (!acildi) try {
+                        etkinlik.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {}
+                    result.success(acildi)
+                    return@setMethodCallHandler
                 }
-                return@setMethodCallHandler
+                "adbEslemeSonuc" -> {
+                    AdbEsleme.sonuc(etkinlik.applicationContext, call.argument<Boolean>("tamam") == true,
+                        call.argument<String>("metin") ?: "")
+                    result.success(true)
+                    return@setMethodCallHandler
+                }
+                "adbEslemeVazgec" -> {
+                    AdbEsleme.vazgec(etkinlik.applicationContext)
+                    result.success(true)
+                    return@setMethodCallHandler
+                }
+                "kablosuzHataAyiklama" -> {
+                    result.success(AdbEsleme.kablosuzAc(etkinlik.applicationContext, call.argument<Boolean>("ac") == true))
+                    return@setMethodCallHandler
+                }
             }
             val h = EkranHizmeti.etkin
             if (h == null) {

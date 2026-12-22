@@ -14,6 +14,7 @@ import '../arayuz/ssh_hatasi.dart';
 import '../arayuz/yanki/yanki_paneli.dart';
 import '../model/calisma.dart';
 import '../model/kurulum.dart';
+import '../model/telefon_adb.dart';
 import '../model/istemler.dart';
 import '../servis/bildirim.dart';
 import '../servis/guncelleme.dart';
@@ -54,7 +55,113 @@ class AyarlarEkrani extends StatefulWidget {
   State<AyarlarEkrani> createState() => _AyarlarEkraniState();
 }
 
+/// Ayarların hangi makineyi düzenlediği üstteki düğmelerle seçilir; sohbetlerin
+/// makinesi değişmez. Seçim ayarlardan çıkana dek bütün sayfalarda geçerlidir.
 class _AyarlarEkraniState extends State<AyarlarEkrani> {
+  Calisma get ana => widget.calisma.ana;
+
+  /// Ayarların ilk açılan sayfası mı (kapanınca öteki makinelere açılan
+  /// bağlantılar bırakılır).
+  late final bool _ilk;
+
+  /// Uygulamanın kendi ayarları: makineyle ilgisi yok.
+  bool get _makinesiz =>
+      const ['gorunum', 'ses'].contains(widget.kategori) ||
+      ana.makineListesi.length < 2;
+
+  static final _acik = Expando<int>();
+
+  @override
+  void initState() {
+    super.initState();
+    final n = _acik[ana] ?? 0;
+    _ilk = n == 0;
+    _acik[ana] = n + 1;
+  }
+
+  @override
+  void dispose() {
+    final a = ana;
+    _acik[a] = (_acik[a] ?? 1) - 1;
+    // Çerçeve bitsin: alttaki sayfalar dinlemeyi bırakmadan bağlantı kapanmasın.
+    if (_ilk) Future.microtask(a.hedefleriKapat);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: ana,
+    builder: (context, _) {
+      final c = _makinesiz ? ana : ana.hedefCalismasi(ana.ayarHedefi);
+      return _AyarSayfasi(
+        key: ObjectKey(c),
+        calisma: c,
+        kategori: widget.kategori,
+        sunucuDene: widget.sunucuDene,
+        secici: _makinesiz ? null : _MakineSecici(ana: ana),
+      );
+    },
+  );
+}
+
+class _MakineSecici extends StatelessWidget implements PreferredSizeWidget {
+  const _MakineSecici({required this.ana});
+  final Calisma ana;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(52);
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 52,
+    child: ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      children: [
+        for (final (id, ad) in ana.makineListesi)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              avatar: Icon(
+                id != 'yerel'
+                    ? Icons.computer
+                    : Termux.destekleniyor
+                    ? Icons.smartphone
+                    : Icons.home_outlined,
+                size: 18,
+              ),
+              showCheckmark: false,
+              label: Text(ad),
+              tooltip: tx('{m} için ayarlar; sohbetlerin yerinde kalır', {
+                'm': ad,
+              }),
+              selected: id == ana.ayarHedefi,
+              onSelected: (_) => ana.ayarHedefi = id,
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+class _AyarSayfasi extends StatefulWidget {
+  const _AyarSayfasi({
+    super.key,
+    required this.calisma,
+    this.kategori,
+    this.sunucuDene,
+    this.secici,
+  });
+  final Calisma calisma;
+  final String? kategori;
+  final String? sunucuDene;
+  final PreferredSizeWidget? secici;
+
+  @override
+  State<_AyarSayfasi> createState() => _AyarSayfasiState();
+}
+
+class _AyarSayfasiState extends State<_AyarSayfasi> {
   Map<String, dynamic>? _gh;
   Map<String, dynamic>? _ssh;
   Map<String, dynamic>? _araclar;
@@ -79,6 +186,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
       <String>{}; // köprüde kurulum durumu sorulan sunucular
   String? _calisan;
 
+  /// Ayarları düzenlenen makinenin çalışması.
   Calisma get c => widget.calisma;
 
   /// Bu sayfa [kategori]'yi gösteriyor mu?
@@ -88,7 +196,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   Future<void> _kategoriAc(String kimlik) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => AyarlarEkrani(calisma: c, kategori: kimlik),
+        builder: (_) => AyarlarEkrani(calisma: c.ana, kategori: kimlik),
       ),
     );
     if (mounted) await _yukle();
@@ -132,7 +240,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
   Widget _kategoriListesi(ThemeData t) {
     final r = t.colorScheme;
     return Scaffold(
-      appBar: AppBar(title: Text(tx('Ayarlar'))),
+      appBar: AppBar(title: Text(tx('Ayarlar')), bottom: widget.secici),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
         children: [
@@ -439,7 +547,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
         .firstOrNull;
     if (kategori == null) return _kategoriListesi(t);
     return Scaffold(
-      appBar: AppBar(title: Text(kategori.ad)),
+      appBar: AppBar(title: Text(kategori.ad), bottom: widget.secici),
       body: ListView(
         // Köprü değişince (makine seçimi) ya da bağlantı kurulunca kendi verisini
         // yükleyen bölümler (bilgisayar kontrolü, bağlı uygulamalar…) baştan
@@ -579,7 +687,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                               ],
                             ),
                     ),
-                  if (_k('baglanti')) _KopruProfilleriBolumu(calisma: c),
+                  if (_k('baglanti')) _KopruProfilleriBolumu(calisma: c.ana),
                   if (_k('baglanti') &&
                       c.profil == null &&
                       c.yetenek('kimlik_kanali'))
@@ -634,15 +742,29 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                   if (_k('otomasyon')) _IstemlerBolumu(calisma: c),
                   if (_k('ajanlar') && c.yetenek('proje_izni'))
                     _ProjeIzinleriBolumu(calisma: c),
-                  if (_k('ajanlar') && c.yetenek('dis_istemci'))
-                    _BagliUygulamalarBolumu(calisma: c),
+                  // Telefonda önce telefonun kendi uygulamaları (hangi makine
+                  // seçili olursa olsun), sonra seçili makineninkiler.
+                  if (_k('ajanlar'))
+                    for (final m in {
+                      if (Termux.destekleniyor) 'yerel',
+                      c.profil?['id'] as String? ?? 'yerel',
+                    })
+                      ListenableBuilder(
+                        listenable: c.ana.hedefCalismasi(m),
+                        builder: (context, _) {
+                          final y = c.ana.hedefCalismasi(m);
+                          return y.yetenek('dis_istemci')
+                              ? _BagliUygulamalarBolumu(
+                                  key: ObjectKey(y.istemci),
+                                  calisma: y,
+                                )
+                              : const SizedBox.shrink();
+                        },
+                      ),
                   if (_k('ajanlar') && c.yetenek('ekran'))
                     _BilgisayarKontroluBolumu(calisma: c),
-                  if (_k('ajanlar') &&
-                      Termux.destekleniyor &&
-                      c.profil != null &&
-                      c.yetenek('telefon_adb'))
-                    _TelefonAdbBolumu(calisma: c),
+                  if (_k('ajanlar') && Termux.destekleniyor)
+                    _TelefonAdbBolumu(calisma: c.ana),
                   if (_k('otomasyon'))
                     _Bolum(
                       simge: Icons.schedule_outlined,
@@ -810,7 +932,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
                       ),
                     ),
                   if (_k('uygulama') && Termux.destekleniyor)
-                    _GuncellemeBolumu(calisma: c),
+                    _GuncellemeBolumu(calisma: c.ana),
                   if (_k('uygulama')) _kopruBolumu(t),
                 ],
               ),
@@ -3763,11 +3885,12 @@ class _BilgisayarKontroluBolumuState extends State<_BilgisayarKontroluBolumu> {
   /// Bilgisayardaki köprüye bağlı telefon: oradaki ajanlara açılabilir.
   bool get _uzaktanTelefon =>
       EkranHizmeti.destekleniyor &&
-      widget.calisma.profil != null &&
-      widget.calisma.yetenek('telefon_ajan');
+      widget.calisma.ana.profil != null &&
+      widget.calisma.ana.yetenek('telefon_ajan');
 
   Widget _telefonuAc(ThemeData t, bool hizmetAcik) {
-    final c = widget.calisma;
+    // Telefonu, sohbetlerin açık olduğu makinenin ajanları kullanır.
+    final c = widget.calisma.ana;
     final acik = c.ayarlar.telefonuAjanlaraAc;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3958,7 +4081,7 @@ class _BilgisayarKontroluBolumuState extends State<_BilgisayarKontroluBolumu> {
 }
 
 class _BagliUygulamalarBolumu extends StatefulWidget {
-  const _BagliUygulamalarBolumu({required this.calisma});
+  const _BagliUygulamalarBolumu({super.key, required this.calisma});
   final Calisma calisma;
 
   @override
@@ -4092,9 +4215,10 @@ class _BagliUygulamalarBolumuState extends State<_BagliUygulamalarBolumu> {
       simge: Icons.apps_outlined,
       baslik: tx('Bağlı uygulamalar'),
       aciklama: tx(
-        'İzin verdiğin uygulamalar (ör. Folio) telefondaki Claude Code ve '
-        'Codex\'e Atölye üzerinden soru sorar. Yalnız kendi sohbetlerini '
-        'görürler; projelerin ve sunucuların onlara kapalıdır.',
+        'İzin verdiğin uygulamalar (ör. Folio) {m} üzerindeki ajanlara '
+        'Atölye\'den soru sorar. Yalnız kendi sohbetlerini görürler; '
+        'projelerin ve sunucuların onlara kapalıdır.',
+        {'m': widget.calisma.kopruEtiketi},
       ),
       sag: IconButton(
         tooltip: tx('Yenile'),
@@ -4470,7 +4594,9 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
             'Başka bir makinedeki Atölye\'ye bağlan: oradaki oturumlar, onaylar ve bildirimler '
             'burada görünür. Aşağıdaki sunuculardan birinde "Atölye\'sine bağlan"a dokun; '
             'köprü orada yoksa kurulur. Bağlantı SSH tüneliyle kurulur; bu cihazın oraya '
-            'eklenen anahtarı yalnız köprüye tünel açabilir, komut çalıştıramaz.',
+            'eklenen anahtarı yalnız köprüye tünel açabilir, komut çalıştıramaz. Buradaki seçim '
+            'sohbetlerini de o makineye geçirir; yalnız ayarını yapmak için üstteki makine '
+            'düğmelerini kullan.',
           ),
           // Profiller bu cihazın köprüsünün işi: başka makinenin profiline geçilmişken ya da
           // profil değişirken (köprü sürümü henüz okunmadı) "eski" denmez.
@@ -4757,11 +4883,9 @@ class _PlanBolumuState extends State<_PlanBolumu> {
   }
 }
 
-/// Telefonu adb ile köprünün makinesine (ör. ofis) bağlamak: telefondaki
-/// Termux'un adb'si kablosuz hata ayıklamayla telefonun kendisine bağlanır, bu
-/// adb ters tünelle o makineye açılır; oradaki ajanlar flutter run, logcat,
-/// adb install yapabilir. Yalnız telefonda, başka makinenin köprüsüne
-/// bağlıyken görünür.
+/// Telefonu adb ile bağlamak ([TelefonAdb]): tek düğme. Eşleştirme kodunu
+/// Atölye kendisi alır, IP ve port sorulmaz. Hangi makinenin ayarları açık
+/// olursa olsun görünür: telefon tektir, onu kullanacak makine burada seçilir.
 class _TelefonAdbBolumu extends StatefulWidget {
   const _TelefonAdbBolumu({required this.calisma});
   final Calisma calisma;
@@ -4771,267 +4895,217 @@ class _TelefonAdbBolumu extends StatefulWidget {
 }
 
 class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
-  Map<String, dynamic>? _d;
-  String? _hata;
-  String? _is; // sürmekte olan işin adı: düğmeler kilitli, yanında yazar
-  final _port = TextEditingController();
   final _kod = TextEditingController();
+  String? _secilen;
+  bool _hizmet = false;
 
   Calisma get c => widget.calisma;
+  TelefonAdb get a => c.telefonAdb;
 
   @override
   void initState() {
     super.initState();
-    _yukle();
+    a.yukle();
+    unawaited(
+      EkranHizmeti.durum().then((d) {
+        if (mounted) setState(() => _hizmet = d['etkin'] == true);
+      }, onError: (_) {}),
+    );
   }
 
   @override
   void dispose() {
-    _port.dispose();
     _kod.dispose();
     super.dispose();
   }
 
-  List<Map<String, dynamic>> get _bagli => [
-    for (final x in (_d?['cihazlar'] as List?) ?? const [])
-      if ((x as Map)['durum'] == 'device') x.cast<String, dynamic>(),
+  List<(String, String)> get _makineler => [
+    for (final m in c.makineListesi)
+      if (m.$1 != 'yerel') m,
   ];
 
-  Future<void> _yukle() => _yap(null, () async {
-    _d = await c.yereldeIste('adb_durum');
-  });
-
-  Future<void> _yap(String? ad, Future<void> Function() is_) async {
-    setState(() {
-      _is = ad;
-      _hata = null;
-    });
-    try {
-      await is_();
-    } catch (e) {
-      _hata = '$e'.replaceFirst(RegExp(r'^(Exception|KopruHatasi): '), '');
-    } finally {
-      if (mounted) setState(() => _is = null);
-    }
+  /// Seçili, açık tutulan ya da etkin makine; hiç makine yoksa null.
+  String? get _hedef {
+    final adaylar = _makineler.map((m) => m.$1);
+    return [
+      _secilen,
+      a.hedef,
+      c.etkinMakine,
+      adaylar.firstOrNull,
+    ].where(adaylar.contains).firstOrNull;
   }
-
-  /// adb'yi uygulamanın o an bağlı olduğu makineye açar (SSH tünelinin ucu
-  /// ya da Tailscale'den doğrudan): telefonun köprüsü o köprüye kendisi bağlanır.
-  Future<void> _paylas(bool acik) async {
-    final i = c.istemci;
-    _d = await c.yereldeIste('adb_paylas', {
-      'acik': acik,
-      if (acik) 'hedef': {'host': i.host, 'port': i.port, 'token': i.token},
-      if (acik) 'cihaz': _bagli.firstOrNull?['model'] as String? ?? '',
-    });
-  }
-
-  /// Tek düğme: gerekirse adb kurulur, eşleşilir, bağlanılır ve ajanlara açılır.
-  Future<void> _eslesVeBaglan({bool eslesmeden = false}) =>
-      _yap('calisiyor', () async {
-        if (_d?['kurulu'] != true) {
-          setState(() => _is = 'kur');
-          _d = await c.yereldeIste('adb_kur');
-        }
-        if (!eslesmeden) {
-          setState(() => _is = 'esle');
-          _d = await c.yereldeIste('adb_esle', {
-            'port': _port.text.trim(),
-            'kod': _kod.text.trim(),
-          });
-        }
-        if (_bagli.isEmpty) {
-          setState(() => _is = 'baglan');
-          // Bağlantı portunu köprü kendisi bulur (adbd'nin dinlediği port).
-          _d = await c.yereldeIste('adb_baglan');
-        }
-        if (_bagli.isNotEmpty) {
-          setState(() => _is = 'paylas');
-          await _paylas(true);
-        }
-      });
 
   @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    final d = _d;
-    final bagli = _bagli;
-    final paylasim = d?['paylasim'] as Map?;
-    final kilit = _is != null;
-    Widget adim(bool tamam, String metin, {String? alt}) => ListTile(
-      dense: true,
-      contentPadding: EdgeInsets.zero,
-      visualDensity: VisualDensity.compact,
-      leading: Icon(
-        tamam ? Icons.check_circle : Icons.radio_button_unchecked,
-        color: tamam ? const Color(0xFF22C55E) : r.onSurfaceVariant,
-        size: 20,
-      ),
-      title: Text(metin),
-      subtitle: alt == null ? null : Text(alt),
-    );
-    final surenIs = switch (_is) {
-      'kur' => tx("Termux'a adb kuruluyor (bir iki dakika)…"),
-      'esle' => tx('Eşleştiriliyor…'),
-      'baglan' => tx('Telefona bağlanılıyor…'),
-      'paylas' => tx('{m} makinesine açılıyor…', {'m': c.profilAdi}),
-      _ => null,
-    };
-    return _Bolum(
-      simge: Icons.adb,
-      baslik: tx('Telefonu makineye bağla (adb)'),
-      aciklama: tx(
-        '{makine} makinesindeki ajanlar bu telefonu kabloyla bağlı bir cihaz gibi kullanır: '
-        'uygulamayı kurup çalıştırır (flutter run, hot reload), logcat\'ten çökme kayıtlarını okur. '
-        'Telefonun tam denetimi demektir; işin bitince kapat. Telefon Wi-Fi\'ye bağlı olmalı.',
-        {'makine': c.profilAdi},
-      ),
-      sag: IconButton(
-        tooltip: tx('Yenile'),
-        onPressed: kilit ? null : _yukle,
-        icon: const Icon(Icons.refresh, size: 18),
-      ),
-      child: d == null
-          ? (_hata != null
-                ? Text(_hata!, style: TextStyle(color: r.error))
-                : const LinearProgressIndicator())
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Nerede olduğun tek bakışta: üç adım.
-                adim(
-                  bagli.isNotEmpty,
-                  bagli.isNotEmpty
-                      ? tx('Telefon bağlı: {m}', {
-                          'm':
-                              (bagli.first['model'] as String?)?.isNotEmpty ==
-                                  true
-                              ? bagli.first['model']
-                              : bagli.first['seri'],
-                        })
-                      : tx('Telefon bağlı değil'),
-                ),
-                adim(
-                  paylasim != null,
-                  paylasim != null
-                      ? tx('{m} ajanları telefonu kullanabiliyor', {
-                          'm': c.profilAdi,
-                        })
-                      : tx('{m} ajanlarına açık değil', {'m': c.profilAdi}),
-                ),
-                if (surenIs != null) ...[
-                  const SizedBox(height: 6),
-                  Text(surenIs, style: t.textTheme.bodySmall),
-                  const LinearProgressIndicator(),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([a, c]),
+    builder: (context, _) {
+      final t = Theme.of(context);
+      final r = t.colorScheme;
+      final hedef = _hedef;
+      final ad = hedef == null ? '' : c.makineAdi(hedef);
+      final acikTutulan = a.hedef;
+      final kilit = a.mesgul && a.adim != 'denetle';
+      final surenIs = switch (a.adim) {
+        'kur' => tx("Termux'a adb kuruluyor (bir iki dakika)…"),
+        'baglan' => tx('Telefona bağlanılıyor…'),
+        'esle' => tx('Eşleştiriliyor…'),
+        'paylas' => tx('{m} makinesine açılıyor…', {'m': ad}),
+        _ => null,
+      };
+      final (simge, renk, durum) = a.bagli && a.acik && acikTutulan != null
+          ? (
+              Icons.check_circle,
+              const Color(0xFF22C55E),
+              tx('{m} telefonu kullanabiliyor', {
+                'm': c.makineAdi(acikTutulan),
+              }),
+            )
+          : a.bagli && acikTutulan == null
+          ? (
+              Icons.check_circle,
+              const Color(0xFF22C55E),
+              tx('Telefon bağlı: {m}', {
+                'm': (a.cihaz?['model'] as String?)?.isNotEmpty == true
+                    ? a.cihaz!['model']
+                    : a.cihaz?['seri'],
+              }),
+            )
+          : acikTutulan != null
+          ? (
+              Icons.sync_problem,
+              const Color(0xFFF59E0B),
+              tx('Bağlantı bekleniyor; Atölye kendisi yeniden dener'),
+            )
+          : (
+              Icons.radio_button_unchecked,
+              r.onSurfaceVariant,
+              tx('Telefon bağlı değil'),
+            );
+      return _Bolum(
+        simge: Icons.adb,
+        baslik: tx('Telefonu makineye bağla (adb)'),
+        aciklama: tx(
+          'Seçtiğin makinedeki ajanlar bu telefonu kabloyla bağlı gibi kullanır: uygulama '
+          'kurar, çalıştırır, çökme kayıtlarını okur. Telefonun tam denetimi demektir. Bir kez '
+          'eşleştirirsin; sonra Atölye açık oldukça kopan bağlantıyı kendisi kurar ve bunun için '
+          'kablosuz hata ayıklamayı açar.',
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_makineler.length > 1) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final (id, ad) in _makineler)
+                    ChoiceChip(
+                      label: Text(ad),
+                      selected: id == hedef,
+                      onSelected: kilit
+                          ? null
+                          : (_) => setState(() => _secilen = id),
+                    ),
                 ],
-                if (_hata != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Text(_hata!, style: TextStyle(color: r.error)),
+              ),
+              const SizedBox(height: 8),
+            ],
+            Row(
+              children: [
+                Icon(simge, color: renk, size: 20),
+                const SizedBox(width: 10),
+                Expanded(child: Text(durum)),
+              ],
+            ),
+            if (surenIs != null) ...[
+              const SizedBox(height: 8),
+              Text(surenIs, style: t.textTheme.bodySmall),
+              const SizedBox(height: 4),
+              const LinearProgressIndicator(),
+            ],
+            if (a.hata case final h?)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(h, style: TextStyle(color: r.error)),
+              ),
+            if (a.gelistiriciKapali)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  tx(
+                    'Telefonda geliştirici seçenekleri kapalı. Açılan sayfada Yazılım bilgileri › '
+                    '"Yapım numarası"na 7 kez dokun, sonra buraya dönüp yeniden bas.',
                   ),
-                if (d['paylasim_hatasi'] case final String h)
-                  Text(
-                    tx('Makineyle bağlantı koptu, yeniden deneniyor: {h}', {
-                      'h': h,
-                    }),
-                    style: t.textTheme.bodySmall?.copyWith(color: r.error),
-                  ),
-                const SizedBox(height: 8),
-                if (bagli.isEmpty) ...[
-                  Text(
-                    tx(
-                      'Ayarlar › Geliştirici seçenekleri › Kablosuz hata ayıklama › '
-                      '"Eşleştirme koduyla cihaz eşleştir"e dokun. Çıkan pencerede iki '
-                      'şey var: 6 haneli kod ve IP adresi:port satırı. İkisini aşağıya yaz. '
-                      'Pencere Ayarlar\'dan çıkınca kapanır: Atölye ile Ayarlar\'ı '
-                      'bölünmüş ekranda aç.',
+                ),
+              ),
+            const SizedBox(height: 12),
+            if (a.kodBekleniyor) ...[
+              Text(
+                _hizmet
+                    ? tx(
+                        'Ayarlar\'da Kablosuz hata ayıklama\'yı aç ve "Eşleştirme koduyla cihaz '
+                        'eşleştir"e dokun. Kodu Atölye okur, başka bir şey yapma.',
+                      )
+                    : tx(
+                        'Ayarlar\'da Kablosuz hata ayıklama\'yı aç, "Eşleştirme koduyla cihaz '
+                        'eşleştir"e dokun ve çıkan 6 haneyi Atölye\'nin bildirimine yaz.',
+                      ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _kod,
+                      keyboardType: TextInputType.number,
+                      maxLength: 6,
+                      decoration: InputDecoration(
+                        labelText: tx('6 haneli kod'),
+                        helperText: tx('Bölünmüş ekranda buraya da yazılır'),
+                        isDense: true,
+                        counterText: '',
+                        border: const OutlineInputBorder(),
+                      ),
+                      onSubmitted: kilit ? null : a.kodGeldi,
                     ),
-                    style: t.textTheme.bodySmall,
                   ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: EkranHizmeti.gelistiriciAc,
-                      icon: const Icon(Icons.open_in_new, size: 18),
-                      label: Text(tx('Kablosuz hata ayıklamayı aç')),
-                    ),
+                  const SizedBox(width: 8),
+                  TextButton(
+                    onPressed: kilit ? null : a.eslemedenVazgec,
+                    child: Text(tx('Vazgeç')),
                   ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _kod,
-                          keyboardType: TextInputType.number,
-                          maxLength: 6,
-                          decoration: InputDecoration(
-                            labelText: tx('6 haneli kod'),
-                            isDense: true,
-                            counterText: '',
-                            border: const OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        flex: 2,
-                        child: TextField(
-                          controller: _port,
-                          keyboardType: TextInputType.url,
-                          decoration: InputDecoration(
-                            labelText: tx('IP adresi:port'),
-                            hintText: '192.168.1.5:37145',
-                            isDense: true,
-                            border: const OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton.icon(
-                        onPressed: kilit ? null : _eslesVeBaglan,
-                        icon: const Icon(Icons.link),
-                        label: Text(tx('Bağla')),
-                      ),
-                      TextButton(
-                        onPressed: kilit
-                            ? null
-                            : () => _eslesVeBaglan(eslesmeden: true),
-                        child: Text(tx('Daha önce eşleştim, yalnız bağlan')),
-                      ),
-                    ],
-                  ),
-                ] else if (paylasim == null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: FilledButton.icon(
-                      onPressed: kilit
+                ],
+              ),
+            ] else
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (!(a.bagli && a.acik && acikTutulan == hedef))
+                    FilledButton.icon(
+                      onPressed: kilit || (a.bagli && hedef == null)
                           ? null
-                          : () => _yap('paylas', () => _paylas(true)),
-                      icon: const Icon(Icons.share),
-                      label: Text(tx('{m} ajanlarına aç', {'m': c.profilAdi})),
+                          : () => a.bagla(hedef),
+                      icon: const Icon(Icons.link),
+                      label: Text(
+                        hedef == null
+                            ? tx('Telefonu bağla')
+                            : tx('Telefonu {m} ile bağla', {'m': ad}),
+                      ),
                     ),
-                  )
-                else
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      onPressed: kilit
-                          ? null
-                          : () => _yap('paylas', () => _paylas(false)),
+                  if (acikTutulan != null)
+                    OutlinedButton.icon(
+                      onPressed: kilit ? null : a.kapat,
                       icon: const Icon(Icons.link_off),
                       label: Text(tx('Ajanlara kapat')),
                     ),
-                  ),
-              ],
-            ),
-    );
-  }
+                ],
+              ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 /// Tailscale ağındaki bilgisayarlardan biri: listesi Tailscale'i olan bir

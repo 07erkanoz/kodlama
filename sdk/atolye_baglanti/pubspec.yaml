@@ -1,0 +1,24 @@
+name: atolye_baglanti
+description: Atölye'nin ajanlarına (Claude Code, Codex…) kullanıcının izniyle soru sormak için istemci.
+version: 1.0.0
+publish_to: none
+homepage: https://github.com/07erkanoz/kodlama/tree/main/sdk
+
+environment:
+  sdk: ^3.9.0
+  flutter: ">=3.35.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: tr.com.lifeos.atolye_baglanti
+        pluginClass: AtolyeBaglantiPlugin

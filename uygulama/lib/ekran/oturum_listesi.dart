@@ -4,6 +4,7 @@ import '../arayuz/ortak.dart';
 import '../arayuz/pencere.dart';
 import '../arayuz/profil_secici.dart';
 import '../model/calisma.dart';
+import '../model/kota.dart';
 import '../servis/kopru_istemci.dart';
 import 'calisma_alani.dart';
 import 'ayarlar_ekrani.dart';
@@ -534,7 +535,7 @@ class _OturumListesiState extends State<OturumListesi> {
                         ),
                 ),
                 Divider(height: 1, color: r.outlineVariant),
-                if (c.kotalar.isNotEmpty) KotaPaneli(calisma: c),
+                if (c.guncelKotalar.isNotEmpty) KotaPaneli(calisma: c),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
                   child: Row(
@@ -1180,19 +1181,11 @@ class _KotaPaneliState extends State<KotaPaneli> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final r = t.colorScheme;
-    final kotalar = calisma.kotalar;
+    final kotalar = calisma.guncelKotalar;
     final acik = calisma.ayarlar.kotaAcik;
-    // Sabit sıra: önce Claude, sonra Codex; bilinmeyenler sonda.
-    final ajanlar = [
-      for (final a in ['claude', 'codex'])
-        if (kotalar.containsKey(a)) a,
-      for (final a in kotalar.keys)
-        if (a != 'claude' && a != 'codex') a,
-    ];
     final ozet = [
-      for (final a in ajanlar)
-        if (kotalar[a]!.isNotEmpty)
-          '${a == 'claude' ? 'Claude' : ajanAdi(a)} ${tx('%{n}', {'n': kotalar[a]!.cast<Map>().map(kotaYuzdesi).fold<num>(0, (x, y) => x > y ? x : y)})}',
+      for (final a in kotaSirasi(kotalar))
+        '${a == 'claude' ? 'Claude' : ajanAdi(a)} ${tx('%{n}', {'n': kotaYuzdesi(enDoluKota(kotalar, a)!)})}',
     ].join(' · ');
     final stil = t.textTheme.labelSmall?.copyWith(
       color: r.onSurfaceVariant,
@@ -1263,7 +1256,7 @@ class _KotaPaneliState extends State<KotaPaneli> {
                   tooltip: tx('Yenile'),
                   visualDensity: VisualDensity.compact,
                   iconSize: 16,
-                  onPressed: calisma.kotaYenile,
+                  onPressed: calisma.kotaOkunuyor ? null : calisma.kotaYenile,
                   icon: const Icon(Icons.refresh_rounded),
                 ),
             ],
@@ -1271,19 +1264,55 @@ class _KotaPaneliState extends State<KotaPaneli> {
           if (acik)
             Padding(
               padding: const EdgeInsets.only(left: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final ajan in ajanlar)
-                    for (final p in kotalar[ajan]!.cast<Map>())
-                      KotaSatiri(ajan: ajan, p: p),
-                ],
-              ),
+              child: KotaSinirlari(calisma: calisma),
             ),
         ],
       ),
     );
   }
+}
+
+/// Bütün sınırlar ve ne zaman okundukları: sol menü, üst çubuktaki panel ve
+/// kullanım sayfası aynı listeyi gösterir.
+class KotaSinirlari extends StatelessWidget {
+  const KotaSinirlari({super.key, required this.calisma});
+  final Calisma calisma;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: calisma,
+    builder: (context, _) {
+      final t = Theme.of(context);
+      final kotalar = calisma.guncelKotalar;
+      final ajanlar = kotaSirasi(kotalar);
+      // En eski okunan ajan: "güncel" sanılıp yanıltmasın.
+      final okundu = ajanlar
+          .map((a) => kotaOkundu(kotalar[a]))
+          .where((z) => z > 0)
+          .fold<num?>(null, (t, z) => t == null || z < t ? z : t);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final ajan in ajanlar)
+            for (final p in kotalar[ajan]!.whereType<Map>())
+              KotaSatiri(ajan: ajan, p: p),
+          if (calisma.kotaOkunuyor || okundu != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                calisma.kotaOkunuyor
+                    ? tx('Okunuyor…')
+                    : tx('Okundu: {z}', {'z': goreliZaman(okundu)}),
+                style: t.textTheme.labelSmall?.copyWith(
+                  fontSize: 10,
+                  color: t.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+        ],
+      );
+    },
+  );
 }
 
 class KotaSatiri extends StatelessWidget {

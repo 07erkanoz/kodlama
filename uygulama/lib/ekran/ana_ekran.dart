@@ -270,7 +270,7 @@ AppBar _ustCubukIci(
             ),
     ),
     actions: [
-      if (!ozelPencereCubugu && c.kotalar.isNotEmpty) KotaDugmesi(calisma: c),
+      if (!ozelPencereCubugu && c.guncelKotalar.isNotEmpty) KotaDugmesi(calisma: c),
       if (uzakMasaustuVar(c))
         IconButton(
           tooltip: tx('{m} masaüstünü kullan', {'m': c.kopruEtiketi}),

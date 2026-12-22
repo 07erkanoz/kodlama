@@ -15,6 +15,7 @@ kopru/              Termux'ta çalışan köprü (Python, tek dosya)
   atolye_kopru.py   claude ve codex süreçlerini sürer, olayları ortak modele çevirir,
                     dosyaları sunar; yalnız 127.0.0.1, anahtarla
   kur.sh            Termux kurulumu: paketler, ajanlar, köprü, allow-external-apps
+sdk/                Başka uygulamalar için: sözleşme (BELGE.md), Flutter ve Python istemcisi
 uygulama/           Flutter uygulaması (Android; masaüstü ve web yalnız geliştirme için)
   lib/servis/       köprü istemcisi, Termux kanalı, kurulum sunucusu, ayarlar
   lib/model/        Calisma (uygulama durumu), Sohbet (oturum olayları)

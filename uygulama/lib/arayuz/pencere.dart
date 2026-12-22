@@ -10,6 +10,7 @@ import '../ekran/kullanim_ekrani.dart';
 import '../ekran/oturum_arama.dart';
 import '../ekran/oturum_listesi.dart' show BaglantiIsareti;
 import '../model/calisma.dart';
+import '../model/kota.dart';
 import '../model/widget_yoneticisi.dart';
 import 'ortak.dart';
 import 'profil_secici.dart';
@@ -257,9 +258,9 @@ class PencereCubugu extends StatelessWidget {
                         ipucu: tx('Onay bekleyen oturumu aç'),
                         bas: () => _oturumaGit(bekleyen.keys.first),
                       ),
-                    if (genis && c.kotalar.isNotEmpty)
+                    if (genis && c.guncelKotalar.isNotEmpty)
                       _KotaOzeti(
-                        kotalar: c.kotalar,
+                        kotalar: c.guncelKotalar,
                         bas: c.yetenek('kullanim')
                             ? () => _ac(() => KullanimEkrani(calisma: c))
                             : null,
@@ -416,12 +417,7 @@ class _KotaOzeti extends StatelessWidget {
     final r = t.colorScheme;
     final parcalar = <Widget>[];
     final ipucu = <String>[];
-    final sira = {
-      for (final a in ['claude', 'codex'])
-        if (kotalar.containsKey(a)) a,
-      ...kotalar.keys,
-    };
-    for (final a in sira) {
+    for (final a in kotaSirasi(kotalar)) {
       final l = kotalar[a] ?? const [];
       var enCok = 0;
       for (final p in l.whereType<Map>()) {

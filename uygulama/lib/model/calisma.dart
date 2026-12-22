@@ -17,7 +17,9 @@ import 'kurulum.dart';
 import 'makine.dart';
 import '../arayuz/pencere.dart' show tepsiDiliniAyarla;
 import 'sesli_konusma.dart';
+import 'kota.dart';
 import 'sohbet.dart';
+import 'telefon_adb.dart';
 import 'terminal_oturumu.dart';
 import '../dil/dil.dart';
 import '../servis/ekran_hizmeti.dart';
@@ -29,7 +31,9 @@ enum ThemeModeSecimi { sistem, acik, koyu }
 /// değişir ama bu nesne aynı kalır; sohbet yarıda kesilmez.
 class Calisma extends ChangeNotifier {
   Calisma(this.ayarlar)
-    : istemci = KopruIstemci(
+    : _ana = null,
+      _sabitMakine = null,
+      istemci = KopruIstemci(
         port: ayarlar.port,
         token: ayarlar.token,
         cihazEkran: EkranHizmeti.destekleniyor,
@@ -43,6 +47,68 @@ class Calisma extends ChangeNotifier {
         await istemci.iste('ekran_durdur');
       } catch (_) {}
     });
+    // Telefon bir makineye açık tutuluyorsa bağlantıyı denetlemeye başlasın.
+    if (EkranHizmeti.destekleniyor) telefonAdb;
+  }
+
+  /// Ayarların başka bir makineyi göstermesi için: [_sabitMakine]'ye bağlı ayrı
+  /// bir çalışma. Etkin makine, sohbetler ve bildirimler yerinde kalır.
+  Calisma._hedef(Calisma ana, String makine)
+    : _ana = ana,
+      _sabitMakine = makine,
+      ayarlar = ana.ayarlar,
+      istemci = KopruIstemci(port: ana.ayarlar.port, token: ana.ayarlar.token) {
+    istemci.durum.addListener(_durumDegisti);
+    _olayAbone = istemci.olaylar.listen(_olay);
+  }
+
+  bool _bitti = false;
+
+  /// Ayarlardan çıkılınca öteki makinenin çalışması bırakılır; o sırada süren
+  /// bir istek sonradan dönebilir: artık dinleyen yok.
+  @override
+  void notifyListeners() {
+    if (!_bitti) super.notifyListeners();
+  }
+
+  final Calisma? _ana;
+  final String? _sabitMakine;
+
+  /// Uygulamanın kendi çalışması (sohbetlerin makinesi).
+  Calisma get ana => _ana ?? this;
+
+  final _hedefler = <String, Calisma>{};
+
+  /// Ayarların düzenlediği makine; null: etkin makine.
+  String? _ayarHedefi;
+  String get ayarHedefi {
+    final h = _ayarHedefi;
+    return h != null && makineListesi.any((m) => m.$1 == h) ? h : etkinMakine;
+  }
+
+  set ayarHedefi(String? v) {
+    if (_ayarHedefi == v) return;
+    _ayarHedefi = v;
+    notifyListeners();
+  }
+
+  /// [makine]nin ayarlarını yapmak için çalışma: etkin makineyse bu, değilse
+  /// oraya ayrı bir bağlantı ([hedefleriKapat] kapatır).
+  Calisma hedefCalismasi(String makine) {
+    if (makine == etkinMakine) return this;
+    return _hedefler.putIfAbsent(makine, () {
+      final h = Calisma._hedef(this, makine);
+      unawaited(h.baslat());
+      return h;
+    });
+  }
+
+  void hedefleriKapat() {
+    _ayarHedefi = null;
+    for (final h in _hedefler.values) {
+      h.dispose();
+    }
+    _hedefler.clear();
   }
 
   final Ayarlar ayarlar;
@@ -60,7 +126,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.57.1';
+  static const gerekenKopruSurumu = '0.58.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -124,6 +190,14 @@ class Calisma extends ChangeNotifier {
   final _modelYukleniyor = <String>{};
   final _modelHatasi = <String, DateTime>{};
   Map<String, List<dynamic>> kotalar = {};
+
+  /// Ekranda gösterilen kotalar: aynı hesap başka bir makinede daha yeni
+  /// okunduysa o değer. Kotayı gösteren her yer bunu kullanır.
+  Kotalar get guncelKotalar =>
+      guncelKota(kotalar, arkaMakineler.values.map((m) => m.kotalar));
+
+  /// "Yenile"ye basıldı, sınırlar okunuyor.
+  bool kotaOkunuyor = false;
   String? kok;
   Sohbet? secili;
 
@@ -166,11 +240,13 @@ class Calisma extends ChangeNotifier {
       host: host,
       // Yalnız bu telefonun kendi köprüsü telefon kontrolü ister (tünelli profil değil).
       cihazEkran:
+          _ana == null &&
           EkranHizmeti.destekleniyor &&
           port == ayarlar.port &&
           host == '127.0.0.1',
       // Bilgisayardaki köprüye (profil): kullanıcı telefonu oradaki ajanlara açtıysa.
       cihazTelefon:
+          _ana == null &&
           EkranHizmeti.destekleniyor &&
           ayarlar.telefonuAjanlaraAc &&
           !(port == ayarlar.port && host == '127.0.0.1'),
@@ -185,7 +261,9 @@ class Calisma extends ChangeNotifier {
 
   /// Etkin köprü profili; null: bu cihazın köprüsü.
   Map<String, dynamic>? get profil {
-    final id = ayarlar.etkinProfil;
+    final id = _ana == null
+        ? ayarlar.etkinProfil
+        : (_sabitMakine == 'yerel' ? null : _sabitMakine);
     if (id == null) return null;
     return ayarlar.kopruProfilleri.where((p) => p['id'] == id).firstOrNull;
   }
@@ -215,6 +293,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bu cihazın köprüsünü başlatır (Termux ya da masaüstü); açıksa bir şey yapmaz.
   Future<void> _yerelKopruyuBaslat() async {
+    if (_ana != null) return; // köprüyü uygulamanın kendi çalışması başlatır
     if (Termux.destekleniyor && await Termux.komutIzniVar()) {
       try {
         await Termux.kopruyuBaslat();
@@ -233,7 +312,13 @@ class Calisma extends ChangeNotifier {
   /// Bu cihazın köprüsüyle iş yapar: etkin profil başka bir makinedeyken
   /// kısa bir bağlantı kurulur (tünel işleri için).
   Future<T> _yerelde<T>(Future<T> Function(KopruIstemci) islem) async {
+    if (_ana case final a? when profil != null) return a._yerelde(islem);
     if (profil == null) return islem(istemci);
+    // Bu cihazın köprüsüne arka planda zaten bağlıyız: yeni bağlantı kurma.
+    final acik = arkaMakineler['yerel']?.istemci;
+    if (acik != null && acik.durum.value == BaglantiDurumu.bagli) {
+      return islem(acik);
+    }
     final y = KopruIstemci(port: ayarlar.port, token: ayarlar.token);
     try {
       await y.baglan();
@@ -276,7 +361,7 @@ class Calisma extends ChangeNotifier {
     // anahtarıyla bağlanılır.
     try {
       final y = await _profilYolu(p);
-      if (nesil != _nesil || ayarlar.etkinProfil != p['id']) return;
+      if (nesil != _nesil || profil?['id'] != p['id']) return;
       if (istemci.port != y.port ||
           istemci.token != y.token ||
           istemci.host != y.host) {
@@ -284,7 +369,7 @@ class Calisma extends ChangeNotifier {
       }
       profilHatasi = null;
     } catch (e) {
-      if (nesil != _nesil || ayarlar.etkinProfil != p['id']) return;
+      if (nesil != _nesil || profil?['id'] != p['id']) return;
       profilHatasi = '${p['ad']}: $e';
       notifyListeners();
       return;
@@ -320,6 +405,16 @@ class Calisma extends ChangeNotifier {
     );
     return (host: '127.0.0.1', port: (r['port'] as num).toInt(), token: token);
   }
+
+  /// Bir makinenin köprüsüne bu cihazdan giden yol ([id]: köprü profili).
+  Future<({String host, int port, String token})> makineYolu(String id) {
+    final p = ayarlar.kopruProfilleri.where((x) => x['id'] == id).firstOrNull;
+    if (p == null) throw KopruHatasi(tx('Makine bulunamadı'));
+    return _profilYolu(p);
+  }
+
+  /// Telefonun adb bağlantısı (yalnız Android): Atölye açık kaldıkça kendisi toparlar.
+  late final TelefonAdb telefonAdb = _ana?.telefonAdb ?? TelefonAdb(this);
 
   /// Testler için: profilin yolu (baslat() bu makinenin köprüsüne dokunur).
   @visibleForTesting
@@ -566,6 +661,7 @@ class Calisma extends ChangeNotifier {
 
   /// Başka bir köprüye geç (null: bu cihaz).
   Future<void> profilSec(String? id) async {
+    if (_ana case final a?) return a.profilSec(id);
     if (id == ayarlar.etkinProfil) {
       // Zaten seçili: hiçbir şeyi sıfırlama; kopuksa yalnız yeniden bağlan.
       if (baglanti == BaglantiDurumu.kapali) await baslat();
@@ -1435,10 +1531,22 @@ class Calisma extends ChangeNotifier {
   /// Claude ve Codex kullanım sınırlarını yeniden okut (token harcamaz);
   /// sonuçlar 'kota' olaylarıyla gelir.
   Future<void> kotaYenile() async {
-    if (!yetenek('kota_oku')) return;
+    if (!yetenek('kota_oku') || kotaOkunuyor) return;
+    kotaOkunuyor = true;
+    notifyListeners();
+    final sorulan = istemci;
     try {
-      await istemci.iste('kota_oku');
-    } catch (_) {}
+      final d = await sorulan.iste('kota_oku');
+      if (d['kotalar'] is Map && identical(sorulan, istemci)) {
+        kotalar = (d['kotalar'] as Map).map(
+          (k, v) => MapEntry(k as String, v as List),
+        );
+      }
+    } catch (_) {
+    } finally {
+      kotaOkunuyor = false;
+      notifyListeners();
+    }
   }
 
   /// Uzak oturumdaki dosyayı bu cihazın önbelleğine indirir ve yerel yolunu
@@ -1500,9 +1608,16 @@ class Calisma extends ChangeNotifier {
 
   @override
   void dispose() {
+    _bitti = true;
     _olayAbone?.cancel();
     secili?.dispose();
+    istemci.durum.removeListener(_durumDegisti);
     istemci.kapat();
+    _nesil++;
+    for (final h in _hedefler.values) {
+      h.dispose();
+    }
+    if (_ana == null && EkranHizmeti.destekleniyor) telefonAdb.dispose();
     for (final m in arkaMakineler.values) {
       m.dispose();
     }
@@ -1571,6 +1686,7 @@ class Calisma extends ChangeNotifier {
 
   /// Etkin olmayan her makineye bağlanır; artık olmayanları ya da etkin olanı kapatır.
   Future<void> makineleriKur() async {
+    if (_ana != null) return;
     final istenen = {
       for (final m in makineListesi)
         if (m.$1 != etkinMakine) m.$1: m.$2,

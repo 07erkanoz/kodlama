@@ -60,10 +60,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.57.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.58.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -5065,13 +5065,55 @@ async def derleme_indir(cwd: Path, calisma: int) -> dict:
 SSH_ANAHTAR = Path.home() / ".ssh" / "id_ed25519"
 
 
+def kota_birlestir(onceki: list[dict] | None, yeni: list[dict], tam: bool, simdi_: float) -> list[dict]:
+    """Aynı ajanın kotası iki yerden gelir: tur sırasında ajanın olayı (yalnız ana pencereler) ve tam okuma
+    (/usage; model başına pencereler de var, yuvarlaması farklı). Biri ötekini ezmesin:
+    - olayda ([tam] değil) bulunmayan pencere, sıfırlanmadıysa kalır;
+    - bir pencere sıfırlanana dek kullanım azalmaz: 1-2 puanlık geri gidiş yuvarlama farkıdır, eskisi kalır."""
+    eski = {w.get("ad"): w for w in onceki or [] if isinstance(w, dict)}
+    out = []
+    for w in yeni:
+        w, e = dict(w), eski.pop(w.get("ad"), None)
+        if e:
+            es, ys = e.get("sifirlanma") or 0, w.get("sifirlanma") or 0
+            if not ys and es > simdi_:
+                w["sifirlanma"] = ys = es
+            fark = (e.get("kullanim") or 0) - (w.get("kullanim") or 0)
+            if es > simdi_ and abs(es - ys) <= 1800 and 0 < fark <= 2:
+                w["kullanim"] = e["kullanim"]
+        out.append(w)
+    if not tam:
+        out += [e for e in eski.values() if not e.get("sifirlanma") or e["sifirlanma"] > simdi_]
+    return out
+
+
+def kota_hesabi(ajan: str) -> str | None:
+    """Ajanın bu makinede hangi hesapla girdiğinin kısa özeti (hesap bilgisi değil, karması). Aynı hesap birkaç
+    makinede açıksa sınır ortaktır: uygulama en son okunanı her yerde gösterir."""
+    try:
+        if ajan == "claude":
+            h = json.loads((Path.home() / ".claude.json").read_text()).get("oauthAccount") or {}
+            kimlik = h.get("accountUuid") and f"{h['accountUuid']}/{h.get('organizationUuid')}"
+        elif ajan == "codex":
+            ev = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+            kimlik = (json.loads((ev / "auth.json").read_text()).get("tokens") or {}).get("account_id")
+        else:
+            return None
+    except (OSError, ValueError, AttributeError):
+        return None
+    return hashlib.sha256(f"atolye:{ajan}:{kimlik}".encode()).hexdigest()[:16] if kimlik else None
+
+
 def codex_kota_pencereleri(lim: dict) -> list[dict]:
     pencereler = []
+    # Bazı modellerin sınırı ayrıdır (limitId "codex" değil): ana sınırın üstüne yazılmasın, adıyla dursun.
+    ayri = lim.get("limitId") not in (None, "", "codex")
+    ek = f" · {lim.get('limitName') or lim['limitId']}" if ayri else ""
     for k in ("primary", "secondary"):
         w = lim.get(k)
         if w and w.get("usedPercent") is not None:
             dk = w.get("windowDurationMins") or 0
-            pencereler.append({"ad": {300: "5 saat", 10080: "hafta"}.get(dk, f"{dk // 60} saat"),
+            pencereler.append({"ad": {300: "5 saat", 10080: "hafta"}.get(dk, f"{dk // 60} saat") + ek,
                                "kullanim": round(w["usedPercent"]), "sifirlanma": w.get("resetsAt")})
     return pencereler
 
@@ -5306,6 +5348,67 @@ class AyrintiliHata(RuntimeError):
     def __init__(self, mesaj: str, ayrinti: dict):
         super().__init__(mesaj)
         self.ayrinti = ayrinti
+
+
+# Bağlı uygulamalarla sözleşmenin sürümü (sdk/BELGE.md). Eski uygulamaları bozacak bir değişiklikte artar;
+# yeni alan ve işlem eklemek bozmaz.
+DIS_PROTOKOL = 1
+
+
+class DisHata(RuntimeError):
+    """Bağlı uygulamaya giden hata. [kod] sabittir ve dile göre değişmez: uygulama metne değil ona bakar."""
+
+    def __init__(self, kod: str, mesaj: str):
+        super().__init__(mesaj)
+        self.kod = kod
+
+
+def dis_hata_kodu(e: Exception) -> str:
+    if isinstance(e, DisHata):
+        return e.kod
+    if isinstance(e, PermissionError):
+        return "islem_kapali"
+    return "gecersiz_istek" if isinstance(e, ValueError) else "ajan_hatasi"
+
+
+def dis_oneri(d: dict) -> dict:
+    """Uygulamanın izin isterken kendini tanıtması: istediği ajanlar, önerdiği model, ne için kullandığı.
+    Yalnız tanınan alanlar, sınırlı uzunlukta."""
+    out = {}
+    ajanlar = d.get("ajanlar")
+    if isinstance(ajanlar, str):
+        ajanlar = ajanlar.split(",")
+    if isinstance(ajanlar, list):
+        ajanlar = [a for a in (str(x).strip() for x in ajanlar) if a in AJAN_ADLARI][:6]
+        if ajanlar:
+            out["ajanlar"] = ajanlar
+    if (m := str(d.get("model") or "")) and re.fullmatch(r"[\w.:\[\]][\w.:\[\]\-/]{0,79}", m):
+        out["model"] = m
+    if (e := str(d.get("effort") or "")) and re.fullmatch(r"[a-z]{1,20}", e):
+        out["effort"] = e
+    if a := " ".join(str(d.get("aciklama") or "").split()):
+        out["aciklama"] = a[:200]
+    return out
+
+
+def baglanan_program(port: int) -> str | None:
+    """127.0.0.1'e [port]'tan bağlanan programın yolu (Linux, aynı kullanıcı): izin penceresinde uygulamanın
+    söylediği adın yanında gösterilir. Bulunamazsa None."""
+    try:
+        inode = next((p[9] for f in ("/proc/net/tcp", "/proc/net/tcp6") for p in
+                      (x.split() for x in Path(f).read_text().splitlines()[1:])
+                      if len(p) > 9 and int(p[1].rsplit(":", 1)[1], 16) == port and p[3] == "01"), None)
+        if not inode or inode == "0":
+            return None
+        for fd in Path("/proc").glob("[0-9]*/fd/*"):
+            try:
+                if os.readlink(fd) == f"socket:[{inode}]":
+                    return os.readlink(fd.parent.parent / "exe")
+            except OSError:
+                continue
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 class SshHatasi(AyrintiliHata):
@@ -6676,9 +6779,19 @@ ADB_PARCA = 64 * 1024
 ADBD_UID = 2000  # Android'de adbd "shell" kullanıcısıyla çalışır
 
 
-def adbd_dinleme_portlari(metinler: list[str], haric: set[int] = frozenset()) -> list[int]:
+def adb_eslesme_portlari(cikti: str) -> list[int]:
+    """`adb mdns services` çıktısından açık eşleştirme penceresinin portları (_adb-tls-pairing)."""
+    return [int(m.group(1)) for m in re.finditer(r"_adb-tls-pairing\._tcp\.?\s+[\d.]+:(\d+)", cikti)]
+
+
+SISTEM_UID = 1000  # eşleştirme penceresinin sunucusu system_server'da çalışır
+
+
+def adbd_dinleme_portlari(metinler: list[str], haric: set[int] = frozenset(), uid_: int = ADBD_UID) -> list[int]:
     """/proc/net/tcp ve tcp6 içeriğinden adbd'nin (uid 2000) dinlediği portlar: kablosuz hata ayıklamanın
-    bağlantı (ve açıksa eşleştirme) portu. Termux (hedef API 28) bu dosyaları okuyabilir."""
+    bağlantı portu; [uid_] SISTEM_UID ise eşleştirme penceresininki. Termux (hedef API 28) bu dosyaları
+    okuyabilir. Yalnız her adresten ya da 127.0.0.1'den erişilenler: telefona hep kendi içinden bağlanılır,
+    Ayarlar'ın gösterdiği IP (VPN açıkken Tailscale'inki) önemsizdir."""
     out = []
     for metin in metinler:
         for satir in metin.splitlines()[1:]:
@@ -6686,10 +6799,13 @@ def adbd_dinleme_portlari(metinler: list[str], haric: set[int] = frozenset()) ->
             if len(p) < 8 or p[3] != "0A":  # 0A: LISTEN
                 continue
             try:
-                port, uid = int(p[1].rsplit(":", 1)[1], 16), int(p[7])
+                adres, port_ = p[1].rsplit(":", 1)
+                port, uid = int(port_, 16), int(p[7])
             except (ValueError, IndexError):
                 continue
-            if uid == ADBD_UID and port not in haric and port not in out:
+            if adres.strip("0") and adres not in ("0100007F", "0000000000000000FFFF00000100007F"):
+                continue
+            if uid == uid_ and port not in haric and port not in out:
                 out.append(port)
     return out
 
@@ -10144,6 +10260,9 @@ class Kopru:
         self.terminaller: dict[str, Terminal] = {}
         self.tuneller: dict[str, Tunel] = {}  # sunucu adı → başka makinedeki köprüye tünel
         self.adb_kanali: AdbKanali | None = None  # telefonda: adb'yi bir makineye açan kanal (köprüler arası)
+        self._adb_kilidi = asyncio.Lock()
+        self._uygulama_izinleri: dict[str, asyncio.Future] = {}  # sorulan uygulama izni (kimlik → kullanıcının kararı)
+        self._adb_izin_verildi = False  # Atölye'nin kablosuz hata ayıklamayı kendisi açma izni (bu çalışmada verildi)
         self._adb_sunulan: dict | None = None  # makinede: telefondan gelen adb kanalı {port, ws}
         self._ts_sunucu = None  # Tailscale adresindeki dinleyici (websockets Server)
         self._ts_ip: str | None = None
@@ -10815,10 +10934,16 @@ class Kopru:
         self.oturumlari_kaydet()
         self.yayinla({"ev": "oturum", "oturum": o.id, "ozet": o.ozet()})
 
-    def kota_ver(self, ajan, pencereler):
+    def kota_ver(self, ajan, pencereler, tam: bool = False):
+        hesap = kota_hesabi(ajan)
         for w in pencereler:
             w.setdefault("okundu", int(time.time()))
+            if hesap:
+                w["hesap"] = hesap
         onceki = self.kotalar.get(ajan)
+        if onceki and hesap and any(w.get("hesap") not in (None, hesap) for w in onceki):
+            onceki = None  # başka hesapla girildi: eski hesabın değerleri karışmasın
+        pencereler = kota_birlestir(onceki, pencereler, tam, time.time())
         self.kotalar[ajan] = pencereler
         try:
             (EV / "kotalar.json").write_text(json.dumps(self.kotalar, ensure_ascii=False))
@@ -10867,7 +10992,7 @@ class Kopru:
             return
         pencereler = agy_kota_pencereleri(gruplar)
         if pencereler:
-            self.kota_ver("agy", pencereler)
+            self.kota_ver("agy", pencereler, tam=True)
 
     async def _claude_kota(self):
         if not shutil.which("claude"):
@@ -10890,7 +11015,7 @@ class Kopru:
                 pencereler.append({"ad": ad_, "kullanim": int(yuzde),
                                    "sifirlanma": claude_sifirlanma(e.group(0))})
         if pencereler:
-            self.kota_ver("claude", pencereler)
+            self.kota_ver("claude", pencereler, tam=True)
 
     async def _codex_kota(self):
         yol = shutil.which("codex")
@@ -10925,9 +11050,14 @@ class Kopru:
             yanit = await asyncio.wait_for(bekle(2), 30)
         finally:
             await grubu_kapat(p)
-        pencereler = codex_kota_pencereleri((yanit.get("result") or {}).get("rateLimits") or {})
+        sonuc = yanit.get("result") or {}
+        ana = sonuc.get("rateLimits") or {}
+        pencereler = codex_kota_pencereleri(ana)
+        for lid, lim in (sonuc.get("rateLimitsByLimitId") or {}).items():
+            if isinstance(lim, dict) and lid not in ("codex", ana.get("limitId")):
+                pencereler += codex_kota_pencereleri({"limitId": lid, **lim})
         if pencereler:
-            self.kota_ver("codex", pencereler)
+            self.kota_ver("codex", pencereler, tam=True)
 
     # --- istekler
 
@@ -12100,61 +12230,119 @@ class Kopru:
     async def _adb(self, *args, sure: float = 30) -> tuple[int, str, str]:
         return await calistir(["adb", *args], sure=sure)
 
+    async def _adb_cihazlari(self) -> list[dict]:
+        kod, out, _ = await self._adb("devices", "-l", sure=15)
+        return adb_cihazlari(out) if kod == 0 else []
+
+    async def _adb_temizle(self) -> list[dict]:
+        """Telefonun adb'sindeki ölü ve çift kayıtları siler, kalanları döner. Kablosuz hata ayıklama kapanıp
+        açılınca port değişir; eski porttaki kayıt "offline" kalır ve düz `adb` komutları "more than one
+        device" der. adb'nin mDNS'le kendisinin eklediği kayıt da aynı telefonu ikinci kez gösterir."""
+        cihazlar = await self._adb_cihazlari()
+        yerel = [c for c in cihazlar if c["seri"].startswith("127.0.0.1:")]
+        bagli = [c["seri"] for c in yerel if c["durum"] == "device"]
+        sil = [c["seri"] for c in yerel if c["durum"] != "device" and (
+            bagli or not await acik_yerel_portlar(range(int(c["seri"].rsplit(":", 1)[1]),
+                                                        int(c["seri"].rsplit(":", 1)[1]) + 1)))]
+        sil += bagli[1:]
+        if bagli:
+            sil += [c["seri"] for c in cihazlar if "_adb-tls-connect" in c["seri"]]
+        for seri in sil:
+            await self._adb("disconnect", seri, sure=10)
+        return [c for c in cihazlar if c["seri"] not in sil]
+
     async def adb_durumu(self) -> dict:
         t = self.adb_kanali
-        d = {"kurulu": bool(shutil.which("adb")), "cihazlar": [],
+        d = {"kurulu": bool(shutil.which("adb")), "cihazlar": [], "kendi_izni": self._adb_izin_verildi,
              "paylasim": ({"port": t.port, "hedef": t.host} if t and t.acik else None),
              "paylasim_hatasi": (t.hata or None) if t and not t.acik else None}
         if d["kurulu"]:
-            kod, out, _ = await self._adb("devices", "-l", sure=15)
-            if kod == 0:
-                d["cihazlar"] = adb_cihazlari(out)
+            d["cihazlar"] = await self._adb_temizle()
         return d
 
+    async def _adb_uygulama_izni(self) -> None:
+        """Bağlanınca bir kez: Atölye kablosuz hata ayıklamayı kendisi açabilsin (WRITE_SECURE_SETTINGS yalnız
+        adb ile verilir). Olmazsa sorun değil: anahtarı kullanıcı açar."""
+        if self._adb_izin_verildi:
+            return
+        seri = next((c["seri"] for c in await self._adb_cihazlari() if c["durum"] == "device"), None)
+        if seri:
+            kod, out, err = await self._adb("-s", seri, "shell", "pm", "grant", "tr.com.lifeos.atolye",
+                                            "android.permission.WRITE_SECURE_SETTINGS", sure=20)
+            self._adb_izin_verildi = kod == 0 and "exception" not in (out + err).lower()
+
     async def _adb_baglan_porta(self, port: int) -> tuple[bool, str]:
-        kod, out, err = await self._adb("connect", f"127.0.0.1:{port}", sure=15)
+        seri = f"127.0.0.1:{port}"
+        kod, out, err = await self._adb("connect", seri, sure=15)
         metin = (out + err).strip()
         ok = kod == 0 and "connected" in metin and "cannot" not in metin and "failed" not in metin
         if ok:  # "connected" dese de el sıkışma sonradan düşebilir: cihaz listede mi
-            await asyncio.sleep(0.5)
-            ok = any(c["durum"] == "device" for c in (await self.adb_durumu())["cihazlar"])
+            for _ in range(6):
+                await asyncio.sleep(0.4)
+                if any(c["seri"] == seri and c["durum"] == "device" for c in await self._adb_cihazlari()):
+                    return True, metin
+            ok = False
+        await self._adb("disconnect", seri, sure=10)  # denenen yanlış port kayıt bırakmasın
         return ok, metin
 
-    async def _adb_kendine_baglan(self, port: int | None) -> None:
-        """Kablosuz hata ayıklamanın bağlantı portuna bağlanır. Port verilmezse sırayla: mDNS, adbd'nin
-        dinlediği portlar (/proc/net, uid 2000), son çare yerel port taraması. Kullanıcıdan port istenmez.
-        Bağlı bir cihaz varsa bir şey yapılmaz."""
-        if port is not None:
-            ok, metin = await self._adb_baglan_porta(port)
-            if not ok:
-                raise RuntimeError(_t("adb bağlanamadı: {m}", m=kisa(metin, 300)))
-            return
-        if any(c["durum"] == "device" for c in (await self.adb_durumu())["cihazlar"]):
-            return
+    async def _adb_port_adaylari(self, eslesme: bool = False) -> list[int]:
+        """Bağlantı (ya da açık eşleştirme penceresinin) portu, olasılık sırasıyla: mDNS, /proc/net'te sahibinin
+        dinlediği portlar, son çare yerel port taraması."""
         _, out, _ = await self._adb("mdns", "services", sure=8)
-        adaylar = adb_baglanti_portlari(out)
+        adaylar = adb_eslesme_portlari(out) if eslesme else adb_baglanti_portlari(out)
         metinler = []
         for f in ("/proc/net/tcp6", "/proc/net/tcp"):
             try:
                 metinler.append(Path(f).read_text())
             except OSError:
                 pass
-        adaylar += [p for p in adbd_dinleme_portlari(metinler, {ADB_SUNUCU_PORTU}) if p not in adaylar]
+        adaylar += [p for p in adbd_dinleme_portlari(metinler, {ADB_SUNUCU_PORTU},
+                                                     SISTEM_UID if eslesme else ADBD_UID) if p not in adaylar]
         if not adaylar:
             # /proc/net okunamadı: Android'in geçici port aralığında açık olanlar
             adaylar = [p for p in await acik_yerel_portlar(range(30000, 61000)) if p != ADB_SUNUCU_PORTU]
+        return adaylar[:12]
+
+    async def _adb_kendine_baglan(self) -> None:
+        """Kablosuz hata ayıklamanın bağlantı portunu bulup bağlanır; kullanıcıdan port istenmez. Bağlı bir
+        cihaz varsa bir şey yapılmaz."""
+        if any(c["durum"] == "device" for c in await self._adb_temizle()):
+            return
         son = ""
-        for p in adaylar[:12]:
+        for p in await self._adb_port_adaylari():
             ok, son = await self._adb_baglan_porta(p)
             if ok:
+                await self._adb_temizle()
                 return
-        raise RuntimeError(_t("Eşleşme tamam ama telefona bağlanılamadı: Kablosuz hata ayıklama açık mı ve telefon "
-                              "Wi-Fi'de mi? ({m})", m=kisa(son, 200)))
+        if not son:
+            raise AyrintiliHata(_t("Kablosuz hata ayıklama kapalı görünüyor."), {"tur": "adb_kapali"})
+        raise AyrintiliHata(_t("Telefon bu Atölye'yi tanımadı: bir kez eşleştirmek gerekiyor. ({m})", m=kisa(son, 200)),
+                            {"tur": "adb_eslesme_gerek"})
+
+    async def _adb_esles(self, port: int | None, kod_: str) -> None:
+        if not re.fullmatch(r"\d{6}", kod_):
+            raise ValueError(_t("6 haneli eşleştirme kodu gerekli"))
+        # Ekrandan okunan port önce; değilse (kod bildirimden yazıldıysa) açık pencerenin portu bulunur.
+        adaylar = [port] if port else await self._adb_port_adaylari(eslesme=True)
+        son = ""
+        for p in adaylar:
+            kod, out, err = await self._adb("pair", f"127.0.0.1:{p}", kod_, sure=12)
+            son = (out + err).strip()
+            if kod == 0 and "success" in son.lower():
+                return
+        if not adaylar:
+            raise RuntimeError(_t("Eşleştirme penceresi açık değil: kod ekranı açıkken dene."))
+        raise RuntimeError(_t("eşleşme olmadı: {m}", m=kisa(son, 300)))
 
     async def adb_islem(self, op: str, m: dict) -> dict:
-        """Telefonda (Termux) adb: kur, kablosuz hata ayıklamayla eşleş ve bağlan, bir makineye aç."""
+        """Telefonda (Termux) adb: kur, kablosuz hata ayıklamayla eşleş ve bağlan, bir makineye aç. İşler sırayla:
+        uygulamanın arka plandaki denetimiyle kullanıcının dokunuşu çakışmasın."""
         if not TERMUX:
             raise ValueError(_t("yalnız telefondaki köprüde"))
+        async with self._adb_kilidi:
+            return await self._adb_islem(op, m)
+
+    async def _adb_islem(self, op: str, m: dict) -> dict:
         if op == "adb_durum":
             return await self.adb_durumu()
         if op == "adb_kur":
@@ -12163,49 +12351,42 @@ class Kopru:
             if kod != 0 or not shutil.which("adb"):
                 raise RuntimeError(_t("android-tools kurulamadı: {m}", m=kisa((err or out).strip(), 400)))
             return await self.adb_durumu()
+        if op == "adb_paylas" and not m.get("acik"):  # kapatma adb kurulu olmasa da çalışır
+            if self.adb_kanali:
+                await self.adb_kanali.kapat()
+                self.adb_kanali = None
+            return await self.adb_durumu()
         if not shutil.which("adb"):
             raise RuntimeError(_t("adb kurulu değil"))
-
-        def port_al(ad: str) -> int | None:
-            v = m.get(ad)
-            if v in (None, ""):
-                return None
-            try:
-                p = int(str(v).strip().rsplit(":", 1)[-1])  # "192.168.1.5:37145" de olur
-            except (TypeError, ValueError):
-                raise ValueError(_t("port bir sayı olmalı"))
-            if not 1 <= p <= 65535:
-                raise ValueError(_t("port bir sayı olmalı"))
-            return p
-
         if op == "adb_esle":
-            port, kod_ = port_al("port"), str(m.get("kod") or "").strip()
-            if port is None or not re.fullmatch(r"\d{6}", kod_):
-                raise ValueError(_t("eşleştirme portu ve 6 haneli kod gerekli"))
-            kod, out, err = await self._adb("pair", f"127.0.0.1:{port}", kod_, sure=30)
-            metin = (out + err).strip()
-            if kod != 0 or "success" not in metin.lower():
-                raise RuntimeError(_t("eşleşme olmadı: {m}", m=kisa(metin, 300)))
-            await asyncio.sleep(2)  # eşleşen cihaza adb kendisi de bağlanabilir
-            try:
-                await self._adb_kendine_baglan(port_al("baglanti_port"))
-            except RuntimeError:
-                pass  # eşleşme kalıcı: bağlanmayı uygulama ayrıca dener
+            v = str(m.get("port") or "").strip().rsplit(":", 1)[-1]  # "192.168.1.5:37145" de olur, IP kullanılmaz
+            if v and not (v.isdigit() and 1 <= int(v) <= 65535):
+                raise ValueError(_t("port bir sayı olmalı"))
+            await self._adb_esles(int(v) if v else None, re.sub(r"\s", "", str(m.get("kod") or "")))
+            await asyncio.sleep(1)  # eşleşen cihaza adb kendisi de bağlanabilir
+        if op in ("adb_esle", "adb_baglan"):
+            for deneme in range(3 if op == "adb_esle" else 1):
+                try:
+                    await self._adb_kendine_baglan()
+                    break
+                except AyrintiliHata:  # yeni eşleşti: adbd anahtarı bir iki saniye sonra tanıyabilir
+                    if op == "adb_baglan" or deneme == 2:
+                        raise
+                    await asyncio.sleep(1.5)
+            await self._adb_uygulama_izni()
             return await self.adb_durumu()
-        if op == "adb_baglan":
-            await self._adb_kendine_baglan(port_al("port"))
-            return await self.adb_durumu()
-        # adb_paylas: adb sunucusunu uygulamanın o an bağlı olduğu makineye aç ya da kapat
-        if self.adb_kanali:
-            await self.adb_kanali.kapat()
-            self.adb_kanali = None
-        if not m.get("acik"):
-            return await self.adb_durumu()
+        # adb_paylas: adb sunucusunu seçilen makineye aç
         h = m.get("hedef") or {}
         if not h.get("host") or not h.get("port") or not h.get("token"):
             raise ValueError(_t("hedef köprü eksik: uygulamayı güncelle"))
+        yeni = (str(h["host"]), int(h["port"]), str(h["token"]))
+        if (k := self.adb_kanali) and k.acik and (k.host, k.hport, k.token) == yeni:
+            return await self.adb_durumu()  # zaten açık: çalışan kurulum ya da flutter run kopmasın
+        if self.adb_kanali:
+            await self.adb_kanali.kapat()
+            self.adb_kanali = None
         await self._adb("start-server", sure=20)
-        k = AdbKanali(str(h["host"]), int(h["port"]), str(h["token"]), str(m.get("cihaz") or "")[:60])
+        k = AdbKanali(*yeni, str(m.get("cihaz") or "")[:60])
         await k.ac()
         self.adb_kanali = k
         return await self.adb_durumu()
@@ -12722,12 +12903,18 @@ class Kopru:
         # yanıt gittikten sonra aynı komut satırıyla yeniden başla
         asyncio.get_running_loop().call_later(0.6, kendini_yeniden_baslat)
 
-    def dis_model(self, paket: str) -> dict:
+    def dis_model(self, paket: str, istenen: dict | None = None) -> dict:
         """Kullanıcının bağlı uygulamaya verdiği Claude modeli: {model, effort}; boş model: uygulama kendisi seçer."""
         x = self.dis_istemci_listesi().get(paket) or {}
         if "model" in x:
             return {"model": x["model"] or None, "effort": x.get("effort") or None}
-        return dict(DIS_MODELLER.get(paket) or {"model": None, "effort": None})
+        if paket in DIS_MODELLER:
+            return dict(DIS_MODELLER[paket])
+        # Kullanıcı seçmediyse uygulamanın bu istekte verdiği, o da yoksa bağlanırken önerdiği model.
+        for d in (istenen or {}, x.get("oneri") or {}):
+            if d.get("model"):
+                return {"model": d["model"], "effort": d.get("effort") or None}
+        return {"model": None, "effort": None}
 
     async def modeller(self, ajan: str) -> list[dict]:
         """Seçilebilecek modeller; ajanın kendi ayarındaki varsayılan model işaretli (uygulama "Varsayılan
@@ -13347,6 +13534,11 @@ class Kopru:
                 "bagli": any(a == x["paket"] for a in self.dis.values()),
                 "oturum": sum(1 for o in self.oturumlar.values() if o.istemci == x["paket"])}
                 for x in self.dis_istemci_listesi().values()]}
+        if op == "uygulama_izni_yanit":
+            f = self._uygulama_izinleri.get(str(m.get("rid") or ""))
+            if f and not f.done():
+                f.set_result(m.get("izin") is True)
+            return {"gecerli": f is not None}
         if op == "dis_istemci_model":
             hepsi = self.dis_istemci_listesi()
             x = hepsi.get(str(m.get("paket") or ""))
@@ -13789,6 +13981,8 @@ class Kopru:
             return {"yeniden": True}
         if op == "kota_oku":
             self.kotalari_tazele(zorla=True)
+            if self._kota_gorevi:  # "Yenile": yanıt okunan değerlerle gelsin, eskisiyle değil
+                await asyncio.wait({self._kota_gorevi}, timeout=50)
             return {"kotalar": self.kotalar}
         if op == "araclar":
             return await self.araclar()
@@ -14265,8 +14459,11 @@ class Kopru:
             if dis:
                 await self.dis_baglanti(ws, ilk, dis)
                 return
+        if ilk.get("op") == "izin_iste":
+            await self.uygulama_izni_iste(ws, ilk)
+            return
         if ilk.get("op") != "hello" or not secrets.compare_digest(str(ilk.get("token", "")), self.token):
-            await ws.send(json.dumps({"no": ilk.get("no"), "hata": "yetkisiz"}))
+            await ws.send(json.dumps({"no": ilk.get("no"), "hata": "yetkisiz", "kod": "izin_yok"}))
             await ws.close(4401, "yetkisiz")
             return
         if ilk.get("abone") is False and isinstance(ilk.get("adb_kanal"), dict) and not TERMUX:
@@ -14891,11 +15088,53 @@ class Kopru:
         f.write_text(json.dumps(list(hepsi.values()), ensure_ascii=False, indent=1))
         os.chmod(f, 0o600)
 
-    def dis_istemci_ekle(self, paket: str, etiket: str) -> dict:
+    async def uygulama_izni_iste(self, ws, m: dict):
+        """Bilgisayardaki bir uygulama ilk kez bağlanıyor: anahtarı yok, izin ister. Soru açık olan Atölye'de
+        çıkar; kullanıcı izin verirse uygulamaya ayrı bir anahtar verilir. Telefonda bu yol kapalıdır: orada
+        uygulamayı Android'in kendisi tanıtır (KopruIzni), burada kimlik yalnız uygulamanın sözüdür."""
+        async def yanit(**y):
+            with contextlib.suppress(ConnectionClosed):
+                await ws.send(json.dumps({"no": m.get("no"), **y}, ensure_ascii=False))
+                await ws.close()
+
+        uzak = ws.remote_address or ("", 0)
+        ad, kimlik = " ".join(str(m.get("ad") or "").split())[:60], str(m.get("kimlik") or "")
+        if TERMUX or uzak[0] not in ("127.0.0.1", "::1"):
+            return await yanit(hata=_t("Telefonda izin Atölye'nin izin ekranından istenir."), kod="android_izin_ekrani")
+        if not ad or not re.fullmatch(r"[A-Za-z][\w.]{2,150}", kimlik):
+            return await yanit(hata=_t("uygulamanın adı ve kimliği gerekli"), kod="gecersiz_istek")
+        soranlar = [x for x in self.istemciler if x not in self.dis]
+        if not soranlar:
+            return await yanit(hata=_t("Atölye açık değil: aç ve yeniden dene."), kod="atolye_kapali")
+        if self._uygulama_izinleri:
+            return await yanit(hata=_t("Atölye başka bir uygulama için izin soruyor."), kod="mesgul")
+        rid, f = uuid.uuid4().hex[:12], asyncio.get_running_loop().create_future()
+        self._uygulama_izinleri[rid] = f
+        oneri = dis_oneri(m)
+        try:
+            self.yayinla({"ev": "uygulama_izni", "rid": rid, "ad": ad, "kimlik": kimlik,
+                          "program": await asyncio.to_thread(baglanan_program, uzak[1]), **oneri})
+            kapandi = asyncio.create_task(ws.wait_closed())
+            await asyncio.wait({f, kapandi}, timeout=120, return_when=asyncio.FIRST_COMPLETED)
+            kapandi.cancel()
+            izin = f.done() and f.result() is True
+        finally:
+            self._uygulama_izinleri.pop(rid, None)
+            self.yayinla({"ev": "uygulama_izni_kapandi", "rid": rid})
+        if not izin:
+            return await yanit(hata=_t("Kullanıcı izin vermedi."), kod="izin_verilmedi")
+        x = self.dis_istemci_ekle("masaustu." + kimlik, ad, oneri, yeni_anahtar=True)
+        await yanit(sonuc={"token": x["token"], "port": self.port, "surum": SURUM, "protokol": DIS_PROTOKOL})
+
+    def dis_istemci_ekle(self, paket: str, etiket: str, oneri: dict | None = None, yeni_anahtar: bool = False) -> dict:
         if not re.fullmatch(r"[A-Za-z][\w.]{2,200}", paket or ""):
             raise ValueError(_t("geçersiz paket adı"))
         hepsi = self.dis_istemci_listesi()
         x = hepsi.get(paket) or {"paket": paket, "token": secrets.token_urlsafe(24), "olusturma": simdi()}
+        if yeni_anahtar:  # kimliği doğrulanamayan uygulama başkasının geçerli anahtarını almasın
+            x["token"] = secrets.token_urlsafe(24)
+        if oneri:
+            x["oneri"] = oneri
         x["etiket"] = (etiket or paket)[:80]
         x["izin"] = simdi()
         hepsi[paket] = x
@@ -14934,7 +15173,8 @@ class Kopru:
         self.kotalari_tazele()
         try:
             await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {
-                "surum": SURUM, "istemci": paket, "ajanlar": await self.ajanlar(), "kotalar": self.kotalar,
+                "surum": SURUM, "protokol": DIS_PROTOKOL, "istemci": paket, "ajanlar": await self.ajanlar(),
+                "kotalar": self.kotalar,
                 "yetenekler": YETENEKLER,
                 "onaylar": [v for k, v in self.acik_onaylar.items()
                             if getattr(self.oturumlar.get(k[0]), "istemci", None) == paket]}}, ensure_ascii=False))
@@ -14996,7 +15236,7 @@ class Kopru:
         metin = m.get("metin")
         if not isinstance(metin, str) or not metin.strip():
             raise ValueError(_t("metin boş"))
-        verilen = self.dis_model(paket) if ajan == "claude" else {}
+        verilen = self.dis_model(paket, m) if ajan == "claude" else {}
         model = verilen.get("model") or m.get("model") or None
         effort = (verilen.get("effort") if verilen.get("model") else None) or m.get("effort") or None
         if model is not None and not re.fullmatch(r"[\w.:\[\]][\w.:\[\]\-/]{0,79}", str(model)):
@@ -15008,10 +15248,10 @@ class Kopru:
         except (TypeError, ValueError):
             sure = 120
         if sum(1 for k in self._tek_turlar if k[0] == id(ws)) >= 3:
-            raise RuntimeError(_t("aynı anda en fazla 3 tek tur çalışabilir"))
+            raise DisHata("mesgul", _t("aynı anda en fazla 3 tek tur çalışabilir"))
         yol = shutil.which(ajan)
         if not yol:
-            raise RuntimeError(_t("{args} kurulu değil", args=ajan))
+            raise DisHata("ajan_yok", _t("{args} kurulu değil", args=ajan))
         klasor = Path(tempfile.mkdtemp(prefix="tek_tur_", dir=self.dis_klasor(paket)))
         cikti = klasor.parent / f"{klasor.name}.son"  # codex'in yanıtı (klasör boş kalsın)
         if ajan == "claude":
@@ -15035,9 +15275,9 @@ class Kopru:
             try:
                 o, e = await asyncio.wait_for(p.communicate(metin.encode()), sure)
             except asyncio.TimeoutError:
-                raise RuntimeError(_t("zaman aşımı ({sure} sn)", sure=int(sure)))
+                raise DisHata("zaman_asimi", _t("zaman aşımı ({sure} sn)", sure=int(sure)))
             if self._tek_turlar.pop(anahtar, None) is None:
-                raise RuntimeError(_t("durduruldu"))
+                raise DisHata("durduruldu", _t("durduruldu"))
             hata = (e.decode(errors="replace").strip() or o.decode(errors="replace").strip())[-2000:]
             if ajan == "claude":
                 try:
@@ -15064,7 +15304,7 @@ class Kopru:
     async def dis_istek(self, paket: str, m: dict, ws=None):
         """Başka bir uygulamanın isteği: yalnız kendi oturumlarıyla, sınırlı işlemler."""
         if paket not in self.dis_istemci_listesi():
-            raise PermissionError(_t("Atölye'deki izin kaldırılmış"))
+            raise DisHata("izin_yok", _t("Atölye'deki izin kaldırılmış"))
         op = m.get("op")
         if op == "tek_tur":
             return await self.tek_tur(paket, m, ws)
@@ -15075,7 +15315,7 @@ class Kopru:
             return {"durdu": p is not None}
         if op == "durum":
             self.kotalari_tazele()
-            return {"surum": SURUM, "ajanlar": await self.ajanlar(), "istemci": paket, "kotalar": self.kotalar,
+            return {"surum": SURUM, "protokol": DIS_PROTOKOL, "ajanlar": await self.ajanlar(), "istemci": paket, "kotalar": self.kotalar,
                     "yetenekler": YETENEKLER}
         if op == "mcp_yanit":
             bekleyen = self._mcp_bekleyen.get(m.get("no"))
@@ -15087,8 +15327,8 @@ class Kopru:
             return {}
         if op == "modeller":  # salt okunur: seçilebilecek modeller ve effort düzeyleri
             ajan = m.get("ajan")
-            if ajan not in ("claude", "codex"):
-                raise ValueError(_t("ajan claude ya da codex olmalı"))
+            if ajan not in SURUCULER:
+                raise DisHata("ajan_yok", _t("bilinmeyen ajan"))
             return {"modeller": await self.modeller(ajan),
                     "effort_adlari": {k: _t(v) for k, v in EFFORT_ADLARI.items()}}
         if op == "oturumlar":
@@ -15096,18 +15336,20 @@ class Kopru:
                                         key=lambda x: -x["guncelleme"])}
         if op == "oturum_ac":
             ajan = m.get("ajan")
-            if ajan not in ("claude", "codex"):
-                raise ValueError(_t("ajan claude ya da codex olmalı"))
+            if ajan not in SURUCULER:
+                raise DisHata("ajan_yok", _t("bilinmeyen ajan"))
+            if not shutil.which(ajan):
+                raise DisHata("ajan_yok", _t("{args} kurulu değil", args=ajan))
             mod = m.get("mod") if m.get("mod") in ("sor", "otomatik", "duzenle", "plan") else "sor"
             dis_mcp = m.get("mcp") or None
             if dis_mcp is not None and not re.fullmatch(r"[a-z_]{1,30}", str(dis_mcp)):
                 raise ValueError(_t("mcp adı küçük harf ve _ olmalı"))
-            verilen = self.dis_model(paket) if ajan == "claude" else {}
+            verilen = self.dis_model(paket, m) if ajan == "claude" else {}
             if not verilen.get("model"):
                 verilen = {"model": m.get("model") or None, "effort": m.get("effort") or None}
             o = SURUCULER[ajan](self, {"id": uuid.uuid4().hex[:12], "ajan": ajan, "cwd": str(self.dis_klasor(paket)),
                                         "mod": mod, "model": verilen["model"], "effort": verilen.get("effort"),
-                                        "baslik": kisa(str(m.get("baslik") or "Folio"), 60), "istemci": paket,
+                                        "baslik": kisa(str(m.get("baslik") or self.dis_istemci_listesi()[paket].get("etiket") or paket), 60), "istemci": paket,
                                         "dis_mcp": dis_mcp})
             self.oturumlar[o.id] = o
             self.oturumlari_kaydet()
@@ -15115,7 +15357,7 @@ class Kopru:
         if op in self.DIS_ISLEMLER:
             o = self.oturumlar.get(m.get("oturum"))
             if not o or o.istemci != paket:
-                raise ValueError(_t("oturum bulunamadı"))
+                raise DisHata("oturum_yok", _t("oturum bulunamadı"))
             if op == "gonder":
                 m = {**m, "ekler": []}  # dosya yolu verilmez: belge metni mesajın içinde gelir
             return await self.istek(None, m)
@@ -15129,6 +15371,8 @@ class Kopru:
             yanit = {"no": m.get("no"), "hata": str(e) or type(e).__name__}
             if isinstance(e, AyrintiliHata):
                 yanit["hata_ayrinti"] = e.ayrinti
+            if ws in self.dis:
+                yanit["kod"] = dis_hata_kodu(e)
         try:
             await ws.send(json.dumps(yanit, ensure_ascii=False))
         except ConnectionClosed:
@@ -15164,12 +15408,19 @@ class Kopru:
             if not secrets.compare_digest(istek.headers.get("X-Atolye-Token", ""), self.token):
                 return Response(403, "Forbidden", basliklar, b"yetkisiz")
             try:
-                x = self.dis_istemci_ekle(q.get("paket", [""])[0], q.get("etiket", [""])[0])
+                paket = q.get("paket", [""])[0]
+                if q.get("yalniz_varsa", [""])[0]:  # köprüyü uyandırmak için: izin zaten verilmişse sorulmaz
+                    x = self.dis_istemci_listesi().get(paket)
+                    if not x:
+                        return Response(410, "Gone", basliklar, b"izin yok")
+                else:
+                    x = self.dis_istemci_ekle(paket, q.get("etiket", [""])[0],
+                                              dis_oneri({k: v[0] for k, v in q.items()}))
             except ValueError as e:
                 return Response(400, "Bad Request", basliklar, str(e).encode())
             basliklar["Content-Type"] = "application/json"
             return Response(200, "OK", basliklar, json.dumps(
-                {"token": x["token"], "paket": x["paket"], "surum": SURUM}).encode())
+                {"token": x["token"], "paket": x["paket"], "surum": SURUM, "protokol": DIS_PROTOKOL}).encode())
         # /s/<token>/<mutlak yol>: HTML sayfaları göreli css/js/resimleriyle açılsın
         if u.path.startswith("/s/"):
             _, _, t, *parca = u.path.split("/", 3)
@@ -16527,15 +16778,22 @@ EN = {
         "pairing code and don't try to pair yourself; tell them to open Settings › Agents and permissions › "
         "\"Connect the phone to the machine (adb)\" in Atölye, and you'll get a note once it's connected. Don't run "
         "adb kill-server or adb disconnect: it breaks the phone's connection.",
-    "Eşleşme tamam ama telefona bağlanılamadı: Kablosuz hata ayıklama açık mı ve telefon "
-    "Wi-Fi'de mi? ({m})":
-        "Paired, but couldn't connect to the phone: is Wireless debugging on and the phone on Wi-Fi? ({m})",
-    'adb bağlanamadı: {m}': "adb couldn't connect: {m}",
+    "Telefonda izin Atölye'nin izin ekranından istenir.":
+        "On the phone, permission is requested through Atölye's own permission screen.",
+    "uygulamanın adı ve kimliği gerekli": "the app's name and id are required",
+    "Atölye açık değil: aç ve yeniden dene.": "Atölye isn't open: open it and try again.",
+    "Atölye başka bir uygulama için izin soruyor.": "Atölye is already asking about another app.",
+    "Kullanıcı izin vermedi.": "The user denied permission.",
+    "Kablosuz hata ayıklama kapalı görünüyor.": "Wireless debugging seems to be off.",
+    "Telefon bu Atölye'yi tanımadı: bir kez eşleştirmek gerekiyor. ({m})":
+        "The phone didn't recognize this Atölye: it needs to be paired once. ({m})",
+    "6 haneli eşleştirme kodu gerekli": "a 6-digit pairing code is required",
+    "Eşleştirme penceresi açık değil: kod ekranı açıkken dene.":
+        "The pairing window isn't open: try while the code is on the screen.",
     'yalnız telefondaki köprüde': 'only on the phone bridge',
     'android-tools kurulamadı: {m}': "couldn't install android-tools: {m}",
     'adb kurulu değil': 'adb is not installed',
     'port bir sayı olmalı': 'port must be a number',
-    'eşleştirme portu ve 6 haneli kod gerekli': 'the pairing port and the 6-digit code are required',
     'eşleşme olmadı: {m}': 'pairing failed: {m}',
     'geçersiz adb portu': 'invalid adb port',
     'makinedeki köprü adb kanalını tanımıyor: köprüyü güncelle': "the machine's bridge doesn't know the adb channel: update the bridge",
