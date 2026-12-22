@@ -188,7 +188,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.59.0';
+  static const gerekenKopruSurumu = '0.60.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -626,6 +626,48 @@ class Calisma extends ChangeNotifier {
     await yenidenKur();
   }
 
+  Future<Map<String, dynamic>> _cihazTanitimi() async {
+    var ben = const <String, dynamic>{};
+    try {
+      ben = await yereldeIste('cihaz_anahtarlari');
+    } catch (_) {} // yerel köprü yok ya da eski: anahtarsız tanıtılır
+    return {
+      'kimlik': ayarlar.cihazKimligi,
+      'ad': ben['ad'] ?? defaultTargetPlatform.name,
+      'tur': defaultTargetPlatform.name,
+      'ssh': ben['ssh'] ?? const [],
+    };
+  }
+
+  final _kaydedilen = <String>{};
+
+  /// Bu cihaz bağlandığı makinede kendi anahtarını alır (köprü 0.60+): makinenin
+  /// ortak anahtarı telefonda durmaz, telefon kaybolursa yalnız o kaldırılır.
+  /// Açılışta bir kez yinelenir ki ad ve SSH anahtarları güncel kalsın.
+  Future<void> cihaziKaydet(
+    String profilId,
+    KopruIstemci i,
+    Set<String> yetenekler,
+  ) async {
+    if (!yetenekler.contains('cihaz_anahtari')) return;
+    if (!_kaydedilen.add(profilId)) return;
+    try {
+      final r = await i.iste('cihaz_kaydet', await _cihazTanitimi());
+      final yeni = r['token'] as String, eski = i.token;
+      // Aynı makineye çıkan bütün profiller (Tailscale ve SSH) aynı anahtarı kullanır.
+      ayarlar.kopruProfilleri = [
+        for (final p in ayarlar.kopruProfilleri)
+          if (p['id'] == profilId || p['token'] == eski)
+            {...p, 'token': yeni, 'cihaz': true}
+          else
+            p,
+      ];
+      i.token = yeni;
+    } catch (_) {
+      _kaydedilen.remove(profilId); // sonraki bağlanışta yeniden
+    }
+  }
+
   void _profilGuncelle(String id, Map<String, dynamic> degis) {
     ayarlar.kopruProfilleri = [
       for (final x in ayarlar.kopruProfilleri)
@@ -674,7 +716,7 @@ class Calisma extends ChangeNotifier {
     Map<String, dynamic> r;
     final y = KopruIstemci(port: port, token: '', host: adres);
     try {
-      r = await y.eslesTailscale();
+      r = await y.eslesTailscale(await _cihazTanitimi());
     } on KopruHatasi catch (e) {
       if (e.ayrinti?['ulasilamadi'] != true) rethrow;
       throw KopruHatasi(await tsUlasimNedeni(adres, port) ?? e.mesaj);
@@ -703,6 +745,7 @@ class Calisma extends ChangeNotifier {
       'ts_port': r['port'] ?? port,
       'token': token,
       'makine': makine,
+      if (r['cihaz'] == true) 'cihaz': true,
     };
     ayarlar.kopruProfilleri = [...ayarlar.kopruProfilleri, p];
     await profilSec(p['id'] as String);
@@ -904,6 +947,13 @@ class Calisma extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Testler için: elle verilen istemcinin olayları.
+  @visibleForTesting
+  void olaylariDinle() {
+    _olayAbone?.cancel();
+    _olayAbone = istemci.olaylar.listen(_olay);
+  }
+
   void _olay(Map<String, dynamic> e) {
     if (e['ev'] == 'cihaz_istek') {
       unawaited(_cihazIstegi(e));
@@ -959,6 +1009,8 @@ class Calisma extends ChangeNotifier {
         if (i >= 0) {
           oturumlar[i] = {...oturumlar[i], 'durum': e['durum']};
           notifyListeners();
+          // Köprü güncellemesi çalışan işi beklediyse şimdi yapılır.
+          if (e['durum'] != 'calisiyor') _eskiyseGuncelle();
         }
     }
   }
@@ -1009,6 +1061,9 @@ class Calisma extends ChangeNotifier {
           .map((m) => m.cast<String, dynamic>())
           .toList();
       hata = null;
+      if (profil?['id'] case final String pid) {
+        unawaited(cihaziKaydet(pid, istemci, kopruYetenekleri));
+      }
       if (_geriAc case final id?) {
         _geriAc = null;
         final o = oturumlar.where((x) => x['id'] == id).firstOrNull;
@@ -1038,8 +1093,8 @@ class Calisma extends ChangeNotifier {
         !yetenek('kopru_guncelle')) {
       return;
     }
-    if (!_otomatikGuncellenen.add('${profil?['id'] ?? 'yerel'}:$kopruSurumu'))
-      return;
+    final deneme = '${profil?['id'] ?? 'yerel'}:$kopruSurumu';
+    if (!_otomatikGuncellenen.add(deneme)) return;
     unawaited(() async {
       try {
         if (profil != null) {
@@ -1047,7 +1102,14 @@ class Calisma extends ChangeNotifier {
         } else {
           await kopruyuGuncelle();
         }
-      } catch (_) {}
+      } catch (_) {
+        // O sırada bir ajan başladıysa ya da ağ koptuysa: iki dakika sonra ilk
+        // tazelemede ya da iş bitince yeniden denenir (bütün gün eski kalmasın).
+        Timer(
+          const Duration(minutes: 2),
+          () => _otomatikGuncellenen.remove(deneme),
+        );
+      }
     }());
   }
 
@@ -1786,7 +1848,9 @@ class Calisma extends ChangeNotifier {
         tunel: p == null
             ? () async =>
                   (host: '127.0.0.1', port: ayarlar.port, token: ayarlar.token)
-            : () => _profilYolu(p),
+            // Anahtar değişmiş olabilir: her seferinde kayıtlı profilden.
+            : () => makineYolu(e.key),
+        baglaninca: p == null ? null : (i, y) => cihaziKaydet(e.key, i, y),
       );
       arkaMakineler[e.key] = m;
       m.addListener(notifyListeners);

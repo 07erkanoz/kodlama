@@ -11,7 +11,16 @@ import '../dil/dil.dart';
 /// gösterebilsin diye sohbet listesini, bekleyen onayları ve kotaları izler.
 /// Sohbetin kendisi açılınca o makine etkin olur (Calisma'nın asıl bağlantısı).
 class Makine extends ChangeNotifier {
-  Makine({required this.id, required this.ad, required this.tunel});
+  Makine({
+    required this.id,
+    required this.ad,
+    required this.tunel,
+    this.baglaninca,
+  });
+
+  /// Bağlanınca, köprünün yetenekleriyle: cihaz kaydı burada yapılır.
+  final Future<void> Function(KopruIstemci i, Set<String> yetenekler)?
+  baglaninca;
 
   /// 'yerel' ya da profil kimliği.
   final String id;
@@ -114,6 +123,11 @@ class Makine extends ChangeNotifier {
         (k, v) => MapEntry(k as String, v as List),
       );
       hata = null;
+      unawaited(
+        baglaninca?.call(i, {
+          ...((d['yetenekler'] as List?) ?? const []).cast<String>(),
+        }),
+      );
     } catch (e) {
       hata = '$e';
     }

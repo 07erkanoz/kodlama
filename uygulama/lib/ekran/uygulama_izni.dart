@@ -8,6 +8,20 @@ import '../model/calisma.dart';
 import '../servis/bildirim.dart';
 import '../servis/kopru_istemci.dart';
 
+/// Ekranda hangi sayfa olursa olsun görünen, kapatılana dek duran uyarı.
+void genelUyari(BuildContext context, String metin) => showDialog<void>(
+  context: context,
+  builder: (context) => AlertDialog(
+    content: Text(metin),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(tx('Tamam')),
+      ),
+    ],
+  ),
+);
+
 /// Bilgisayardaki bir uygulama Atölye'nin ajanlarını kullanmak isterse
 /// (köprünün "uygulama_izni" olayı) izin penceresini açar. Telefondaki
 /// uygulamalar için aynı işi Android'in KopruIzni ekranı yapar.
@@ -31,6 +45,13 @@ class UygulamaIzniDinleyici {
   }
 
   void _olay(Map<String, dynamic> e, String? makine) {
+    // Bir sohbete bağlı olmayan uyarılar (yeni cihaz, dolu depolama…).
+    final b = gezgin.currentContext;
+    if (e['ev'] == 'uyari' && e['oturum'] == null && b != null && b.mounted) {
+      if (e['cihaz'] == c.ayarlar.cihazKimligi) return; // eklenen bu cihaz
+      genelUyari(b, '${e['metin']}');
+      return;
+    }
     final rid = e['rid'];
     if (rid is! String) return;
     if (e['ev'] == 'uygulama_izni') unawaited(_sor(rid, e, makine));

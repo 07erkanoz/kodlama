@@ -27,6 +27,8 @@
     <!-- Telefonu adb'ye bağlama: kablosuz hata ayıklamayı Atölye yeniden açabilsin. Android bunu kurarken vermez;
          kullanıcı telefonunu ilk kez bağlayınca köprü adb ile verir. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions"/>
+    <!-- Uygulama kilidi: telefonun parmak izi, yüzü ya da PIN'i sorulur. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <!-- Kullanıcı isterse pil kısıtlamasından muaf tutulmak için sistemin sorusunu açar. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <!-- Telefon kontrolü: ajan bir uygulamayı adıyla açabilsin (Android 11+ diğer uygulamaları ancak böyle görür). -->

@@ -106,4 +106,48 @@ void main() {
     );
     await i.kapat();
   }, skip: port == null ? 'deneme köprüsü yok' : false);
+
+  test(
+    'bağlanınca kendi anahtarını alır, aynı makinenin profilleri birlikte',
+    () async {
+      final c = await kur();
+      Map<String, dynamic> p(String id, String t) => {
+        'id': id,
+        'ad': id,
+        'ts_adres': '127.0.0.1',
+        'ts_port': port,
+        'token': t,
+      };
+      c.ayarlar.kopruProfilleri = [
+        p('p1', token),
+        p('p2', token),
+        p('p3', 'x'),
+      ];
+      final h = c.hedefCalismasi('p1');
+      for (
+        var i = 0;
+        i < 100 && c.ayarlar.kopruProfilleri.first['token'] == token;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      final l = c.ayarlar.kopruProfilleri;
+      final yeni = l[0]['token'];
+      expect(yeni, isNot(token));
+      expect(h.istemci.token, yeni);
+      expect(h.baglanti, BaglantiDurumu.bagli, reason: 'bağlantı kesilmez');
+      expect((l[1]['token'], l[2]['token']), (yeni, 'x'));
+      final i = KopruIstemci(port: port!, token: yeni as String);
+      await i.baglan();
+      expect(i.durum.value, BaglantiDurumu.bagli);
+      final d = await i.iste('cihaz_listesi');
+      expect(
+        (d['cihazlar'] as List).where((x) => x['bu'] == true),
+        hasLength(1),
+      );
+      await i.kapat();
+      c.hedefleriKapat();
+    },
+    skip: port == null ? 'deneme köprüsü yok' : false,
+  );
 }

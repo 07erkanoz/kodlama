@@ -58,6 +58,7 @@ class MainActivity : FlutterActivity() {
         paylasim = Paylasim(this, flutterEngine.dartExecutor.binaryMessenger).also { it.isle(intent) }
         Pano(this, flutterEngine.dartExecutor.binaryMessenger)
         EkranKanali(this, flutterEngine.dartExecutor.binaryMessenger)
+        Kilit.kanal(this, flutterEngine.dartExecutor.binaryMessenger)
         bildirimKanali = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "atolye/bildirim").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -376,6 +377,13 @@ class MainActivity : FlutterActivity() {
         if (paylasim?.isle(intent) == true) return
         val oturum = intent.getStringExtra(Bildirimler.EK_OTURUM) ?: return
         bildirimKanali?.invokeMethod("acildi", oturum)
+    }
+
+    @Deprecated("Android 10 ve öncesinde kilit doğrulaması")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (Kilit.sonucGeldi(requestCode, resultCode)) return
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onRequestPermissionsResult(

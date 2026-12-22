@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Yazılanın kaybolmaması ve kopan bağlantının söylenmesi.
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   Future<Calisma> kur() async {
     SharedPreferences.setMockInitialValues({'kurulumBitti': true});
     return Calisma(await Ayarlar.yukle());
@@ -102,5 +103,63 @@ void main() {
     expect(find.text('Yeniden dene'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
     c.dispose();
+  });
+
+  test('köprü güncellemesi çalışan işi bekler, iş bitince yapılır', () async {
+    var guncelleme = 0;
+    WebSocket? soket;
+    final s = await HttpServer.bind('127.0.0.1', 0);
+    s.listen((r) async {
+      final ws = soket = await WebSocketTransformer.upgrade(r);
+      ws.listen((h) {
+        final m = jsonDecode('$h') as Map;
+        if (m['op'] == 'kopru_guncelle') guncelleme++;
+        ws.add(
+          jsonEncode({
+            'no': m['no'],
+            'sonuc': switch (m['op']) {
+              'durum' => {
+                'surum': '0.1.0',
+                'yetenekler': ['kopru_guncelle'],
+              },
+              'oturumlar' => {
+                'oturumlar': [
+                  {
+                    'id': 'o',
+                    'ajan': 'claude',
+                    'cwd': '/p',
+                    'durum': 'calisiyor',
+                  },
+                ],
+              },
+              _ => <String, dynamic>{},
+            },
+          }),
+        );
+      });
+    });
+    final c = await kur();
+    c.ayarlar.kopruProfilleri = [
+      {
+        'id': 'p',
+        'ad': 'ofis',
+        'token': 't',
+        'ts_adres': '127.0.0.1',
+        'ts_port': s.port,
+      },
+    ];
+    c.ayarlar.etkinProfil = 'p';
+    c.istemci = KopruIstemci(port: s.port, token: 't');
+    c.olaylariDinle();
+    await c.istemci.baglan();
+    await c.yenile();
+    expect((c.kopruEski, guncelleme), (true, 0));
+    soket!.add(jsonEncode({'ev': 'durum', 'oturum': 'o', 'durum': 'bos'}));
+    for (var i = 0; i < 40 && guncelleme == 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(guncelleme, 1);
+    c.dispose();
+    await s.close(force: true);
   });
 }

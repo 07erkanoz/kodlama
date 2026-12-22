@@ -6,6 +6,8 @@ import 'arayuz/pencere.dart';
 import 'dil/dil.dart';
 import 'arayuz/tam_ekran.dart';
 import 'arayuz/tema.dart';
+import 'arayuz/kilit_kapisi.dart';
+import 'servis/kilit.dart';
 import 'ekran/ana_ekran.dart';
 import 'ekran/uygulama_izni.dart';
 import 'ekran/kurulum_ekrani.dart';
@@ -23,6 +25,7 @@ Future<void> main() async {
   tamEkranBaslat(ayarlar.tamEkran);
   tepsiAyarla(ayarlar.tepsideKal);
   final calisma = Calisma(ayarlar);
+  final kilit = Kilit.ornek = Kilit(ayarlar);
   // Ajan çalışırken kalıcı bildirim, onay/sonuç bildirimleri; uygulama boyunca yaşar.
   final bildirim = BildirimYoneticisi(calisma);
   final gezgin = GlobalKey<NavigatorState>();
@@ -30,7 +33,7 @@ Future<void> main() async {
   WidgetYoneticisi(calisma, bildirim, gezgin);
   // Paylaş menüsünden gelenler (kurulum bitmişse).
   if (ayarlar.kurulumBitti) PaylasimYoneticisi(calisma, gezgin);
-  runApp(AtolyeUygulamasi(calisma: calisma, gezgin: gezgin));
+  runApp(AtolyeUygulamasi(calisma: calisma, gezgin: gezgin, kilit: kilit));
 }
 
 class AtolyeUygulamasi extends StatefulWidget {
@@ -38,9 +41,11 @@ class AtolyeUygulamasi extends StatefulWidget {
     super.key,
     required this.calisma,
     required this.gezgin,
+    this.kilit,
   });
   final Calisma calisma;
   final GlobalKey<NavigatorState> gezgin;
+  final Kilit? kilit;
 
   @override
   State<AtolyeUygulamasi> createState() => _AtolyeUygulamasiState();
@@ -98,7 +103,12 @@ class _AtolyeUygulamasiState extends State<AtolyeUygulamasi>
         builder: (context, child) {
           // Linux'ta başlık çubuğunu uygulama çizer; GTK pencereleri de
           // açık/koyu temayı izler.
-          if (!ozelPencereCubugu) return child!;
+          final kilit = widget.kilit;
+          if (!ozelPencereCubugu) {
+            return kilit == null || !Kilit.destekleniyor
+                ? child!
+                : KilitKapisi(kilit: kilit, child: child!);
+          }
           pencereTemasi(Theme.of(context).brightness == Brightness.dark);
           return OzelPencere(
             calisma: widget.calisma,

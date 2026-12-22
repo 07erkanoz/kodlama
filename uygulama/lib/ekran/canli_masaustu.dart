@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import '../arayuz/tam_ekran.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
+import '../servis/kilit.dart';
 import '../servis/kopru_istemci.dart';
 
 /// Köprüye tek istek: `canli_masaustu_kare`, `canli_masaustu_girdi`…
@@ -21,15 +22,20 @@ typedef UzakIstek = Future<Map<String, dynamic>> Function(
 /// Uzak masaüstünün açılabileceği yer: başka bir makinenin köprüsüne bağlıyken.
 bool uzakMasaustuVar(Calisma c) => c.yetenek('canli_girdi') && c.profil != null;
 
-void uzakMasaustunuAc(BuildContext context, Calisma c) =>
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => CanliMasaustu(
-          baslik: c.kopruEtiketi,
-          iste: (op, arg) => c.istemci.iste(op, arg),
-        ),
+Future<void> uzakMasaustunuAc(BuildContext context, Calisma c) async {
+  final izin =
+      await (Kilit.ornek?.dogrula(tx('Uzak masaüstünü aç')) ??
+          Future.value(true));
+  if (!izin || !context.mounted) return;
+  await Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => CanliMasaustu(
+        baslik: c.kopruEtiketi,
+        iste: (op, arg) => c.istemci.iste(op, arg),
       ),
-    );
+    ),
+  );
+}
 
 /// Klavyeden gelen metnin öncekinden farkı: önce kaç harf silinecek, sonra ne
 /// yazılacak (öneri ya da düzeltme sözcüğün ortasını da değiştirebilir).

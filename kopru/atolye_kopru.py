@@ -63,15 +63,17 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.59.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.60.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
 METIN_SINIRI = 512 * 1024
 TERMUX = "com.termux" in os.environ.get("PREFIX", "")
+if TERMUX:  # telefonun köprüsüne yalnız kendi Atölye'si bağlanır
+    YETENEKLER.remove("cihaz_anahtari")
 REHBER = Path(__file__).with_name("termux_rehberi.md")
 # Asistan oturumlarının klasörü: bir projeye bağlı değil, proje listesinde görünmez.
 ASISTAN_KLASORU = KOK / ".atolye" / "asistan"
@@ -6370,6 +6372,12 @@ KOPRU_ANAHTAR = EV / "kopru_anahtari"
 KOPRU_ANAHTAR_ETIKET = "atolye-kopru@"
 
 
+def acik_anahtar_govdesi(satir: str) -> str | None:
+    """Açık SSH anahtarının değişmeyen kısmı (yorum ve kısıtlar olmadan)."""
+    m = re.search(r"\b(?:ssh-(?:ed25519|rsa)|ecdsa-sha2-\S+)\s+([A-Za-z0-9+/=]{40,})", satir or "")
+    return m.group(1) if m else None
+
+
 def cihaz_adi() -> str:
     """Bu cihazın okunur adı: Android'de model (getprop), başka yerde makine adı."""
     if os.environ.get("ATOLYE_CIHAZ"):
@@ -10344,6 +10352,8 @@ class Kopru:
         self._ts_sunucu = None  # Tailscale adresindeki dinleyici (websockets Server)
         self._ts_ip: str | None = None
         self._ts_kimlik: dict[str, tuple[float, bool]] = {}  # tailnet IP → (zaman, aynı hesap mı)
+        self._ts_dugum: dict[str, str] = {}  # tailnet IP → cihazın Tailscale kimliği
+        self._ws_cihaz: dict = {}  # bağlantı → cihaz kimliği (kendi anahtarıyla) ya da None (makinenin anahtarıyla)
         (EV / "kayit").mkdir(parents=True, exist_ok=True)
         KOK.mkdir(parents=True, exist_ok=True)
         self._yukle()
@@ -11486,13 +11496,124 @@ class Kopru:
             raise RuntimeError(_t("Güvenlik duvarı değiştirilemedi: {e}", e=(metin.strip().splitlines() or ["?"])[-1]))
         return await self.ts_dinle_durumu()
 
+    # --- bağlı cihazlar: her telefon ve bilgisayar kendi anahtarını alır; biri kaybolunca yalnız o kaldırılır.
+    # EV/cihazlar.json: {"cihazlar": [{kimlik, ad, tur, token, ssh: [açık anahtar gövdeleri], ts, eklenme, son}],
+    # "engelli": [{kimlik, ad, ts, zaman}]}
+
+    def cihaz_kayitlari(self) -> dict:
+        try:
+            d = json.loads((EV / "cihazlar.json").read_text())
+            return {"cihazlar": [x for x in d.get("cihazlar") or [] if x.get("kimlik") and x.get("token")],
+                    "engelli": d.get("engelli") or []}
+        except (OSError, ValueError, AttributeError):
+            return {"cihazlar": [], "engelli": []}
+
+    def _cihazlari_yaz(self, d: dict):
+        saglam_yaz(EV / "cihazlar.json", json.dumps(d, ensure_ascii=False, indent=1), kip=0o600)
+
+    def cihaz_bul(self, token: str) -> str | None:
+        """Anahtar bir cihazınsa kimliği; son görülme zamanı (10 dakikada en çok bir) yazılır."""
+        d = self.cihaz_kayitlari()
+        x = next((x for x in d["cihazlar"] if token and secrets.compare_digest(token, x["token"])), None)
+        if x and simdi() - (x.get("son") or 0) > 600:
+            x["son"] = simdi()
+            with contextlib.suppress(OSError):
+                self._cihazlari_yaz(d)
+        return x["kimlik"] if x else None
+
+    def cihaz_kaydet(self, m: dict, uzak: str = "") -> dict:
+        if TERMUX:
+            raise ValueError(_t("telefondaki köprüye başka cihaz eklenmez"))
+        kimlik = str(m.get("kimlik") or "")
+        if not re.fullmatch(r"[A-Za-z0-9-]{16,64}", kimlik):
+            raise ValueError(_t("geçersiz cihaz kimliği"))
+        d = self.cihaz_kayitlari()
+        x = next((x for x in d["cihazlar"] if x["kimlik"] == kimlik), None)
+        yeni = x is None
+        if yeni:
+            x = {"kimlik": kimlik, "token": secrets.token_urlsafe(24), "eklenme": simdi()}
+            d["cihazlar"].append(x)
+        x.update({"ad": " ".join(str(m.get("ad") or "").split())[:60] or _t("Adsız cihaz"),
+                  "tur": str(m.get("tur") or "")[:20], "son": simdi(),
+                  "ssh": [g for a in (m.get("ssh") or [])[:4] if (g := acik_anahtar_govdesi(str(a)))]})
+        if self._ts_dugum.get(uzak):
+            x["ts"] = self._ts_dugum[uzak]
+        # Kaldırılmış cihaz yeni anahtarla (yeniden kurulan bağlantıyla) geldiyse kullanıcı onu geri eklemiştir.
+        d["engelli"] = [e for e in d["engelli"] if e.get("kimlik") != kimlik]
+        self._cihazlari_yaz(d)
+        if yeni:
+            self.yayinla({"ev": "uyari", "cihaz": kimlik, "metin": _t("Yeni cihaz bağlandı: {ad}. Sen eklemediysen Ayarlar › "
+                                                     "Bağlı cihazlar'dan kaldır.", ad=x["ad"])})
+        return {"token": x["token"], "kimlik": kimlik}
+
+    def cihaz_listesi(self, ws=None) -> dict:
+        d = self.cihaz_kayitlari()
+        bagli = set(self._ws_cihaz.values())
+        return {"cihazlar": [{**{k: x.get(k) for k in ("kimlik", "ad", "tur", "eklenme", "son")},
+                              "bagli": x["kimlik"] in bagli, "bu": self._ws_cihaz.get(ws) == x["kimlik"],
+                              "ssh": len(x.get("ssh") or [])} for x in d["cihazlar"]],
+                "engelli": [{k: e.get(k) for k in ("kimlik", "ad", "zaman")} for e in d["engelli"]]}
+
+    async def cihaz_kaldir(self, kimlik: str, ws=None) -> dict:
+        """Kayıp ya da kullanılmayan cihaz: anahtarı, bu makinedeki SSH anahtarları ve açık bağlantıları gider,
+        Tailscale'den kendiliğinden yeniden eşleşemez. Makinenin ana anahtarı da değişir: cihaz onu eskiden
+        (cihaz anahtarları gelmeden önce) almış olabilir."""
+        d = self.cihaz_kayitlari()
+        x = next((x for x in d["cihazlar"] if x["kimlik"] == kimlik), None)
+        if not x:
+            raise ValueError(_t("cihaz bulunamadı"))
+        if ws is not None and self._ws_cihaz.get(ws) == kimlik:
+            raise ValueError(_t("Şu an kullandığın cihaz buradan kaldırılamaz; başka bir cihazdan kaldır."))
+        # Önce SSH: yazılamazsa cihaz listede kalsın, kullanıcı kaldırıldı sanmasın.
+        silinen = 0
+        f = Path.home() / ".ssh" / "authorized_keys"
+        if x.get("ssh") and f.exists():
+            satirlar = f.read_text(errors="surrogateescape").splitlines()
+            kalan = [y for y in satirlar if acik_anahtar_govdesi(y) not in x["ssh"]]
+            silinen = len(satirlar) - len(kalan)
+            if silinen:
+                gecici = f.with_name("authorized_keys.atolye")
+                fd = os.open(gecici, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", errors="surrogateescape") as g:
+                    g.write("\n".join(kalan) + ("\n" if kalan else ""))
+                os.chmod(gecici, f.stat().st_mode & 0o777)
+                os.replace(gecici, f.resolve())
+        d["cihazlar"] = [y for y in d["cihazlar"] if y["kimlik"] != kimlik]
+        d["engelli"] = [*d["engelli"], {"kimlik": kimlik, "ad": x["ad"], "ts": x.get("ts"), "zaman": simdi()}][-50:]
+        self._cihazlari_yaz(d)
+        self.token = secrets.token_urlsafe(24)
+        saglam_yaz(EV / "token", self.token, kip=0o600)
+        if "--token" in sys.argv:  # köprü kendini yenilerken eski anahtarı geri yazmasın
+            i = sys.argv.index("--token")
+            del sys.argv[i:i + 2]
+        for ip, dugum in self._ts_dugum.items():
+            if dugum and dugum == x.get("ts"):
+                self._ts_kimlik[ip] = (time.monotonic(), False)
+        # Dosya ve önizleme anahtarı da değişir: açık kalmış bir SSH tüneli eskisiyle dosya okuyamasın. Ötekiler
+        # bağlantıları kapanınca kendileri döner ve yenisini alır; isteyen cihaz yanıtını aldıktan sonra.
+        self.onizleme = secrets.token_urlsafe(24)
+
+        async def kapat():
+            for b, k_ in list(self._ws_cihaz.items()):
+                if b is not ws:
+                    asyncio.ensure_future(b.close(4401 if k_ == kimlik else 1012, "kaldirildi"))
+            await asyncio.sleep(1)
+            if ws in self._ws_cihaz:
+                await ws.close(1012, "anahtar degisti")
+        asyncio.ensure_future(kapat())
+        return {"ssh": silinen}
+
     async def ts_ayni_hesap(self, ip: str) -> bool:
         """Tailnet'ten gelen bağlantının cihazı bu makinenin sahibinin mi (5 dk önbellekte)."""
         k = self._ts_kimlik.get(ip)
         if k and time.monotonic() - k[0] < 300:
             return k[1]
         kendi = ((await tailscale_json("status", "--peers=false")) or {}).get("Self") or {}
-        ok = tailscale_ayni_hesap(await tailscale_json("whois", ip), kendi.get("UserID"))
+        kim = await tailscale_json("whois", ip)
+        dugum = str(((kim or {}).get("Node") or {}).get("StableID") or "")
+        self._ts_dugum[ip] = dugum
+        ok = tailscale_ayni_hesap(kim, kendi.get("UserID")) and not (
+            dugum and dugum in {x.get("ts") for x in self.cihaz_kayitlari()["engelli"]})
         self._ts_kimlik[ip] = (time.monotonic(), ok)
         return ok
 
@@ -14044,8 +14165,11 @@ class Kopru:
             # Bu köprüye tünelle bağlanabilen cihazlar: authorized_keys'teki tünel anahtarları.
             f = Path.home() / ".ssh" / "authorized_keys"
             cihazlar = []
+            kayitli = {g for x in self.cihaz_kayitlari()["cihazlar"] for g in x.get("ssh") or []}
             try:
                 for satir in f.read_text(errors="replace").splitlines():
+                    if acik_anahtar_govdesi(satir) in kayitli:
+                        continue  # "Bağlı cihazlar"da görünür
                     if KOPRU_ANAHTAR_ETIKET in satir and "permitopen=" in satir:
                         etiket = satir.rsplit(" ", 1)[-1]
                         cihazlar.append({"ad": etiket.removeprefix(KOPRU_ANAHTAR_ETIKET),
@@ -14053,6 +14177,21 @@ class Kopru:
             except OSError:
                 pass
             return {"cihazlar": cihazlar, "bu_cihaz": cihaz_adi()}
+        if op == "cihaz_anahtarlari":  # bu cihazın kendisi: başka makineye kaydolurken adı ve açık anahtarları
+            return {"ad": cihaz_adi(), "ssh": [p.read_text().strip() for p in (
+                SSH_ANAHTAR.with_suffix(".pub"), KOPRU_ANAHTAR.with_suffix(".pub")) if p.exists()]}
+        if op == "cihaz_kaydet":
+            return self.cihaz_kaydet(m, (getattr(ws, "remote_address", None) or ("",))[0])
+        if op == "cihaz_listesi":
+            return self.cihaz_listesi(ws)
+        if op == "cihaz_kaldir":
+            return await self.cihaz_kaldir(str(m.get("kimlik") or ""), ws)
+        if op == "cihaz_engel_kaldir":
+            d = self.cihaz_kayitlari()
+            d["engelli"] = [e for e in d["engelli"] if e.get("kimlik") != m.get("kimlik")]
+            self._cihazlari_yaz(d)
+            self._ts_kimlik.clear()
+            return self.cihaz_listesi(ws)
         if op == "kopru_cihazi_kaldir":
             f = Path.home() / ".ssh" / "authorized_keys"
             parca = m.get("anahtar") or ""
@@ -14598,16 +14737,24 @@ class Kopru:
         if tailnet_adresi(uzak):
             # Tailscale'den doğrudan: yalnız bu makinenin sahibinin cihazları; anahtarı olmayan ts_esles ile alır.
             if not await self.ts_ayni_hesap(uzak):
-                await ws.send(json.dumps({"no": ilk.get("no"), "hata": _t("Bu cihaz makinenin Tailscale hesabında değil")}))
+                await ws.send(json.dumps({"no": ilk.get("no"), "hata": _t(
+                    "Bu cihaz bu makineden kaldırılmış ya da makinenin Tailscale hesabında değil")}))
                 await ws.close(4403, "tailscale")
                 return
             if ilk.get("op") == "ts_esles":
+                try:  # yeni uygulama kendini tanıtır ve kendi anahtarını alır; eskisi makineninkini
+                    anahtar = (self.cihaz_kaydet(ilk["cihaz"], uzak)["token"] if isinstance(ilk.get("cihaz"), dict)
+                               else self.token)
+                except ValueError as e:
+                    await ws.send(json.dumps({"no": ilk.get("no"), "hata": str(e)}))
+                    return
                 await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {
-                    "token": self.token, "surum": SURUM, "makine": socket.gethostname(), "port": self.port}}))
+                    "token": anahtar, "cihaz": anahtar != self.token, "surum": SURUM, "makine": socket.gethostname(), "port": self.port}}))
                 await ws.close()
                 return
         dis = None
-        if ilk.get("op") == "hello" and not secrets.compare_digest(str(ilk.get("token", "")), self.token):
+        cihaz = self.cihaz_bul(str(ilk.get("token", ""))) if ilk.get("op") == "hello" else None
+        if ilk.get("op") == "hello" and not cihaz and not secrets.compare_digest(str(ilk.get("token", "")), self.token):
             dis = self.dis_istemci_bul(str(ilk.get("token", "")))
             if dis:
                 await self.dis_baglanti(ws, ilk, dis)
@@ -14615,10 +14762,15 @@ class Kopru:
         if ilk.get("op") == "izin_iste":
             await self.uygulama_izni_iste(ws, ilk)
             return
-        if ilk.get("op") != "hello" or not secrets.compare_digest(str(ilk.get("token", "")), self.token):
+        if ilk.get("op") != "hello" or not (
+                cihaz or secrets.compare_digest(str(ilk.get("token", "")), self.token)):
             await ws.send(json.dumps({"no": ilk.get("no"), "hata": "yetkisiz", "kod": "izin_yok"}))
             await ws.close(4401, "yetkisiz")
             return
+        if cihaz or ilk.get("abone") is not False:  # köprünün kendi yardımcıları dışında: kaldırınca kapatılabilsin
+            self._ws_cihaz[ws] = cihaz
+            ws_kapandi = asyncio.ensure_future(ws.wait_closed())
+            ws_kapandi.add_done_callback(lambda _f: self._ws_cihaz.pop(ws, None))
         if ilk.get("abone") is False and isinstance(ilk.get("adb_kanal"), dict) and not TERMUX:
             await self.adb_kanali_sun(ws, ilk)
             return
@@ -17004,6 +17156,13 @@ EN = {
         "update Atölye on the phone.",
     "{ajan} için kullanıcı Atölye'de bu uygulamaya \"komut ve dosya\" yetkisi vermeli.":
         "For {ajan} the user must give this app the \"commands and files\" permission in Atölye.",
+    "telefondaki köprüye başka cihaz eklenmez": "other devices can't be added to the phone's bridge",
+    "geçersiz cihaz kimliği": "invalid device id",
+    "Adsız cihaz": "Unnamed device",
+    "Yeni cihaz bağlandı: {ad}. Sen eklemediysen Ayarlar › Bağlı cihazlar'dan kaldır.":
+        "New device connected: {ad}. If you didn't add it, remove it in Settings › Connected devices.",
+    "Şu an kullandığın cihaz buradan kaldırılamaz; başka bir cihazdan kaldır.":
+        "You can't remove the device you're using; remove it from another device.",
     "Telefonda izin Atölye'nin izin ekranından istenir.":
         "On the phone, permission is requested through Atölye's own permission screen.",
     "uygulamanın adı ve kimliği gerekli": "the app's name and id are required",
@@ -17025,7 +17184,8 @@ EN = {
     'makinedeki köprü adb kanalını tanımıyor: köprüyü güncelle': "the machine's bridge doesn't know the adb channel: update the bridge",
     'hedef köprü eksik: uygulamayı güncelle': 'target bridge missing: update the app',
     'makinede adb için boş port yok': 'no free port for adb on the machine',
-    "Bu cihaz makinenin Tailscale hesabında değil": "This device isn't in the machine's Tailscale account",
+    "Bu cihaz bu makineden kaldırılmış ya da makinenin Tailscale hesabında değil":
+        "This device was removed from this machine or isn't in the machine's Tailscale account",
     "telefondaki köprü Tailscale'de dinlemez": "the phone's bridge doesn't listen on Tailscale",
     'Bu makinede Tailscale kurulu değil': 'Tailscale is not installed on this machine',
     'Tailscale adresinde dinlenemedi: Tailscale bağlı mı?': "Couldn't listen on the Tailscale address: is Tailscale connected?",

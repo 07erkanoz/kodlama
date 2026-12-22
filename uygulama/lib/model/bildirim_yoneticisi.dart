@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../arayuz/ortak.dart';
 import '../servis/bildirim.dart';
+import '../servis/kilit.dart';
 import '../servis/kopru_istemci.dart';
 import 'calisma.dart';
 import 'sesli_konusma.dart';
@@ -408,6 +409,8 @@ class BildirimYoneticisi {
     for (var i = 0; i < 40 && c.baglanti != BaglantiDurumu.bagli; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
     }
+    // Kilitliyken bildirimden ya da kulaklıktan ses açılıp ajana iş yaptırılmasın.
+    if (Kilit.ornek?.kilitli == true && !await Kilit.ornek!.ac()) return;
     try {
       await c.sesiAcKapat();
     } catch (_) {}

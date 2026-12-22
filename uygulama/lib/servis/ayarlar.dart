@@ -218,6 +218,28 @@ class Ayarlar {
   set sonGuncellemeDenetimi(int v) => _p.setInt('sonGuncellemeDenetimi', v);
 
   /// Açılışta GitHub'da yeni sürüm aransın mı.
+  /// Bu kurulumun kimliği: bağlandığı makinelerdeki cihaz listesinde bununla
+  /// tanınır (gizli değildir; anahtarı makine verir).
+  String get cihazKimligi {
+    var k = _p.getString('cihazKimligi');
+    if (k == null) {
+      final r = Random.secure();
+      k = List.generate(32, (_) => r.nextInt(16).toRadixString(16)).join();
+      _p.setString('cihazKimligi', k);
+    }
+    return k;
+  }
+
+  /// Uygulama kilidi (telefonun kendi kilidiyle). null: henüz sorulmadı.
+  bool? get uygulamaKilidi => _p.getBool('uygulamaKilidi');
+  set uygulamaKilidi(bool? v) => v == null
+      ? _p.remove('uygulamaKilidi')
+      : _p.setBool('uygulamaKilidi', v);
+
+  /// Arka planda kaç dakika kalınca kilitlensin (0: hemen).
+  int get kilitDakika => _p.getInt('kilitDakika') ?? 5;
+  set kilitDakika(int v) => _p.setInt('kilitDakika', v);
+
   bool get guncellemeDenetle => _p.getBool('guncellemeDenetle') ?? true;
   set guncellemeDenetle(bool v) => _p.setBool('guncellemeDenetle', v);
 

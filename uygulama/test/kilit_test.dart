@@ -1,0 +1,193 @@
+import 'package:atolye/ekran/ayarlar_ekrani.dart';
+import 'package:atolye/model/calisma.dart';
+import 'package:atolye/servis/kopru_istemci.dart';
+import 'package:atolye/arayuz/kilit_kapisi.dart';
+import 'package:atolye/servis/ayarlar.dart';
+import 'package:atolye/servis/kilit.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class SahteArac extends KilitAraci {
+  bool sonuc = true;
+  bool? gizli;
+  final sorulan = <String>[];
+  @override
+  Future<bool> kullanilabilir() async => true;
+  @override
+  Future<bool> dogrula(String neden) async {
+    sorulan.add(neden);
+    return sonuc;
+  }
+
+  @override
+  Future<void> gizle(bool v) async => gizli = v;
+}
+
+void main() {
+  Future<(Kilit, SahteArac, Ayarlar)> kur({bool? acik}) async {
+    SharedPreferences.setMockInitialValues({'uygulamaKilidi': ?acik});
+    final a = await Ayarlar.yukle();
+    final arac = SahteArac();
+    return (Kilit(a, arac: arac), arac, a);
+  }
+
+  testWidgets(
+    'kilitliyken arkası görünmez ve dokunulmaz; açılınca aynı yerde',
+    (t) async {
+      final (k, arac, _) = await kur(acik: true);
+      arac.sonuc = false;
+      var basildi = 0;
+      final yazi = TextEditingController();
+      await t.pumpWidget(
+        MaterialApp(
+          home: KilitKapisi(
+            kilit: k,
+            child: Scaffold(
+              body: Column(
+                children: [
+                  TextField(controller: yazi),
+                  TextButton(
+                    onPressed: () => basildi++,
+                    child: const Text('gizli'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pump();
+      expect(
+        arac.sorulan,
+        hasLength(1),
+        reason: 'açılışta kendiliğinden sorar',
+      );
+      expect(arac.gizli, isTrue);
+      expect(find.text('Atölye kilitli'), findsOneWidget);
+      await t.tap(find.text('gizli'), warnIfMissed: false);
+      expect(basildi, 0);
+      arac.sonuc = true;
+      await t.tap(find.text('Kilidi aç'));
+      await t.pump();
+      expect(find.text('Atölye kilitli'), findsNothing);
+      await t.tap(find.text('gizli'));
+      expect(basildi, 1);
+      await t.enterText(find.byType(TextField), 'yarım');
+      // Kısa ayrılış kilitlemez, uzunu kilitler; yazılan kalır.
+      final s = DateTime(2026);
+      k.yasam(AppLifecycleState.paused, simdi: s);
+      k.yasam(
+        AppLifecycleState.resumed,
+        simdi: s.add(const Duration(minutes: 4)),
+      );
+      expect(k.kilitli, isFalse);
+      arac.sonuc = false;
+      k.yasam(AppLifecycleState.hidden, simdi: s);
+      k.yasam(
+        AppLifecycleState.paused,
+        simdi: s.add(const Duration(minutes: 4)),
+      );
+      k.yasam(
+        AppLifecycleState.resumed,
+        simdi: s.add(const Duration(minutes: 5)),
+      );
+      await t.pump();
+      expect(find.text('Atölye kilitli'), findsOneWidget);
+      expect(yazi.text, 'yarım');
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'önemli iş: kapalıyken sorulmaz, az önce doğrulandıysa yinelenmez',
+    (t) async {
+      final (k, arac, a) = await kur();
+      expect(k.kilitli, isFalse);
+      expect(await k.dogrula('x'), isTrue);
+      expect(arac.sorulan, isEmpty);
+      arac.sonuc = false;
+      expect(await k.ayarla(true), isFalse);
+      expect(a.uygulamaKilidi, isNull, reason: 'doğrulanmadan açılmaz');
+      arac.sonuc = true;
+      expect(await k.ayarla(true), isTrue);
+      expect((a.uygulamaKilidi, arac.gizli), (true, true));
+      final n = arac.sorulan.length;
+      expect(await k.dogrula('uzak'), isTrue);
+      expect(arac.sorulan.length, n);
+      arac.sonuc = false;
+      expect(
+        await k.ayarla(false),
+        isFalse,
+        reason: 'kapatmak da doğrulama ister',
+      );
+      expect(k.acik, isTrue);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets('bilgisayarda kilit yok', (t) async {
+    final (k, arac, _) = await kur(acik: true);
+    expect((k.acik, k.kilitli, arac.sorulan.length), (false, false, 0));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets(
+    'ayarlarda kilit ve bağlı cihazlar dar ekranda taşmadan çizilir',
+    (t) async {
+      t.view.physicalSize = const Size(344, 3000);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final (k, _, a) = await kur(acik: true);
+      Kilit.ornek = k;
+      final c = SahteCalisma(a)..kopruYetenekleri = {'cihaz_anahtari'};
+      await t.pumpWidget(
+        MaterialApp(
+          home: AyarlarEkrani(calisma: c, kategori: 'baglanti'),
+        ),
+      );
+      await t.pump(const Duration(milliseconds: 100));
+      expect(find.text('Uygulama kilidi'), findsOneWidget);
+      expect(find.text('Bağlı cihazlar'), findsOneWidget);
+      expect(find.text('Galaxy Z Fold8 Ultra'), findsOneWidget);
+      expect(find.text('Yeniden izin ver'), findsOneWidget);
+      expect(find.text('Kaldır'), findsOneWidget, reason: 'bu cihazda yok');
+      await t.pumpWidget(const SizedBox());
+      Kilit.ornek = null;
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+}
+
+class SahteIstemci extends KopruIstemci {
+  SahteIstemci() : super(port: 1, token: 't');
+  @override
+  Future<Map<String, dynamic>> iste(
+    String op, [
+    Map<String, dynamic> params = const {},
+  ]) async => op == 'cihaz_listesi'
+      ? {
+          'cihazlar': [
+            {
+              'kimlik': 'a',
+              'ad': 'Galaxy Z Fold8 Ultra',
+              'tur': 'android',
+              'bu': true,
+              'bagli': true,
+            },
+            {'kimlik': 'b', 'ad': 'Eski telefon', 'tur': 'android', 'son': 1},
+          ],
+          'engelli': [
+            {'kimlik': 'c', 'ad': 'Kayıp telefon'},
+          ],
+        }
+      : throw KopruHatasi('yok');
+}
+
+class SahteCalisma extends Calisma {
+  SahteCalisma(super.ayarlar) {
+    istemci = SahteIstemci();
+  }
+  @override
+  Future<void> yenile() async {}
+}

@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../arayuz/baglanti_seridi.dart';
+import '../arayuz/kilit_kapisi.dart';
 import '../arayuz/kota_dugmesi.dart';
+import '../servis/kilit.dart';
 import '../arayuz/arka_onaylar.dart';
 import '../arayuz/kamera.dart';
 import '../arayuz/ortak.dart';
@@ -87,16 +91,30 @@ class _AnaEkranState extends State<AnaEkran> {
   @override
   void initState() {
     super.initState();
+    _yasam;
     WidgetsBinding.instance.addPostFrameCallback((_) => _guncellemeyeBak());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final k = Kilit.ornek;
+      if (k != null && mounted) unawaited(kilidiOner(context, k));
+    });
   }
 
-  /// Açılışta (günde en çok bir kez) GitHub'da yeni sürüm var mı; varsa söyle.
+  /// Uygulama günlerce açık kalabilir: öne her gelişinde de bakılır.
+  late final _yasam = AppLifecycleListener(onResume: _guncellemeyeBak);
+
+  @override
+  void dispose() {
+    _yasam.dispose();
+    super.dispose();
+  }
+
+  /// GitHub'da yeni sürüm var mı (en çok üç saatte bir); varsa söyle.
   Future<void> _guncellemeyeBak() async {
     final a = calisma.ayarlar;
     if (!Termux.destekleniyor || !a.guncellemeDenetle) return;
     final simdi = DateTime.now().millisecondsSinceEpoch;
     if (simdi - a.sonGuncellemeDenetimi <
-        const Duration(hours: 20).inMilliseconds) {
+        const Duration(hours: 3).inMilliseconds) {
       return;
     }
     try {

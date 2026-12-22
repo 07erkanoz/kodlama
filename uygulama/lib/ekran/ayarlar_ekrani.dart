@@ -30,6 +30,7 @@ import 'widget_ayarlari.dart';
 import 'zamanlanmis_isler.dart';
 import '../dil/dil.dart';
 import '../servis/ekran_hizmeti.dart';
+import '../servis/kilit.dart';
 import '../servis/kopru_istemci.dart' show BaglantiDurumu;
 import '../model/yol.dart';
 
@@ -687,6 +688,10 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
                               ],
                             ),
                     ),
+                  if (_k('baglanti') && Kilit.destekleniyor)
+                    const _KilitBolumu(),
+                  if (_k('baglanti') && c.yetenek('cihaz_anahtari'))
+                    _CihazlarBolumu(key: ObjectKey(c.istemci), calisma: c),
                   if (_k('baglanti')) _KopruProfilleriBolumu(calisma: c.ana),
                   if (_k('baglanti') &&
                       c.profil == null &&
@@ -4574,6 +4579,10 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
       builder: (_) => _TailscaleSecPenceresi(calisma: c),
     );
     if (adres == null || adres.trim().isEmpty) return;
+    if (!await (Kilit.ornek?.dogrula(tx('Yeni makine ekle')) ??
+        Future.value(true))) {
+      return;
+    }
     await _tsIsle(() => c.tailscaleProfilEkle(adres));
   }
 
@@ -4841,40 +4850,264 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                               : const SizedBox.shrink(),
                       ],
                     ),
-                    const Divider(height: 24),
-                    Text(
-                      tx('Bu köprüye bağlanabilen cihazlar'),
-                      style: t.textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: 4),
-                    if (_cihazlar == null)
-                      const LinearProgressIndicator()
-                    else if (_cihazlar!.isEmpty)
+                    if (!c.yetenek('cihaz_anahtari') ||
+                        (_cihazlar?.isNotEmpty ?? false)) ...[
+                      const Divider(height: 24),
                       Text(
-                        tx('Başka cihaz eklenmemiş.'),
-                        style: t.textTheme.bodySmall?.copyWith(
-                          color: r.onSurfaceVariant,
-                        ),
-                      )
-                    else
-                      for (final x in _cihazlar!)
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.devices_other_outlined),
-                          title: Text(x['ad'] as String? ?? '?'),
-                          subtitle: Text(
-                            tx('anahtar …{a}', {'a': x['anahtar']}),
+                        c.yetenek('cihaz_anahtari')
+                            ? tx('Eski biçimde eklenmiş cihazlar')
+                            : tx('Bu köprüye bağlanabilen cihazlar'),
+                        style: t.textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 4),
+                      if (_cihazlar == null)
+                        const LinearProgressIndicator()
+                      else if (_cihazlar!.isEmpty)
+                        Text(
+                          tx('Başka cihaz eklenmemiş.'),
+                          style: t.textTheme.bodySmall?.copyWith(
+                            color: r.onSurfaceVariant,
                           ),
-                          trailing: IconButton(
-                            tooltip: tx('Kaldır'),
-                            icon: const Icon(Icons.link_off),
-                            onPressed: () => _cihaziKaldir(x),
+                        )
+                      else
+                        for (final x in _cihazlar!)
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.devices_other_outlined),
+                            title: Text(x['ad'] as String? ?? '?'),
+                            subtitle: Text(
+                              tx('anahtar …{a}', {'a': x['anahtar']}),
+                            ),
+                            trailing: IconButton(
+                              tooltip: tx('Kaldır'),
+                              icon: const Icon(Icons.link_off),
+                              onPressed: () => _cihaziKaldir(x),
+                            ),
                           ),
-                        ),
+                    ],
                   ],
                 ),
         );
       },
+    );
+  }
+}
+
+/// Uygulama kilidi: telefonun kendi kilidi sorulur, ayrı şifre yoktur.
+class _KilitBolumu extends StatefulWidget {
+  const _KilitBolumu();
+
+  @override
+  State<_KilitBolumu> createState() => _KilitBolumuState();
+}
+
+class _KilitBolumuState extends State<_KilitBolumu> {
+  bool? _var;
+
+  @override
+  void initState() {
+    super.initState();
+    Kilit.ornek?.kullanilabilir().then((v) {
+      if (mounted) setState(() => _var = v);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final k = Kilit.ornek;
+    if (k == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: k,
+      builder: (context, _) => _Bolum(
+        simge: Icons.lock_outline,
+        baslik: tx('Uygulama kilidi'),
+        aciklama: tx(
+          'Atölye açılırken telefonunun parmak izi, yüzü ya da PIN\'i sorulur; ayrı bir şifre yoktur. '
+          'Uzak masaüstü, adb ve cihaz ekleyip kaldırmada yeniden sorulur.',
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tx('Atölye\'yi kilitle')),
+              subtitle: _var == false
+                  ? Text(
+                      tx(
+                        'Önce telefonuna bir ekran kilidi (PIN ya da desen) koy.',
+                      ),
+                    )
+                  : null,
+              value: k.acik,
+              onChanged: _var == true || k.acik ? k.ayarla : null,
+            ),
+            if (k.acik)
+              DropdownButtonFormField<int>(
+                initialValue: k.ayarlar.kilitDakika,
+                decoration: InputDecoration(
+                  labelText: tx('Arka planda kalınca kilitle'),
+                ),
+                items: [
+                  for (final (dk, ad) in [
+                    (0, tx('Hemen')),
+                    (1, tx('1 dakika sonra')),
+                    (5, tx('5 dakika sonra')),
+                    (30, tx('30 dakika sonra')),
+                  ])
+                    DropdownMenuItem(value: dk, child: Text(ad)),
+                ],
+                onChanged: (v) {
+                  if (v != null) k.ayarlar.kilitDakika = v;
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Bu makineye bağlanabilen telefon ve bilgisayarlar; kaybolan kaldırılır.
+class _CihazlarBolumu extends StatefulWidget {
+  const _CihazlarBolumu({super.key, required this.calisma});
+  final Calisma calisma;
+
+  @override
+  State<_CihazlarBolumu> createState() => _CihazlarBolumuState();
+}
+
+class _CihazlarBolumuState extends State<_CihazlarBolumu> {
+  Map<String, dynamic>? _d;
+  String? _hata;
+
+  @override
+  void initState() {
+    super.initState();
+    _yap('cihaz_listesi');
+  }
+
+  Future<bool> _yap(String op, [Map<String, dynamic> arg = const {}]) async {
+    try {
+      await widget.calisma.istemci.iste(op, arg);
+      final d = await widget.calisma.istemci.iste('cihaz_listesi');
+      if (mounted) {
+        setState(() {
+          _d = d;
+          _hata = null;
+        });
+      }
+      return true;
+    } catch (e) {
+      if (mounted) setState(() => _hata = '$e');
+      return false;
+    }
+  }
+
+  Future<void> _kaldir(Map<String, dynamic> x) async {
+    final evet = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tx('{ad} kaldırılsın mı?', {'ad': x['ad']})),
+        content: Text(
+          tx(
+            'Cihazın bağlantısı hemen kesilir, {m} üzerindeki anahtarları silinir ve bir daha '
+            'bağlanamaz. Telefonun kaybolduysa Tailscale hesabından da çıkar ve Claude, Codex, '
+            'GitHub hesaplarında o cihazın oturumunu kapat.',
+            {'m': widget.calisma.kopruEtiketi},
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tx('Vazgeç')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tx('Kaldır')),
+          ),
+        ],
+      ),
+    );
+    if (evet != true) return;
+    if (!await (Kilit.ornek?.dogrula(
+          tx('{ad} kaldırılsın mı?', {'ad': x['ad']}),
+        ) ??
+        Future.value(true))) {
+      return;
+    }
+    if (await _yap('cihaz_kaldir', {'kimlik': x['kimlik']}) && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tx('{ad} kaldırıldı.', {'ad': x['ad']}))),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = Theme.of(context).colorScheme;
+    final d = _d;
+    List<Map<String, dynamic>> l(String ad) => [
+      for (final x in (d?[ad] as List?) ?? const [])
+        (x as Map).cast<String, dynamic>(),
+    ];
+    return _Bolum(
+      simge: Icons.devices_outlined,
+      baslik: tx('Bağlı cihazlar'),
+      aciklama: tx(
+        '{m} makinesine bağlanabilen telefon ve bilgisayarlar. Birini kaybedersen buradan kaldır.',
+        {'m': widget.calisma.kopruEtiketi},
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_hata != null) Text(_hata!, style: TextStyle(color: r.error)),
+          if (d == null && _hata == null) const LinearProgressIndicator(),
+          if (d != null && l('cihazlar').isEmpty)
+            Text(tx('Başka cihaz eklenmemiş.')),
+          for (final x in l('cihazlar'))
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                x['tur'] == 'android' || x['tur'] == 'iOS'
+                    ? Icons.smartphone
+                    : Icons.computer,
+              ),
+              title: Text('${x['ad']}'),
+              subtitle: Text(
+                x['bu'] == true
+                    ? tx('Bu cihaz')
+                    : x['bagli'] == true
+                    ? tx('Şu an bağlı')
+                    : tx('Son görülme: {z}', {
+                        'z': goreliZaman(x['son'] as num?),
+                      }),
+              ),
+              trailing: x['bu'] == true
+                  ? null
+                  : TextButton(
+                      onPressed: () => _kaldir(x),
+                      child: Text(tx('Kaldır')),
+                    ),
+            ),
+          for (final x in l('engelli'))
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: Icon(Icons.block, color: r.onSurfaceVariant),
+              title: Text('${x['ad']}'),
+              subtitle: Text(tx('Kaldırıldı; bağlanamaz')),
+              trailing: TextButton(
+                onPressed: () async {
+                  if (await (Kilit.ornek?.dogrula(tx('Yeniden izin ver')) ??
+                      Future.value(true))) {
+                    await _yap('cihaz_engel_kaldir', {'kimlik': x['kimlik']});
+                  }
+                },
+                child: Text(tx('Yeniden izin ver')),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -5144,7 +5377,14 @@ class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
                     FilledButton.icon(
                       onPressed: kilit || (a.bagli && hedef == null)
                           ? null
-                          : () => a.bagla(hedef),
+                          : () async {
+                              if (await (Kilit.ornek?.dogrula(
+                                    tx('Telefonu makineye bağla (adb)'),
+                                  ) ??
+                                  Future.value(true))) {
+                                await a.bagla(hedef);
+                              }
+                            },
                       icon: const Icon(Icons.link),
                       label: Text(
                         hedef == null

@@ -94,6 +94,8 @@ object Bildirimler {
 
     /** Onay düğmesinin (bildirim ya da widget) niyeti: kararı OnayAlici üzerinden Dart'a iletir. */
     fun kararNiyeti(baglam: Context, kimlik: Int, oturum: String, rid: String, karar: String): PendingIntent {
+        // Uygulama kilidi açıkken izin bildirimden verilmez: düğme sohbeti açar, kilit sorulur.
+        if (karar != "red" && Kilit.acik(baglam)) return acmaNiyeti(baglam, oturum, kimlik * 4 + 3)
         val niyet = Intent(baglam, OnayAlici::class.java).apply {
             action = "tr.com.lifeos.atolye.KARAR.$karar"
             putExtra("kimlik", kimlik)
@@ -157,9 +159,10 @@ class OnayAlici : android.content.BroadcastReceiver() {
         val rid = niyet.getStringExtra("rid") ?: return
         val karar = niyet.getStringExtra("karar") ?: return
         // Telefonu eline alan biri kilidi açmadan (bildirimden ya da kilit ekranı widget'ından) izin veremesin.
-        if (karar != "red" && baglam.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked) {
-            android.widget.Toast.makeText(baglam, Dil.m(baglam, "İzin vermek için önce telefonun kilidini aç.",
-                "Unlock the phone first to allow this."), android.widget.Toast.LENGTH_LONG).show()
+        if (karar != "red" && (Kilit.acik(baglam) ||
+                baglam.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked)) {
+            android.widget.Toast.makeText(baglam, Dil.m(baglam, "İzin vermek için kilidi açıp Atölye'ye gir.",
+                "Unlock and open Atölye to allow this."), android.widget.Toast.LENGTH_LONG).show()
             return
         }
         Bildirimler.iptal(baglam, kimlik)

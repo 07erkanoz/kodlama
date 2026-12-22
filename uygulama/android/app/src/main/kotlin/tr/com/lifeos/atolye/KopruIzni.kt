@@ -68,7 +68,13 @@ class KopruIzni : Activity() {
                         "sohbetlerin ona kapalıdır. Ajanların onay isteyen adımlarını $etiket sana sorar.\n\n" +
                         "İzni istediğin zaman Atölye › Ayarlar › Bağlı uygulamalar'dan kaldırabilirsin.\n\n$paket",
             )
-            .setPositiveButton(Dil.m(this, "İzin ver", "Allow")) { _, _ -> iste(paket, etiket, false) }
+            .setPositiveButton(Dil.m(this, "İzin ver", "Allow")) { _, _ ->
+                if (!Kilit.acik(this)) iste(paket, etiket, false)
+                else Kilit.dogrula(this, Dil.m(this, "$etiket için izin ver", "Allow $etiket")) { tamam ->
+                    if (tamam) iste(paket, etiket, false)
+                    else bitir(null, Dil.m(this, "Kullanıcı izin vermedi.", "The user denied permission."), "izin_verilmedi")
+                }
+            }
             .setNegativeButton(Dil.m(this, "Reddet", "Deny")) { _, _ -> bitir(null, Dil.m(this, "Kullanıcı izin vermedi.", "The user denied permission."), "izin_verilmedi") }
             .setOnCancelListener { bitir(null, Dil.m(this, "Kullanıcı izin vermedi.", "The user denied permission."), "izin_verilmedi") }
             .show()
@@ -165,6 +171,11 @@ class KopruIzni : Activity() {
         true
     } catch (_: Exception) {
         false // Termux yok ya da komut izni verilmemiş
+    }
+
+    @Deprecated("Android 10 ve öncesinde kilit doğrulaması")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        Kilit.sonucGeldi(requestCode, resultCode)
     }
 
     private fun bitir(veri: Intent?, hata: String?, kod: String = "gecersiz_istek") {

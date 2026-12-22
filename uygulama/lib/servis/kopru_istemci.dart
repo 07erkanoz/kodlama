@@ -37,7 +37,9 @@ class KopruIstemci {
   });
 
   final int port;
-  final String token;
+
+  /// Cihaz kendi anahtarını alınca değişir (bağlantı kesilmeden).
+  String token;
 
   /// Köprünün adresi: bu cihaz ya da tünelin ucu için 127.0.0.1; Tailscale'den
   /// doğrudan bağlantıda makinenin Tailscale adı (ör. ofis.tail123.ts.net).
@@ -311,7 +313,10 @@ class KopruIstemci {
   /// Tailscale'den doğrudan eşleşme: anahtarsız bağlanır, köprü bu cihazın
   /// kendi Tailscale hesabında olduğunu doğrularsa anahtarını verir.
   /// {token, surum, makine, port}.
-  Future<Map<String, dynamic>> eslesTailscale() async {
+  /// [cihaz]: bu cihazın tanıtımı; makine ona özel bir anahtar verir.
+  Future<Map<String, dynamic>> eslesTailscale([
+    Map<String, dynamic>? cihaz,
+  ]) async {
     final WebSocketChannel k;
     try {
       k = wsAc(_wsAdres);
@@ -328,7 +333,7 @@ class KopruIstemci {
       );
     }
     try {
-      k.sink.add(jsonEncode({'no': 1, 'op': 'ts_esles'}));
+      k.sink.add(jsonEncode({'no': 1, 'op': 'ts_esles', 'cihaz': ?cihaz}));
       final ham = await k.stream.first.timeout(const Duration(seconds: 10));
       final y = jsonDecode(ham as String) as Map<String, dynamic>;
       if (y['hata'] != null) throw KopruHatasi('${y['hata']}');
