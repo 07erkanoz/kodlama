@@ -112,6 +112,8 @@ class _AtolyeUygulamasiState extends State<AtolyeUygulamasi>
                 calisma: widget.calisma,
                 bitti: () {
                   setState(() => _kurulumBitti = true);
+                  // Paylaş menüsü ilk kurulumdan hemen sonra da çalışsın.
+                  PaylasimYoneticisi(widget.calisma, widget.gezgin);
                   widget.calisma.baslat();
                 },
               ),

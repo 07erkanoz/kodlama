@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:crypto/crypto.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
+
+import 'ws_ac.dart';
 
 import '../dil/dil.dart';
 import '../model/yol.dart';
@@ -80,6 +83,31 @@ class KopruIstemci {
   String? onizlemeAnahtari;
   String get _adresAnahtari => onizlemeAnahtari ?? token;
 
+  /// Köprünün proje kökü (köprü 0.59+): sayfalara yalnız kendi projesini açan
+  /// anahtar verilebilir.
+  String? _kok;
+
+  /// Uygulamanın içinde açılan sayfa kendi adresini okuyabilir: ona bütün
+  /// projeleri açan anahtar değil, yalnız kendi projesininki gider. Köprü bu
+  /// anahtarla gizli dosyaları (.env, .git) vermez.
+  String _sayfaAnahtari(String yol) {
+    final anahtar = onizlemeAnahtari, kok = _kok;
+    if (anahtar == null || kok == null) return _adresAnahtari;
+    final ic = yol.startsWith('$kok/')
+        ? yol.substring(kok.length + 1).split('/')
+        : const <String>[];
+    final klasor = ic.length > 1
+        ? '$kok/${ic.first}'
+        : yol.substring(0, yol.lastIndexOf('/').clamp(0, yol.length));
+    if (klasor.isEmpty) return _adresAnahtari;
+    final imza = Hmac(
+      sha256,
+      utf8.encode(anahtar),
+    ).convert(utf8.encode(klasor));
+    final kod = base64Url.encode(utf8.encode(klasor)).replaceAll('=', '');
+    return 'k.$kod.$imza';
+  }
+
   /// Köprünün sunduğu bir dosyanın adresi (resim, PDF…).
   Uri dosyaAdresi(String yol) => Uri(
     scheme: 'http',
@@ -97,7 +125,7 @@ class KopruIstemci {
     port: port,
     pathSegments: [
       's',
-      _adresAnahtari,
+      _sayfaAnahtari(yol),
       ...yol.yolParcalari,
       if (yol.endsWith('/')) '',
     ],
@@ -115,8 +143,14 @@ class KopruIstemci {
     }
     durum.value = BaglantiDurumu.baglaniyor;
     try {
-      final kanal = WebSocketChannel.connect(_wsAdres);
+      final kanal = wsAc(_wsAdres);
       await kanal.ready.timeout(const Duration(seconds: 5));
+      if (_kapatildi) {
+        // Bağlanırken kapatıldı (makine değişti): görünmeyen bağlantı kalmasın.
+        unawaited(kanal.sink.close());
+        durum.value = BaglantiDurumu.kapali;
+        return;
+      }
       _kanal = kanal;
       _abone = kanal.stream.listen(
         _gelen,
@@ -131,7 +165,12 @@ class KopruIstemci {
         if (_kopruKimlik != null) 'kimlik': _kopruKimlik,
         if (_sira != null) 'son': _sira,
         if (cihazEkran || cihazTelefon)
-          'cihaz': [if (cihazEkran) 'ekran', if (cihazTelefon) 'telefon'],
+          // "denetim": dokunmadan önce ödeme/gönderme denetimini telefon yapar.
+          'cihaz': [
+            if (cihazEkran) 'ekran',
+            if (cihazTelefon) 'telefon',
+            'denetim',
+          ],
       }, selam: true);
       if (yanit['hata'] != null) {
         durum.value = BaglantiDurumu.yetkisiz;
@@ -180,6 +219,7 @@ class KopruIstemci {
     devam = s['devam'] == true && kimlik != null && kimlik == _kopruKimlik;
     _kopruKimlik = kimlik;
     onizlemeAnahtari = s['onizleme'] as String?;
+    _kok = s['kok'] as String?;
     // Devam edilmiyorsa sıra köprünün şimdiki numarasından başlar.
     if (!devam) _sira = s['sira'] as int?;
     final o = s['onaylar'];
@@ -274,7 +314,7 @@ class KopruIstemci {
   Future<Map<String, dynamic>> eslesTailscale() async {
     final WebSocketChannel k;
     try {
-      k = WebSocketChannel.connect(_wsAdres);
+      k = wsAc(_wsAdres);
       await k.ready.timeout(const Duration(seconds: 6));
     } catch (_) {
       throw KopruHatasi(
@@ -299,6 +339,30 @@ class KopruIstemci {
       return r;
     } finally {
       await k.sink.close();
+    }
+  }
+
+  /// Uygulama öne geldi: telefon uyurken kopmuş bağlantı hemen anlaşılsın
+  /// (yoklamayı beklemeden). Yanıt gelmezse yeniden bağlanılır.
+  Future<void> yokla() async {
+    final kanal = _kanal;
+    if (kanal == null) {
+      if (!_kapatildi && durum.value == BaglantiDurumu.kapali) {
+        _deneme = 0;
+        await baglan();
+      }
+      return;
+    }
+    try {
+      await _istek({'op': 'dil', 'dil': Dil.kod})
+          .timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      if (!identical(kanal, _kanal)) return;
+      unawaited(kanal.sink.close());
+      _deneme = 0;
+      _koptu();
+    } catch (_) {
+      // hata yanıtı da yanıttır; koptuysa _koptu zaten çalıştı
     }
   }
 

@@ -109,6 +109,10 @@ object Bildirimler {
         )
     }
 
+    /** Kilitli telefonda önce kilidin açılmasını isteyen düğme (Android 12+; eskisini OnayAlici denetler). */
+    private fun kilitliDugme(ad: String, niyet: PendingIntent): NotificationCompat.Action =
+        NotificationCompat.Action.Builder(0, ad, niyet).setAuthenticationRequired(true).build()
+
     fun goster(
         baglam: Context, kimlik: Int, baslik: String, metin: String, oturum: String?, onemli: Boolean,
         rid: String? = null,
@@ -123,8 +127,8 @@ object Bildirimler {
             .setCategory(if (onemli) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(acmaNiyeti(baglam, oturum, kimlik))
         if (rid != null && oturum != null) {
-            b.addAction(0, Dil.m(baglam, "İzin ver", "Allow"), kararNiyeti(baglam, kimlik, oturum, rid, "izin"))
-            b.addAction(0, Dil.m(baglam, "Bu oturumda hep", "Always in this session"), kararNiyeti(baglam, kimlik, oturum, rid, "hep"))
+            b.addAction(kilitliDugme(Dil.m(baglam, "İzin ver", "Allow"), kararNiyeti(baglam, kimlik, oturum, rid, "izin")))
+            b.addAction(kilitliDugme(Dil.m(baglam, "Bu oturumda hep", "Always in this session"), kararNiyeti(baglam, kimlik, oturum, rid, "hep")))
             b.addAction(0, Dil.m(baglam, "Reddet", "Deny"), kararNiyeti(baglam, kimlik, oturum, rid, "red"))
         }
         val bildirim = b.build()
@@ -152,6 +156,12 @@ class OnayAlici : android.content.BroadcastReceiver() {
         val oturum = niyet.getStringExtra("oturum") ?: return
         val rid = niyet.getStringExtra("rid") ?: return
         val karar = niyet.getStringExtra("karar") ?: return
+        // Telefonu eline alan biri kilidi açmadan (bildirimden ya da kilit ekranı widget'ından) izin veremesin.
+        if (karar != "red" && baglam.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked) {
+            android.widget.Toast.makeText(baglam, Dil.m(baglam, "İzin vermek için önce telefonun kilidini aç.",
+                "Unlock the phone first to allow this."), android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         Bildirimler.iptal(baglam, kimlik)
         val kanal = Bildirimler.kanal
         if (kanal == null) {

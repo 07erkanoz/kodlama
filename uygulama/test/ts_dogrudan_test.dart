@@ -79,4 +79,31 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(h.istemci.durum.value, isNot(BaglantiDurumu.bagli));
   }, skip: port == null ? 'deneme köprüsü yok' : false);
+
+  test('sayfa anahtarı köprüde geçer ama başka projeyi açmaz', () async {
+    final kok = Platform.environment['ATOLYE_DENEME_KOK']!;
+    File('$kok/a/s.html')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('merhaba');
+    File('$kok/b/s.html')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('gizli');
+    final i = KopruIstemci(port: port!, token: token);
+    await i.baglan();
+    Future<int> kod(Uri u) async {
+      final h = HttpClient();
+      final y = await (await h.getUrl(u)).close();
+      h.close();
+      return y.statusCode;
+    }
+
+    final a = i.sayfaAdresi('$kok/a/s.html');
+    expect(a.pathSegments[1], startsWith('k.'));
+    expect(await kod(a), 200);
+    expect(
+      await kod(Uri.parse('$a'.replaceFirst('/a/s.html', '/b/s.html'))),
+      403,
+    );
+    await i.kapat();
+  }, skip: port == null ? 'deneme köprüsü yok' : false);
 }

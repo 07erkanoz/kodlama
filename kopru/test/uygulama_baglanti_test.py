@@ -94,6 +94,19 @@ async def ana(port: int):
             assert (await iste(d, "gonder", oturum="yok", metin="x"))["kod"] == "oturum_yok"
             assert (await iste(d, "projeler"))["kod"] == "islem_kapali"
             assert (await iste(d, "tek_tur", ajan="claude", metin=""))["kod"] == "gecersiz_istek"
+            # yetkisi olmayan uygulama: ajanın araçları kapalı, kendi onayını kendisi veremez
+            oid = (await iste(d, "oturum_ac", ajan="claude", mod="serbest"))["sonuc"]["oturum"]
+            assert oid["mod"] == "sor"
+            assert (await iste(d, "oturum_ac", ajan="opencode"))["kod"] in ("yetki_yok", "ajan_yok")
+            await iste(d, "gonder", oturum=oid["id"], metin="KOMUT")
+            olaylar = []
+            while not olaylar or olaylar[-1].get("ev") != "bitti":
+                olaylar.append(json.loads(await asyncio.wait_for(d.recv(), 20)))
+            assert not [e for e in olaylar if e.get("ev") == "onay"], "onay uygulamaya soruldu"
+            argv = json.loads((EV.parent / "argv.log").read_text().splitlines()[-1])
+            assert argv[argv.index("--tools") + 1] == "WebSearch,WebFetch" and "--strict-mcp-config" in argv, argv
+            assert argv[argv.index("--permission-mode") + 1] == "default"
+            assert json.loads((EV.parent / "karar.log").read_text())["behavior"] == "deny"
             # Android izin ekranı: izin yoksa sormaya döner; öneriler süzülür; yeniden uyandırmada anahtar aynı
             P = "com.ornek.android"
             assert http(paket=P, yalniz_varsa=1)[0] == 410
@@ -129,13 +142,23 @@ def main():
 import json, sys
 if "--version" in sys.argv: print("2.9.9 (Claude Code)"); sys.exit()
 a = sys.argv; m = a[a.index("--model") + 1] if "--model" in a else "-"
+if "--input-format" in a:
+    open("{GECICI}/argv.log", "a").write(json.dumps(a) + "\\n")
+    for l in sys.stdin:
+        j = json.loads(l)
+        if j.get("type") == "user":
+            print(json.dumps({{"type": "control_request", "request_id": "r1", "request": {{"subtype": "can_use_tool", "tool_name": "Bash", "input": {{"command": "rm x"}}}}}}), flush=True)
+        if j.get("type") == "control_response" and j["response"]["request_id"] == "r1":
+            open("{GECICI}/karar.log", "w").write(json.dumps(j["response"]["response"]))
+            print(json.dumps({{"type": "result", "subtype": "success", "result": "ok", "session_id": "s"}}), flush=True)
+    sys.exit()
 ad = next((x for x in ("opus", "sonnet", "haiku") if x in m), m)
 print(json.dumps({{"result": "yanit: " + sys.stdin.read().strip() + " model=" + ad}}))
 """)
     (ikili / "claude").chmod(0o755)
     shutil.copy(DEPO / "kopru" / "atolye_kopru.py", GECICI / "kopru.py")
     ortam = {"PATH": f"{ikili}:/usr/bin:/bin", "HOME": str(GECICI), "ATOLYE_EV": str(EV), "ATOLYE_TOKEN": TOKEN,
-             "ATOLYE_KOK": str(GECICI / "kok"), "LANG": "C.UTF-8"}
+             "ATOLYE_KOK": str(GECICI / "kok"), "ATOLYE_KIMLIK_YOK": "1", "LANG": "C.UTF-8"}
     (EV / "token").write_text(TOKEN)
     os.environ["ATOLYE_EV"] = str(EV)
     p = subprocess.Popen([sys.executable, str(GECICI / "kopru.py"), "--port", str(port)], env=ortam,

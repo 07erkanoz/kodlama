@@ -36,6 +36,8 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
   @override
   void initState() {
     super.initState();
+    _yazi.text = widget.calisma.taslaklar['']?.metin ?? '';
+    _yazi.addListener(() => widget.calisma.taslakYaz('', _yazi.text));
     widget.calisma.paylasim.addListener(_paylasimiAl);
     WidgetsBinding.instance.addPostFrameCallback((_) => _paylasimiAl());
   }
@@ -122,11 +124,25 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
 
   Future<void> _gonder() async {
     final metin = _yazi.text.trim();
-    final proje = _seciliProje, ajan = _seciliAjan;
+    var proje = _seciliProje;
+    final ajan = _seciliAjan;
     final sunucu = _seciliSunucu;
     if (metin.isEmpty || ajan == null || _gonderiliyor) return;
-    if (sunucu == null && proje == null) return;
     setState(() => _gonderiliyor = true);
+    if (sunucu == null && proje == null) {
+      // Hiç proje yok (yeni kurulum): ilk iş için kendiliğinden bir klasör.
+      try {
+        proje = await c.projeOlustur(tx('ilk-projem'));
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _gonderiliyor = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tx('Oluşturulamadı: {e}', {'e': e}))),
+        );
+        return;
+      }
+      if (!mounted) return;
+    }
     final a = c.ayarlar;
     final yanki = _yankiAcik(ajan);
     try {
@@ -143,6 +159,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
         uzakKlasor: sunucu == null ? null : _uzakKlasorFor(sunucu),
         yerelEkler: List.of(_paylasilan),
       );
+      c.taslakYaz('', ''); // gönderildi: başlangıç ekranına geri gelmesin
       _paylasilan.clear();
     } catch (e) {
       if (mounted) {
@@ -528,10 +545,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                             otomatikOdak: !dar,
                             enAzSatir: 4,
                             gonderilebilir:
-                                bagli &&
-                                (proje != null || sunucu != null) &&
-                                ajan != null &&
-                                !_gonderiliyor,
+                                bagli && ajan != null && !_gonderiliyor,
                             ipucu: ajan == null
                                 ? tx('Kurulu ajan bulunamadı')
                                 : tx('{ajan} için bir görev yaz…', {
@@ -910,8 +924,9 @@ class _AjanSecici extends StatelessWidget {
         border: Border.all(color: r.outlineVariant),
         borderRadius: BorderRadius.circular(10),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      // Dar ekranda (kapak, büyük yazı) alt satıra geçer.
+      child: Wrap(
+        runSpacing: 2,
         children: [
           for (final a in ajanlar)
             Builder(

@@ -40,6 +40,8 @@
         android:label="Atölye"
         android:name="${applicationName}"
         android:networkSecurityConfig="@xml/ag_guvenligi"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/yedek_kurallari"
         android:resizeableActivity="true"
         android:icon="@mipmap/ic_launcher">
         <activity

@@ -79,6 +79,68 @@ class Calisma extends ChangeNotifier {
 
   final _hedefler = <String, Calisma>{};
 
+  /// Gönderilmemiş yazılar: sohbet kimliği ('' başlangıç ekranı) → yazı ve
+  /// ekler. Telefon katlanınca ekran baştan kurulur, başka sohbete geçilir:
+  /// yazılan kaybolmasın.
+  final taslaklar = <String, ({String metin, List<String> ekler})>{};
+
+  void taslakYaz(String oturum, String metin, [List<String> ekler = const []]) {
+    if (metin.isEmpty && ekler.isEmpty) {
+      taslaklar.remove(oturum);
+    } else {
+      taslaklar[oturum] = (metin: metin, ekler: List.of(ekler));
+    }
+  }
+
+  /// Bağlantı kopuk kaldı: istemci aynı adresi dener, ama yol değişmiş olabilir
+  /// (tünelin portu, kapanan Termux köprüsü). Aralıklarla baştan kurulur.
+  Timer? _toparlama;
+  int _toparlamaSayisi = 0;
+  bool _basladi = false;
+  bool get basladi => _basladi;
+
+  /// Testler için: baslat() çağrılmış gibi (o, makinenin gerçek köprüsüne dokunur).
+  @visibleForTesting
+  void basladiSay() {
+    _basladi = true;
+    notifyListeners();
+  }
+
+  /// Yol yeniden kurulunca açık sohbet kapanmasın: bağlanınca geri açılır.
+  String? _geriAc;
+
+  void _toparlamayiKur() {
+    _toparlama?.cancel();
+    _toparlama = null;
+    if (_bitti || !_basladi || baglanti == BaglantiDurumu.bagli) return;
+    final sn = 20 * (1 << _toparlamaSayisi.clamp(0, 3)); // 20, 40, 80, 160 sn
+    _toparlama = Timer(Duration(seconds: sn), () async {
+      if (_bitti || baglanti == BaglantiDurumu.bagli) return;
+      _toparlamaSayisi++;
+      await yenidenBaglan();
+      if (baglanti != BaglantiDurumu.bagli) _toparlamayiKur();
+    });
+  }
+
+  /// Köprüye giden yolu baştan kurar ("Yeniden dene").
+  Future<void> yenidenBaglan() async {
+    _geriAc ??= secili?.id;
+    await baslat();
+  }
+
+  /// Uygulama öne geldi.
+  void oneGeldi() {
+    if (!_basladi) return;
+    unawaited(istemci.yokla());
+    for (final m in arkaMakineler.values) {
+      unawaited(m.istemci?.yokla());
+    }
+    if (baglanti != BaglantiDurumu.bagli) {
+      _toparlamaSayisi = 0;
+      _toparlamayiKur();
+    }
+  }
+
   /// Ayarların düzenlediği makine; null: etkin makine.
   String? _ayarHedefi;
   String get ayarHedefi {
@@ -126,7 +188,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.58.0';
+  static const gerekenKopruSurumu = '0.59.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -343,6 +405,8 @@ class Calisma extends ChangeNotifier {
 
   Future<void> baslat() async {
     final nesil = ++_nesil;
+    _basladi = true;
+    _toparlamayiKur();
     await _yerelKopruyuBaslat();
     if (nesil != _nesil) return;
     final p = profil;
@@ -668,6 +732,7 @@ class Calisma extends ChangeNotifier {
       return;
     }
     ayarlar.etkinProfil = id;
+    _geriAc = null;
     _durumuSifirla();
     notifyListeners();
     await yenidenKur();
@@ -811,6 +876,13 @@ class Calisma extends ChangeNotifier {
 
   void _durumDegisti() {
     if (baglanti == BaglantiDurumu.bagli) {
+      _toparlama?.cancel();
+      _toparlama = null;
+      _toparlamaSayisi = 0;
+    } else if (_toparlama == null) {
+      _toparlamayiKur();
+    }
+    if (baglanti == BaglantiDurumu.bagli) {
       // Köprüde bekleyen onaylar: uygulama yeniden açıldıysa ya da bağlantı
       // koptuysa bildirim ve widget bu listeyle tazelenir.
       final onaylar = istemci.acikOnaylar;
@@ -937,6 +1009,11 @@ class Calisma extends ChangeNotifier {
           .map((m) => m.cast<String, dynamic>())
           .toList();
       hata = null;
+      if (_geriAc case final id?) {
+        _geriAc = null;
+        final o = oturumlar.where((x) => x['id'] == id).firstOrNull;
+        if (secili == null && o != null) unawaited(sec(o));
+      }
       _eskiyseGuncelle();
     } catch (e) {
       hata = e.toString();
@@ -1609,6 +1686,7 @@ class Calisma extends ChangeNotifier {
   @override
   void dispose() {
     _bitti = true;
+    _toparlama?.cancel();
     _olayAbone?.cancel();
     secili?.dispose();
     istemci.durum.removeListener(_durumDegisti);

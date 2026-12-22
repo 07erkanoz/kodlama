@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Telefonu bilgisayardaki ajanlara açma: öğe yazısının bulunması, ödeme yasağı, gönder/sil onayı, isteklerin
-telefona yönlenmesi (bilgisayar ekranına gitmemesi), Durdur. Ayrı ATOLYE_EV ile; gerçek telefon yok.
+"""Telefonu bilgisayardaki ajanlara açma: isteklerin telefona yönlenmesi (bilgisayar ekranına gitmemesi), eski
+uygulamanın reddi, Durdur. Ödeme ve gönderme denetimi telefondadır (DokunusKuraliTest.kt). Ayrı ATOLYE_EV ile; gerçek telefon yok.
 
 Kullanım: python kopru/test/telefon_ajan_test.py
 """
@@ -22,34 +22,10 @@ spec = importlib.util.spec_from_file_location("atolye_kopru", Path(__file__).res
 k = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(k)
 
-AGAC = """[1] FrameLayout (540,1200)
-[2] TextView "Ali" (300,150) tıklanır
-[3] EditText "Mesaj" (450,2200) yazı alanı
-[4] ImageButton (1000,2200) tıklanır
-[5] ImageView "Gönder" (1000,2200)
-[6] Button "Satın al" (540,1800) tıklanır
-[7] Button "Ödemeyi onayla" (540,1900) tıklanır
-[8] Button "Sil" (540,1600) tıklanır
-[9] TextView "Silinen mesajlar" (540,1500)
-[10] Button "Ara" (100,100) tıklanır"""
+AGAC = '[1] FrameLayout (540,1200)\n[2] TextView "Ali" (300,150) tıklanır'
 
 
 def main():
-    y = k.telefon_oge_yazisi
-    assert y(AGAC, no=2) == "Ali"
-    assert y(AGAC, no=4) == "Gönder", "yazısız düğme: içindeki yazı"
-    assert y(AGAC, no=99) == ""
-    assert y(AGAC, x=1010, y=2190) == "Gönder" and y(AGAC, x=200, y=900) == ""
-    O, N = k.ODEME_DESENI, k.ONAYLI_DESENI
-    for m in ("Satın al", "Ödemeyi onayla", "Öde", "Pay now", "Buy", "Place order", "Sipariş ver", "Abone ol"):
-        assert O.search(m), m
-    for m in ("Ödeme yöntemleri", "Ödemeler", "Sepet", "Ara", "Payments", "Ali"):
-        assert not O.search(m), m
-    for m in ("Gönder", "Sil", "Send", "Delete", "Paylaş", "Yayınla"):
-        assert N.search(m), m
-    for m in ("Silinen mesajlar", "Gönderildi", "Ara", "Mesaj", "Gönderen"):
-        assert not N.search(m), m
-
     # yönlendirme ve güvenlik: sahte telefon
     istekler, onay_cevabi = [], {"deger": True}
 
@@ -65,14 +41,14 @@ def main():
     kp.cihaz_istegi = cihaz
     kartlar = []
 
-    async def kopru_onayi(baslik, metin, ek):
+    async def kopru_onayi(baslik, metin, ek, her_zaman_sor=False):
         kartlar.append(metin)
         return "izin"
 
     async def durdur():
         o.durum = "bekliyor"
     o = SimpleNamespace(id="o1", ajan="codex", durum="calisiyor", kopru_onayi=kopru_onayi, durdur=durdur,
-                        yay=lambda *a, **kw: None)
+                        yay=lambda *a, **kw: None, hep_izin=set())
     kp.oturumlar = {"o1": o}
     k.ANDROID_EKRAN["ws"] = 1.0
     k.EKRAN = SimpleNamespace(iste=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("bilgisayar ekranına gitti")))
@@ -80,41 +56,58 @@ def main():
     async def iste(op, **m):
         return await kp.ekran_istegi(op, {"ana": "o1", "hedef": "telefon", **m})
     r = asyncio.run(iste("ekran_ogeleri"))
-    assert "Gönder" in r["metin"] and len(kartlar) == 1 and "telefon" in kartlar[0], (r, kartlar)
-    assert o._tel_agac == AGAC
-    # ödeme: dokunulmaz, telefona istek gitmez
-    once = len(istekler)
-    for no in (6, 7):
-        try:
-            asyncio.run(iste("ekran_eylem", eylem="tikla", oge=no))
-            raise AssertionError("ödemeye dokunuldu")
-        except PermissionError as e:
-            assert "ödeme" in str(e)
-    assert len(istekler) == once
-    # gönder: telefonda onay; evet → dokunur
-    asyncio.run(iste("ekran_eylem", eylem="tikla", oge=4))
-    assert ("onay", istekler[once][1]) == istekler[once] and "Gönder" in istekler[once][1]["metin"]
-    assert istekler[once + 1][0] == "oge" and istekler[once + 1][1]["no"] == 4
-    # sil: hayır → dokunmaz
-    onay_cevabi["deger"] = False
-    once = len(istekler)
+    assert "Ali" in r["metin"] and len(kartlar) == 1 and "telefon" in kartlar[0], (r, kartlar)
+    assert ("devam", {}) in istekler, "izin verilince telefondaki engel kalkar"
+    # Eylemler telefonun kendi cihaz_istegi yolundan geçer: denetimi bilmeyen eski uygulamada çalışmaz
+    kp.cihaz_istegi = k.Kopru.cihaz_istegi.__get__(kp)
     try:
-        asyncio.run(iste("ekran_eylem", eylem="tikla", oge=8))
-        raise AssertionError("onaysız silindi")
-    except PermissionError:
-        pass
-    assert [i[0] for i in istekler[once:]] == ["onay"]
-    # toplu adımlarda da denetlenir
-    try:
-        asyncio.run(iste("ekran_toplu", adimlar=[{"eylem": "yaz", "oge": 3, "metin": "selam"},
-                                                  {"eylem": "tikla", "oge": 7}]))
-        raise AssertionError("toplu ödeme")
-    except PermissionError:
-        pass
-    # sıradan dokunuş: onaysız
-    once = len(istekler)
+        asyncio.run(iste("ekran_eylem", eylem="tikla", oge=2))
+        raise AssertionError("eski uygulamada dokundu")
+    except RuntimeError as e:
+        assert "güncellemesini" in str(e)
+    kp.cihaz_istegi = cihaz
     asyncio.run(iste("ekran_eylem", eylem="tikla", oge=2))
-    assert [i[0] for i in istekler[once:]][0] == "oge"
+
+    # Durdur toplu adımın ortasında: kalanlar yapılmaz
+    async def durdur_ortada():
+        yapilan = []
+
+        async def yavas(islem, arg, sure=30):
+            if islem in ("oge", "dokun"):
+                yapilan.append(islem)
+                if len(yapilan) == 3:
+                    await kp.ekran_durdur(telefon=True)
+            return {"sonuc": AGAC}
+        kp.cihaz_istegi = yavas
+        try:
+            await iste("ekran_toplu", adimlar=[{"eylem": "tikla", "oge": 2}] * 10)
+            raise AssertionError("durmadı")
+        except (RuntimeError, PermissionError) as e:
+            assert "durdurdu" in str(e)
+        assert len(yapilan) == 3, yapilan
+        kp.cihaz_istegi = cihaz
+    asyncio.run(durdur_ortada())
+    assert o._ekran_durduruldu
+    o.telefon_izinli = True
+    # Bağlantı kopukken telefonda basılan Durdur: haberi hatayla gelir, izin geri alınır
+    class Ws:
+        async def send(self, ham):
+            rid = k.json.loads(ham)["rid"]
+            kp._cihaz_bekleyen[rid].set_result({"hata": k.TELEFON_DURDU + "x"})
+    ws = Ws()
+    k.ANDROID_EKRAN.clear()
+    k.ANDROID_EKRAN[ws] = 1.0
+    k.ANDROID_DENETIM.add(ws)
+    kp._cihaz_bekleyen, kp._kilitler = {}, {}
+    kp.cihaz_istegi = k.Kopru.cihaz_istegi.__get__(kp)
+    try:
+        asyncio.run(iste("ekran_eylem", eylem="tikla", oge=2))
+        raise AssertionError("durdurulmuşken dokundu")
+    except PermissionError:
+        assert not o.telefon_izinli
+    kp.cihaz_istegi = cihaz
+    o.telefon_izinli = True
+    kartlar[:] = kartlar[:1]
     # Durdur (telefonun şeridi): izin geri alınır, çalışan ajan durur; sonraki istekte yeniden sorulur
     o.durum = "calisiyor"
     asyncio.run(kp.ekran_durdur(telefon=True))

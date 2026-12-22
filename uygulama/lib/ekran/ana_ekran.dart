@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../arayuz/baglanti_seridi.dart';
 import '../arayuz/kota_dugmesi.dart';
 import '../arayuz/arka_onaylar.dart';
 import '../arayuz/kamera.dart';
@@ -106,6 +107,9 @@ class _AnaEkranState extends State<AnaEkran> {
     }
   }
 
+  final _govde = GlobalKey();
+  final _icerik = GlobalKey();
+
   /// Güncelleme şeridi bu açılışta kapatıldı mı ("Sonra").
   bool _seritKapali = false;
 
@@ -145,21 +149,28 @@ class _AnaEkranState extends State<AnaEkran> {
               },
             ),
           );
-          if (!serit) return TamEkranUstu(child: duzen);
+          // Şerit gelip gidince sohbet baştan kurulmasın: ağacın biçimi hep aynı.
           return Column(
             children: [
-              _GuncellemeSeridi(
-                surum: yeni,
-                durum: ind,
-                kapat: () => setState(() => _seritKapali = true),
-              ),
-              Expanded(
-                child: MediaQuery.removePadding(
-                  context: context,
-                  removeTop: true,
-                  child: duzen,
+              if (serit)
+                _GuncellemeSeridi(
+                  surum: yeni,
+                  durum: ind,
+                  kapat: () => setState(() => _seritKapali = true),
                 ),
+              Expanded(
+                key: _govde,
+                child: serit
+                    ? MediaQuery.removePadding(
+                        context: context,
+                        removeTop: true,
+                        child: KeyedSubtree(key: _icerik, child: duzen),
+                      )
+                    : TamEkranUstu(
+                        child: KeyedSubtree(key: _icerik, child: duzen),
+                      ),
               ),
+              BaglantiSeridi(calisma: calisma),
             ],
           );
         },
@@ -270,7 +281,8 @@ AppBar _ustCubukIci(
             ),
     ),
     actions: [
-      if (!ozelPencereCubugu && c.guncelKotalar.isNotEmpty) KotaDugmesi(calisma: c),
+      if (!ozelPencereCubugu && c.guncelKotalar.isNotEmpty)
+        KotaDugmesi(calisma: c),
       if (uzakMasaustuVar(c))
         IconButton(
           tooltip: tx('{m} masaüstünü kullan', {'m': c.kopruEtiketi}),

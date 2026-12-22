@@ -20,6 +20,7 @@ import '../arayuz/yanki/yanki_paneli.dart';
 import '../model/calisma.dart';
 import '../model/sesli_konusma.dart';
 import '../model/sohbet.dart';
+import '../servis/kopru_istemci.dart' show KopruHatasi;
 import '../servis/pano.dart';
 import '../servis/yerel_dosya.dart';
 import 'ayarlar_ekrani.dart';
@@ -370,6 +371,22 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
 
   Sohbet get s => widget.sohbet;
 
+  /// Düğmenin işi ulaşmadıysa (bağlantı yok) sessiz kalmaz, söyler.
+  Future<void> _soyle(Future<void> Function() is_) async {
+    try {
+      await is_();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(tx('Köprüye ulaşmadı: {e}', {'e': e}))),
+        );
+    }
+  }
+
+  void _taslakYaz() => widget.calisma.taslakYaz(s.id, _yazi.text, _ekler);
+
   /// Çapraz inceleme (köprü 0.20+): yerel proje oturumlarında.
   bool get _incelemeVar =>
       widget.calisma.yetenek('inceleme') &&
@@ -383,6 +400,12 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
   @override
   void initState() {
     super.initState();
+    if (widget.calisma.taslaklar[s.id] case final t?) {
+      _yazi.text = t.metin;
+      _ekler.addAll(t.ekler);
+    }
+    // Ekran değişince (katlama) yenisi eskisi kapanmadan kurulur: her değişiklikte saklanır.
+    _yazi.addListener(_taslakYaz);
     widget.calisma.paylasim.addListener(_paylasimiAl);
     WidgetsBinding.instance.addPostFrameCallback((_) => _paylasimiAl());
     widget.sohbet.addListener(_ulasmayaniAl);
@@ -542,6 +565,8 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       SnackBar(content: Text(tx('Mesaj gönderilemedi: {e}', {'e': g.hata}))),
     );
   }
+
+  Future<void> _ayarla(Map<String, Object?> d) => _soyle(() => s.ayarla(d));
 
   @override
   void dispose() {
@@ -707,7 +732,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
           return BekleyenOnaylar(
             onaylar: bekleyen,
             ajan: s.ajan,
-            karar: s.onayla,
+            karar: (o, k) => _soyle(() => s.onayla(o, k)),
             projede: _projeIzniVar,
           );
         },
@@ -774,7 +799,12 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     if (mounted) setState(() => _ekYukleniyor = true);
     try {
       for (final f in dosyalar) {
-        final yol = await s.ekYukle(f.ad, base64Encode(await f.oku()));
+        final veri = await f.oku();
+        // Köprü 64 MB'tan büyük iletide bağlantıyı keser (base64 üçte bir büyütür).
+        if (veri.length > 45 * 1024 * 1024) {
+          throw KopruHatasi(tx('{ad} çok büyük (en çok 45 MB)', {'ad': f.ad}));
+        }
+        final yol = await s.ekYukle(f.ad, base64Encode(veri));
         if (mounted) setState(() => _ekler.add(yol));
       }
     } catch (e) {
@@ -917,6 +947,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
 
   @override
   Widget build(BuildContext context) {
+    _taslakYaz(); // ekler setState ile değişir
     return ListenableBuilder(
       listenable: s,
       builder: (context, _) {
@@ -927,11 +958,11 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
           etkin: !s.calisiyor,
           ayar: () =>
               (ajan: s.ajan, model: s.model, effort: s.effort, mod: s.mod),
-          modelSec: (v) => s.ayarla({
+          modelSec: (v) => _ayarla({
             'model': v,
             'effort': uygunEffort(widget.calisma, s.ajan, v, s.effort),
           }),
-          effortSec: (v) => s.ayarla({'effort': v}),
+          effortSec: (v) => _ayarla({'effort': v}),
           modSec: s.modDegistir,
         );
         final say = bloklar.length + (s.calisiyor ? 1 : 0);
@@ -1048,7 +1079,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                   child: BekleyenOnaylar(
                     onaylar: bekleyen,
                     ajan: s.ajan,
-                    karar: s.onayla,
+                    karar: (o, k) => _soyle(() => s.onayla(o, k)),
                     projede: _projeIzniVar,
                   ),
                 ),
@@ -1126,7 +1157,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                       istemler: widget.calisma.ayarlar.istemler,
                       denetleyici: _yazi,
                       gonder: _gonder,
-                      durdur: s.durdur,
+                      durdur: () => _soyle(s.durdur),
                       calisiyor: s.calisiyor,
                       ekle: _ekSec,
                       ekler: _ekler,

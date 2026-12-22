@@ -53,6 +53,14 @@ class EkranHizmeti : AccessibilityService() {
         /** Şeritteki "Durdur"a basılınca (EkranKanali Dart'a iletir). */
         @Volatile
         var durdurulunca: (() -> Unit)? = null
+
+        /** "Durdur"a basıldı: köprü kullanıcıdan yeniden izin alana dek ("devam") hiçbir istek yapılmaz. Karar
+         *  telefonda verilir; köprüyle bağlantı kopuk olsa da toplu adımlar burada kesilir. */
+        @Volatile
+        var durduruldu = false
+
+        /** Köprü hatayı bu sözle tanır (metin dile göre değişir). */
+        const val DURDU = "[DURDURULDU] "
     }
 
     private val ana = Handler(Looper.getMainLooper())
@@ -80,7 +88,7 @@ class EkranHizmeti : AccessibilityService() {
             addView(Button(this@EkranHizmeti).apply {
                 text = Dil.m(this@EkranHizmeti, "Durdur", "Stop")
                 textSize = 13f; minHeight = 0; minimumHeight = 0
-                setOnClickListener { seritGizle(); durdurulunca?.invoke() }
+                setOnClickListener { durduruldu = true; onayKapat(); seritGizle(); durdurulunca?.invoke() }
             })
         }
         val lp = WindowManager.LayoutParams(
@@ -97,6 +105,7 @@ class EkranHizmeti : AccessibilityService() {
     }
 
     private var onayKutusu: View? = null
+    private var onayIptal: (() -> Unit)? = null
 
     /** Gönderme, silme gibi adımlardan önce: telefonun üstünde (açık uygulamanın önünde) "Evet / Hayır" sorusu.
      *  60 sn yanıt gelmezse hayır sayılır. */
@@ -110,6 +119,7 @@ class EkranHizmeti : AccessibilityService() {
             if (bitti) return
             bitti = true
             ana.removeCallbacks(zamanAsimi)
+            onayIptal = null
             onayKapat()
             sonuc(evet)
         }
@@ -151,6 +161,7 @@ class EkranHizmeti : AccessibilityService() {
         try {
             wm.addView(kutu, lp)
             onayKutusu = kutu
+            onayIptal = { ver(false) }
             ana.postDelayed(zamanAsimi, 60_000)
         } catch (_: Exception) {
             ver(false)
@@ -160,6 +171,7 @@ class EkranHizmeti : AccessibilityService() {
     private fun onayKapat() {
         val v = onayKutusu ?: return
         onayKutusu = null
+        onayIptal?.let { onayIptal = null; it() } // yanıtsız kapandı (Durdur, yeni soru): hayır sayılır
         try {
             (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(v)
         } catch (_: Exception) {
@@ -346,6 +358,142 @@ class EkranHizmeti : AccessibilityService() {
         )
     }
 
+    // ---- dokunmadan önce denetim (DokunusKurali)
+
+    /** Etiketsiz bir yere (oyun, çizim, yazısız simge) dokunmaya izin verilen uygulamalar → ne zamana dek. */
+    private val etiketsizIzin = HashMap<String, Long>()
+
+    private fun yazilar(n: AccessibilityNodeInfo?, derinlik: Int = 0, out: MutableList<String> = mutableListOf()): MutableList<String> {
+        if (n == null || derinlik > 12 || out.size > 60) return out
+        listOf(n.text, n.contentDescription).forEach { y -> y?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(out::add) }
+        for (i in 0 until n.childCount) yazilar(n.getChild(i), derinlik + 1, out)
+        return out
+    }
+
+    /** Öğeye dokununca gerçekte neye basılır: kendisi ya da tıklanır en yakın üstü. */
+    private fun basilan(n: AccessibilityNodeInfo): AccessibilityNodeInfo {
+        var x: AccessibilityNodeInfo? = n
+        for (i in 0 until 8) {
+            val y = x ?: break
+            if (y.isClickable || y.isLongClickable) return y
+            x = y.parent
+        }
+        return n
+    }
+
+    /** (x, y) ekran noktasındaki en içteki tıklanır öğe (yoksa en içteki öğe) ve uygulaması. */
+    private fun noktadaki(x: Int, y: Int): Pair<AccessibilityNodeInfo?, String> {
+        val r = Rect()
+        val kok = try {
+            windows.filter { it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
+                .sortedByDescending { it.layer }
+                .firstOrNull { it.getBoundsInScreen(r); r.contains(x, y) && it.root != null }?.root
+        } catch (_: Exception) { null } ?: rootInActiveWindow
+        var bulunan: AccessibilityNodeInfo? = null
+        fun gez(n: AccessibilityNodeInfo?, derinlik: Int) {
+            if (n == null || derinlik > 50 || !n.isVisibleToUser) return
+            n.getBoundsInScreen(r)
+            if (r.contains(x, y) && (n.isClickable || bulunan?.isClickable != true)) bulunan = n
+            for (i in 0 until n.childCount) gez(n.getChild(i), derinlik + 1)
+        }
+        gez(kok, 0)
+        return bulunan to (kok?.packageName?.toString() ?: "")
+    }
+
+    private fun acikPaket() = rootInActiveWindow?.packageName?.toString() ?: ""
+
+    /** Ajanın ortak engelleri: durduruldu mu, telefonda soru mu açık, uygulama yasak mı. Yoksa null. */
+    private fun engel(paket: String): String? = when {
+        durduruldu -> DURDU + Dil.m(this, "Kullanıcı telefon kontrolünü durdurdu", "The user stopped phone control")
+        onayKutusu != null -> Dil.m(this, "Telefonda yanıt bekleyen bir soru var; kullanıcı yanıtlayacak", "A question is waiting for the user on the phone")
+        DokunusKurali.uygulama(paket, packageName) == DokunusKurali.Karar.YASAK ->
+            Dil.m(this, "Atölye banka, cüzdan ve ödeme uygulamalarında (ve kendi ekranında) hiçbir şeye dokunmaz. " +
+                "Kullanıcıya bu adımı kendisinin yapmasını söyle.",
+                "Atölye never touches anything in banking, wallet and payment apps (or its own screen). Tell the " +
+                    "user to do this step themselves.")
+        else -> null
+    }
+
+    private fun yasakMetni(yazi: String) = Dil.m(this,
+        "«$yazi» bir ödeme adımı: Atölye ödeme, satın alma ve para gönderme adımlarına dokunmaz. Kullanıcıya bu son " +
+            "adımı kendisinin yapmasını söyle.",
+        "“$yazi” is a payment step: Atölye never touches payments, purchases or money transfers. Tell the user to do " +
+            "this last step themselves.")
+
+    /** [bak] dokunulacak yeri okur; kurala göre [yap] çalışır, kullanıcıya sorulur ya da reddedilir. */
+    private fun denetle(bak: () -> Pair<AccessibilityNodeInfo?, String>, yap: () -> Unit, sonuc: (String?) -> Unit) {
+        fun oku(): Triple<List<String>, String, Boolean> {
+            val (n, paket) = bak()
+            val b = n?.let(::basilan)
+            val yazi = yazilar(b).ifEmpty {
+                listOfNotNull(b?.viewIdResourceName?.substringAfterLast('/')?.replace('_', ' ')?.trim()?.takeIf { it.isNotEmpty() })
+            }
+            return Triple(yazi, paket, yazi.isEmpty())
+        }
+        val (yazi, paket, etiketsiz) = oku()
+        engel(paket)?.let { return sonuc(it) }
+        val kisa = yazi.joinToString(" ").replace(Regex("\\s+"), " ").take(80)
+        val karar = DokunusKurali.dugme(yazi)
+        if (karar == DokunusKurali.Karar.YASAK) return sonuc(yasakMetni(kisa))
+        val serbest = karar == DokunusKurali.Karar.GEC && DokunusKurali.uygulama(paket, packageName) == DokunusKurali.Karar.GEC &&
+            (!etiketsiz || (etiketsizIzin[paket] ?: 0L) > SystemClock.uptimeMillis())
+        if (serbest) return yap()
+        val uygulama = try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(paket, 0)).toString()
+        } catch (_: Exception) { paket }
+        val soru = if (etiketsiz) Dil.m(this,
+            "Ajan $uygulama içinde yazısı okunamayan yerlere dokunmak istiyor. 10 dakika izin verilsin mi?",
+            "The agent wants to tap unlabeled places in $uygulama. Allow for 10 minutes?")
+        else Dil.m(this, "$uygulama: ajan «$kisa» düğmesine dokunmak istiyor.", "$uygulama: the agent wants to tap “$kisa”.")
+        onaySor(soru) { evet ->
+            if (!evet) return@onaySor sonuc(if (durduruldu) engel(paket) else Dil.m(this,
+                "Kullanıcı «$kisa» adımını onaylamadı; yapma ve ne yapmak istediğini sor.",
+                "The user did not approve “$kisa”; don't do it, ask what they want."))
+            if (etiketsiz) etiketsizIzin[paket] = SystemClock.uptimeMillis() + 600_000
+            // Soru açıkken ekran değişmiş olabilir: onaylanan düğme hâlâ orada mı?
+            ana.postDelayed({
+                val (yeni, yeniPaket, _) = oku()
+                if (yeni != yazi || yeniPaket != paket) sonuc(Dil.m(this,
+                    "Onay beklerken ekran değişti; ekran_ogeleri ile yeniden bak.",
+                    "The screen changed while waiting for approval; look again with ekran_ogeleri."))
+                else engel(paket)?.let(sonuc) ?: yap()
+            }, 150)
+        }
+    }
+
+    /** Ekran px'inde ajanın hareketi: dokunuşta ve sürüklemede parmağın altına bakılır. */
+    fun ajanHareketi(x: Float, y: Float, dx: Float, dy: Float, sure: Long, kaydirma: Boolean, sonuc: (String?) -> Unit) = ana.post {
+        val esik = 24 * resources.displayMetrics.density
+        val yap = { hareket(x, y, dx, dy, sure, sonuc) }
+        if (kaydirma && kotlin.math.abs(dy) >= esik) engel(acikPaket())?.let(sonuc) ?: yap()
+        else denetle({ noktadaki(x.roundToInt(), y.roundToInt()) }, yap, sonuc)
+    }
+
+    fun ajanOgeDokun(no: Int, uzun: Boolean, sonuc: (String?) -> Unit) = ana.post {
+        val (n, hata) = oge(no)
+        if (n == null) sonuc(hata)
+        else denetle({ n.refresh(); n to (n.packageName?.toString() ?: "") }, { ogeDokun(no, uzun, sonuc) }, sonuc)
+    }
+
+    fun ajanYaz(no: Int?, metin: String, sonuc: (String?) -> Unit) = ana.post {
+        sonuc(engel(acikPaket()) ?: if (no == null) yaz(metin) else ogeYaz(no, metin))
+    }
+
+    fun ajanTus(ad: String, sonuc: (String?) -> Unit) = ana.post {
+        val enter = ad.lowercase() in setOf("enter", "return")
+        val e = engel(if (enter) acikPaket() else "")
+        if (e != null || !enter) return@post sonuc(e ?: tus(ad))
+        val n = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        val alan = listOfNotNull(n?.hintText?.toString(), n?.contentDescription?.toString(), n?.className?.toString()?.substringAfterLast('.'),
+            n?.viewIdResourceName?.substringAfterLast('/')?.replace('_', ' '))
+        if (DokunusKurali.enter(alan) == DokunusKurali.Karar.GEC) return@post sonuc(tus(ad))
+        val metin = n?.text?.toString()?.replace(Regex("\\s+"), " ")?.take(80) ?: ""
+        onaySor(Dil.m(this, "Ajan Enter'a basmak istiyor (gönderebilir): «$metin»", "The agent wants to press Enter (may send): “$metin”")) { evet ->
+            sonuc(if (evet) engel(acikPaket()) ?: tus(ad) else if (durduruldu) engel("") else Dil.m(this,
+                "Kullanıcı Enter'ı onaylamadı; yapma ve ne yapmak istediğini sor.", "The user did not approve Enter; ask what they want."))
+        }
+    }
+
     /** Ekran px'inde bir hareket: dokunma (sure kısa), uzun basma ya da kaydırma (dx/dy). Bitiş ekranın içinde
      *  tutulur (dışarı taşan hareketi Android iptal eder). */
     fun hareket(x: Float, y: Float, dx: Float, dy: Float, sure: Long, sonuc: (String?) -> Unit) {
@@ -506,6 +654,15 @@ class EkranKanali(private val etkinlik: Activity, haberci: BinaryMessenger) {
                     "phone, turn on Settings > Accessibility > Atölye phone control"), null)
                 return@setMethodCallHandler
             }
+            if (call.method == "devam") { // köprü kullanıcıdan (yeniden) izin aldı
+                EkranHizmeti.durduruldu = false
+                result.success(true)
+                return@setMethodCallHandler
+            }
+            if (EkranHizmeti.durduruldu) {
+                result.error("ekran", EkranHizmeti.DURDU + Dil.m(etkinlik, "Kullanıcı telefon kontrolünü durdurdu", "The user stopped phone control"), null)
+                return@setMethodCallHandler
+            }
             h.seritGoster()
             val k = h.olcek()
             fun px(ad: String) = ((call.argument<Number>(ad)?.toDouble() ?: 0.0) / k).toFloat()
@@ -525,26 +682,26 @@ class EkranKanali(private val etkinlik: Activity, haberci: BinaryMessenger) {
                 ) { ms, agac -> bitir(if (call.method == "sakin") ms else agac, null) }
                 "oge" -> {
                     val no = call.argument<Number>("no")?.toInt() ?: 0
-                    if (call.argument<String>("eylem") == "yaz") bitir(true, h.ogeYaz(no, call.argument<String>("metin") ?: ""))
-                    else h.ogeDokun(no, call.argument<Boolean>("uzun") == true) { bitir(true, it) }
+                    if (call.argument<String>("eylem") == "yaz") h.ajanYaz(no, call.argument<String>("metin") ?: "") { bitir(true, it) }
+                    else h.ajanOgeDokun(no, call.argument<Boolean>("uzun") == true) { bitir(true, it) }
                 }
-                "dokun" -> h.hareket(px("x"), px("y"), 0f, 0f,
-                    if (call.argument<Boolean>("uzun") == true) 700L else 60L) { bitir(true, it) }
+                "dokun" -> h.ajanHareketi(px("x"), px("y"), 0f, 0f,
+                    if (call.argument<Boolean>("uzun") == true) 700L else 60L, false) { bitir(true, it) }
                 "kaydir" -> {
                     // miktar > 0 (1-10 adım): içerik aşağı kayar, parmak yukarı çekilir; adım ekranın ~%8'i
                     val miktar = (call.argument<Number>("miktar")?.toFloat() ?: 3f).coerceIn(-10f, 10f)
                     val dy = -miktar * h.resources.displayMetrics.heightPixels * 0.08f
-                    h.hareket(px("x"), px("y"), 0f, dy, 400L) { bitir(true, it) }
+                    h.ajanHareketi(px("x"), px("y"), 0f, dy, 400L, true) { bitir(true, it) }
                 }
-                "surukle" -> h.hareket(px("x"), px("y"), px("x2") - px("x"), px("y2") - px("y"), 450L) {
+                "surukle" -> h.ajanHareketi(px("x"), px("y"), px("x2") - px("x"), px("y2") - px("y"), 450L, false) {
                     bitir(true, it)
                 }
                 "uygulama_ac" -> {
                     val (acilan, hata) = h.uygulamaAc(call.argument<String>("ad") ?: "")
                     bitir(mapOf("acilan" to acilan), hata)
                 }
-                "yaz" -> bitir(true, h.yaz(call.argument<String>("metin") ?: ""))
-                "tus" -> bitir(true, h.tus(call.argument<String>("tus") ?: ""))
+                "yaz" -> h.ajanYaz(null, call.argument<String>("metin") ?: "") { bitir(true, it) }
+                "tus" -> h.ajanTus(call.argument<String>("tus") ?: "") { bitir(true, it) }
                 "onay" -> h.onaySor(call.argument<String>("metin") ?: "") { bitir(it, null) }
                 else -> result.notImplemented()
             }

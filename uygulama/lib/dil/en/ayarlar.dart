@@ -607,13 +607,16 @@ const Map<String, String> enAyarlar = {
   "Ajanlara kapat": "Close to agents",
   "{a} makinesine ulaşılıyor ama güvenlik duvarı {p} portunu engelliyor. O makinede Atölye › Ayarlar › Tailscale bölümünde \"Duvarda aç\"a dokun ya da orada şunu çalıştır:\nsudo firewall-cmd --permanent --zone=public --add-rich-rule='rule family=ipv4 source address=100.64.0.0/10 port port={p} protocol=tcp accept' && sudo firewall-cmd --reload": "{a} is reachable but its firewall blocks port {p}. On that machine, tap \"Open in firewall\" in Atölye › Settings › Tailscale, or run this there:\nsudo firewall-cmd --permanent --zone=public --add-rich-rule='rule family=ipv4 source address=100.64.0.0/10 port port={p} protocol=tcp accept' && sudo firewall-cmd --reload",
   "{a} makinesine ulaşılıyor ama köprü Tailscale adresinde dinlemiyor. O makinede Atölye açık mı? Ayarlar › Tailscale'de \"Tailscale'den bağlanmaya izin ver\" açık olmalı.": "{a} is reachable but the bridge isn't listening on its Tailscale address. Is Atölye running there? \"Allow connecting over Tailscale\" must be on in Settings › Tailscale.",
-  "{a} adı çözülemedi: telefonda Tailscale açık mı, MagicDNS açık mı?": "Couldn't resolve {a}: is Tailscale on on the phone, and is MagicDNS on?",
+  "{a} adı çözülemedi: telefonda Tailscale açık mı, MagicDNS açık mı?":
+      "Couldn't resolve {a}: is Tailscale on on the phone, and is MagicDNS on?",
   "{a} makinesine ulaşılamadı: telefonda Tailscale açık mı, makine açık mı?": "Couldn't reach {a}: is Tailscale on on the phone, and is the machine on?",
   "Güvenlik duvarı açılmadı.": "The firewall wasn't opened.",
-  "Güvenlik duvarı {p} portunu engelliyor; telefon Tailscale'den bağlanamaz.": "The firewall blocks port {p}; the phone can't connect over Tailscale.",
+  "Güvenlik duvarı {p} portunu engelliyor; telefon Tailscale'den bağlanamaz.":
+      "The firewall blocks port {p}; the phone can't connect over Tailscale.",
   "Duvarda aç": "Open in firewall",
   "Güvenlik duvarında Atölye köprüsünün portunu yalnız Tailscale ağına açmak için sudo parolan gerekiyor. Yalnız bu işte kullanılır, kaydedilmez.": "Your sudo password is needed to open the Atölye bridge's port in the firewall to the Tailscale network only. It's used for this only and isn't saved.",
-  "Bu sohbetin proje hafızası yok (uzak sunucu ya da Yankı).": "This chat has no project memory (remote server or Yankı).",
+  "Bu sohbetin proje hafızası yok (uzak sunucu ya da Yankı).":
+      "This chat has no project memory (remote server or Yankı).",
   "Hafıza kaydedildi.": "Memory saved.",
   "Değişiklikler kaydedilmedi": "Changes not saved",
   "Kaydetmeden çıkılsın mı?": "Leave without saving?",
@@ -634,9 +637,11 @@ const Map<String, String> enAyarlar = {
   "Sohbet alınamadı: {e}": "Couldn't take the chat: {e}",
   "Bilgisayardaki Claude sohbetleri": "Claude chats on the computer",
   "{m} üzerindeki Claude Desktop ve Claude Code sohbetleri. Seçtiğin sohbet Atölye'de kaldığı yerden sürer; Claude konuşmanın tamamını bilir. Kopya olarak açılır, masaüstündeki sohbet olduğu gibi kalır.": "Claude Desktop and Claude Code chats on {m}. The chat you pick continues in Atölye where it left off; Claude knows the whole conversation. It opens as a copy; the chat on the desktop stays as it is.",
-  "Bu makinede Claude sohbeti bulunamadı.": "No Claude chats were found on this machine.",
+  "Bu makinede Claude sohbeti bulunamadı.":
+      "No Claude chats were found on this machine.",
   "Atölye'de var": "already in Atölye",
-  "Bilgisayardaki Claude sohbetlerini sürdür": "Continue a Claude chat from the computer",
+  "Bilgisayardaki Claude sohbetlerini sürdür":
+      "Continue a Claude chat from the computer",
   "{ad} yeniden başlatılsın mı?": "Restart {ad}?",
   "Uygulama kapatılıp yeniden açılır. İçinde çalışan işler durur; sohbetler kaybolmaz.": "The app is closed and opened again. Work running in it stops; chats aren't lost.",
   "{ad} açıldı.": "{ad} is open.",
@@ -644,9 +649,11 @@ const Map<String, String> enAyarlar = {
   "Başlat menüsü": "Start menu",
   "İptal edildi; komut çalıştırılmadı": "Cancelled; the command wasn't run",
   "{m} masaüstünü kullan": "Use the {m} desktop",
-  "Ekranı canlı gör; dokun, sürükle, yaz.": "See the screen live; tap, drag, type.",
+  "Ekranı canlı gör; dokun, sürükle, yaz.":
+      "See the screen live; tap, drag, type.",
   "Fare kipi: ekran dokunmatik yüzey": "Mouse mode: the screen is a touchpad",
-  "Dokunma kipi: dokunduğun yer tıklanır": "Touch mode: what you tap is clicked",
+  "Dokunma kipi: dokunduğun yer tıklanır":
+      "Touch mode: what you tap is clicked",
   "Klavye": "Keyboard",
   "Pencere değiştir (Alt+Tab)": "Switch window (Alt+Tab)",
   "Pencereyi kapat (Alt+F4)": "Close the window (Alt+F4)",
@@ -664,25 +671,43 @@ const Map<String, String> enAyarlar = {
   "{a} bu makinede sistem genelinde kurulu; güncellemek için sudo parolası gerekiyor. Yalnız bu güncellemede kullanılır, kaydedilmez.": "{a} is installed system-wide on this machine; updating needs the sudo password. It's used for this update only and isn't saved.",
   "Makine bulunamadı": "Machine not found",
   "Telefon Wi-Fi'ye bağlı değil. Android kablosuz hata ayıklamayı yalnız Wi-Fi'de açık tutuyor.": "The phone isn't on Wi-Fi. Android only keeps wireless debugging on over Wi-Fi.",
-  "Telefonun adb bağlantısı koptu. \"Telefonu bağla\"ya bas.": "The phone's adb connection was lost. Tap \"Connect the phone\".",
+  "Telefonun adb bağlantısı koptu. \"Telefonu bağla\"ya bas.":
+      "The phone's adb connection was lost. Tap \"Connect the phone\".",
   "{ad} Atölye'ye bağlanmak istiyor": "{ad} wants to connect to Atölye",
   "İzin vermek için dokun.": "Tap to allow.",
   "{m} üzerindeki ajanlara ({ajanlar}) senin hesabınla soru sorabilecek. Yalnız kendi sohbetlerini görür; projelerin, sunucuların ve sohbetlerin ona kapalıdır. İzni Ayarlar › Ajanlar › Bağlı uygulamalar'dan kaldırırsın.": "It will be able to ask the agents on {m} ({ajanlar}) with your account. It only sees its own chats; your projects, servers and chats stay closed to it. Revoke it in Settings › Agents › Connected apps.",
   "İsteyen program: {p}": "Requesting program: {p}",
-  "İsteyen program belirlenemedi.": "The requesting program could not be identified.",
-  "Bu uygulamayı sen açmadıysan reddet.": "If you didn't open this app, deny it.",
+  "İsteyen program belirlenemedi.":
+      "The requesting program could not be identified.",
+  "Bu uygulamayı sen açmadıysan reddet.":
+      "If you didn't open this app, deny it.",
   "Yalnız Atölye'nin {m} üzerindeki sohbetleri. Yukarıdaki sınırlar hesabının tamamıdır: Claude Desktop, terminal ve öteki cihazlardaki kullanım da oraya yazılır.": "Only Atölye's chats on {m}. The limits above cover your whole account: Claude Desktop, the terminal and your other devices count there too.",
   "Okunuyor…": "Reading…",
   "Okundu: {z}": "Read: {z}",
-  "{m} için ayarlar; sohbetlerin yerinde kalır": "Settings for {m}; your chats stay where they are",
+  "{m} için ayarlar; sohbetlerin yerinde kalır":
+      "Settings for {m}; your chats stay where they are",
   "İzin verdiğin uygulamalar (ör. Folio) {m} üzerindeki ajanlara Atölye'den soru sorar. Yalnız kendi sohbetlerini görürler; projelerin ve sunucuların onlara kapalıdır.": "Apps you allowed (e.g. Folio) ask the agents on {m} through Atölye. They only see their own chats; your projects and servers are closed to them.",
   "{m} telefonu kullanabiliyor": "{m} can use the phone",
-  "Bağlantı bekleniyor; Atölye kendisi yeniden dener": "Waiting for the connection; Atölye retries by itself",
+  "Bağlantı bekleniyor; Atölye kendisi yeniden dener":
+      "Waiting for the connection; Atölye retries by itself",
   "Seçtiğin makinedeki ajanlar bu telefonu kabloyla bağlı gibi kullanır: uygulama kurar, çalıştırır, çökme kayıtlarını okur. Telefonun tam denetimi demektir. Bir kez eşleştirirsin; sonra Atölye açık oldukça kopan bağlantıyı kendisi kurar ve bunun için kablosuz hata ayıklamayı açar.": "Agents on the machine you pick use this phone as if it were plugged in: they install and run apps and read crash logs. This means full control of the phone. You pair once; after that, while Atölye is open, it restores a lost connection by itself and turns on wireless debugging to do so.",
   "Telefonda geliştirici seçenekleri kapalı. Açılan sayfada Yazılım bilgileri › \"Yapım numarası\"na 7 kez dokun, sonra buraya dönüp yeniden bas.": "Developer options are off on the phone. On the page that opened, tap Software information › \"Build number\" 7 times, then come back and tap again.",
   "Ayarlar'da Kablosuz hata ayıklama'yı aç ve \"Eşleştirme koduyla cihaz eşleştir\"e dokun. Kodu Atölye okur, başka bir şey yapma.": "In Settings, turn on Wireless debugging and tap \"Pair device with pairing code\". Atölye reads the code; there's nothing else to do.",
   "Ayarlar'da Kablosuz hata ayıklama'yı aç, \"Eşleştirme koduyla cihaz eşleştir\"e dokun ve çıkan 6 haneyi Atölye'nin bildirimine yaz.": "In Settings, turn on Wireless debugging, tap \"Pair device with pairing code\" and type the 6 digits into Atölye's notification.",
-  "Bölünmüş ekranda buraya da yazılır": "In split screen you can also type it here",
+  "Bölünmüş ekranda buraya da yazılır":
+      "In split screen you can also type it here",
   "Telefonu bağla": "Connect the phone",
   "Telefonu {m} ile bağla": "Connect the phone to {m}",
+  "{ad} çok büyük (en çok 45 MB)": "{ad} is too large (45 MB at most)",
+  "Köprüye ulaşmadı: {e}": "It didn't reach the bridge: {e}",
+  "ilk-projem": "my-first-project",
+  "{m} bu cihazı tanımadı: Ayarlar'dan yeniden bağlan.":
+      "{m} didn't recognize this device: reconnect from Settings.",
+  "{m} ile bağlantı yok. Kendiliğinden yeniden deneniyor.":
+      "No connection to {m}. Retrying by itself.",
+  "Komut çalıştırabilsin, dosyalarıma erişebilsin":
+      "Can run commands and access my files",
+  "Kapalıyken ajan yalnız metinle çalışır, web'de arar ve uygulamanın kendi araçlarını kullanır. Yalnız çok güvendiğin uygulamada aç.": "When off, the agent only works with text, searches the web and uses the app's own tools. Turn it on only for an app you fully trust.",
+  "{ad} bilgisayarını kullanabilsin mi?": "Let {ad} use your computer?",
+  "{ad} ajana komut çalıştırtabilir, bütün dosyalarını okutup değiştirtebilir ve ajanın sorduğu onayları kendisi yanıtlar.": "{ad} can have the agent run commands, read and change all your files, and it answers the agent's approval questions itself.",
 };

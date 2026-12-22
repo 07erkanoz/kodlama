@@ -14,6 +14,10 @@ API anahtarı gerekmez. Yeni bir uygulama için Atölye'de değişiklik gerekmez
 
 Uygulaman yalnız kendi sohbetlerini görür. Projeler, dosyalar, sunucular ve öteki sohbetler kapalıdır.
 
+Ajan da kısıtlıdır: komut çalıştıramaz, dosya okuyup yazamaz; yalnız gönderdiğin metinle, web aramasıyla ve
+uygulamanın kendi araçlarıyla (`mcp`) çalışır. Kullanıcı Bağlı uygulamalar'dan "Komut çalıştırabilsin, dosyalarıma
+erişebilsin"i açarsa `mod` olarak `otomatik`, `duzenle`, `plan` da geçerli olur; kapalıyken her istek `sor` sayılır.
+
 ## Hazır istemciler
 
 | Nerede | Paket |
@@ -109,6 +113,7 @@ Metin kullanıcının dilindedir ve değişebilir. Kararını `kod`'a göre ver.
 | `atolye_kapali`, `kopru_kapali` | Atölye'yi açmasını söyle |
 | `kurulu_degil` | Atölye kurulmamış |
 | `mesgul` | biraz sonra yeniden dene |
+| `yetki_yok` | bu ajan yalnız kullanıcının komut ve dosya yetkisi verdiği uygulamaya açık; claude ya da codex kullan |
 | `ajan_yok` | ajan bu cihazda yok; başka ajan seç |
 | `oturum_yok` | sohbet silinmiş; yeni sohbet aç |
 | `zaman_asimi`, `durduruldu` | tur bitmedi |

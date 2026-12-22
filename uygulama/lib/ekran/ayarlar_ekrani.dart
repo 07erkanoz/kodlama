@@ -4155,6 +4155,49 @@ class _BagliUygulamalarBolumuState extends State<_BagliUygulamalarBolumu> {
     await _yukle();
   }
 
+  Future<void> _araclar(Map<String, dynamic> x, bool acik) async {
+    if (acik) {
+      final evet = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(
+            tx('{ad} bilgisayarını kullanabilsin mi?', {'ad': x['etiket']}),
+          ),
+          content: Text(
+            tx(
+              '{ad} ajana komut çalıştırtabilir, bütün dosyalarını okutup değiştirtebilir '
+              've ajanın sorduğu onayları kendisi yanıtlar.',
+              {'ad': x['etiket']},
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tx('Vazgeç')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tx('İzin ver')),
+            ),
+          ],
+        ),
+      );
+      if (evet != true) return;
+    }
+    try {
+      await widget.calisma.istemci.iste('dis_istemci_araclar', {
+        'paket': x['paket'],
+        'acik': acik,
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+    await _yukle();
+  }
+
   /// Uygulamanın Claude modeli: boşsa uygulama kendisi seçer.
   Widget _model(Map<String, dynamic> x) {
     final c = widget.calisma;
@@ -4268,6 +4311,22 @@ class _BagliUygulamalarBolumuState extends State<_BagliUygulamalarBolumu> {
                     ),
                   ),
                   if (widget.calisma.yetenek('dis_model')) _model(x),
+                  if (widget.calisma.yetenek('dis_araclar'))
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: Text(
+                        tx('Komut çalıştırabilsin, dosyalarıma erişebilsin'),
+                      ),
+                      subtitle: Text(
+                        tx(
+                          'Kapalıyken ajan yalnız metinle çalışır, web\'de arar ve uygulamanın '
+                          'kendi araçlarını kullanır. Yalnız çok güvendiğin uygulamada aç.',
+                        ),
+                      ),
+                      value: x['araclar'] == true,
+                      onChanged: (v) => _araclar(x, v),
+                    ),
                 ],
               ],
             ),

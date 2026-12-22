@@ -92,6 +92,7 @@ class BildirimYoneticisi {
     }
     _arkada = arkada || (_arkada && !_onde);
     if (_onde) {
+      c.oneGeldi();
       // Kullanıcı uygulamaya döndü: bekleyen olay bildirimleri artık gereksiz.
       for (final k in _gosterilen) {
         Bildirim.iptal(k);
