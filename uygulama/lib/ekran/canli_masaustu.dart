@@ -19,6 +19,7 @@ import '../servis/dosya_disari.dart';
 import '../servis/kilit.dart';
 import '../servis/kopru_istemci.dart';
 import '../servis/paylasim.dart';
+import '../servis/uzak_akis.dart';
 import '../servis/uzak_medya.dart';
 import '../servis/yerel_dosya.dart';
 
@@ -197,9 +198,16 @@ class CanliMasaustuState extends State<CanliMasaustu>
   bool _netlestir = false; // ekran duruldu: bir kez en net hâli istenir
   static const _duzeyler = [(0.5, 42), (0.75, 52), (1.0, 60), (1.0, 72)];
 
+  // --- akış: bilgisayar hattın hızını ölçer, görüntüyü istenmeden sürer
+  UzakAkis? _akis;
+  bool _akisYok = false; // bu bilgisayar bilmiyor: kareler tek tek istenir
+  int? _akisVideosu; // dokunun açıldığı kodlayıcı
+  bool _videoOrtulu = false; // parçalar tamamlandı, video altta bekliyor
+
   // --- video: çok şey oynarken (kaydırma, film) parça parça görüntünün yerine
   bool _videoVar = false; // bu bilgisayar verir ve bu telefon çözer
   bool _videoda = false, _videoDustu = false, _videoSursun = false;
+  bool _videoCozulmuyor = false; // çözücü bir kez düştü: yeniden denenmez
   int? _doku;
   final _gelenler = <(int, int)>[]; // son görüntüler: (an, bayt)
   final _saat = Stopwatch()..start();
@@ -258,7 +266,11 @@ class CanliMasaustuState extends State<CanliMasaustu>
       UzakMedya.hataDinle((neden) {
         // Uygulama arkaya geçti: çözücü sağlam, dönünce yeniden açılır.
         _videoDustu = true;
-        if (neden != 'yuzey') _videoVar = false;
+        if (neden != 'yuzey') {
+          _videoVar = false;
+          _videoCozulmuyor = true;
+        }
+        _akis?.dur();
       });
     }
     Paylasim.birakilanlar = _birakilanlar;
@@ -295,6 +307,7 @@ class CanliMasaustuState extends State<CanliMasaustu>
   void dispose() {
     _calisiyor = false;
     _aktarimDur = true;
+    _akis?.dur();
     _indirme?.iptalEt();
     if (UzakMedya.destekleniyor) UzakMedya.hataDinle(null);
     if (Paylasim.birakilanlar == _birakilanlar) Paylasim.birakilanlar = null;
@@ -316,6 +329,7 @@ class CanliMasaustuState extends State<CanliMasaustu>
     // Arka planda görüntü istenmez (pil, veri). Bölünmüş ekranda odak öteki
     // uygulamadayken (inactive) masaüstü görünür kalır.
     _onde = s == AppLifecycleState.resumed || s == AppLifecycleState.inactive;
+    if (!_onde) _akis?.dur();
   }
 
   // ------------------------------------------------------------- görüntü
@@ -353,6 +367,10 @@ class CanliMasaustuState extends State<CanliMasaustu>
       final (en, kalite) = _istenen();
       final saat = Stopwatch()..start();
       try {
+        if (!_akisYok) {
+          await _akisIzle();
+          continue;
+        }
         final r = await widget.iste('canli_masaustu_kare', {
           'en': en,
           'kalite': kalite,
@@ -367,7 +385,7 @@ class CanliMasaustuState extends State<CanliMasaustu>
         if (r['ayni'] == true) {
           if (!_netlestir) _netlestir = true;
         } else if (r['parcalar'] is List) {
-          final boyut = await _parcalariKoy(r);
+          final boyut = await _parcalariKoy([r]);
           if (!mounted) return;
           _videoyuKaldir();
           if (_hareketli(boyut)) {
@@ -414,6 +432,123 @@ class CanliMasaustuState extends State<CanliMasaustu>
         });
         await Future<void>.delayed(const Duration(seconds: 2));
       }
+    }
+  }
+
+  /// Bilgisayarın sürdüğü akış; kalite ya da ekran değişince, uygulama arkaya
+  /// geçince biter ve [_goruntuDongusu] yeniden açar.
+  Future<void> _akisIzle() async {
+    _videoDustu = false;
+    final akis = _akis = UzakAkis(
+      iste: widget.iste,
+      isle: _akistanGelen,
+      en: _akisEni,
+      video: () => UzakMedya.destekleniyor && !_videoCozulmuyor,
+    );
+    try {
+      _akisYok = !await akis.calis(
+        kalite: _kalite,
+        ekran: _ekranYeri?['ad'] as String?,
+      );
+    } on KopruHatasi catch (e) {
+      // Eski motor ya da LifeOS dışı: "bilinmeyen işlem". Kapalıysa,
+      // durdurulduysa, kilitliyse ya da hat koptuysa söylenir.
+      if (akis.surdu ||
+          !akis.baslatilamadi ||
+          e.ayrinti != null ||
+          baglantiHatasi('$e')) {
+        rethrow;
+      }
+      _akisYok = true;
+    } finally {
+      _akis = null;
+      _akisVideosu = null;
+      _videoda = false;
+      if (_videoDustu) _videoyuKaldir();
+    }
+  }
+
+  /// Masaüstünün ekrandaki boyu; netliği hatta göre bilgisayar seçer.
+  int _akisEni() {
+    if (!mounted) return 1280;
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2;
+    final tam = _sigdir().width * _yakin * dpr;
+    return const [
+      640,
+      960,
+      1280,
+      1600,
+      1920,
+      2560,
+    ].firstWhere((e) => e >= tam * .92, orElse: () => 2560);
+  }
+
+  Future<void> _akistanGelen(List<Map<String, dynamic>> gelenler) async {
+    var parcalar = <Map<String, dynamic>>[];
+    Future<void> koy() async {
+      if (parcalar.isEmpty) return;
+      final p = parcalar;
+      parcalar = [];
+      // Bütün masaüstü yeniden geldiyse ondan öncekiler çizilmez.
+      final bas = p.lastIndexWhere((r) => r['tam'] == true);
+      await _parcalariKoy(bas > 0 ? p.sublist(bas) : p);
+    }
+
+    for (final r in gelenler) {
+      if (!mounted) return;
+      switch (r['tur']) {
+        case 'parca':
+          parcalar.add(r);
+          if (r['gizli'] != true && _doku != null && !_videoOrtulu) {
+            await koy();
+            if (mounted) setState(() => _videoOrtulu = true);
+          }
+        case 'video':
+          await koy();
+          await _akisVideo(r);
+        case 'goster':
+          await koy();
+          if (mounted) setState(() => _videoOrtulu = true);
+      }
+    }
+    await koy();
+    if (mounted && (_kopuk || _hata != null)) {
+      setState(() {
+        _kopuk = false;
+        _hata = null;
+      });
+    }
+  }
+
+  Future<void> _akisVideo(Map<String, dynamic> r) async {
+    try {
+      if (_akisVideosu != r['v'] || _doku == null) {
+        _videoda = false;
+        _videoyuKaldir();
+        final doku = await UzakMedya.videoAc(
+          (r['genislik'] as num).toInt(),
+          (r['yukseklik'] as num).toInt(),
+        );
+        if (!mounted) return unawaited(UzakMedya.videoKapat(doku));
+        _doku = doku;
+        _videoda = true;
+        _videoOrtulu = true;
+        _akisVideosu = r['v'] as int?;
+      }
+      for (final k in (r['kareler'] as List).cast<List<dynamic>>()) {
+        await UzakMedya.videoKare(
+          _doku!,
+          base64Decode(k[1] as String),
+          k[0] == true,
+        );
+      }
+      if (_videoOrtulu && mounted) setState(() => _videoOrtulu = false);
+    } on PlatformException {
+      _videoCozulmuyor = _videoDustu = true;
+      _akis?.dur();
+    } on MissingPluginException {
+      _videoCozulmuyor = _videoDustu = true;
+      _akis?.dur();
     }
   }
 
@@ -528,18 +663,7 @@ class CanliMasaustuState extends State<CanliMasaustu>
             await UzakMedya.sesAc();
             acik = true;
           }
-          final r = await widget.iste('canli_masaustu_ses_al', {
-            'id': id,
-            'bekle': 1000,
-          });
-          if (r['bitti'] == true) {
-            id = null;
-            continue;
-          }
-          final p = (r['paketler'] as List).cast<String>();
-          if (p.isNotEmpty) {
-            await UzakMedya.sesPaketleri([for (final x in p) base64Decode(x)]);
-          }
+          if (!await _sesAl(id)) id = null;
         } on KopruHatasi catch (e) {
           id = null;
           if (!baglantiHatasi('$e') && e.ayrinti == null) {
@@ -563,6 +687,55 @@ class CanliMasaustuState extends State<CanliMasaustu>
         );
       }
     }
+  }
+
+  /// Ses paketleri; sıra numarası veren bilgisayarda üç istek birden yolda
+  /// olur, yoksa uzak hatta gidiş dönüş kadar sessizlik girerdi.
+  Future<bool> _sesAl(String id) async {
+    final erken = <int, List<String>>{};
+    int? sira;
+    var bitti = false;
+    Future<Map<String, dynamic>> al() =>
+        widget.iste('canli_masaustu_ses_al', {'id': id, 'bekle': 1000});
+    Future<void> koy(Map<String, dynamic> r) async {
+      if (r['bitti'] == true) {
+        bitti = true;
+        return;
+      }
+      final p = (r['paketler'] as List).cast<String>();
+      final s = r['sira'];
+      if (s is! int) {
+        if (p.isNotEmpty) {
+          await UzakMedya.sesPaketleri([for (final x in p) base64Decode(x)]);
+        }
+        return;
+      }
+      erken[s] = p;
+      var son = sira ?? s - 1;
+      final hazir = <String>[];
+      while (erken.containsKey(son + 1)) {
+        hazir.addAll(erken.remove(++son)!);
+      }
+      sira = son;
+      if (hazir.isNotEmpty) {
+        await UzakMedya.sesPaketleri([for (final x in hazir) base64Decode(x)]);
+      }
+    }
+
+    bool surer() =>
+        !bitti && _ses && _calisiyor && mounted && _onde && !_durduruldu;
+    final ilk = await al();
+    await koy(ilk);
+    Future<void> dongu() async {
+      while (surer()) {
+        await koy(await al());
+      }
+    }
+
+    await Future.wait([
+      for (var i = 0; i < (ilk['sira'] is int ? 3 : 1); i++) dongu(),
+    ]);
+    return !bitti;
   }
 
   void _sesDegis() {
@@ -820,28 +993,50 @@ class CanliMasaustuState extends State<CanliMasaustu>
     eski?.dispose();
   }
 
-  /// Değişen parçaları elimizdeki görüntünün üstüne koyar; gelen veriyi (bayt) döner.
-  Future<int> _parcalariKoy(Map<String, dynamic> r) async {
-    final w = (r['genislik'] as num).toInt(),
-        h = (r['yukseklik'] as num).toInt();
+  /// Değişen parçaları elimizdeki görüntünün üstüne koyar; gelen veriyi (bayt)
+  /// döner. Parça küçültülmüş gelmiş olabilir: boyu ayrıca yazar.
+  Future<int> _parcalariKoy(List<Map<String, dynamic>> yanitlar) async {
+    final son = yanitlar.last;
+    final w = (son['genislik'] as num).toInt(),
+        h = (son['yukseklik'] as num).toInt();
     var boyut = 0;
-    final resimler = <(ui.Image, Offset)>[];
-    for (final p in (r['parcalar'] as List).cast<List<dynamic>>()) {
-      final veri = p[2] as String;
-      boyut += veri.length;
-      resimler.add((
-        await decodeImageFromList(base64Decode(veri)),
-        Offset((p[0] as num).toDouble(), (p[1] as num).toDouble()),
-      ));
-    }
+    final resimler = await Future.wait([
+      for (final r in yanitlar)
+        for (final p in (r['parcalar'] as List).cast<List<dynamic>>())
+          () async {
+            final veri = p[2] as String;
+            boyut += veri.length;
+            final resim = await decodeImageFromList(base64Decode(veri));
+            double sayi(int i, num yoksa) =>
+                ((p.length > i ? p[i] as num : yoksa)).toDouble();
+            return (
+              resim,
+              Rect.fromLTWH(
+                sayi(0, 0),
+                sayi(1, 0),
+                sayi(3, resim.width),
+                sayi(4, resim.height),
+              ),
+            );
+          }(),
+    ]);
     final kayit = ui.PictureRecorder();
     final tuval = Canvas(kayit);
     final eski = _kare;
-    if (r['tam'] != true && eski != null) {
+    if (yanitlar.first['tam'] != true && eski != null) {
       tuval.drawImage(eski, Offset.zero, Paint());
     }
     for (final (resim, yer) in resimler) {
-      tuval.drawImage(resim, yer, Paint());
+      final asil = Size(resim.width.toDouble(), resim.height.toDouble());
+      tuval.drawImageRect(
+        resim,
+        Offset.zero & asil,
+        yer,
+        Paint()
+          ..filterQuality = asil == yer.size
+              ? FilterQuality.none
+              : FilterQuality.medium,
+      );
     }
     final cizim = kayit.endRecording();
     final yeni = await cizim.toImage(w, h);
@@ -849,7 +1044,7 @@ class CanliMasaustuState extends State<CanliMasaustu>
     for (final (resim, _) in resimler) {
       resim.dispose();
     }
-    _im = r['im'] as String?;
+    _im = son['im'] as String?;
     _kareyiKoy(yeni);
     return boyut;
   }
@@ -860,6 +1055,7 @@ class CanliMasaustuState extends State<CanliMasaustu>
     _yakin = 1;
     _kay = Offset.zero;
     _imlec = _sonTik = const Offset(.5, .5);
+    _akis?.dur();
   });
 
   void _kaliteSec(String v) {
@@ -868,6 +1064,7 @@ class CanliMasaustuState extends State<CanliMasaustu>
       _kalite = v;
       if (v == 'oto') _duzey = 2;
     });
+    _akis?.dur();
   }
 
   Future<void> _kontroluAc() async {
@@ -966,34 +1163,57 @@ class CanliMasaustuState extends State<CanliMasaustu>
     if (!_gidiyor) unawaited(_bosalt());
   }
 
+  /// Girdiler gönderilir. Akış varken yanıt beklenmez (her biri bir gidiş dönüş
+  /// sürerdi): birkaçı birden yolda olur, köprü geliş sırasıyla işler.
   Future<void> _bosalt() async {
     _gidiyor = true;
     while (_kuyruk.isNotEmpty) {
       final n = math.min(100, _kuyruk.length);
       final paket = _kuyruk.sublist(0, n);
       _kuyruk.removeRange(0, n);
-      try {
-        await widget.iste('canli_masaustu_girdi', {'olaylar': paket});
-      } catch (e) {
-        // Bırakma kaybolursa düğme basılı kalır: bir kez daha gönderilir.
-        final birak = {
-          for (final o in [...paket, ..._kuyruk])
-            if (o.first == 'birak') o[1],
-        };
-        _kuyruk.clear();
-        if (birak.isNotEmpty && !_birakTekrar) {
-          _birakTekrar = true;
-          _kuyruk.addAll([
-            for (final b in birak) ['birak', b],
-          ]);
-          await Future<void>.delayed(const Duration(milliseconds: 700));
-          continue;
-        }
-        if (mounted && !baglantiHatasi('$e')) setState(() => _hata = '$e');
+      final is_ = _paketYolla(paket);
+      if (_akis?.surdu != true) {
+        await is_;
+        continue;
       }
-      _birakTekrar = false;
+      _yoldaki++;
+      unawaited(
+        is_.whenComplete(() {
+          _yoldaki--;
+          if (_yer case final y? when !y.isCompleted) y.complete();
+        }),
+      );
+      if (_yoldaki >= _enCokYolda) await (_yer = Completer<void>()).future;
     }
     _gidiyor = false;
+  }
+
+  static const _enCokYolda = 8;
+  int _yoldaki = 0;
+  Completer<void>? _yer;
+
+  Future<void> _paketYolla(List<List<Object>> paket) async {
+    try {
+      await widget.iste('canli_masaustu_girdi', {'olaylar': paket});
+      _birakTekrar = false;
+    } catch (e) {
+      // Bırakma kaybolursa düğme basılı kalır: bir kez daha gönderilir.
+      final birak = {
+        for (final o in [...paket, ..._kuyruk])
+          if (o.first == 'birak') o[1],
+      };
+      _kuyruk.clear();
+      if (birak.isNotEmpty && !_birakTekrar) {
+        _birakTekrar = true;
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+        _yolla([
+          for (final b in birak) ['birak', b],
+        ]);
+        return;
+      }
+      _birakTekrar = false;
+      if (mounted && !baglantiHatasi('$e')) setState(() => _hata = '$e');
+    }
   }
 
   List<Object> _tasi(Offset p) {
@@ -1781,7 +2001,7 @@ class CanliMasaustuState extends State<CanliMasaustu>
                     opacity: AlwaysStoppedAnimation(_kopuk ? .4 : 1),
                   ),
                 ),
-              if (_doku case final d?)
+              if (_doku case final d? when !(_akis != null && _videoOrtulu))
                 Positioned.fromRect(
                   rect: yer,
                   child: Texture(textureId: d),

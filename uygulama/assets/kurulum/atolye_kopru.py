@@ -63,7 +63,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.61.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.62.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi"]
@@ -13013,18 +13013,26 @@ class Kopru:
         if kisa_ad == "girdi":
             await LIFEOS_CANLI.iste(exe, {"op": "girdi", "olaylar": m.get("olaylar")}, sure=40)
             return {}
+        if kisa_ad == "akis_al":
+            y = await LIFEOS_CANLI.iste(exe, {"op": kisa_ad, **{k: m[k] for k in ("id", "al", "en", "video", "bas") if k in m}})
+            await self.canli_seridi(ws)
+            return y
         if kisa_ad != "kare":
             return await LIFEOS_CANLI.iste(exe, {**{k: m[k] for k in (
-                "metin", "yapistir", "terminal", "id", "bekle", "en", "kalite", "ekran") if k in m}, "op": kisa_ad})
+                "metin", "yapistir", "terminal", "id", "bekle", "en", "kalite", "ekran",
+                "al", "video", "hiz", "bas") if k in m}, "op": kisa_ad})
         y = await LIFEOS_CANLI.iste(exe, {
             "op": "kare", "en": int(m.get("en") or 1280), "kalite": int(m.get("kalite") or 60), "son": m.get("son"),
             "bekle": int(m.get("bekle") or 0), "parca": m.get("parca") is True, "net": m.get("net") is not False,
             "ekran": str(m.get("ekran") or "")[:80] or None})
+        await self.canli_seridi(ws)
+        return y
+
+    async def canli_seridi(self, ws):
         if LIFEOS_CANLI.serit is None or LIFEOS_CANLI.serit.returncode is not None:
             kimlik = self._ws_cihaz.get(ws)
             await LIFEOS_CANLI.seridi_goster(next((x["ad"] for x in self.cihaz_kayitlari()["cihazlar"]
                                                    if x["kimlik"] == kimlik), "") if kimlik else "")
-        return y
 
     async def canli_genel(self, kisa_ad: str, m: dict) -> dict:
         """LifeOS dışındaki bilgisayarlar (Windows; portalı olan Linux masaüstleri): görüntü ve girdi Atölye'nin kendi
@@ -14971,7 +14979,8 @@ class Kopru:
                 "geri_alindi": bool(x.get("yedek"))} for x in self._oturum(m).turlar()]}
         if op in {f"canli_masaustu_{x}" for x in ("kare", "girdi", "ac", "kapat", "durum", "uyandir", "kilitle",
                                                   "pano_al", "pano_yaz", "video_baslat", "video_al", "video_dur",
-                                                  "ses_baslat", "ses_al", "ses_dur")}:
+                                                  "ses_baslat", "ses_al", "ses_dur",
+                                                  "akis_baslat", "akis_al", "akis_dur")}:
             return await self.canli_masaustu(op, m, ws)
         if op == "dosya_parcasi":
             return await self.dosya_parcasi(m)
