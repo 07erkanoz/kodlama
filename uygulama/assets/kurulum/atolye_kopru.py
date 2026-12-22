@@ -63,7 +63,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.62.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.62.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi"]
@@ -6738,7 +6738,7 @@ else
   kok="$HOME/projeler"; [ -d "$HOME/Projeler" ] && kok="$HOME/Projeler"
   if [ "$SERVIS" = 1 ] && command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
     mkdir -p "$HOME/.config/systemd/user"
-    printf '%s\n' '[Unit]' 'Description=Atölye köprüsü' '' '[Service]' "Environment=ATOLYE_KOK=$kok"       "ExecStart=$py $EVD/kopru/atolye_kopru.py --port $PORT" 'Restart=on-failure' 'RestartSec=5' 'RestartPreventExitStatus=4' 'MemoryHigh=45%' 'MemoryMax=65%' 'OOMScoreAdjust=300' ''       '[Install]' 'WantedBy=default.target' > "$HOME/.config/systemd/user/atolye-kopru.service"
+    printf '%s\n' '[Unit]' 'Description=Atölye köprüsü' '' '[Service]' "Environment=ATOLYE_KOK=$kok"       "ExecStart=$py $EVD/kopru/atolye_kopru.py --port $PORT" 'Restart=always' 'RestartSec=5' 'RestartPreventExitStatus=4' 'MemoryHigh=45%' 'MemoryMax=65%' ''       '[Install]' 'WantedBy=default.target' > "$HOME/.config/systemd/user/atolye-kopru.service"
     systemctl --user daemon-reload
     systemctl --user enable --now atolye-kopru.service >/dev/null 2>&1
     loginctl enable-linger "$(id -un)" >/dev/null 2>&1 && echo ATOLYE_LINGER=1 || echo ATOLYE_LINGER=0
@@ -13519,6 +13519,7 @@ class Kopru:
             try:
                 for pid, hedef in await asyncio.to_thread(kopru_cgroup_kurtar):
                     print(f"cgroup: {pid} köprüden {hedef} yerine taşındı", file=sys.stderr, flush=True)
+                await asyncio.to_thread(ajanlari_one_al)
             except Exception as e:  # noqa: BLE001
                 print(f"cgroup: {e}", file=sys.stderr, flush=True)
             await asyncio.sleep(20)
@@ -18734,23 +18735,51 @@ GUNLUK: str | None = None
 # Köprünün (ve ajanlarının: derleme, test, Gradle…) belleği masaüstünü boğmasın. 21.12.2026: ajanın Android
 # derlemeleri köprüyü 10,9 GB'a, takası 6,5/8 GB'a çıkardı; Claude Desktop'un GPU süreci açılamadı, uygulama kapandı.
 # MemoryHigh'ta köprünün süreçleri yavaşlar ve belleğini geri verir, MemoryMax'ta en büyüğü (köprünün içinden)
-# kapanır; bellek yine biterse çekirdek önce köprünün süreçlerini seçer (oom_score_adj), masaüstünü değil.
+# kapanır; bellek yine biterse önce ajanların süreçleri seçilir (oom_score_adj), masaüstü değil. Köprünün kendisi
+# değil: 105 MB'lık köprü 22.12.2026'da listenin başında olduğu için kapatıldı, bir şey kazandırmadı, telefon koptu.
 KOPRU_BELLEK = {"MemoryHigh": "45%", "MemoryMax": "65%"}
 KOPRU_OOM = 300
+
+
+def ajanlari_one_al():
+    """Köprünün cgroup'undaki öteki süreçler (ajanlar ve açtıkları) bellek bitince köprüden önce kapatılır."""
+    kendi = _cgroup(os.getpid())
+    try:
+        pidler = (CGROUP_KOKU / kendi.lstrip("/") / "cgroup.procs").read_text().split() if kendi else []
+    except OSError:
+        return
+    for pid in pidler:
+        if int(pid) == os.getpid():
+            continue
+        with contextlib.suppress(OSError, ValueError):  # süreç bu arada bitmiş olabilir
+            f = Path(f"/proc/{pid}/oom_score_adj")
+            if int(f.read_text()) < KOPRU_OOM:
+                f.write_text(str(KOPRU_OOM))
+
+
+def hep_yeniden_acilsin():
+    """Bellek koruyucusu (earlyoom) köprüyü SIGTERM ile kapatır; köprü düzgün çıktığı için "on-failure" onu geri
+    açmıyordu. Eski kurulumların servisine küçük bir ek dosya konur; servis dosyasının kendisine dokunulmaz.
+    `systemctl --user stop` yine kapatır."""
+    d = subprocess.run(["systemctl", "--user", "show", "-p", "Restart", "-p", "FragmentPath", "atolye-kopru.service"],
+                       capture_output=True, text=True, timeout=10).stdout
+    ev = Path.home() / ".config/systemd/user"
+    if "Restart=on-failure" not in d or f"FragmentPath={ev}/" not in d:
+        return
+    ek = ev / "atolye-kopru.service.d" / "50-yeniden-ac.conf"
+    ek.parent.mkdir(parents=True, exist_ok=True)
+    ek.write_text("# Atölye köprüsü yazdı: bellek bitince kapatılırsa yeniden açılsın\n"
+                  "[Service]\nRestart=always\nRestartSec=5\nRestartPreventExitStatus=4\nOOMScoreAdjust=200\n")
+    subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True, timeout=30)
 
 
 def kaynak_sinirlari():
     if TERMUX or WINDOWS or not sys.platform.startswith("linux"):
         return
-    try:
-        with open("/proc/self/oom_score_adj", "r+") as f:
-            if int(f.read().strip() or 0) < KOPRU_OOM:
-                f.seek(0)
-                f.write(str(KOPRU_OOM))
-    except (OSError, ValueError):
-        pass
     if not os.environ.get("INVOCATION_ID") or not shutil.which("systemctl"):
         return  # systemd servisi değil (elle başlatılmış)
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        hep_yeniden_acilsin()
     try:
         birim = subprocess.run(["systemctl", "--user", "show", "-p", "Id", "-p", "MemoryHigh", "-p", "MemoryMax",
                                 "atolye-kopru.service"], capture_output=True, text=True, timeout=10).stdout

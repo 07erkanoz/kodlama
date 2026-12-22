@@ -53,7 +53,7 @@ def main():
     assert "restart atolye-kopru.service" in cikti and "ertelendi" not in cikti, cikti
     assert not (ev / "kopru" / ".yeniden_bekliyor").exists()
     # yeni kurulumun servis birimi bellek sınırıyla yazılır
-    assert "'MemoryHigh=45%' 'MemoryMax=65%' 'OOMScoreAdjust=300'" in k.UZAK_KOPRU_KURULUM
+    assert "'MemoryHigh=45%' 'MemoryMax=65%' ''" in k.UZAK_KOPRU_KURULUM
     # Claude Desktop bekçisi: yalnız son açılıştan sonra çökme izi varsa yeniden açar
     gunluk = G / "main.log"
     gunluk.write_text("Starting app\nGPU process gone\n[gpu-recovery] 20 GPU process deaths — terminal crash loop, action: exit\n")
