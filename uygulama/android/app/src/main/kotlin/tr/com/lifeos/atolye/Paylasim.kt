@@ -1,10 +1,15 @@
 package tr.com.lifeos.atolye
 
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.view.DragEvent
+import android.view.View
+import android.webkit.MimeTypeMap
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -39,9 +44,71 @@ class Paylasim(private val etkinlik: Activity, haberci: BinaryMessenger) {
                         else -> result.success(null)
                     }
                 }
+                "indirilenlere" -> {
+                    val yol = call.argument<String>("yol")!!
+                    val ad = call.argument<String>("ad")!!
+                    Thread {
+                        val hata = try {
+                            indirilenlere(File(yol), ad)
+                            null
+                        } catch (e: Exception) {
+                            e.message ?: e.javaClass.simpleName
+                        }
+                        etkinlik.runOnUiThread {
+                            if (hata == null) result.success(null) else result.error("indirilenler", hata, null)
+                        }
+                    }.start()
+                }
                 else -> result.notImplemented()
             }
         }
+    }
+
+    /** Dosyayı telefonun İndirilenler klasörüne koyar; geçici kopya silinir. */
+    private fun indirilenlere(dosya: File, ad: String) {
+        if (Build.VERSION.SDK_INT < 29) throw UnsupportedOperationException("Android 10+")
+        val tur = MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(ad.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+        val cozucu = etkinlik.contentResolver
+        val adres = cozucu.insert(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, ad)
+                put(MediaStore.Downloads.MIME_TYPE, tur)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            },
+        ) ?: throw IllegalStateException("MediaStore")
+        try {
+            cozucu.openOutputStream(adres)!!.use { cikti -> dosya.inputStream().use { it.copyTo(cikti) } }
+            cozucu.update(adres, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            cozucu.delete(adres, null, null)
+            throw e
+        }
+        dosya.delete()
+    }
+
+    /** Bölünmüş ekranda başka uygulamadan sürüklenip Atölye'nin üstüne bırakılan dosyalar. */
+    fun birakmayiDinle() {
+        etkinlik.findViewById<View>(android.R.id.content)?.setOnDragListener { _, e ->
+            if (e.action == DragEvent.ACTION_DROP) birakildi(e)
+            true
+        }
+    }
+
+    private fun birakildi(e: DragEvent) {
+        val izin = etkinlik.requestDragAndDropPermissions(e)
+        val pano = e.clipData ?: return
+        val ogeler = (0 until pano.itemCount).map { pano.getItemAt(it) }
+        val adresler = ogeler.mapNotNull { it.uri }
+        val metin = if (adresler.isEmpty()) ogeler.mapNotNull { it.text?.toString() }.joinToString("\n") else ""
+        Thread {
+            val dosyalar = kopyala(adresler)
+            etkinlik.runOnUiThread {
+                izin?.release()
+                kanal.invokeMethod("birakildi", mapOf("metin" to metin, "dosyalar" to dosyalar))
+            }
+        }.start()
     }
 
     /** Paylaşım niyetiyse işler ve true döner. */
@@ -99,13 +166,15 @@ class Paylasim(private val etkinlik: Activity, haberci: BinaryMessenger) {
         val cikti = mutableListOf<Map<String, Any?>>()
         for ((i, adres) in adresler.withIndex()) {
             try {
-                val ad = (adiBul(adres) ?: "dosya$i").replace(Regex("[^\\w.\\-]"), "_")
+                val asil = adiBul(adres) ?: "dosya$i"
+                val ad = "$i-$asil".takeIf { File(klasor, asil.replace(Regex("[^\\w.\\-]"), "_")).exists() }
+                    .let { it ?: asil }.replace(Regex("[^\\w.\\-]"), "_")
                 val hedef = File(klasor, ad)
                 var boyut = 0L
                 etkinlik.contentResolver.openInputStream(adres)?.use { girdi ->
                     hedef.outputStream().use { boyut = girdi.copyTo(it) }
                 } ?: continue
-                cikti.add(mapOf("ad" to ad, "yol" to hedef.absolutePath, "boyut" to boyut))
+                cikti.add(mapOf("ad" to ad, "asilAd" to asil, "yol" to hedef.absolutePath, "boyut" to boyut))
             } catch (_: Exception) {
                 // okunamayan dosya atlanır
             }

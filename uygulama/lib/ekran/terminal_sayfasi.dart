@@ -4,7 +4,42 @@ import 'package:xterm/xterm.dart';
 
 import '../model/calisma.dart';
 import '../model/terminal_oturumu.dart';
+import '../servis/kopru_istemci.dart';
 import '../dil/dil.dart';
+import 'canli_masaustu.dart' show makineSec;
+
+/// Terminali açılabilen makineler (kimlik, ad), etkin olan başta. Telefonun
+/// kendi köprüsü yalnız etkinse sayılır: seçim sorusu boşuna çıkmasın.
+List<(String, String)> terminalMakineleri(Calisma c) => [
+  if (c.baglanti == BaglantiDurumu.bagli && c.yetenek('terminal'))
+    (c.etkinMakine, c.kopruEtiketi),
+  for (final m in c.arkaMakineler.values)
+    if (m.id != 'yerel' &&
+        m.baglanti == BaglantiDurumu.bagli &&
+        m.yetenekler.contains('terminal'))
+      (m.id, m.ad),
+];
+
+/// Tek dokunuş: bir makine varsa terminali doğrudan açılır, birkaçsa sorulur.
+/// Sayfadan çıkınca kabuk kapanmaz; yeniden açılınca kaldığı yerden sürer.
+Future<void> makineTerminaliniAc(BuildContext context, Calisma c) async {
+  final m = await makineSec(
+    context,
+    terminalMakineleri(c),
+    Icons.terminal_rounded,
+  );
+  if (m == null || !context.mounted) return;
+  await Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => TerminalSayfasi(
+        calisma: c,
+        cwd: '',
+        oturum: c.makineTerminali(m.$1),
+        baslik: 'Terminal · ${m.$2}',
+      ),
+    ),
+  );
+}
 
 /// Proje klasöründe gerçek bir kabuk. Telefon klavyesinde olmayan tuşlar
 /// (Esc, Tab, Ctrl+C, oklar…) alttaki çubuktadır.
@@ -84,12 +119,15 @@ class _TerminalSayfasiState extends State<TerminalSayfasi> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(widget.baslik ?? 'Terminal'),
-            Text(
-              t.sunucu != null ? '${t.sunucu}:${t.klasor ?? '~'}' : widget.cwd,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
+            if (t.sunucu != null || widget.cwd.isNotEmpty)
+              Text(
+                t.sunucu != null
+                    ? '${t.sunucu}:${t.klasor ?? '~'}'
+                    : widget.cwd,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
           ],
         ),
         actions: [

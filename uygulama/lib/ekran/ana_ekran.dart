@@ -303,9 +303,27 @@ AppBar _ustCubukIci(
         KotaDugmesi(calisma: c),
       if (uzakMasaustuVar(c))
         IconButton(
-          tooltip: tx('{m} masaüstünü kullan', {'m': c.kopruEtiketi}),
+          tooltip: tx('{m} masaüstünü kullan', {
+            'm': uzakMasaustleri(c).first.$2,
+          }),
           onPressed: () => uzakMasaustunuAc(context, c),
           icon: const Icon(Icons.desktop_windows_outlined),
+        ),
+      // Dar ekranda sohbet açıkken başlığa yer kalsın: orada ⋯ menüsünde.
+      if ((s == null || MediaQuery.sizeOf(context).width >= 600) &&
+          terminalMakineleri(c).isNotEmpty)
+        IconButton(
+          tooltip: s != null && s.sunucu == null
+              ? tx('Bu projede terminal aç')
+              : tx('Terminali aç'),
+          onPressed: () => s != null && s.sunucu == null
+              ? Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => TerminalSayfasi(calisma: c, cwd: s.cwd),
+                  ),
+                )
+              : makineTerminaliniAc(context, c),
+          icon: const Icon(Icons.terminal_rounded),
         ),
       if (s != null)
         IconButton(

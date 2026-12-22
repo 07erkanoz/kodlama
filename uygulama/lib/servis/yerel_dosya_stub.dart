@@ -4,3 +4,6 @@ import '../dil/dil.dart';
 
 Future<Uint8List> yerelDosyaOku(String yol) =>
     throw UnsupportedError(tx('web\'de yerel dosya okunamaz'));
+
+Stream<List<int>> yerelDosyaAkisi(String yol) =>
+    throw UnsupportedError(tx('web\'de yerel dosya okunamaz'));

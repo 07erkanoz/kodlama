@@ -116,7 +116,16 @@ class KilitAraci {
     }
   }
 
-  /// Son uygulamalar ekranında ve ekran görüntüsünde içerik görünmesin.
+  /// Uzak masaüstü açıkken telefonun ekranı sönmesin.
+  static Future<void> ekraniAcikTut(bool v) async {
+    if (!Kilit.destekleniyor) return;
+    try {
+      await _kanal.invokeMethod('uyanik', {'acik': v});
+    } catch (_) {}
+  }
+
+  /// Son uygulamalar listesindeki küçük resimde içerik görünmesin (Android 13+).
+  /// Kullanıcı ekran görüntüsü alabilir.
   Future<void> gizle(bool v) async {
     try {
       await _kanal.invokeMethod('gizle', {'acik': v});

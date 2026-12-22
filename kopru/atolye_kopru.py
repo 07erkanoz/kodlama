@@ -63,10 +63,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.60.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.61.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -2074,6 +2074,54 @@ ANDROID_DENETIM: set = set()
 TELEFON_EYLEMLERI = {"dokun", "oge", "kaydir", "surukle", "yaz", "tus", "uygulama_ac"}
 TELEFON_DURDU = "[DURDURULDU] "  # EkranHizmeti.DURDU
 # Ekran isteğinin başladığı andaki "Durdur" sayacı: sayaç arttıysa toplu adımların kalanı yapılmaz.
+
+
+def indirilenler() -> Path:
+    """Kullanıcının İndirilenler klasörü."""
+    if not WINDOWS and shutil.which("xdg-user-dir"):
+        try:
+            p = Path(subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True, timeout=5).stdout.strip())
+            if p.is_absolute() and p != Path.home():
+                p.mkdir(parents=True, exist_ok=True)
+                return p
+        except (OSError, subprocess.SubprocessError):
+            pass
+    p = Path.home() / "Downloads"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def teslim_temizle():
+    """Telefona verilmek için kopyalanmış dosyalar bir haftada silinir."""
+    with contextlib.suppress(OSError):
+        for eski in (EV / "teslim").iterdir():
+            with contextlib.suppress(OSError):
+                if eski.is_file() and time.time() - eski.stat().st_mtime > 7 * 86400:
+                    eski.unlink()
+
+
+def genel_pano_al() -> str:
+    args = (["powershell", "-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"]
+            if WINDOWS else ["wl-paste", "--no-newline", "--type", "text"] if shutil.which("wl-paste") and
+            masaustu_ortami().get("WAYLAND_DISPLAY") else ["xclip", "-selection", "clipboard", "-o"])
+    try:
+        y = subprocess.run(args, capture_output=True, timeout=10, env=masaustu_ortami())
+    except (OSError, subprocess.SubprocessError):
+        raise RuntimeError(_t("Bu makinenin panosu okunamıyor (wl-clipboard ya da xclip kur).")) from None
+    return y.stdout.decode("utf-8", errors="replace").rstrip("\r\n")[:200_000] if y.returncode == 0 else ""
+
+
+def genel_pano_yaz(metin: str):
+    args = (["powershell", "-NoProfile", "-Command", "[Console]::InputEncoding=[Text.Encoding]::UTF8; "
+             "Set-Clipboard -Value ([Console]::In.ReadToEnd())"] if WINDOWS else ["wl-copy"] if shutil.which("wl-copy") and
+            masaustu_ortami().get("WAYLAND_DISPLAY") else ["xclip", "-selection", "clipboard"])
+    try:
+        subprocess.run(args, input=metin.encode(), timeout=10, check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, env=masaustu_ortami())
+    except (OSError, subprocess.SubprocessError):
+        raise RuntimeError(_t("Bu makinenin panosu okunamıyor (wl-clipboard ya da xclip kur).")) from None
+
+
 DUR_SAYACI: contextvars.ContextVar[int | None] = contextvars.ContextVar("dur_sayaci", default=None)
 EKRAN_BOSTA = 120  # bu kadar saniye eylem olmazsa portal oturumu kapanır (masaüstündeki gösterge söner)
 
@@ -2335,6 +2383,37 @@ class LifeosCanli:
         self.bekleyen: dict[int, asyncio.Future] = {}
         self.kilit = asyncio.Lock()
         self.son = 0.0
+        self.serit: asyncio.subprocess.Process | None = None  # bilgisayarda "… ekranını görüyor · Durdur"
+        self.durduruldu = False  # masadaki kişi durdurdu: izleyen açıkça yeniden bağlanana dek görüntü verilmez
+        self._serit_yok = -1e9
+
+    async def seridi_goster(self, izleyen: str):
+        """Uzaktan izlendiği bilgisayarın başında hep belli olsun. Şerit açılamazsa (GTK yok) uzak masaüstü sürer."""
+        if (self.serit and self.serit.returncode is None) or time.monotonic() - self._serit_yok < 60:
+            return
+        self._serit_yok = time.monotonic()  # hemen kapanırsa art arda açılmasın
+        metin = _t("{ad} ekranını görüyor", ad=izleyen) if izleyen else _t("Ekranın uzaktan görülüyor")
+        try:
+            self.serit = p = await asyncio.create_subprocess_exec(
+                *kendi_komutu(), "--ekran-hud", dil_argumani(), stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                env={**masaustu_ortami(), "GDK_BACKEND": "x11", "ATOLYE_SERIT": metin}, start_new_session=True)
+        except OSError:
+            return
+        asyncio.create_task(self._serit_dinle(p))
+        asyncio.create_task(self._serit_bekle(p))
+
+    async def _serit_dinle(self, p):
+        if (await p.stdout.readline()).strip() == b"durdur":
+            self.durduruldu = True
+            await self.kapat()
+
+    async def _serit_bekle(self, p):
+        while p.returncode is None:
+            await asyncio.sleep(3)
+            if time.monotonic() - self.son > 10:
+                self._serit_yok = -1e9
+                return await grubu_kapat(p, 2)
 
     async def _ac(self, exe: str):
         async with self.kilit:
@@ -2398,6 +2477,10 @@ class LifeosCanli:
         return y
 
     async def kapat(self):
+        h, self.serit = self.serit, None
+        if h and h.returncode is None:
+            await grubu_kapat(h, 1)
+        self._serit_yok = -1e9
         p, self.p = self.p, None
         if p and p.returncode is None:
             with contextlib.suppress(OSError, ConnectionError):
@@ -2409,6 +2492,13 @@ class LifeosCanli:
 
 
 LIFEOS_CANLI = LifeosCanli()
+
+
+def yetenekler() -> list[str]:
+    """Bu makinenin yapabildikleri: masaüstü yoksa (sunucu, telefon) uzak masaüstü sunulmaz."""
+    if ekran_destegi() in ("lifeos", "portal", "windows"):
+        return YETENEKLER
+    return [y for y in YETENEKLER if not y.startswith("canli_")]
 
 
 def ekran_destegi() -> str | None:
@@ -2709,7 +2799,7 @@ def ekran_goruntusu_hazirla(png: bytes, w: int, h: int) -> tuple[str, str, int, 
 # --- Windows: ekran görüntüsü GDI ile (Pillow ImageGrab), fare ve klavye SendInput ile. Metin Unicode olarak
 # gönderilir (KEYEVENTF_UNICODE): klavye düzeninden bağımsız, Türkçe karakterler doğru yazılır. Süreç DPI'a
 # duyarlı işaretlenir; yoksa ölçekli ekranlarda (ör. %150) görüntü ve koordinatlar küçük gelirdi.
-_WIN_VK = {
+_WIN_VK = {"plus": 0xBB, 
     "ctrl": 0x11, "control": 0x11, "shift": 0x10, "alt": 0x12, "altgr": 0xA5, "super": 0x5B, "meta": 0x5B,
     "win": 0x5B, "cmd": 0x5B, "enter": 0x0D, "return": 0x0D, "tab": 0x09, "esc": 0x1B, "escape": 0x1B,
     "backspace": 0x08, "delete": 0x2E, "del": 0x2E, "insert": 0x2D, "home": 0x24, "end": 0x23, "pageup": 0x21,
@@ -2835,6 +2925,7 @@ def ekran_yardimcisi_windows():
     """--ekran-yardimci (Windows): portalın yerine doğrudan SendInput. İzin penceresi yok; Atölye'nin onay kartı
     ve Ayarlar'daki anahtar yeter."""
     g = WinGirdi()
+    canli = CanliParca()
     og: list = []  # WinOgeler (ilk istekte; COM bu iş parçacığında)
 
     def ogeler():
@@ -2855,6 +2946,22 @@ def ekran_yardimcisi_windows():
         op = m.get("op")
         if op == "baslat":
             return
+        if op == "canli_kare":
+            from PIL import ImageGrab
+            return canli.kare(ImageGrab.grab(), m)
+        if op == "canli_girdi":
+            w, h = g.boyut()
+
+            def tus(tuslar):
+                ks = g.tus_vk(tuslar)
+                try:
+                    for k in ks:
+                        g.vk(k, True)
+                finally:
+                    for k in reversed(ks):
+                        g.vk(k, False)
+            return canli_olaylari(m.get("olaylar"), lambda x, y: g.tasi(x * (w - 1), y * (h - 1)), g.dugme,
+                                  lambda asagi, yana: g.kaydir(asagi) if asagi else None, tus, g.yaz)
         if op == "ogeler":
             return {"liste": ogeler().listele()}
         if op == "oge_tikla":
@@ -3442,7 +3549,7 @@ def ekran_hud():
     p.stick()
     kutu = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
     kutu.set_border_width(6)
-    etiket = Gtk.Label(label="● " + _t("Atölye ekranı kullanıyor"))
+    etiket = Gtk.Label(label="● " + (os.environ.get("ATOLYE_SERIT") or _t("Atölye ekranı kullanıyor"))[:80])
     dugme = Gtk.Button(label=_t("Durdur"))
 
     def durdur(*_):
@@ -3466,6 +3573,7 @@ def ekran_hud():
 _KEYSYM_OZEL = {"ğ": 0x2BB, "Ğ": 0x2AB, "ş": 0x1BA, "Ş": 0x1AA, "ı": 0x2B9, "İ": 0x2A9, "\n": 0xFF0D,
                 "\t": 0xFF09, "€": 0x20AC}
 _TUSLAR = {
+    "plus": 0x2B,
     "ctrl": 0xFFE3, "control": 0xFFE3, "shift": 0xFFE1, "alt": 0xFFE9, "altgr": 0xFE03, "super": 0xFFEB,
     "meta": 0xFFEB, "win": 0xFFEB, "cmd": 0xFFEB, "enter": 0xFF0D, "return": 0xFF0D, "tab": 0xFF09,
     "esc": 0xFF1B, "escape": 0xFF1B, "backspace": 0xFF08, "delete": 0xFFFF, "del": 0xFFFF, "insert": 0xFF63,
@@ -3540,6 +3648,107 @@ def pano_geri(araclar, eski: tuple[str, bytes] | None):
         pass
 
 
+class CanliParca:
+    """Uzak masaüstü, LifeOS dışındaki bilgisayarlarda: izleyenin elindeki görüntüden farkı parça parça verir
+    (LifeOS'ta aynı işi lifeos_store/ekran_canli.py yapar). Beklemez: ekran değişmediyse hemen "ayni" der."""
+    DOSE, NET, DURGUN = (128, 64), 85, 0.35
+
+    def __init__(self):
+        self.eldeki: dict[str, dict] = {}
+        self.no = 0
+
+    def degisen(self, once, sonra) -> list[tuple]:
+        from PIL import ImageChops
+        fark = ImageChops.difference(once, sonra)
+        hepsi = fark.getbbox()
+        if not hepsi:
+            return []
+        (w, h), (dw, dh) = sonra.size, self.DOSE
+        out = []
+        for ust in range(hepsi[1] // dh * dh, hepsi[3], dh):
+            alt, bas = min(h, ust + dh), None
+            for sol in range(hepsi[0] // dw * dw, hepsi[2] + dw, dw):
+                var = sol < hepsi[2] and fark.crop((sol, ust, min(w, sol + dw), alt)).getbbox()
+                if var and bas is None:
+                    bas = sol
+                elif not var and bas is not None:
+                    # üstteki şerit aynı genişlikteyse ona eklenir
+                    if out and out[-1][0] == bas and out[-1][2] == min(w, sol) and out[-1][3] == ust:
+                        out[-1] = (bas, out[-1][1], out[-1][2], alt)
+                    else:
+                        out.append((bas, ust, min(w, sol), alt))
+                    bas = None
+        if len(out) > 24:
+            return [(min(x[0] for x in out), min(x[1] for x in out), max(x[2] for x in out), max(x[3] for x in out))]
+        return out
+
+    def kare(self, im, m: dict) -> dict:
+        from PIL import Image
+        en, kalite = max(320, min(2560, int(m.get("en") or 1280))), max(30, min(90, int(m.get("kalite") or 60)))
+        bas = time.monotonic()
+        im = im.convert("RGB")
+        if im.width > en:
+            im = im.resize((en, round(im.height * en / im.width)), Image.BILINEAR)
+        e = self.eldeki.get(m.get("son") or "")
+        tam = (0, 0, *im.size)
+        if e is None or e["im"].size != im.size:
+            kutular, kaba = [tam], [tam]
+        else:
+            kutular = self.degisen(e["im"], im)
+            pay = sum((x[2] - x[0]) * (x[3] - x[1]) for x in kutular) / (im.width * im.height)
+            if pay > 0.6:
+                kutular = [tam]
+            if kutular and pay < 0.08:
+                kalite, kaba = max(kalite, self.NET - 3), e["kaba"]
+            elif kutular:
+                kaba = [tam] if kutular == [tam] or len(e["kaba"]) > 20 else e["kaba"] + kutular
+            elif e["kaba"] and m.get("net") is not False and bas - e["zaman"] >= self.DURGUN:
+                kutular, kaba, kalite = e["kaba"], [], self.NET  # ekran duruldu: kaba kalan yerler netleşir
+            else:
+                return {"im": m.get("son"), "ayni": True}
+        parcalar = []
+        for k in kutular:
+            b = io.BytesIO()
+            (im if k == tam else im.crop(k)).save(b, "JPEG", quality=kalite)
+            parcalar.append([k[0], k[1], base64.b64encode(b.getvalue()).decode()])
+        self.no += 1
+        isaret = f"y{self.no}-{en}"
+        self.eldeki[isaret] = {"im": im, "kaba": kaba, "zaman": time.monotonic()}
+        for eski in list(self.eldeki)[:-6]:
+            del self.eldeki[eski]
+        return {"im": isaret, "genislik": im.width, "yukseklik": im.height, "tam": kutular == [tam],
+                "parcalar": parcalar, "bekledi": 0, "uretim": round((time.monotonic() - bas) * 1000)}
+
+
+def canli_olaylari(olaylar, tasi, dugme, teker, tus, yaz):
+    """Uzak masaüstünün girdileri (lifeos ekran canlı ile aynı dil). Bir olay başarısızsa ondan sonra yalnız
+    bırakmalar yapılır: düğme basılı kalmasın."""
+    if not isinstance(olaylar, list) or len(olaylar) > 200:
+        raise ValueError(_t("bilinmeyen ekran eylemi"))
+    hata = None
+    for o in olaylar:
+        ad, *ek = o if isinstance(o, list) and o else [None]
+        if hata and ad != "birak":
+            continue
+        try:
+            if ad == "tasi":
+                tasi(*(min(1.0, max(0.0, float(v))) for v in ek[:2]))
+            elif ad in ("bas", "birak") and ek and ek[0] in ("sol", "sag", "orta"):
+                dugme(ek[0], ad == "bas")
+            elif ad == "teker":
+                teker(*(max(-20, min(20, int(v))) for v in (ek + [0, 0])[:2]))
+            elif ad == "tus" and ek:
+                tus(re.sub(r"\+\+$", "+plus", str(ek[0])))
+            elif ad == "yaz" and ek:
+                yaz(str(ek[0])[:5000])
+            elif ad != "tut":
+                raise ValueError(_t("bilinmeyen ekran eylemi"))
+        except Exception as e:  # noqa: BLE001
+            hata = hata or e
+    if hata:
+        raise hata
+
+
 class EkranAkisi:
     """Linux'ta ekran görüntüsü, masaüstünden bağımsız: portalın ekran akışı (PipeWire) açık tutulur, en son kare
     bellekte durur; istenince küçültülüp JPEG yapılır (~50 ms; spectacle gibi bir program başlatmak ~700 ms).
@@ -3582,10 +3791,8 @@ class EkranAkisi:
         if boru is not None:
             boru.set_state(self.Gst.State.NULL)
 
-    def kare(self, en: int) -> dict:
-        import base64
-        import io
-
+    def resim(self):
+        """Son karenin tamamı (Pillow, RGB)."""
         from PIL import Image
         son = time.monotonic() + 2
         while self.ornek is None and time.monotonic() < son:
@@ -3606,6 +3813,15 @@ class EkranAkisi:
             im = Image.frombuffer("RGB", (w, h), bytes(bilgi.data), "raw", kip, len(bilgi.data) // h, 1)
         finally:
             tampon.unmap(bilgi)
+        return im
+
+    def kare(self, en: int) -> dict:
+        import base64
+        import io
+
+        from PIL import Image
+        im = self.resim()
+        w, h = im.size
         if w > en:
             im = im.resize((en, round(h * en / w)), Image.BILINEAR, reducing_gap=2.0)
         cikti = io.BytesIO()
@@ -3744,7 +3960,9 @@ def ekran_yardimcisi(ev: Path):
             if akis_ and time.monotonic() - akis_zaman[0] >= 29:
                 akis_.pop().durdur()
 
-    def goruntu(en: int) -> dict:
+    canli = CanliParca()
+
+    def goruntu(en: int, al=None) -> dict:
         if akis_ and akis_[0].bozuk():  # oturum kapanmış (kullanıcı göstergeden sonlandırdı): yeniden aç
             yakala_durdur()
             d.clear()
@@ -3753,17 +3971,43 @@ def ekran_yardimcisi(ev: Path):
             if not akis_:
                 fd = sc.OpenPipeWireRemote(d["oturum"], dbus.Dictionary({}, signature="sv")).take()
                 akis_.append(EkranAkisi(f"pipewiresrc fd={fd} path={int(d['dugum'])} always-copy=true"))
-            y = akis_[0].kare(en)
+            y = al(akis_[0]) if al else akis_[0].kare(en)
             akis_zaman[:] = [time.monotonic()]
         z = threading.Timer(30, bosta_kapat)
         z.daemon = True
         z.start()
         return y
 
+    def canli_tus_harf(c: str):
+        keysym(karakter_keysym(c), True)
+        keysym(karakter_keysym(c), False)
+
+    def canli_tus(tuslar: str):
+        ks = tus_keysymleri(tuslar)
+        try:
+            for k in ks:
+                keysym(k, True)
+        finally:
+            for k in reversed(ks):
+                keysym(k, False)
+
+    def canli_teker(asagi: int, yana: int):
+        for eksen, n in ((0, asagi), (1, yana)):
+            if n:
+                rd.NotifyPointerAxisDiscrete(d["oturum"], {}, dbus.UInt32(eksen), dbus.Int32(n))
+
     def uygula(m: dict):
         op = m.get("op")
         if op == "baslat":
             return
+        if op == "canli_kare":
+            return goruntu(0, lambda a: canli.kare(a.resim(), m))
+        if op == "canli_girdi":
+            return canli_olaylari(
+                m.get("olaylar"), lambda x, y: tasi(x * (d["genislik"] - 1), y * (d["yukseklik"] - 1)),
+                lambda ad, basili: dugme({"sol": 272, "sag": 273, "orta": 274}[ad], basili), canli_teker, canli_tus,
+                lambda metin: uygula({"op": "yaz", "metin": metin}) if len(metin) > 40 else
+                [canli_tus_harf(c) for c in metin])
         if op == "oge_tikla":
             no = int(m["no"])
             if not m.get("cift") and (m.get("dugme") or "sol") == "sol" and atspi().eylem(no, "tikla"):
@@ -12064,6 +12308,8 @@ class Kopru:
         """Kullanıcı ekran kontrolünü durdurdu (masaüstünde şerit, telefonda kayan düğme): ekranı kullanan ajanlar
         durur, izinler geri alınır, uzaktan kontrol oturumu kapanır. telefon: bilgisayardaki köprüye bağlı
         telefonun şeridinden: yalnız telefonu kullanan ajanlar durur, bilgisayarın ekranına dokunulmaz."""
+        if not telefon and time.monotonic() - getattr(self, "_genel_son", -1e9) < 10:
+            self._genel_durduruldu = True  # uzaktan izleyen, açıkça yeniden bağlanana dek göremez
         self._dur_no = getattr(self, "_dur_no", 0) + 1  # süren toplu adımlar bir sonraki adımda kesilir
         if telefon:
             for o in list(self.oturumlar.values()):
@@ -12738,24 +12984,169 @@ class Kopru:
     # --- canlı uzak masaüstü: telefon kareyi kendi hızında ister (elindeki karenin işaretiyle: ekran değişmediyse veri
     # gitmez), dokunuşlar LifeOS'un sanal fare ve klavyesine gider. Kullanıcının kendisi kullanır: ajan onayı
     # sorulmaz; LifeOS'ta bilgisayar kontrolü açık olmalı.
-    async def canli_masaustu(self, op: str, m: dict) -> dict:
+    async def canli_masaustu(self, op: str, m: dict, ws=None) -> dict:
+        kisa_ad = op.removeprefix("canli_masaustu_")
         exe = await asyncio.to_thread(lifeos_ekrani) if LIFEOS_CANLI.p is None else shutil.which(
             os.environ.get("ATOLYE_LIFEOS") or "lifeos")
         if exe is None:
-            raise RuntimeError(_t("Canlı masaüstü şimdilik yalnız LifeOS'ta (güncel lifeos paketiyle) çalışıyor."))
-        if op == "canli_masaustu_ac":
+            y = await self.canli_genel(kisa_ad, m)
+        else:
+            y = await self.canli_lifeos(exe, kisa_ad, m, ws)
+        if kisa_ad == "pano_al" and y.get("dosyalar"):
+            y["dosyalar"] = await asyncio.to_thread(self.panodaki_dosyalar, y["dosyalar"])
+        return y
+
+    async def canli_lifeos(self, exe: str, kisa_ad: str, m: dict, ws) -> dict:
+        if kisa_ad == "ac":
+            LIFEOS_CANLI.durduruldu = False
             kod, out, err = await calistir([exe, "ekran", "denetim", "aç"], sure=15, ortam=masaustu_ortami())
             if kod != 0:
                 raise RuntimeError(kisa((err or out).strip(), 300) or _t("Bilgisayar kontrolü açılamadı"))
             return {"acik": True}
-        if op == "canli_masaustu_kapat":
+        if kisa_ad == "kapat":
             await LIFEOS_CANLI.kapat()
             return {}
-        if op == "canli_masaustu_girdi":
+        if LIFEOS_CANLI.durduruldu and kisa_ad == "durum" and m.get("yeniden"):
+            LIFEOS_CANLI.durduruldu = False
+        if LIFEOS_CANLI.durduruldu:
+            raise AyrintiliHata(_t("Bilgisayarın başındaki kişi uzak masaüstünü durdurdu."), {"durduruldu": True})
+        if kisa_ad == "girdi":
             await LIFEOS_CANLI.iste(exe, {"op": "girdi", "olaylar": m.get("olaylar")}, sure=40)
             return {}
-        return await LIFEOS_CANLI.iste(exe, {"op": "kare", "en": int(m.get("en") or 1280), "kalite": int(m.get("kalite") or 60),
-                                             "son": m.get("son"), "bekle": int(m.get("bekle") or 0)})
+        if kisa_ad != "kare":
+            return await LIFEOS_CANLI.iste(exe, {**{k: m[k] for k in (
+                "metin", "yapistir", "terminal", "id", "bekle", "en", "kalite", "ekran") if k in m}, "op": kisa_ad})
+        y = await LIFEOS_CANLI.iste(exe, {
+            "op": "kare", "en": int(m.get("en") or 1280), "kalite": int(m.get("kalite") or 60), "son": m.get("son"),
+            "bekle": int(m.get("bekle") or 0), "parca": m.get("parca") is True, "net": m.get("net") is not False,
+            "ekran": str(m.get("ekran") or "")[:80] or None})
+        if LIFEOS_CANLI.serit is None or LIFEOS_CANLI.serit.returncode is not None:
+            kimlik = self._ws_cihaz.get(ws)
+            await LIFEOS_CANLI.seridi_goster(next((x["ad"] for x in self.cihaz_kayitlari()["cihazlar"]
+                                                   if x["kimlik"] == kimlik), "") if kimlik else "")
+        return y
+
+    async def canli_genel(self, kisa_ad: str, m: dict) -> dict:
+        """LifeOS dışındaki bilgisayarlar (Windows; portalı olan Linux masaüstleri): görüntü ve girdi Atölye'nin kendi
+        ekran yardımcısından. Üstteki "Atölye ekranı kullanıyor · Durdur" şeridini yardımcı açar. Linux'ta ilk
+        seferde masaüstü bilgisayarın başında izin sorar, sonra hatırlar."""
+        if await asyncio.to_thread(ekran_destegi) not in ("windows", "portal"):
+            raise RuntimeError(_t("Bu makinede görüntülenecek bir masaüstü yok."))
+        if kisa_ad == "durum" and m.get("yeniden"):
+            self._genel_durduruldu = False
+        if getattr(self, "_genel_durduruldu", False):
+            raise AyrintiliHata(_t("Bilgisayarın başındaki kişi uzak masaüstünü durdurdu."), {"durduruldu": True})
+        if kisa_ad == "ac":
+            saglam_yaz(EV / "ekran.json", json.dumps({**ekran_ayari(), "acik": True}))
+            return {"acik": True}
+        if not ekran_ayari().get("acik"):
+            raise AyrintiliHata(_t("Bu makinede bilgisayar kontrolü kapalı."), {"lifeos_kapali": True})
+        if kisa_ad in ("kare", "girdi"):
+            self._genel_son = time.monotonic()
+        if kisa_ad == "kare":
+            if m.get("parca") is not True:
+                raise RuntimeError(_t("Uzak masaüstü için telefondaki Atölye'yi güncelle."))
+            son = time.monotonic() + max(0, min(2000, int(m.get("bekle") or 0))) / 1000
+            while True:  # yardımcı işleri sırayla yapar: beklemek burada, girdi araya girebilsin
+                y = await EKRAN.iste({"op": "canli_kare", **{k: m.get(k) for k in ("en", "kalite", "son", "net")}})
+                if not y.get("ayni") or time.monotonic() >= son:
+                    return {k: v for k, v in y.items() if k != "tamam"} if y.get("ayni") is None else {
+                        "im": y.get("im"), "ayni": True}
+                await asyncio.sleep(0.06)
+        if kisa_ad == "girdi":
+            await EKRAN.iste({"op": "canli_girdi", "olaylar": m.get("olaylar")})
+            return {}
+        if kisa_ad == "durum":
+            return {"ekranlar": [], "kilitli": False, "video": False}
+        if kisa_ad == "pano_al":
+            return {"metin": await asyncio.to_thread(genel_pano_al), "dosyalar": []}
+        if kisa_ad == "pano_yaz":
+            await asyncio.to_thread(genel_pano_yaz, str(m.get("metin") or "")[:200_000])
+            if m.get("yapistir"):
+                await EKRAN.iste({"op": "canli_girdi",
+                                  "olaylar": [["tus", "ctrl+shift+v" if m.get("terminal") else "ctrl+v"]]})
+            return {}
+        if kisa_ad == "kilitle":
+            await calistir(["rundll32.exe", "user32.dll,LockWorkStation"] if WINDOWS else ["loginctl", "lock-session"], sure=10)
+            return {}
+        if kisa_ad == "kapat":
+            await EKRAN.kapat()
+            return {}
+        if kisa_ad == "uyandir":
+            return {}
+        raise RuntimeError(_t("Bu makinede video ve ses yok."))
+
+    # --- uzak masaüstünde dosya alıp verme
+
+    def panodaki_dosyalar(self, yollar: list) -> list[dict]:
+        """Bilgisayarda dosya yöneticisinde kopyalanan dosyalar telefona: teslim klasörüne konur (köprü yalnız oradan
+        ve projelerden dosya sunar). En çok 2 GB; gizli dosyalar (SSH anahtarı, köprünün klasörü) verilmez."""
+        klasor, out, toplam = EV / "teslim", [], 0
+        klasor.mkdir(parents=True, exist_ok=True)
+        teslim_temizle()
+        for yol in yollar[:20]:
+            p = Path(str(yol)).resolve()
+            try:
+                boyut = p.stat().st_size
+                if not p.is_file() or gizli_yol(p) or toplam + boyut > 2 * 1024 ** 3:
+                    continue
+                toplam += boyut
+                hedef = klasor / f"{uuid.uuid4().hex[:10]}-{re.sub(r'[^A-Za-z0-9_.-]', '_', p.name)}"
+                try:
+                    os.link(p, hedef)  # aynı diskte kopyalamadan
+                except OSError:
+                    shutil.copyfile(p, hedef)
+            except OSError:
+                continue
+            out.append({"ad": p.name, "yol": str(hedef), "boyut": boyut})
+        return out
+
+    async def dosya_parcasi(self, m: dict) -> dict:
+        """Telefondan bu makineye dosya, parça parça (bağlantının ileti sınırına takılmadan): İndirilenler'e yazılır.
+        {id, ad, sira, veri, son, grup, panoya}: son parçada {yol}; panoya: aynı gruptaki dosyalar panoya da konur
+        (dosya yöneticisinde Ctrl+V ile yapışır)."""
+        kimlik, sira = str(m.get("id") or ""), int(m.get("sira") or 0)
+        if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", kimlik):
+            raise ValueError(_t("geçersiz dosya"))
+        yarim = EV / "yukleme" / kimlik
+        yarim.parent.mkdir(parents=True, exist_ok=True)
+        gelenler = self.__dict__.setdefault("_yuklenen", {})
+        if sira == 0:
+            for eski in yarim.parent.iterdir():  # yarıda kalmış yüklemeler
+                with contextlib.suppress(OSError):
+                    if time.time() - eski.stat().st_mtime > 86400:
+                        eski.unlink()
+            yarim.unlink(missing_ok=True)
+            gelenler[kimlik] = 0
+        if gelenler.get(kimlik) != sira:
+            raise ValueError(_t("Dosya yarım kaldı; yeniden gönder."))
+        veri = base64.b64decode(m.get("veri") or "")
+
+        def ekle():
+            with open(yarim, "ab") as f:
+                f.write(veri)
+        await asyncio.to_thread(ekle)
+        gelenler[kimlik] = sira + 1
+        if m.get("son") is not True:
+            return {}
+        gelenler.pop(kimlik, None)
+        ad = re.sub(r'[/\\:*?"<>|\x00-\x1f]', "_", str(m.get("ad") or "")).strip(". ")[:180] or "dosya"
+        klasor = await asyncio.to_thread(indirilenler)
+        hedef, n = klasor / ad, 1
+        while hedef.exists():
+            hedef = klasor / f"{Path(ad).stem} ({n}){Path(ad).suffix}"
+            n += 1
+        await asyncio.to_thread(shutil.move, str(yarim), str(hedef))
+        panoda = False
+        birlikte = self.__dict__.setdefault("_birlikte", {}).setdefault(str(m.get("grup") or kimlik)[:64], [])
+        birlikte.append(str(hedef))
+        for eski in list(self._birlikte)[:-5]:
+            del self._birlikte[eski]
+        if m.get("panoya") and LIFEOS_CANLI.p is not None and (exe := shutil.which(os.environ.get("ATOLYE_LIFEOS") or "lifeos")):
+            with contextlib.suppress(RuntimeError):
+                await LIFEOS_CANLI.iste(exe, {"op": "pano_yaz", "dosyalar": birlikte})
+                panoda = True
+        return {"yol": str(hedef), "klasor": klasor.name, "panoda": panoda}
 
     async def masaustu_ajani_ac(self, kimlik: str, yeniden: bool) -> dict:
         """Masaüstündeki yapay zekâ uygulamasını açar; yeniden=True ise çalışanı kapatıp yeniden açar. Ekran
@@ -13832,7 +14223,7 @@ class Kopru:
             self.kotalari_tazele()
             return {"surum": SURUM, "kok": str(KOK.resolve()), "ajanlar": await self.ajanlar(),
                     "kotalar": self.kotalar, "termux": "com.termux" in os.environ.get("PREFIX", ""),
-                    "yetenekler": YETENEKLER, "plan_akisi": plan_akisi_acik()}
+                    "yetenekler": await asyncio.to_thread(yetenekler), "plan_akisi": plan_akisi_acik()}
         if op == "projeler":
             return {"projeler": self.projeler()}
         if op == "proje_ac":
@@ -14578,8 +14969,12 @@ class Kopru:
         if op == "tur_listesi":
             return {"turlar": [{k: v for k, v in x.items() if k not in ("ust", "once", "sonra")} | {
                 "geri_alindi": bool(x.get("yedek"))} for x in self._oturum(m).turlar()]}
-        if op in ("canli_masaustu_kare", "canli_masaustu_girdi", "canli_masaustu_ac", "canli_masaustu_kapat"):
-            return await self.canli_masaustu(op, m)
+        if op in {f"canli_masaustu_{x}" for x in ("kare", "girdi", "ac", "kapat", "durum", "uyandir", "kilitle",
+                                                  "pano_al", "pano_yaz", "video_baslat", "video_al", "video_dur",
+                                                  "ses_baslat", "ses_al", "ses_dur")}:
+            return await self.canli_masaustu(op, m, ws)
+        if op == "dosya_parcasi":
+            return await self.dosya_parcasi(m)
         if op == "masaustu_ajanlari":
             if TERMUX or WINDOWS or not sys.platform.startswith("linux"):
                 return {"uygulamalar": []}
@@ -15412,7 +15807,8 @@ class Kopru:
                 await is_
         await asyncio.gather(*(sessiz(o.kapat()) for o in self.oturumlar.values()),
                              *(sessiz(t.kapat()) for t in self.tuneller.values()),
-                             *([sessiz(self.adb_kanali.kapat())] if self.adb_kanali else []))
+                             *([sessiz(self.adb_kanali.kapat())] if self.adb_kanali else []),
+                             *(sessiz(x.kapat()) for x in (LIFEOS_CANLI, LIFEOS_EKRAN, EKRAN)))  # şeritler de gider
         for p, _yerel in self.__dict__.get("_tuneller", {}).values():
             with contextlib.suppress(ProcessLookupError):
                 p.terminate()
@@ -17156,6 +17552,18 @@ EN = {
         "update Atölye on the phone.",
     "{ajan} için kullanıcı Atölye'de bu uygulamaya \"komut ve dosya\" yetkisi vermeli.":
         "For {ajan} the user must give this app the \"commands and files\" permission in Atölye.",
+    "Bu makinede görüntülenecek bir masaüstü yok.": "This machine has no desktop to show.",
+    "Bu makinede bilgisayar kontrolü kapalı.": "Computer control is off on this machine.",
+    "Uzak masaüstü için telefondaki Atölye'yi güncelle.": "Update Atölye on the phone to use the remote desktop.",
+    "Bu makinede video ve ses yok.": "This machine has no video and sound.",
+    "Bu makinenin panosu okunamıyor (wl-clipboard ya da xclip kur).":
+        "This machine's clipboard can't be read (install wl-clipboard or xclip).",
+    "geçersiz dosya": "invalid file",
+    "Dosya yarım kaldı; yeniden gönder.": "The file was interrupted; send it again.",
+    "{ad} ekranını görüyor": "{ad} is viewing your screen",
+    "Ekranın uzaktan görülüyor": "Your screen is being viewed remotely",
+    "Bilgisayarın başındaki kişi uzak masaüstünü durdurdu.":
+        "The person at the computer stopped the remote desktop.",
     "telefondaki köprüye başka cihaz eklenmez": "other devices can't be added to the phone's bridge",
     "geçersiz cihaz kimliği": "invalid device id",
     "Adsız cihaz": "Unnamed device",

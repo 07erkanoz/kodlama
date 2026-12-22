@@ -2,4 +2,8 @@
 <resources>
     <string name="kisayol_ses">Konuş</string>
     <string name="kisayol_ses_uzun">Sesli konuşmayı başlat</string>
+    <string name="kisayol_masaustu">Bilgisayarı kullan</string>
+    <string name="kisayol_masaustu_uzun">Bilgisayarın ekranını aç</string>
+    <string name="kisayol_terminal">Terminal</string>
+    <string name="kisayol_terminal_uzun">Bilgisayarın terminalini aç</string>
 </resources>

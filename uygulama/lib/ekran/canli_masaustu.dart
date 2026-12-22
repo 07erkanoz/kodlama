@@ -1,17 +1,26 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data' show BytesBuilder;
 import 'dart:ui' as ui;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../arayuz/tam_ekran.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
+import '../servis/apk_indir.dart';
+import '../servis/ayarlar.dart';
+import '../servis/dosya_disari.dart';
 import '../servis/kilit.dart';
 import '../servis/kopru_istemci.dart';
+import '../servis/paylasim.dart';
+import '../servis/uzak_medya.dart';
+import '../servis/yerel_dosya.dart';
 
 /// Köprüye tek istek: `canli_masaustu_kare`, `canli_masaustu_girdi`…
 typedef UzakIstek = Future<Map<String, dynamic>> Function(
@@ -19,19 +28,67 @@ typedef UzakIstek = Future<Map<String, dynamic>> Function(
   Map<String, dynamic> arg,
 );
 
-/// Uzak masaüstünün açılabileceği yer: başka bir makinenin köprüsüne bağlıyken.
-bool uzakMasaustuVar(Calisma c) => c.yetenek('canli_girdi') && c.profil != null;
+/// Masaüstü kullanılabilen makineler (kimlik, ad): sohbetlerin makinesi hangisi
+/// olursa olsun hepsi. Etkin olan başta.
+List<(String, String)> uzakMasaustleri(Calisma c) => [
+  if (c.profil != null && c.yetenek('canli_girdi'))
+    (c.etkinMakine, c.kopruEtiketi),
+  for (final m in c.arkaMakineler.values)
+    if (m.id != 'yerel' &&
+        m.baglanti == BaglantiDurumu.bagli &&
+        m.yetenekler.contains('canli_girdi'))
+      (m.id, m.ad),
+];
 
+bool uzakMasaustuVar(Calisma c) => uzakMasaustleri(c).isNotEmpty;
+
+/// Bir makine varsa sormadan o, birkaçsa seçtirir; vazgeçilirse null.
+Future<(String, String)?> makineSec(
+  BuildContext context,
+  List<(String, String)> makineler,
+  IconData simge,
+) async {
+  if (makineler.length < 2) return makineler.firstOrNull;
+  return showModalBottomSheet<(String, String)>(
+    context: context,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final m in makineler)
+            ListTile(
+              leading: Icon(simge),
+              title: Text(m.$2),
+              onTap: () => Navigator.pop(context, m),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// Tek dokunuş: bir makine varsa doğrudan açılır, birkaçsa sorulur. Uygulama
+/// kilidi Atölye'yi zaten korur; burada yeniden sorulmaz.
 Future<void> uzakMasaustunuAc(BuildContext context, Calisma c) async {
-  final izin =
-      await (Kilit.ornek?.dogrula(tx('Uzak masaüstünü aç')) ??
-          Future.value(true));
-  if (!izin || !context.mounted) return;
+  final secilen = await makineSec(
+    context,
+    uzakMasaustleri(c),
+    Icons.desktop_windows_outlined,
+  );
+  if (secilen == null) return;
+  if (!context.mounted) return;
+  // Her istekte o anki bağlantı: kopup yeniden kurulunca kendiliğinden sürer.
+  KopruIstemci istemci() => secilen.$1 == c.etkinMakine
+      ? c.istemci
+      : c.arkaMakineler[secilen.$1]?.istemci ?? c.istemci;
   await Navigator.of(context).push(
     MaterialPageRoute(
       builder: (_) => CanliMasaustu(
-        baslik: c.kopruEtiketi,
-        iste: (op, arg) => c.istemci.iste(op, arg),
+        baslik: secilen.$2,
+        ayarlar: c.ayarlar,
+        iste: (op, arg) => istemci().iste(op, arg),
+        dosyaAdresi: (yol) => istemci().dosyaAdresi(yol),
       ),
     ),
   );
@@ -48,15 +105,58 @@ Future<void> uzakMasaustunuAc(BuildContext context, Calisma c) async {
   return (a.length - n, b.skip(n).join());
 }
 
+/// Bilgisayara gönderilecek bir dosya.
+typedef GidenDosya = ({String ad, int boyut, Stream<List<int>> Function() oku});
+
+/// Dosyayı [boy] baytlık parçalara böler; son parça işaretlidir (boş dosyada
+/// tek, boş parça).
+Stream<(Uint8List, bool)> dosyaParcalari(
+  Stream<List<int>> kaynak, {
+  int boy = 1 << 20,
+}) async* {
+  Uint8List? hazir;
+  var biriken = BytesBuilder(copy: false);
+  await for (final p in kaynak) {
+    var i = 0;
+    while (i < p.length) {
+      final n = math.min(boy - biriken.length, p.length - i);
+      biriken.add(p.sublist(i, i + n));
+      i += n;
+      if (biriken.length == boy) {
+        if (hazir != null) yield (hazir, false);
+        hazir = biriken.takeBytes();
+        biriken = BytesBuilder(copy: false);
+      }
+    }
+  }
+  if (biriken.isNotEmpty || hazir == null) {
+    if (hazir != null) yield (hazir, false);
+    hazir = biriken.takeBytes();
+  }
+  yield (hazir, true);
+}
+
 /// Köprünün makinesinin masaüstü, canlı: telefondan görülür ve kullanılır.
 ///
 /// Dokunma kipi: dokun = tıkla, kaydır = kaydır, basılı tut = sağ tık, basılı
 /// tutup çek = sürükle, iki parmak = yakınlaştır ve gez. Fare kipi: ekran bir
 /// dokunmatik yüzeydir (küçük düğmeler için). Yazılan her harf anında gider.
 class CanliMasaustu extends StatefulWidget {
-  const CanliMasaustu({super.key, required this.baslik, required this.iste});
+  const CanliMasaustu({
+    super.key,
+    required this.baslik,
+    required this.iste,
+    this.dosyaAdresi,
+    this.ayarlar,
+  });
   final String baslik;
+
+  /// Kalite seçimi ve ilk açılış ipucu burada hatırlanır.
+  final Ayarlar? ayarlar;
   final UzakIstek iste;
+
+  /// Köprünün teslim klasöründeki bir dosyanın indirme adresi.
+  final Uri Function(String yol)? dosyaAdresi;
 
   @override
   State<CanliMasaustu> createState() => CanliMasaustuState();
@@ -79,10 +179,39 @@ class CanliMasaustuState extends State<CanliMasaustu>
   String? _im; // elimizdeki karenin işareti: ekran değişmediyse veri gelmez
   String? _hata;
   bool _lifeosKapali = false;
+  bool _durduruldu = false; // masadaki kişi "Durdur"a bastı
+  bool _kilitliPc = false;
+  bool _yeni =
+      false; // motor parça, pano ve monitör biliyor (lifeos 0.1.0-307+)
+  bool _kopuk = false; // bağlantı koptu: son görüntü soluk durur, kendisi döner
+  bool _ipucu = false;
+
+  /// Bilgisayarın ekranları ve gösterilen (null: hepsi). Yerleri masaüstünün 0…1'i.
+  List<Map<String, dynamic>> _ekranlar = const [];
+  Map<String, dynamic>? _ekranYeri;
+
+  /// 'oto': bağlantıya göre · 'net' · 'tasarruf'
+  late String _kalite = widget.ayarlar?.uzakKalite ?? 'oto';
   bool _calisiyor = true, _onde = true;
   int _duzey = 2; // görüntü düzeyi: bağlantının hızına göre iner çıkar
   bool _netlestir = false; // ekran duruldu: bir kez en net hâli istenir
   static const _duzeyler = [(0.5, 42), (0.75, 52), (1.0, 60), (1.0, 72)];
+
+  // --- video: çok şey oynarken (kaydırma, film) parça parça görüntünün yerine
+  bool _videoVar = false; // bu bilgisayar verir ve bu telefon çözer
+  bool _videoda = false, _videoDustu = false, _videoSursun = false;
+  int? _doku;
+  final _gelenler = <(int, int)>[]; // son görüntüler: (an, bayt)
+  final _saat = Stopwatch()..start();
+
+  // --- ses
+  bool _sesVar = false, _sesDonuyor = false;
+  late bool _ses = widget.ayarlar?.uzakSes ?? false;
+
+  // --- dosya aktarımı: (ne yapılıyor, oran)
+  (String, double)? _aktarim;
+  bool _aktarimDur = false;
+  IndirmeIptali? _indirme;
 
   // --- görünüm (yakınlaştırma)
   Size _alan = Size.zero;
@@ -102,11 +231,14 @@ class CanliMasaustuState extends State<CanliMasaustu>
   int _fareDugmesi = 0;
 
   bool _fareKipi = _sonFareKipi;
-  Offset _imlec = const Offset(.5, .5); // masaüstünün 0…1'i
+  Offset _imlec = const Offset(.5, .5); // görünen ekranın 0…1'i
+  Offset _sonTik = const Offset(.5, .5); // klavye açılınca burası görünsün
+  Timer? _tutunma; // sürüklerken duran parmak: düğme basılı kalsın
 
   // --- girdi kuyruğu: biri yoldayken gelenler birikir, sırası bozulmaz
   final _kuyruk = <List<Object>>[];
   bool _gidiyor = false;
+  bool _birakTekrar = false;
 
   // --- klavye
   static const _bekci = '​'; // boş alanda da "geri sil" duyulsun
@@ -120,12 +252,55 @@ class CanliMasaustuState extends State<CanliMasaustu>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    unawaited(KilitAraci.ekraniAcikTut(true));
+    _ipucu = widget.ayarlar?.uzakIpucu ?? false;
+    if (UzakMedya.destekleniyor) {
+      UzakMedya.hataDinle((neden) {
+        // Uygulama arkaya geçti: çözücü sağlam, dönünce yeniden açılır.
+        _videoDustu = true;
+        if (neden != 'yuzey') _videoVar = false;
+      });
+    }
+    Paylasim.birakilanlar = _birakilanlar;
+    unawaited(_hazirla());
     unawaited(_goruntuDongusu());
+  }
+
+  /// Ekranları ve kilidi sorar, uyuyan ekranı uyandırır. Eski motor bilmez:
+  /// onunla da eskisi gibi çalışılır.
+  Future<void> _hazirla({bool yeniden = false}) async {
+    try {
+      final d = await widget.iste('canli_masaustu_durum', {
+        if (yeniden) 'yeniden': true,
+      });
+      if (!mounted) return;
+      setState(() {
+        _yeni = true;
+        _durduruldu = false;
+        if (yeniden) _hata = null;
+        _kilitliPc = d['kilitli'] == true;
+        _videoVar = d['video'] == true && UzakMedya.destekleniyor;
+        _sesVar = d['ses'] == true && UzakMedya.destekleniyor;
+        _ekranlar = [
+          for (final e in (d['ekranlar'] as List?) ?? const [])
+            (e as Map).cast<String, dynamic>(),
+        ];
+      });
+      unawaited(_sesDongusu());
+      await widget.iste('canli_masaustu_uyandir', const {});
+    } catch (_) {}
   }
 
   @override
   void dispose() {
     _calisiyor = false;
+    _aktarimDur = true;
+    _indirme?.iptalEt();
+    if (UzakMedya.destekleniyor) UzakMedya.hataDinle(null);
+    if (Paylasim.birakilanlar == _birakilanlar) Paylasim.birakilanlar = null;
+    if (_doku case final d?) unawaited(UzakMedya.videoKapat(d));
+    _tutunma?.cancel();
+    unawaited(KilitAraci.ekraniAcikTut(false));
     if (_hareket == _Hareket.surukle || _fareDugmesi != 0) _birak();
     _tutma?.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -148,7 +323,14 @@ class CanliMasaustuState extends State<CanliMasaustu>
   (int, int) _istenen() {
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2;
     final tam = _sigdir().width * _yakin * dpr;
-    final (olcek, kalite) = _netlestir ? (1.0, 82) : _duzeyler[_duzey];
+    final duzey = switch (_kalite) {
+      'net' => _duzeyler.length - 1,
+      'tasarruf' => math.min(1, _duzey),
+      _ => _duzey,
+    };
+    final (olcek, kalite) = _netlestir && !_yeni && _kalite != 'tasarruf'
+        ? (1.0, 82)
+        : _duzeyler[duzey];
     // Birkaç sabit boy: yakınlaştırırken her karede yeni boy istenmesin
     final en = [
       640,
@@ -164,7 +346,7 @@ class CanliMasaustuState extends State<CanliMasaustu>
   Future<void> _goruntuDongusu() async {
     await Future<void>.delayed(Duration.zero); // MediaQuery hazır olsun
     while (_calisiyor && mounted) {
-      if (!_onde || _lifeosKapali) {
+      if (!_onde || _lifeosKapali || _durduruldu) {
         await Future<void>.delayed(const Duration(milliseconds: 300));
         continue;
       }
@@ -176,42 +358,516 @@ class CanliMasaustuState extends State<CanliMasaustu>
           'kalite': kalite,
           'son': ?_im,
           'bekle': 1000,
+          'parca': true,
+          if (_kalite == 'tasarruf') 'net': false,
+          if (_ekranYeri != null) 'ekran': _ekranYeri!['ad'],
         });
         if (!mounted) return;
+        if (_doku != null && r['ayni'] == true) _videoyuKaldir();
         if (r['ayni'] == true) {
           if (!_netlestir) _netlestir = true;
+        } else if (r['parcalar'] is List) {
+          final boyut = await _parcalariKoy(r);
+          if (!mounted) return;
+          _videoyuKaldir();
+          if (_hareketli(boyut)) {
+            do {
+              await _videoIzle();
+            } while (_videoSursun && mounted);
+            continue;
+          }
+          // Hız yalnız aktarımdan: durgun ekranda bekleme ve küçük parçalar bir şey söylemez.
+          final ms =
+              saat.elapsedMilliseconds -
+              ((r['bekledi'] as num?)?.toInt() ?? 0) -
+              ((r['uretim'] as num?)?.toInt() ?? 0);
+          if (boyut > 40000) {
+            if (ms > 400 && _duzey > 0) _duzey--;
+            if (ms < 150 && _duzey < _duzeyler.length - 1) _duzey++;
+          }
         } else {
           final onceki = _im?.split('-').first;
           _im = r['im'] as String?;
           if (_im?.split('-').first != onceki) _netlestir = false;
-          final kare = await decodeImageFromList(
-            base64Decode(r['veri'] as String),
+          _kareyiKoy(
+            await decodeImageFromList(base64Decode(r['veri'] as String)),
           );
-          if (!mounted) {
-            kare.dispose();
-            return;
-          }
-          final eski = _kare;
-          setState(() {
-            _kare = kare;
-            _oran = kare.width / kare.height;
-          });
-          eski?.dispose();
+          if (!mounted) return;
           final ms = saat.elapsedMilliseconds;
           if (ms > 450 && _duzey > 0) _duzey--;
           if (ms < 130 && _duzey < _duzeyler.length - 1) _duzey++;
         }
-        if (_hata != null) setState(() => _hata = null);
+        if (_hata != null || _kopuk) {
+          setState(() {
+            _hata = null;
+            _kopuk = false;
+          });
+        }
       } catch (e) {
         if (!mounted) return;
+        final ayrinti = e is KopruHatasi ? e.ayrinti : null;
         setState(() {
-          _hata = '$e';
-          _lifeosKapali =
-              e is KopruHatasi && e.ayrinti?['lifeos_kapali'] == true;
+          _lifeosKapali = ayrinti?['lifeos_kapali'] == true;
+          _durduruldu = ayrinti?['durduruldu'] == true;
+          _kopuk = !_lifeosKapali && !_durduruldu && baglantiHatasi('$e');
+          _hata = _kopuk ? tx('Bağlantı koptu, yeniden bağlanılıyor…') : '$e';
         });
         await Future<void>.delayed(const Duration(seconds: 2));
       }
     }
+  }
+
+  /// Bir buçuk saniyedir büyük parçalar art arda geliyor: kaydırma ya da film.
+  bool _hareketli(int boyut) {
+    if (!_videoVar) return false;
+    final an = _saat.elapsedMilliseconds;
+    _gelenler
+      ..add((an, boyut))
+      ..removeWhere((g) => an - g.$1 > 1500);
+    return _gelenler.length >= 4 &&
+        _gelenler.fold(0, (t, g) => t + g.$2) > 300000;
+  }
+
+  /// Hareket sürdükçe video gösterir; durulunca döner, parçalar en net hâli
+  /// getirir. O ana dek videonun son karesi ekranda kalır.
+  Future<void> _videoIzle() async {
+    _gelenler.clear();
+    _videoSursun = _videoDustu = false;
+    int istenen() => math.min(1920, _istenen().$1);
+    final en = istenen();
+    final yer = _ekranYeri;
+    String? id;
+    try {
+      final b = await widget.iste('canli_masaustu_video_baslat', {
+        'en': en,
+        'kalite': _kalite,
+        if (yer != null) 'ekran': yer['ad'],
+      });
+      id = b['id'] as String;
+      if (!mounted) return;
+      final doku = await UzakMedya.videoAc(
+        (b['genislik'] as num).toInt(),
+        (b['yukseklik'] as num).toInt(),
+      );
+      if (!mounted) return unawaited(UzakMedya.videoKapat(doku));
+      _videoyuKaldir();
+      setState(() {
+        _doku = doku;
+        _videoda = true;
+      });
+      while (mounted && _onde && !_videoDustu && _ekranYeri == yer) {
+        final r = await widget.iste('canli_masaustu_video_al', {
+          'id': id,
+          'bekle': 1000,
+        });
+        if (!mounted || r['bitti'] == true) return;
+        for (final k in (r['kareler'] as List).cast<List<dynamic>>()) {
+          await UzakMedya.videoKare(
+            doku,
+            base64Decode(k[1] as String),
+            k[0] == true,
+          );
+        }
+        if (_kopuk || _hata != null) {
+          setState(() {
+            _kopuk = false;
+            _hata = null;
+          });
+        }
+        if (((r['sakin'] as num?) ?? 0) > 1.2) return;
+        // Yakınlaştırıldı: daha büyük görüntüyle baştan
+        if (istenen() > en * 1.2) {
+          _videoSursun = true;
+          return;
+        }
+      }
+    } on PlatformException {
+      _videoVar = false; // bu telefon çözemiyor: parçalarla sürülür
+    } on MissingPluginException {
+      _videoVar = false;
+    } on KopruHatasi catch (e) {
+      if (e.ayrinti != null || baglantiHatasi('$e')) rethrow;
+      _videoVar = false;
+    } finally {
+      _videoda = false;
+      if (_videoDustu) _videoyuKaldir();
+      if (id != null) {
+        unawaited(
+          widget
+              .iste('canli_masaustu_video_dur', {'id': id})
+              .catchError((_) => const <String, dynamic>{}),
+        );
+      }
+    }
+  }
+
+  void _videoyuKaldir() {
+    final d = _doku;
+    if (d == null || _videoda) return;
+    _doku = null;
+    if (mounted) setState(() {});
+    unawaited(UzakMedya.videoKapat(d).catchError((_) {}));
+  }
+
+  Future<void> _sesDongusu() async {
+    if (_sesDonuyor || !_sesVar) return;
+    _sesDonuyor = true;
+    String? id;
+    var acik = false;
+    try {
+      while (_ses && _calisiyor && mounted) {
+        try {
+          if (!_onde || _durduruldu || _lifeosKapali) {
+            await Future<void>.delayed(const Duration(milliseconds: 500));
+            continue;
+          }
+          if (id == null) {
+            id =
+                (await widget.iste('canli_masaustu_ses_baslat', const {}))['id']
+                    as String;
+            await UzakMedya.sesAc();
+            acik = true;
+          }
+          final r = await widget.iste('canli_masaustu_ses_al', {
+            'id': id,
+            'bekle': 1000,
+          });
+          if (r['bitti'] == true) {
+            id = null;
+            continue;
+          }
+          final p = (r['paketler'] as List).cast<String>();
+          if (p.isNotEmpty) {
+            await UzakMedya.sesPaketleri([for (final x in p) base64Decode(x)]);
+          }
+        } on KopruHatasi catch (e) {
+          id = null;
+          if (!baglantiHatasi('$e') && e.ayrinti == null) {
+            if (mounted) setState(() => _ses = false);
+            _soyle(tx('Ses alınamadı: {e}', {'e': e}));
+          }
+          await Future<void>.delayed(const Duration(seconds: 2));
+        } on Exception catch (e) {
+          if (mounted) setState(() => _ses = false);
+          _soyle(tx('Ses alınamadı: {e}', {'e': e}));
+        }
+      }
+    } finally {
+      _sesDonuyor = false;
+      if (acik) unawaited(UzakMedya.sesKapat().catchError((_) {}));
+      if (id != null) {
+        unawaited(
+          widget
+              .iste('canli_masaustu_ses_dur', {'id': id})
+              .catchError((_) => const <String, dynamic>{}),
+        );
+      }
+    }
+  }
+
+  void _sesDegis() {
+    setState(() => _ses = !_ses);
+    widget.ayarlar?.uzakSes = _ses;
+    if (_ses) {
+      _soyle(tx('Bilgisayarın sesi telefonunda.'));
+      unawaited(_sesDongusu());
+    }
+  }
+
+  // ------------------------------------------------------------- dosyalar
+
+  void _birakilanlar(Paylasim p) {
+    if (p.dosyalar.isEmpty) {
+      if (p.metin.isNotEmpty) _yaz(p.metin);
+      return;
+    }
+    unawaited(
+      _dosyaGonder([
+        for (final d in p.dosyalar)
+          (ad: d.asilAd, boyut: d.boyut, oku: () => yerelDosyaAkisi(d.yol)),
+      ]),
+    );
+  }
+
+  Future<void> _dosyaMenusu() async {
+    final s = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (v, simge, ad, alt) in [
+              (
+                'dosya',
+                Icons.upload_file_outlined,
+                tx('Dosya gönder'),
+                tx('Bilgisayarın İndirilenler klasörüne konur'),
+              ),
+              (
+                'resim',
+                Icons.photo_outlined,
+                tx('Fotoğraf ya da video gönder'),
+                tx('Bilgisayarın İndirilenler klasörüne konur'),
+              ),
+              if (widget.dosyaAdresi != null)
+                (
+                  'al',
+                  Icons.download_outlined,
+                  tx('Bilgisayardan dosya al'),
+                  tx('Önce bilgisayarda dosyayı seçip Kopyala\'ya bas'),
+                ),
+            ])
+              ListTile(
+                leading: Icon(simge),
+                title: Text(ad),
+                subtitle: Text(alt),
+                onTap: () => Navigator.pop(context, v),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (s == null || !mounted) return;
+    try {
+      switch (s) {
+        case 'dosya':
+          final l = await FilePicker.pickFiles();
+          await _dosyaGonder([
+            for (final f in l)
+              (
+                ad: f.name,
+                boyut: await f.length() ?? 0,
+                oku: f.readAsByteStream,
+              ),
+          ]);
+        case 'resim':
+          final l = await ImagePicker().pickMultipleMedia();
+          await _dosyaGonder([
+            for (final f in l)
+              (ad: f.name, boyut: await f.length(), oku: f.openRead),
+          ]);
+        case 'al':
+          final r = await widget.iste('canli_masaustu_pano_al', const {});
+          final d = (r['dosyalar'] as List?) ?? const [];
+          if (d.isEmpty) {
+            return _soyle(
+              tx('Önce bilgisayarda dosyayı seçip Kopyala\'ya bas.'),
+            );
+          }
+          await _dosyaAl(d);
+      }
+    } catch (e) {
+      _soyle('$e');
+    }
+  }
+
+  static int _gonderim = 0;
+
+  /// Dosyalar bilgisayarın İndirilenler klasörüne gider; panoya da konur, klasöre
+  /// yapıştırınca oraya taşınmış olur.
+  Future<void> _dosyaGonder(List<GidenDosya> dosyalar) async {
+    if (dosyalar.isEmpty || !mounted) return;
+    if (_aktarim != null) return _soyle(tx('Önceki aktarım sürüyor.'));
+    _aktarimDur = false;
+    final toplam = math.max(1, dosyalar.fold(0, (t, d) => t + d.boyut));
+    final an = DateTime.now().microsecondsSinceEpoch;
+    var giden = 0, panoda = false;
+    String? klasor;
+    try {
+      for (final (i, d) in dosyalar.indexed) {
+        final ne = dosyalar.length == 1
+            ? tx('{ad} gönderiliyor', {'ad': d.ad})
+            : tx('{ad} gönderiliyor ({n}/{t})', {
+                'ad': d.ad,
+                'n': i + 1,
+                't': dosyalar.length,
+              });
+        setState(() => _aktarim = (ne, giden / toplam));
+        final id = 'dosya-$an-${_gonderim++}';
+        var sira = 0;
+        await for (final (veri, son) in dosyaParcalari(d.oku())) {
+          if (_aktarimDur || !mounted) return;
+          final r = await widget.iste('dosya_parcasi', {
+            'id': id,
+            'grup': 'grup-$an',
+            'ad': d.ad,
+            'sira': sira++,
+            'veri': base64Encode(veri),
+            if (son) 'son': true,
+            if (son && i == dosyalar.length - 1) 'panoya': true,
+          });
+          if (!mounted) return;
+          giden += veri.length;
+          setState(() => _aktarim = (ne, math.min(1, giden / toplam)));
+          klasor = r['klasor'] as String? ?? klasor;
+          panoda = r['panoda'] == true;
+        }
+      }
+      _soyle(
+        panoda
+            ? tx(
+                '{k} klasörüne kondu; istediğin klasörde Yapıştır da diyebilirsin.',
+                {'k': klasor},
+              )
+            : tx('Bilgisayarda {k} klasörüne kondu.', {'k': klasor}),
+      );
+      _panoBilgisayarda = panoda;
+    } catch (e) {
+      _soyle(tx('Dosya gönderilemedi: {e}', {'e': e}));
+    } finally {
+      _aktarim = null;
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// Az önce gönderilen dosya bilgisayarın panosunda: sıradaki Yapıştır,
+  /// telefonun panosunu değil onu yapıştırır.
+  bool _panoBilgisayarda = false;
+
+  Future<void> _dosyaAl(List<dynamic> dosyalar) async {
+    final adres = widget.dosyaAdresi;
+    if (adres == null || !mounted) return;
+    if (_aktarim != null) return _soyle(tx('Önceki aktarım sürüyor.'));
+    final iptal = _indirme = IndirmeIptali();
+    try {
+      for (final (i, h) in dosyalar.indexed) {
+        final d = (h as Map).cast<String, dynamic>();
+        final ad = '${d['ad']}', yol = '${d['yol']}';
+        final ne = tx('{ad} alınıyor ({n}/{t})', {
+          'ad': ad,
+          'n': i + 1,
+          't': dosyalar.length,
+        });
+        setState(() => _aktarim = (ne, 0));
+        if (!Paylasim.destekleniyor) {
+          await baskaUygulamadaAc(adres(yol), ad);
+          continue;
+        }
+        final inen = await apkIndir(
+          adres(yol),
+          yol.split(RegExp(r'[/\\]')).last,
+          boyut: (d['boyut'] as num?)?.toInt(),
+          iptal: iptal,
+          ilerleme: (x) {
+            if (mounted) setState(() => _aktarim = (ne, x ?? 0));
+          },
+        );
+        await Paylasim.indirilenlere(inen, ad);
+        if (!mounted) return;
+      }
+      if (Paylasim.destekleniyor) {
+        _soyle(tx('Telefonunun İndirilenler klasörüne kondu.'));
+      }
+    } on IndirmeIptal {
+      // kullanıcı durdurdu
+    } catch (e) {
+      _soyle(tx('Dosya alınamadı: {e}', {'e': e}));
+    } finally {
+      _indirme = null;
+      _aktarim = null;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Widget _aktarimSeridi(ColorScheme r) => Material(
+    color: r.surface,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _aktarim!.$1,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 4),
+                LinearProgressIndicator(value: _aktarim!.$2),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: tx('Durdur'),
+            onPressed: () {
+              _aktarimDur = true;
+              _indirme?.iptalEt();
+            },
+            icon: const Icon(Icons.close, size: 18),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  /// Bağlantının kendisi mi koptu (kendiliğinden düzelir), yoksa bilgisayar mı
+  /// bir şey söyledi.
+  static bool baglantiHatasi(String e) =>
+      e.contains(tx('bağlı değil')) ||
+      e.contains(tx('bağlantı koptu')) ||
+      e.contains(tx('köprü yanıt vermedi'));
+
+  void _kareyiKoy(ui.Image kare) {
+    if (!mounted) return kare.dispose();
+    final eski = _kare;
+    setState(() {
+      _kare = kare;
+      _oran = kare.width / kare.height;
+    });
+    eski?.dispose();
+  }
+
+  /// Değişen parçaları elimizdeki görüntünün üstüne koyar; gelen veriyi (bayt) döner.
+  Future<int> _parcalariKoy(Map<String, dynamic> r) async {
+    final w = (r['genislik'] as num).toInt(),
+        h = (r['yukseklik'] as num).toInt();
+    var boyut = 0;
+    final resimler = <(ui.Image, Offset)>[];
+    for (final p in (r['parcalar'] as List).cast<List<dynamic>>()) {
+      final veri = p[2] as String;
+      boyut += veri.length;
+      resimler.add((
+        await decodeImageFromList(base64Decode(veri)),
+        Offset((p[0] as num).toDouble(), (p[1] as num).toDouble()),
+      ));
+    }
+    final kayit = ui.PictureRecorder();
+    final tuval = Canvas(kayit);
+    final eski = _kare;
+    if (r['tam'] != true && eski != null) {
+      tuval.drawImage(eski, Offset.zero, Paint());
+    }
+    for (final (resim, yer) in resimler) {
+      tuval.drawImage(resim, yer, Paint());
+    }
+    final cizim = kayit.endRecording();
+    final yeni = await cizim.toImage(w, h);
+    cizim.dispose();
+    for (final (resim, _) in resimler) {
+      resim.dispose();
+    }
+    _im = r['im'] as String?;
+    _kareyiKoy(yeni);
+    return boyut;
+  }
+
+  void _ekranSec(Map<String, dynamic>? e) => setState(() {
+    _ekranYeri = e;
+    _im = null;
+    _yakin = 1;
+    _kay = Offset.zero;
+    _imlec = _sonTik = const Offset(.5, .5);
+  });
+
+  void _kaliteSec(String v) {
+    widget.ayarlar?.uzakKalite = v;
+    setState(() {
+      _kalite = v;
+      if (v == 'oto') _duzey = 2;
+    });
   }
 
   Future<void> _kontroluAc() async {
@@ -285,6 +941,15 @@ class CanliMasaustuState extends State<CanliMasaustu>
     _sinirla();
   }
 
+  /// [nokta] (görünen ekranın 0…1'i) parmağın ve klavyenin üstünde kalacak
+  /// biçimde yaklaşır.
+  void _yaklas(Offset nokta, double yakin) {
+    _yakin = math.max(_yakin, yakin);
+    final s = _sigdir() * _yakin;
+    _kay = Offset((.5 - nokta.dx) * s.width, (.5 - nokta.dy) * s.height);
+    _sinirla();
+  }
+
   // ------------------------------------------------------------- girdi
 
   void _yolla(List<List<Object>> olaylar) {
@@ -310,29 +975,63 @@ class CanliMasaustuState extends State<CanliMasaustu>
       try {
         await widget.iste('canli_masaustu_girdi', {'olaylar': paket});
       } catch (e) {
+        // Bırakma kaybolursa düğme basılı kalır: bir kez daha gönderilir.
+        final birak = {
+          for (final o in [...paket, ..._kuyruk])
+            if (o.first == 'birak') o[1],
+        };
         _kuyruk.clear();
-        if (mounted) setState(() => _hata = '$e');
+        if (birak.isNotEmpty && !_birakTekrar) {
+          _birakTekrar = true;
+          _kuyruk.addAll([
+            for (final b in birak) ['birak', b],
+          ]);
+          await Future<void>.delayed(const Duration(milliseconds: 700));
+          continue;
+        }
+        if (mounted && !baglantiHatasi('$e')) setState(() => _hata = '$e');
       }
+      _birakTekrar = false;
     }
     _gidiyor = false;
   }
 
   List<Object> _tasi(Offset p) {
     _imlec = p;
-    return ['tasi', _yuvarla(p.dx), _yuvarla(p.dy)];
+    // Tek monitör görünüyorsa nokta onun içindedir; bilgisayar bütün masaüstünü bilir.
+    double yer(String ad, double yoksa) =>
+        (_ekranYeri?[ad] as num?)?.toDouble() ?? yoksa;
+    return [
+      'tasi',
+      _yuvarla(yer('x', 0) + p.dx * yer('g', 1)),
+      _yuvarla(yer('y', 0) + p.dy * yer('y2', 1)),
+    ];
   }
 
   static double _yuvarla(double v) => (v * 100000).round() / 100000;
 
-  void _tikla(Offset p, [String dugme = 'sol']) => _yolla([
-    _tasi(p),
-    ['bas', dugme],
-    ['birak', dugme],
-  ]);
+  void _tikla(Offset p, [String dugme = 'sol']) {
+    _sonTik = p;
+    if (_ipucu) _ipucunuKapat();
+    _yolla([
+      _tasi(p),
+      ['bas', dugme],
+      ['birak', dugme],
+    ]);
+  }
 
-  void _birak() => _yolla([
-    ['birak', 'sol'],
-  ]);
+  void _birak() {
+    _tutunma?.cancel();
+    _tutunma = null;
+    _yolla([
+      ['birak', 'sol'],
+    ]);
+  }
+
+  void _ipucunuKapat() {
+    widget.ayarlar?.uzakIpucu = false;
+    setState(() => _ipucu = false);
+  }
 
   void _tus(String tus) {
     final d = [
@@ -342,7 +1041,7 @@ class CanliMasaustuState extends State<CanliMasaustu>
     _yolla([
       [
         'tus',
-        [...d, tus].join('+'),
+        [...d, tus == '+' ? 'plus' : tus].join('+'),
       ],
     ]);
     if (d.isNotEmpty) setState(_basiliTuslar.clear);
@@ -381,7 +1080,11 @@ class CanliMasaustuState extends State<CanliMasaustu>
   }
 
   void _klavyeDegis() {
-    setState(() => _klavye = !_klavye);
+    setState(() {
+      _klavye = !_klavye;
+      // Telefon dikeyken masaüstü küçücük: son dokunulan yere (yazı alanına) yaklaş.
+      if (_klavye && _sigdir().width < 700 && _yakin < 1.8) _yaklas(_sonTik, 2);
+    });
     if (_klavye) {
       _yaziyiSifirla();
       _yaziOdak.requestFocus();
@@ -391,13 +1094,146 @@ class CanliMasaustuState extends State<CanliMasaustu>
     }
   }
 
-  Future<void> _panoyuYaz() async {
+  void _soyle(String m, {(String, VoidCallback)? dugme}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(m),
+          duration: Duration(seconds: dugme == null ? 2 : 6),
+          persist: false,
+          action: dugme == null
+              ? null
+              : SnackBarAction(label: dugme.$1, onPressed: dugme.$2),
+          // Alttaki düğmelerin üstünü kapatmasın.
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 72),
+        ),
+      );
+  }
+
+  /// Bilgisayarda seçili olanı kopyalar ve telefonun panosuna getirir.
+  Future<void> _kopyala({bool terminal = false}) async {
+    _tus(terminal ? 'ctrl+shift+c' : 'ctrl+c');
+    _panoBilgisayarda = false;
+    if (!_yeni) return;
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    try {
+      final r = await widget.iste('canli_masaustu_pano_al', const {});
+      final metin = r['metin'] as String? ?? '';
+      final dosyalar = (r['dosyalar'] as List?) ?? const [];
+      if (dosyalar.isNotEmpty && widget.dosyaAdresi != null) {
+        return _soyle(
+          tx('{n} dosya kopyalandı.', {'n': dosyalar.length}),
+          dugme: (tx('Telefona al'), () => unawaited(_dosyaAl(dosyalar))),
+        );
+      }
+      if (metin.isEmpty) return _soyle(tx('Bilgisayarın panosunda yazı yok.'));
+      await Clipboard.setData(ClipboardData(text: metin));
+      _soyle(tx('Kopyalandı; telefonunda da yapıştırabilirsin.'));
+    } catch (e) {
+      _soyle('$e');
+    }
+  }
+
+  /// Telefonun panosundakini bilgisayarda imlecin olduğu yere yapıştırır;
+  /// telefonda yazı yoksa bilgisayarın kendi panosunu.
+  Future<void> _yapistir({bool terminal = false}) async {
+    if (_panoBilgisayarda) {
+      _panoBilgisayarda = false;
+      return _tus('ctrl+v');
+    }
     final d = await Clipboard.getData(Clipboard.kTextPlain);
-    if (d?.text case final t? when t.isNotEmpty) {
-      _yolla([
-        ['yaz', t],
+    final metin = d?.text ?? '';
+    if (metin.isEmpty) return _tus(terminal ? 'ctrl+shift+v' : 'ctrl+v');
+    if (!_yeni) {
+      return _yolla([
+        ['yaz', metin],
       ]);
     }
+    try {
+      await widget.iste('canli_masaustu_pano_yaz', {
+        'metin': metin,
+        'yapistir': true,
+        if (terminal) 'terminal': true,
+      });
+    } catch (e) {
+      _soyle('$e');
+    }
+  }
+
+  // ------------------------------------------------------------- gerçek klavye
+
+  static final _ozelTuslar = {
+    LogicalKeyboardKey.escape: 'esc',
+    LogicalKeyboardKey.tab: 'tab',
+    LogicalKeyboardKey.arrowLeft: 'left',
+    LogicalKeyboardKey.arrowRight: 'right',
+    LogicalKeyboardKey.arrowUp: 'up',
+    LogicalKeyboardKey.arrowDown: 'down',
+    LogicalKeyboardKey.home: 'home',
+    LogicalKeyboardKey.end: 'end',
+    LogicalKeyboardKey.pageUp: 'pageup',
+    LogicalKeyboardKey.pageDown: 'pagedown',
+    LogicalKeyboardKey.delete: 'delete',
+    LogicalKeyboardKey.insert: 'insert',
+    LogicalKeyboardKey.printScreen: 'printscreen',
+    LogicalKeyboardKey.enter: 'enter',
+    LogicalKeyboardKey.numpadEnter: 'enter',
+    LogicalKeyboardKey.backspace: 'backspace',
+    LogicalKeyboardKey.f1: 'f1',
+    LogicalKeyboardKey.f2: 'f2',
+    LogicalKeyboardKey.f3: 'f3',
+    LogicalKeyboardKey.f4: 'f4',
+    LogicalKeyboardKey.f5: 'f5',
+    LogicalKeyboardKey.f6: 'f6',
+    LogicalKeyboardKey.f7: 'f7',
+    LogicalKeyboardKey.f8: 'f8',
+    LogicalKeyboardKey.f9: 'f9',
+    LogicalKeyboardKey.f10: 'f10',
+    LogicalKeyboardKey.f11: 'f11',
+    LogicalKeyboardKey.f12: 'f12',
+  };
+
+  /// Takılı ya da Bluetooth klavye (ve bilgisayardaki Atölye): tuşlar ve
+  /// kısayollar olduğu gibi gider.
+  KeyEventResult _gercekTus(FocusNode _, KeyEvent e) {
+    if (e is KeyUpEvent) return KeyEventResult.ignored;
+    final k = HardwareKeyboard.instance;
+    final tus = _ozelTuslar[e.logicalKey], harf = e.character;
+    final yazilabilir =
+        harf != null && harf.isNotEmpty && harf.codeUnitAt(0) >= 32;
+    // AltGr (Windows'ta Ctrl+Alt) bir harf üretir: kısayol değil, yazıdır.
+    final altGr =
+        yazilabilir &&
+        k.isAltPressed &&
+        harf != e.logicalKey.keyLabel.toLowerCase();
+    final kisayol =
+        !altGr && (k.isControlPressed || k.isAltPressed || k.isMetaPressed);
+    final on = [
+      if (k.isControlPressed) 'ctrl',
+      if (k.isAltPressed) 'alt',
+      if (k.isMetaPressed) 'super',
+      if (k.isShiftPressed) 'shift',
+    ];
+    if (tus != null) {
+      // Telefon klavyesi açıkken silme ve Enter'ı yazı alanı bildirir.
+      if (_klavye && on.isEmpty && (tus == 'backspace' || tus == 'enter')) {
+        return KeyEventResult.ignored;
+      }
+      _tus([...on, tus].join('+'));
+      return KeyEventResult.handled;
+    }
+    if (kisayol) {
+      final ad = e.logicalKey.keyLabel.toLowerCase();
+      if (ad.characters.length != 1) return KeyEventResult.ignored;
+      _tus([...on, ad == '+' ? 'plus' : ad].join('+'));
+      return KeyEventResult.handled;
+    }
+    if (_klavye || !yazilabilir) return KeyEventResult.ignored;
+    _yaz(harf);
+    return KeyEventResult.handled;
   }
 
   // ------------------------------------------------------------- dokunma
@@ -465,6 +1301,16 @@ class CanliMasaustuState extends State<CanliMasaustu>
           if (!_fareKipi) _tasi(_masaustunde(_bas)),
           ['bas', 'sol'],
         ]);
+        // Parmak durursa bilgisayar "telefon koptu" sanıp düğmeyi bırakmasın.
+        _tutunma?.cancel();
+        if (_yeni) {
+          _tutunma = Timer.periodic(
+            const Duration(seconds: 4),
+            (_) => _yolla([
+              ['tut'],
+            ]),
+          );
+        }
         _surukle(p);
       case _Hareket.surukle:
         _surukle(p);
@@ -591,84 +1437,278 @@ class CanliMasaustuState extends State<CanliMasaustu>
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
-        child: Column(
-          children: [
-            _ustCubuk(r),
-            if (_hata != null) _hataSeridi(r),
-            Expanded(child: _ekran()),
-            if (_klavye) _tusSatiri(r),
-          ],
+        child: Focus(
+          autofocus: true,
+          onKeyEvent: _gercekTus,
+          child: LayoutBuilder(
+            builder: (context, k) {
+              // Yatay telefonda yükseklik az: düğmeler üst çubukta, yazısız.
+              final alcak = k.maxHeight < 480 && !_klavye;
+              return Column(
+                children: [
+                  _ustCubuk(r, alcak),
+                  if (_hata != null) _hataSeridi(r),
+                  if (_kilitliPc && _hata == null) _kilitSeridi(r),
+                  if (_aktarim != null) _aktarimSeridi(r),
+                  Expanded(child: _ekran()),
+                  if (_klavye) _tusSatiri(r),
+                  if (!alcak && !_klavye) _altCubuk(r),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
   }
 
-  Widget _ustCubuk(ColorScheme r) => SizedBox(
-    height: 46,
+  /// En çok kullanılanlar: (simge, ad, ipucu, basılı mı, iş).
+  List<(IconData, String, String, bool, VoidCallback)> get _dugmeler => [
+    (
+      Icons.keyboard_outlined,
+      tx('Klavye'),
+      tx('Klavyeyi aç ya da kapat'),
+      _klavye,
+      _klavyeDegis,
+    ),
+    (
+      _fareKipi ? Icons.mouse : Icons.touch_app_outlined,
+      _fareKipi ? tx('Fare') : tx('Dokunma'),
+      _fareKipi
+          ? tx('Fare kipi: ekran dokunmatik yüzey')
+          : tx('Dokunma kipi: dokunduğun yer tıklanır'),
+      _fareKipi,
+      () {
+        setState(() => _sonFareKipi = _fareKipi = !_fareKipi);
+        _soyle(
+          _fareKipi
+              ? tx('Fare: parmağını kaydırınca imleç gider, dokununca tıklar.')
+              : tx('Dokunma: dokunduğun yer tıklanır.'),
+        );
+      },
+    ),
+    (
+      Icons.copy_outlined,
+      tx('Kopyala'),
+      tx('Seçileni kopyala, telefona getir'),
+      false,
+      _kopyala,
+    ),
+    (
+      Icons.content_paste,
+      tx('Yapıştır'),
+      tx('Telefondakini bilgisayara yapıştır'),
+      false,
+      _yapistir,
+    ),
+    if (_yeni)
+      (
+        Icons.attach_file,
+        tx('Dosya'),
+        tx('Dosya gönder ya da al'),
+        false,
+        _dosyaMenusu,
+      ),
+  ];
+
+  Widget _altCubuk(ColorScheme r) => Material(
+    color: r.surface,
+    child: Row(
+      children: [
+        for (final (simge, ad, ipucu, basili, is_) in _dugmeler)
+          Expanded(
+            child: Tooltip(
+              message: ipucu,
+              child: InkWell(
+                onTap: is_,
+                child: SizedBox(
+                  height: 56,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(simge, color: basili ? r.primary : r.onSurface),
+                      Text(
+                        ad,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: basili ? r.primary : r.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _ustCubuk(ColorScheme r, bool dugmeler) => SizedBox(
+    height: 48,
     child: Material(
       color: r.surface,
+      // Dar ekranda (katlı telefon, klavye açıkken) hepsi sığsın.
+      child: IconButtonTheme(
+        data: IconButtonThemeData(
+          style: _alan.width < 560
+              ? IconButton.styleFrom(
+                  minimumSize: const Size(40, 48),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                )
+              : null,
+        ),
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: tx('Geri'),
+              onPressed: () => Navigator.of(context).maybePop(),
+              icon: const Icon(Icons.arrow_back),
+            ),
+            Expanded(
+              child: Text(
+                widget.baslik,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+            if (_yakin > 1.01)
+              IconButton(
+                tooltip: tx('Ekrana sığdır'),
+                onPressed: () => setState(() {
+                  _yakin = 1;
+                  _kay = Offset.zero;
+                }),
+                icon: const Icon(Icons.zoom_out_map),
+              ),
+            if (_sesVar)
+              IconButton(
+                tooltip: _ses
+                    ? tx('Bilgisayarın sesini kapat')
+                    : tx('Bilgisayarın sesini duy'),
+                onPressed: _sesDegis,
+                icon: Icon(
+                  _ses ? Icons.volume_up : Icons.volume_off_outlined,
+                  color: _ses ? r.primary : null,
+                ),
+              ),
+            if (_ekranlar.length > 1)
+              PopupMenuButton<int>(
+                tooltip: tx('Ekran seç'),
+                icon: const Icon(Icons.monitor),
+                initialValue: _ekranYeri == null
+                    ? -1
+                    : _ekranlar.indexOf(_ekranYeri!),
+                onSelected: (i) => _ekranSec(i < 0 ? null : _ekranlar[i]),
+                itemBuilder: (_) => [
+                  PopupMenuItem(value: -1, child: Text(tx('Bütün ekranlar'))),
+                  for (final (i, e) in _ekranlar.indexed)
+                    PopupMenuItem(
+                      value: i,
+                      child: Text(
+                        tx('{n}. ekran ({ad})', {'n': i + 1, 'ad': e['ad']}),
+                      ),
+                    ),
+                ],
+              ),
+            if (dugmeler || _klavye)
+              for (final (simge, _, ipucu, basili, is_)
+                  in _alan.width < 560
+                      ? [_dugmeler[0], _dugmeler[2], _dugmeler[3]]
+                      : _dugmeler)
+                IconButton(
+                  tooltip: ipucu,
+                  isSelected: basili,
+                  onPressed: is_,
+                  icon: Icon(simge, color: basili ? r.primary : null),
+                ),
+            PopupMenuButton<String>(
+              tooltip: tx('Diğer'),
+              onSelected: _menu,
+              itemBuilder: (_) => [
+                for (final (v, ad) in [
+                  ('super', tx('Başlat menüsü')),
+                  ('alt+tab', tx('Pencere değiştir (Alt+Tab)')),
+                  ('alt+f4', tx('Pencereyi kapat (Alt+F4)')),
+                  ('ctrl+z', tx('Geri al (Ctrl+Z)')),
+                  ('t-kopyala', tx('Terminalden kopyala')),
+                  ('t-yapistir', tx('Terminale yapıştır')),
+                ])
+                  PopupMenuItem(value: v, child: Text(ad)),
+                const PopupMenuDivider(),
+                for (final (v, ad) in [
+                  ('oto', tx('Görüntü: kendiliğinden')),
+                  ('net', tx('Görüntü: en net')),
+                  ('tasarruf', tx('Görüntü: az veri')),
+                ])
+                  CheckedPopupMenuItem(
+                    value: 'kalite-$v',
+                    checked: _kalite == v,
+                    child: Text(ad),
+                  ),
+                const PopupMenuDivider(),
+                if (_yeni)
+                  PopupMenuItem(
+                    value: 'kilitle',
+                    child: Text(tx('Bilgisayarı kilitle')),
+                  ),
+                PopupMenuItem(
+                  value: 'yardim',
+                  child: Text(tx('Nasıl kullanılır')),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  void _menu(String v) {
+    if (v.startsWith('kalite-')) return _kaliteSec(v.substring(7));
+    switch (v) {
+      case 't-kopyala':
+        unawaited(_kopyala(terminal: true));
+      case 't-yapistir':
+        unawaited(_yapistir(terminal: true));
+      case 'yardim':
+        _yardim();
+      case 'kilitle':
+        unawaited(() async {
+          try {
+            await widget.iste('canli_masaustu_kilitle', const {});
+            if (mounted) setState(() => _kilitliPc = true);
+          } catch (e) {
+            _soyle('$e');
+          }
+        }());
+      default:
+        _tus(v);
+    }
+  }
+
+  Widget _kilitSeridi(ColorScheme r) => Material(
+    color: r.secondaryContainer,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 2, 4, 2),
       child: Row(
         children: [
-          IconButton(
-            tooltip: tx('Geri'),
-            onPressed: () => Navigator.of(context).maybePop(),
-            icon: const Icon(Icons.arrow_back),
-          ),
           Expanded(
             child: Text(
-              widget.baslik,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleSmall,
+              tx('Bilgisayar kilitli: parolanı yazıp Enter\'a bas.'),
+              style: TextStyle(color: r.onSecondaryContainer),
             ),
           ),
-          if (_yakin > 1.01)
-            IconButton(
-              tooltip: tx('Ekrana sığdır'),
-              onPressed: () => setState(() {
-                _yakin = 1;
-                _kay = Offset.zero;
-              }),
-              icon: const Icon(Icons.zoom_out_map),
-            ),
+          if (!_klavye)
+            TextButton(onPressed: _klavyeDegis, child: Text(tx('Klavye'))),
           IconButton(
-            tooltip: _fareKipi
-                ? tx('Fare kipi: ekran dokunmatik yüzey')
-                : tx('Dokunma kipi: dokunduğun yer tıklanır'),
-            isSelected: _fareKipi,
-            onPressed: () => setState(() {
-              _sonFareKipi = _fareKipi = !_fareKipi;
-            }),
-            icon: const Icon(Icons.touch_app_outlined),
-            selectedIcon: Icon(Icons.mouse, color: r.primary),
-          ),
-          IconButton(
-            tooltip: tx('Klavye'),
-            isSelected: _klavye,
-            onPressed: _klavyeDegis,
-            icon: const Icon(Icons.keyboard_outlined),
-            selectedIcon: Icon(Icons.keyboard, color: r.primary),
-          ),
-          PopupMenuButton<String>(
-            tooltip: tx('Diğer'),
-            onSelected: (v) => switch (v) {
-              'pano' => unawaited(_panoyuYaz()),
-              'yardim' => _yardim(),
-              _ => _tus(v),
-            },
-            itemBuilder: (_) => [
-              for (final (v, ad) in [
-                ('super', tx('Başlat menüsü')),
-                ('alt+tab', tx('Pencere değiştir (Alt+Tab)')),
-                ('alt+f4', tx('Pencereyi kapat (Alt+F4)')),
-                ('ctrl+c', tx('Kopyala (Ctrl+C)')),
-                ('ctrl+v', tx('Yapıştır (Ctrl+V)')),
-                ('ctrl+z', tx('Geri al (Ctrl+Z)')),
-                ('pano', tx('Telefondaki panoyu yaz')),
-                ('yardim', tx('Nasıl kullanılır')),
-              ])
-                PopupMenuItem(value: v, child: Text(ad)),
-            ],
+            tooltip: tx('Kapat'),
+            onPressed: () => setState(() => _kilitliPc = false),
+            icon: const Icon(Icons.close, size: 18),
           ),
         ],
       ),
@@ -689,6 +1729,11 @@ class CanliMasaustuState extends State<CanliMasaustu>
               onPressed: _kontroluAc,
               child: Text(tx('Bilgisayar kontrolünü aç')),
             ),
+          if (_durduruldu)
+            FilledButton(
+              onPressed: () => _hazirla(yeniden: true),
+              child: Text(tx('Yeniden bağlan')),
+            ),
         ],
       ),
     ),
@@ -697,8 +1742,11 @@ class CanliMasaustuState extends State<CanliMasaustu>
   Widget _ekran() => LayoutBuilder(
     builder: (context, k) {
       if (k.biggest != _alan) {
+        final kisaldi = k.biggest.height < _alan.height - 60;
         _alan = k.biggest;
         _sinirla();
+        // Telefonun klavyesi çıktı: yazılan yer altında kalmasın.
+        if (_klavye && kisaldi && _yakin > 1) _yaklas(_sonTik, _yakin);
       }
       final yer = resimYeri;
       final kare = _kare;
@@ -730,7 +1778,13 @@ class CanliMasaustuState extends State<CanliMasaustu>
                     image: kare,
                     fit: BoxFit.fill,
                     filterQuality: FilterQuality.medium,
+                    opacity: AlwaysStoppedAnimation(_kopuk ? .4 : 1),
                   ),
+                ),
+              if (_doku case final d?)
+                Positioned.fromRect(
+                  rect: yer,
+                  child: Texture(textureId: d),
                 ),
               if (_fareKipi && kare != null)
                 Positioned(
@@ -753,11 +1807,61 @@ class CanliMasaustuState extends State<CanliMasaustu>
                   ),
                 ),
               if (_klavye) _gizliYazi(),
+              if (_ipucu && kare != null)
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  bottom: 12,
+                  child: _ipucuKarti(),
+                ),
             ],
           ),
         ),
       );
     },
+  );
+
+  /// İlk açılışta bir kez: üç hareket yeter.
+  Widget _ipucuKarti() => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (simge, ad) in [
+                (
+                  Icons.touch_app_outlined,
+                  tx('Dokun: tıkla · basılı tut: sağ tık'),
+                ),
+                (Icons.swipe_vertical, tx('Kaydır: sayfa kayar')),
+                (Icons.pinch, tx('İki parmak: yakınlaştır ve gez')),
+              ])
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Icon(simge, size: 20),
+                      const SizedBox(width: 12),
+                      Expanded(child: Text(ad)),
+                    ],
+                  ),
+                ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: _ipucunuKapat,
+                  child: Text(tx('Anladım')),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
   );
 
   /// Telefon klavyesinin yazdığı görünmez alan: her değişiklik anında gider.
@@ -825,6 +1929,9 @@ class CanliMasaustuState extends State<CanliMasaustu>
             ('end', 'End'),
             ('pageup', 'PgUp'),
             ('pagedown', 'PgDn'),
+            ('insert', 'Ins'),
+            ('printscreen', 'PrtSc'),
+            for (var i = 1; i <= 12; i++) ('f$i', 'F$i'),
           ])
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -856,7 +1963,12 @@ class CanliMasaustuState extends State<CanliMasaustu>
             '• Basılı tutup çek: sürükle · iki parmakla dokun: sağ tık\n'
             '• İki parmakla kaydır: sayfayı kaydır · aç: yakınlaştır\n\n'
             'Klavye: yazdığın her harf anında gider. Ctrl, Alt, Shift ve Win '
-            'bir sonraki tuşla birlikte basılır.',
+            'bir sonraki tuşla birlikte basılır.\n\n'
+            'Kopyala, bilgisayarda seçili yazıyı telefonuna da getirir. Yapıştır, '
+            'telefonundakini bilgisayara yapıştırır. Terminalde Diğer menüsündekileri kullan.\n\n'
+            'Dosya: telefondan gönderdiğin bilgisayarın İndirilenler klasörüne konur. Bilgisayardaki '
+            'dosyayı seçip Kopyala dersen telefona alabilirsin. Bölünmüş ekranda dosyayı sürükleyip '
+            'bilgisayarın üstüne de bırakabilirsin.',
           ),
         ),
       ),

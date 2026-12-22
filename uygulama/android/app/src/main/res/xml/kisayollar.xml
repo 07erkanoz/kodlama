@@ -12,4 +12,26 @@
             android:targetPackage="tr.com.lifeos.atolye"
             android:targetClass="tr.com.lifeos.atolye.MainActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="masaustu"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/kisayol_masaustu"
+        android:shortcutLongLabel="@string/kisayol_masaustu_uzun">
+        <intent
+            android:action="tr.com.lifeos.atolye.MASAUSTU"
+            android:targetPackage="tr.com.lifeos.atolye"
+            android:targetClass="tr.com.lifeos.atolye.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="terminal"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/kisayol_terminal"
+        android:shortcutLongLabel="@string/kisayol_terminal_uzun">
+        <intent
+            android:action="tr.com.lifeos.atolye.TERMINAL"
+            android:targetPackage="tr.com.lifeos.atolye"
+            android:targetClass="tr.com.lifeos.atolye.MainActivity" />
+    </shortcut>
 </shortcuts>

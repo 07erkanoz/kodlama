@@ -2,4 +2,8 @@
 <resources>
     <string name="kisayol_ses">Talk</string>
     <string name="kisayol_ses_uzun">Start voice conversation</string>
+    <string name="kisayol_masaustu">Use computer</string>
+    <string name="kisayol_masaustu_uzun">Open the computer\'s screen</string>
+    <string name="kisayol_terminal">Terminal</string>
+    <string name="kisayol_terminal_uzun">Open the computer\'s terminal</string>
 </resources>

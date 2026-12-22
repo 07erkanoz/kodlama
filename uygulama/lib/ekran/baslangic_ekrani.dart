@@ -11,6 +11,7 @@ import '../servis/kopru_istemci.dart';
 import '../servis/masaustu_kopru.dart';
 import '../servis/termux.dart';
 import 'canli_masaustu.dart';
+import 'terminal_sayfasi.dart';
 import 'claude_sohbetleri.dart';
 import 'klonla_penceresi.dart';
 import 'kurulum_paneli.dart';
@@ -56,7 +57,9 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
       if (p.metin.trim().isNotEmpty) _yazi.text = p.metin.trim();
       _paylasilan
         ..clear()
-        ..addAll(p.dosyalar);
+        ..addAll([
+          for (final d in p.dosyalar) (ad: d.ad, yol: d.yol, boyut: d.boyut),
+        ]);
     });
   }
 
@@ -559,25 +562,57 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                           );
                         },
                       ),
-                      if (uzakMasaustuVar(c)) ...[
+                      if (uzakMasaustuVar(c) ||
+                          terminalMakineleri(c).isNotEmpty) ...[
                         const SizedBox(height: 20),
                         Card(
                           clipBehavior: Clip.antiAlias,
-                          child: ListTile(
-                            leading: Icon(
-                              Icons.desktop_windows_outlined,
-                              color: r.primary,
-                            ),
-                            title: Text(
-                              tx('{m} masaüstünü kullan', {
-                                'm': c.kopruEtiketi,
-                              }),
-                            ),
-                            subtitle: Text(
-                              tx('Ekranı canlı gör; dokun, sürükle, yaz.'),
-                            ),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => uzakMasaustunuAc(context, c),
+                          child: Column(
+                            children: [
+                              if (uzakMasaustuVar(c))
+                                ListTile(
+                                  leading: Icon(
+                                    Icons.desktop_windows_outlined,
+                                    color: r.primary,
+                                  ),
+                                  title: Text(
+                                    uzakMasaustleri(c).length > 1
+                                        ? tx('Bilgisayarı kullan')
+                                        : tx('{m} masaüstünü kullan', {
+                                            'm': uzakMasaustleri(c).first.$2,
+                                          }),
+                                  ),
+                                  subtitle: Text(
+                                    tx(
+                                      'Ekranı canlı gör; dokun, sürükle, yaz.',
+                                    ),
+                                  ),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () => uzakMasaustunuAc(context, c),
+                                ),
+                              if (uzakMasaustuVar(c) &&
+                                  terminalMakineleri(c).isNotEmpty)
+                                const Divider(height: 1),
+                              if (terminalMakineleri(c).isNotEmpty)
+                                ListTile(
+                                  leading: Icon(
+                                    Icons.terminal_rounded,
+                                    color: r.primary,
+                                  ),
+                                  title: Text(
+                                    terminalMakineleri(c).length > 1
+                                        ? tx('Terminali aç')
+                                        : tx('{m} terminalini aç', {
+                                            'm': terminalMakineleri(c).first.$2,
+                                          }),
+                                  ),
+                                  subtitle: Text(
+                                    tx('Komut yaz; çıkınca açık kalır.'),
+                                  ),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () => makineTerminaliniAc(context, c),
+                                ),
+                            ],
                           ),
                         ),
                       ],

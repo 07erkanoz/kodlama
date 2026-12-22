@@ -150,6 +150,27 @@ def ekran_dene(k):
         nokta = wintypes.POINT()
         ctypes.windll.user32.GetCursorPos(ctypes.byref(nokta))
         print(f"   ✓ fare ({nokta.x},{nokta.y}), klavye yardımcısı yanıt verdi", flush=True)
+
+        def sor(istek):
+            p.stdin.write(json.dumps(istek) + "\n")
+            p.stdin.flush()
+            return json.loads(p.stdout.readline())
+        # Uzak masaüstü: ilk görüntü tam, sonraki yalnız fark; girdi ekranın 0…1'iyle
+        ilk = sor({"op": "canli_kare", "en": 1280, "kalite": 60})
+        assert ilk.get("tam") and ilk["parcalar"], ilk.get("hata")
+        ayni = sor({"op": "canli_kare", "en": 1280, "kalite": 60, "son": ilk["im"], "net": False})
+        assert ayni.get("ayni") or not ayni.get("hata"), ayni.get("hata")
+        y = sor({"op": "canli_girdi", "olaylar": [["tasi", 0.5, 0.5], ["teker", 1, 0], ["tus", "shift"]]})
+        assert y.get("tamam"), y
+        ctypes.windll.user32.GetCursorPos(ctypes.byref(nokta))
+        assert abs(nokta.x - w / 2) < 3 and abs(nokta.y - h / 2) < 3, (nokta.x, nokta.y, w, h)
+        print(f"   ✓ uzak masaüstü: {ilk['genislik']}x{ilk['yukseklik']}, {ilk['uretim']} ms, girdi yerinde", flush=True)
+        try:
+            k.genel_pano_yaz("pano ğüşıöç")
+            assert k.genel_pano_al() == "pano ğüşıöç"
+            print("   ✓ pano iki yönde", flush=True)
+        except RuntimeError as e:  # oturumsuz çalıştırıcıda pano olmayabilir
+            print(f"   pano denenemedi: {e}", flush=True)
     finally:
         p.stdin.close()
         p.wait(10)

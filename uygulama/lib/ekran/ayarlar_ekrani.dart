@@ -4923,7 +4923,7 @@ class _KilitBolumuState extends State<_KilitBolumu> {
         baslik: tx('Uygulama kilidi'),
         aciklama: tx(
           'Atölye açılırken telefonunun parmak izi, yüzü ya da PIN\'i sorulur; ayrı bir şifre yoktur. '
-          'Uzak masaüstü, adb ve cihaz ekleyip kaldırmada yeniden sorulur.',
+          'Adb ve cihaz ekleyip kaldırmada yeniden sorulur.',
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

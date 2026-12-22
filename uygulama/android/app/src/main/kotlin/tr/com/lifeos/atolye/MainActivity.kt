@@ -46,8 +46,12 @@ class MainActivity : FlutterActivity() {
         AtolyeWidget.YENI -> "yeni"
         AtolyeWidget.ARA -> "ara"
         AtolyeWidget.AYAR -> "widgetAyar"
+        "tr.com.lifeos.atolye.MASAUSTU" -> "masaustu"
+        "tr.com.lifeos.atolye.TERMINAL" -> "terminal"
         else -> null
     }
+
+    private var uzakMedya: UzakMedya? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -55,7 +59,11 @@ class MainActivity : FlutterActivity() {
         acilisOturumu = intent?.getStringExtra(Bildirimler.EK_OTURUM)
         acilisSes = intent?.action == Bildirimler.SES
         acilisEylem = eylemAdi(intent)
-        paylasim = Paylasim(this, flutterEngine.dartExecutor.binaryMessenger).also { it.isle(intent) }
+        paylasim = Paylasim(this, flutterEngine.dartExecutor.binaryMessenger).also {
+            it.isle(intent)
+            window.decorView.post { it.birakmayiDinle() }
+        }
+        uzakMedya = UzakMedya(this, flutterEngine)
         Pano(this, flutterEngine.dartExecutor.binaryMessenger)
         EkranKanali(this, flutterEngine.dartExecutor.binaryMessenger)
         Kilit.kanal(this, flutterEngine.dartExecutor.binaryMessenger)
@@ -358,6 +366,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        uzakMedya?.kapat()
+        uzakMedya = null
         if (Bildirimler.kanal === bildirimKanali) Bildirimler.kanal = null
         AtolyeWidget.hepsiniGuncelle(this)
         super.cleanUpFlutterEngine(flutterEngine)

@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:atolye/ekran/canli_masaustu.dart';
+import 'package:atolye/servis/kopru_istemci.dart';
+import 'package:atolye/servis/paylasim.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Uzak masaüstü: telefondaki dokunuşun bilgisayara doğru girdiyle gitmesi.
@@ -201,5 +205,494 @@ void main() {
     expect(yaziFarki('abc', 'abcd'), (0, 'd'));
     expect(yaziFarki('evt', 'evet '), (1, 'et '));
     expect(yaziFarki('a👍', 'a'), (1, ''));
+  });
+
+  // --- yeni motor: parçalar, pano, monitör, düzgün toparlanma
+
+  Future<String> resim(WidgetTester t, Color renk, int w, int h) async {
+    late String veri;
+    await t.runAsync(() async {
+      final r = ui.PictureRecorder();
+      Canvas(r).drawColor(renk, BlendMode.src);
+      final g = await r.endRecording().toImage(w, h);
+      final b = await g.toByteData(format: ui.ImageByteFormat.png);
+      veri = base64Encode(b!.buffer.asUint8List());
+    });
+    return veri;
+  }
+
+  Future<void> bekle(WidgetTester t, [int ms = 150]) async {
+    await t.runAsync(() => Future<void>.delayed(Duration(milliseconds: ms)));
+    await t.pump();
+  }
+
+  testWidgets('değişen parça eski görüntünün üstüne konur', (t) async {
+    final gri = await resim(t, const Color(0xFF808080), 160, 96);
+    final kirmizi = await resim(t, const Color(0xFFFF0000), 32, 16);
+    final istenen = <Map<String, dynamic>>[];
+    await t.pumpWidget(
+      MaterialApp(
+        home: CanliMasaustu(
+          baslik: 'ofis',
+          iste: (op, a) async {
+            if (op != 'canli_masaustu_kare') return {};
+            istenen.add(a);
+            if (istenen.length == 1) {
+              return {
+                'im': 'p1',
+                'genislik': 160,
+                'yukseklik': 96,
+                'tam': true,
+                'parcalar': [
+                  [0, 0, gri],
+                ],
+              };
+            }
+            if (istenen.length == 2) {
+              return {
+                'im': 'p2',
+                'genislik': 160,
+                'yukseklik': 96,
+                'tam': false,
+                'parcalar': [
+                  [64, 32, kirmizi],
+                ],
+              };
+            }
+            await Future<void>.delayed(const Duration(seconds: 1));
+            return {'im': a['son'], 'ayni': true};
+          },
+        ),
+      ),
+    );
+    await t.pump(const Duration(milliseconds: 1));
+    await bekle(t, 300);
+    await bekle(t, 300);
+    expect(istenen[0]['parca'], isTrue);
+    expect([for (final i in istenen.take(3)) i['son']], [null, 'p1', 'p2']);
+    final g = t.widget<RawImage>(find.byType(RawImage)).image!;
+    late ByteData d;
+    await t.runAsync(() async => d = (await g.toByteData())!);
+    int renk(int x, int y) => d.getUint32((y * 160 + x) * 4);
+    expect(renk(10, 10), 0x808080FF);
+    expect(renk(70, 40), 0xFF0000FF);
+    expect(renk(100, 40), 0x808080FF);
+    await kapat(t);
+  });
+
+  testWidgets(
+    'kopyala telefona getirir, yapıştır bilgisayara koyar; tek monitör',
+    (t) async {
+      String? telefon = 'telefondaki';
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (c) async {
+          if (c.method == 'Clipboard.getData') return {'text': telefon};
+          if (c.method == 'Clipboard.setData')
+            telefon = (c.arguments as Map)['text'] as String?;
+          return null;
+        },
+      );
+      final istekler = <(String, Map<String, dynamic>)>[];
+      final gri = await resim(t, const Color(0xFF808080), 160, 90);
+      t.view.physicalSize = const Size(400, 800);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        MaterialApp(
+          home: CanliMasaustu(
+            baslik: 'ofis',
+            iste: (op, a) async {
+              istekler.add((op, a));
+              return switch (op) {
+                'canli_masaustu_durum' => {
+                  'kilitli': true,
+                  'ekranlar': [
+                    {'ad': 'DP-1', 'x': 0, 'y': 0, 'g': .5, 'y2': 1},
+                    {'ad': 'HDMI-1', 'x': .5, 'y': 0, 'g': .5, 'y2': 1},
+                  ],
+                },
+                'canli_masaustu_pano_al' => {'metin': 'bilgisayardaki'},
+                'canli_masaustu_kare' when a['son'] == null => {
+                  'im': 'p1',
+                  'genislik': 160,
+                  'yukseklik': 90,
+                  'tam': true,
+                  'parcalar': [
+                    [0, 0, gri],
+                  ],
+                },
+                'canli_masaustu_kare' => await Future.delayed(
+                  const Duration(seconds: 1),
+                  () => {'im': 'p1', 'ayni': true},
+                ),
+                _ => <String, dynamic>{},
+              };
+            },
+          ),
+        ),
+      );
+      await t.pump(const Duration(milliseconds: 1));
+      await bekle(t, 300);
+      expect(find.textContaining('Bilgisayar kilitli'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await t.tap(find.text('Yapıştır'));
+      await t.pump();
+      final y = istekler.lastWhere((i) => i.$1 == 'canli_masaustu_pano_yaz').$2;
+      expect((y['metin'], y['yapistir']), ('telefondaki', true));
+      await t.tap(find.text('Kopyala'));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(telefon, 'bilgisayardaki');
+      // İkinci monitörün ortası bütün masaüstünde dörtte üçtür.
+      await t.tap(find.byIcon(Icons.monitor));
+      await t
+          .pumpAndSettle(
+            const Duration(milliseconds: 100),
+            EnginePhase.sendSemanticsUpdate,
+            const Duration(seconds: 2),
+          )
+          .catchError((_) => 0);
+      await t.tap(find.textContaining('HDMI-1'));
+      await t.pump(const Duration(milliseconds: 400));
+      await bekle(t, 200);
+      istekler.clear();
+      await t.tapAt(t.getCenter(find.byType(RawImage)));
+      await t.pump();
+      final o =
+          istekler
+                  .firstWhere((i) => i.$1 == 'canli_masaustu_girdi')
+                  .$2['olaylar']
+              as List;
+      expect((o[0] as List).sublist(1), [closeTo(.75, .01), closeTo(.5, .01)]);
+      // Klavye açılınca dokunulan yere yaklaşır.
+      final once = t.getSize(find.byType(RawImage)).width;
+      await t.tap(find.text('Klavye').last);
+      await t.pump();
+      expect(t.getSize(find.byType(RawImage)).width, greaterThan(once * 1.5));
+      await kapat(t);
+    },
+  );
+
+  testWidgets('gerçek klavye: kısayol, özel tuş, harf, artı', (t) async {
+    await ac(t);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await t.sendKeyEvent(
+      LogicalKeyboardKey.add,
+      physicalKey: PhysicalKeyboardKey.numpadAdd,
+    );
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.f5);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await t.pump();
+    expect(girdiler, [
+      ['tus', 'ctrl+c'],
+      ['tus', 'ctrl+plus'],
+      ['tus', 'f5'],
+      ['tus', 'up'],
+      ['yaz', 'a'],
+    ]);
+    await kapat(t);
+  });
+
+  testWidgets('kopan bağlantıda bırakma yeniden gider; durdurulunca sorulur', (
+    t,
+  ) async {
+    final gelen = <List<dynamic>>[];
+    var kir = false, durdu = false;
+    final gri = await resim(t, const Color(0xFF808080), 160, 90);
+    await t.pumpWidget(
+      MaterialApp(
+        home: CanliMasaustu(
+          baslik: 'ofis',
+          iste: (op, a) async {
+            if (op == 'canli_masaustu_durum' && a['yeniden'] == true)
+              durdu = false;
+            if (durdu)
+              throw KopruHatasi('durdurdu', ayrinti: {'durduruldu': true});
+            if (op == 'canli_masaustu_girdi') {
+              if (kir) {
+                kir = false;
+                throw KopruHatasi('bağlantı koptu');
+              }
+              gelen.addAll((a['olaylar'] as List).cast());
+              return {};
+            }
+            if (op != 'canli_masaustu_kare') return {};
+            if (a['son'] == null) {
+              return {
+                'im': 'p1',
+                'genislik': 160,
+                'yukseklik': 90,
+                'tam': true,
+                'parcalar': [
+                  [0, 0, gri],
+                ],
+              };
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            return {'im': 'p1', 'ayni': true};
+          },
+        ),
+      ),
+    );
+    await t.pump(const Duration(milliseconds: 1));
+    await bekle(t, 300);
+    kir = true;
+    await t.tapAt(t.getCenter(find.byType(RawImage)));
+    await t.pump(const Duration(seconds: 1));
+    expect(gelen, [
+      ['birak', 'sol'],
+    ]);
+    durdu = true;
+    for (var i = 0; i < 4; i++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.text('Yeniden bağlan'), findsOneWidget);
+    await t.tap(find.text('Yeniden bağlan'));
+    await t.pump(const Duration(seconds: 3));
+    expect(find.text('Yeniden bağlan'), findsNothing);
+    await kapat(t);
+  });
+
+  test(
+    'dosya parçaları: sınırda, küçük ve boş dosyada son parça işaretli',
+    () async {
+      Future<List<(int, bool)>> bol(List<int> boylar) async => [
+        await for (final (v, son) in dosyaParcalari(
+          Stream.fromIterable([for (final b in boylar) List.filled(b, 7)]),
+          boy: 10,
+        ))
+          (v.length, son),
+      ];
+      expect(await bol([]), [(0, true)]);
+      expect(await bol([4]), [(4, true)]);
+      expect(await bol([10]), [(10, true)]);
+      expect(await bol([7, 16]), [(10, false), (10, false), (3, true)]);
+      expect(await bol([20]), [(10, false), (10, true)]);
+    },
+  );
+
+  testWidgets('hareket sürünce videoya geçer, durulunca net görüntüye döner', (
+    t,
+  ) async {
+    final cagrilar = <String>[], medya = <MethodCall>[];
+    const kanal = MethodChannel('atolye/uzakmedya');
+    final haberci =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    haberci.setMockMethodCallHandler(kanal, (c) async {
+      medya.add(c);
+      return c.method == 'videoAc' ? 5 : null;
+    });
+    addTearDown(() => haberci.setMockMethodCallHandler(kanal, null));
+    late String png;
+    await t.runAsync(() async {
+      final r = ui.PictureRecorder();
+      Canvas(r).drawColor(Colors.teal, BlendMode.src);
+      final g = await r.endRecording().toImage(160, 90);
+      final b = await g.toByteData(format: ui.ImageByteFormat.png);
+      // PNG'nin sonuna eklenen baytlar okunmaz: büyük bir parça gibi görünsün
+      png = base64Encode([
+        ...b!.buffer.asUint8List(),
+        ...List.filled(90000, 1),
+      ]);
+    });
+    var n = 0, alinan = 0;
+    var duruldu = false;
+    Future<Map<String, dynamic>> bilgisayar(
+      String op,
+      Map<String, dynamic> a,
+    ) async {
+      cagrilar.add(op);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      switch (op) {
+        case 'canli_masaustu_durum':
+          return {
+            'video': true,
+            'ses': true,
+            'ekranlar': <dynamic>[],
+            'kilitli': false,
+          };
+        case 'canli_masaustu_kare':
+          if (duruldu && a['son'] != null) {
+            await Future<void>.delayed(const Duration(milliseconds: 500));
+            return {'im': a['son'], 'ayni': true};
+          }
+          return {
+            'im': 'y${n++}-960',
+            'genislik': 160,
+            'yukseklik': 90,
+            'tam': true,
+            'parcalar': [
+              [0, 0, png],
+            ],
+          };
+        case 'canli_masaustu_video_baslat':
+          return {'id': 'v1', 'genislik': 960, 'yukseklik': 540};
+        case 'canli_masaustu_ses_baslat':
+          return {'id': 's1'};
+        case 'canli_masaustu_ses_al':
+          return {
+            'paketler': [
+              base64Encode([1, 2, 3]),
+            ],
+          };
+        case 'canli_masaustu_video_al':
+          alinan++;
+          duruldu = alinan > 3;
+          return {
+            'kareler': [
+              [
+                alinan == 1,
+                base64Encode([0, 0, 0, 1, 0x65]),
+              ],
+            ],
+            'sakin': duruldu ? 2.0 : 0.0,
+          };
+      }
+      return {};
+    }
+
+    await t.pumpWidget(
+      MaterialApp(
+        home: CanliMasaustu(baslik: 'ofis', iste: bilgisayar),
+      ),
+    );
+    Future<void> bekle(bool Function() oldu) async {
+      for (var i = 0; i < 120 && !oldu(); i++) {
+        await t.pump(const Duration(milliseconds: 40));
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+      expect(oldu(), isTrue, reason: '$cagrilar');
+    }
+
+    await bekle(() => find.byType(Texture).evaluate().isNotEmpty);
+    await bekle(() => cagrilar.contains('canli_masaustu_video_dur'));
+    await bekle(() => find.byType(Texture).evaluate().isEmpty);
+    expect(
+      medya.map((c) => c.method),
+      containsAllInOrder(['videoAc', 'videoKare', 'videoKapat']),
+    );
+    expect(
+      (medya.firstWhere((c) => c.method == 'videoKare').arguments
+          as Map)['anahtar'],
+      true,
+    );
+    // Ses kapalı başlar; tek dokunuşla açılır
+    expect(cagrilar, isNot(contains('canli_masaustu_ses_baslat')));
+    await t.tap(find.byTooltip('Bilgisayarın sesini duy'));
+    await bekle(() => medya.any((c) => c.method == 'sesPaketleri'));
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('üstüne bırakılan dosya bilgisayara parça parça gider', (
+    t,
+  ) async {
+    final parcalar = <Map<String, dynamic>>[];
+    await t.runAsync(() async {
+      final d = await Directory.systemTemp.createTemp('atolye-birak');
+      final f = File('${d.path}/rapor.pdf');
+      await f.writeAsBytes(List.generate((1 << 20) + 5, (i) => i % 251));
+      await t.pumpWidget(
+        MaterialApp(
+          home: CanliMasaustu(
+            baslik: 'ofis',
+            iste: (op, a) async {
+              if (op == 'dosya_parcasi') {
+                parcalar.add(a);
+                return a['son'] == true
+                    ? {
+                        'yol': '/x/rapor.pdf',
+                        'klasor': 'İndirilenler',
+                        'panoda': true,
+                      }
+                    : {};
+              }
+              if (op == 'canli_masaustu_kare') {
+                await Future<void>.delayed(const Duration(milliseconds: 200));
+                throw KopruHatasi('yok');
+              }
+              return {};
+            },
+          ),
+        ),
+      );
+      Paylasim.birakilanlar!(
+        Paylasim('', [
+          (
+            ad: 'rapor.pdf',
+            asilAd: 'Rapor ğ.pdf',
+            yol: f.path,
+            boyut: (1 << 20) + 5,
+          ),
+        ]),
+      );
+      for (var i = 0; i < 100 && parcalar.length < 2; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await d.delete(recursive: true);
+    });
+    expect(parcalar.length, 2);
+    expect(parcalar[0]['sira'], 0);
+    expect(parcalar[0].containsKey('son'), isFalse);
+    expect(parcalar[1]['son'], true);
+    expect(parcalar[1]['ad'], 'Rapor ğ.pdf');
+    expect(base64Decode(parcalar[1]['veri'] as String).length, 5);
+    await t.pump();
+    expect(find.textContaining('İndirilenler klasörüne kondu'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 8));
+    expect(Paylasim.birakilanlar, isNull);
+  });
+
+  testWidgets('en dar telefonda da bütün düğmeler sığar', (t) async {
+    t.view.physicalSize = const Size(720, 1600);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      MaterialApp(
+        home: CanliMasaustu(
+          baslik: 'erkan-ofis',
+          iste: (op, a) async {
+            if (op == 'canli_masaustu_durum') {
+              return {
+                'ses': true,
+                'video': true,
+                'kilitli': false,
+                'ekranlar': [
+                  {'ad': 'A', 'x': 0, 'y': 0, 'g': .5, 'y2': 1},
+                  {'ad': 'B', 'x': .5, 'y': 0, 'g': .5, 'y2': 1},
+                ],
+              };
+            }
+            if (op == 'canli_masaustu_kare') {
+              await Future<void>.delayed(const Duration(milliseconds: 900));
+              return {'im': 'a', 'ayni': true};
+            }
+            return {};
+          },
+        ),
+      ),
+    );
+    await t.pump(const Duration(milliseconds: 100));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('Dosya'), findsOneWidget);
+    if (Platform.environment['KARE'] case final yol?) {
+      await expectLater(find.byType(CanliMasaustu), matchesGoldenFile(yol));
+    }
+    // Klavye açılınca hem yakınlaşır (sığdır düğmesi) hem düğmeler üste çıkar
+    await t.tap(find.text('Klavye'));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.byTooltip('Ekrana sığdır'), findsOneWidget);
+    expect(find.byTooltip('Bilgisayarın sesini duy'), findsOneWidget);
+    expect(find.byTooltip('Ekran seç'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 3));
   });
 }

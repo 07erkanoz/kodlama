@@ -37,6 +37,7 @@ class Makine extends ChangeNotifier {
 
   List<Map<String, dynamic>> oturumlar = [];
   Map<String, List<dynamic>> kotalar = {};
+  Set<String> yetenekler = const {};
 
   /// Oturum → bekleyen onaylar (sırayla).
   final onaylar = <String, List<Map<String, dynamic>>>{};
@@ -123,11 +124,8 @@ class Makine extends ChangeNotifier {
         (k, v) => MapEntry(k as String, v as List),
       );
       hata = null;
-      unawaited(
-        baglaninca?.call(i, {
-          ...((d['yetenekler'] as List?) ?? const []).cast<String>(),
-        }),
-      );
+      yetenekler = {...((d['yetenekler'] as List?) ?? const []).cast<String>()};
+      unawaited(baglaninca?.call(i, yetenekler));
     } catch (e) {
       hata = '$e';
     }

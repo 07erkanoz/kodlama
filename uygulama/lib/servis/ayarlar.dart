@@ -230,11 +230,22 @@ class Ayarlar {
     return k;
   }
 
+  /// Uzak masaüstünün görüntüsü: 'oto', 'net' ya da 'tasarruf'.
+  String get uzakKalite => _p.getString('uzakKalite') ?? 'oto';
+  set uzakKalite(String v) => _p.setString('uzakKalite', v);
+
+  /// İlk açılıştaki hareket ipucu gösterilsin mi.
+  bool get uzakIpucu => _p.getBool('uzakIpucu') ?? true;
+  set uzakIpucu(bool v) => _p.setBool('uzakIpucu', v);
+
+  /// Uzak masaüstünde bilgisayarın sesi telefonda duyulsun mu.
+  bool get uzakSes => _p.getBool('uzakSes') ?? false;
+  set uzakSes(bool v) => _p.setBool('uzakSes', v);
+
   /// Uygulama kilidi (telefonun kendi kilidiyle). null: henüz sorulmadı.
   bool? get uygulamaKilidi => _p.getBool('uygulamaKilidi');
-  set uygulamaKilidi(bool? v) => v == null
-      ? _p.remove('uygulamaKilidi')
-      : _p.setBool('uygulamaKilidi', v);
+  set uygulamaKilidi(bool? v) =>
+      v == null ? _p.remove('uygulamaKilidi') : _p.setBool('uygulamaKilidi', v);
 
   /// Arka planda kaç dakika kalınca kilitlensin (0: hemen).
   int get kilitDakika => _p.getInt('kilitDakika') ?? 5;

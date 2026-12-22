@@ -58,8 +58,13 @@ object Kilit {
                 "kullanilabilir" -> r.success(kullanilabilir(e))
                 "dogrula" -> dogrula(e, c.argument<String>("neden") ?: "") { r.success(it) }
                 "gizle" -> {
-                    if (c.argument<Boolean>("acik") == true) e.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    else e.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    // FLAG_SECURE değil: o, kullanıcının kendi ekran görüntüsünü de yasaklar.
+                    if (Build.VERSION.SDK_INT >= 33) e.setRecentsScreenshotEnabled(c.argument<Boolean>("acik") != true)
+                    r.success(true)
+                }
+                "uyanik" -> {
+                    if (c.argument<Boolean>("acik") == true) e.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else e.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     r.success(true)
                 }
                 else -> r.notImplemented()

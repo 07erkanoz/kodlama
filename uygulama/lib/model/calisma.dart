@@ -188,7 +188,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.60.0';
+  static const gerekenKopruSurumu = '0.61.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -1641,6 +1641,17 @@ class Calisma extends ChangeNotifier {
   final _terminaller = <String, TerminalOturumu>{};
   TerminalOturumu terminal(String cwd) =>
       _terminaller[cwd] ??= TerminalOturumu(istemci, cwd);
+
+  /// Bir makinenin çalışma klasöründe kabuk (projesiz). Bağlantı değiştiyse
+  /// (makine yeniden eklendi) eskisi bırakılır.
+  TerminalOturumu makineTerminali(String makine) {
+    final i = makine == etkinMakine
+        ? istemci
+        : arkaMakineler[makine]?.istemci ?? istemci;
+    final eski = _terminaller['makine:$makine'];
+    if (eski != null && identical(eski.istemci, i)) return eski;
+    return _terminaller['makine:$makine'] = TerminalOturumu(i, '');
+  }
 
   /// Kayıtlı bir sunucuya SSH terminali (sunucu başına bir tane, açık kalır).
   TerminalOturumu sunucuTerminali(String sunucu) =>

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../ekran/oturum_arama.dart';
 import '../ekran/widget_ayarlari.dart';
+import '../ekran/canli_masaustu.dart';
+import '../ekran/terminal_sayfasi.dart';
 import 'kota.dart';
 import '../servis/bildirim.dart';
 import '../servis/kopru_istemci.dart';
@@ -193,6 +195,31 @@ class WidgetYoneticisi {
         unawaited(
           g.push(MaterialPageRoute(builder: (_) => OturumArama(calisma: c))),
         );
+      case 'masaustu':
+        // Simgeye uzun basıp "Bilgisayarı kullan": bağlanınca doğrudan açılır.
+        for (var i = 0; i < 80 && !uzakMasaustuVar(c); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+        if (!g.mounted) return;
+        if (uzakMasaustuVar(c)) {
+          await uzakMasaustunuAc(g.context, c);
+        } else {
+          ScaffoldMessenger.of(g.context).showSnackBar(
+            SnackBar(content: Text(tx('Bağlı bir bilgisayar bulunamadı.'))),
+          );
+        }
+      case 'terminal':
+        for (var i = 0; i < 80 && terminalMakineleri(c).isEmpty; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+        if (!g.mounted) return;
+        if (terminalMakineleri(c).isNotEmpty) {
+          await makineTerminaliniAc(g.context, c);
+        } else {
+          ScaffoldMessenger.of(g.context).showSnackBar(
+            SnackBar(content: Text(tx('Bağlı bir bilgisayar bulunamadı.'))),
+          );
+        }
       case 'widgetAyar':
         unawaited(
           g.push(MaterialPageRoute(builder: (_) => WidgetAyarlari(calisma: c))),
