@@ -11,7 +11,6 @@ import 'ayarlar.dart';
 class Kilit extends ChangeNotifier {
   Kilit(this.ayarlar, {KilitAraci? arac}) : _arac = arac ?? KilitAraci() {
     _kilitli = acik;
-    if (acik) _arac.gizle(true);
   }
 
   static Kilit? ornek;
@@ -79,7 +78,6 @@ class Kilit extends ChangeNotifier {
     }
     ayarlar.uygulamaKilidi = v;
     _kilitli = false;
-    await _arac.gizle(v);
     notifyListeners();
     return true;
   }
@@ -121,14 +119,6 @@ class KilitAraci {
     if (!Kilit.destekleniyor) return;
     try {
       await _kanal.invokeMethod('uyanik', {'acik': v});
-    } catch (_) {}
-  }
-
-  /// Son uygulamalar listesindeki küçük resimde içerik görünmesin (Android 13+).
-  /// Kullanıcı ekran görüntüsü alabilir.
-  Future<void> gizle(bool v) async {
-    try {
-      await _kanal.invokeMethod('gizle', {'acik': v});
     } catch (_) {}
   }
 }

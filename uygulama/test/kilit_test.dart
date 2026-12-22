@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:atolye/ekran/ayarlar_ekrani.dart';
 import 'package:atolye/model/calisma.dart';
 import 'package:atolye/servis/kopru_istemci.dart';
@@ -11,7 +13,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class SahteArac extends KilitAraci {
   bool sonuc = true;
-  bool? gizli;
   final sorulan = <String>[];
   @override
   Future<bool> kullanilabilir() async => true;
@@ -20,12 +21,23 @@ class SahteArac extends KilitAraci {
     sorulan.add(neden);
     return sonuc;
   }
-
-  @override
-  Future<void> gizle(bool v) async => gizli = v;
 }
 
 void main() {
+  test('ekran görüntüsü ve son uygulamalar resmi hiçbir yerde kapatılmaz', () {
+    final yasak = RegExp(
+      'FLAG_SECURE|setRecentsScreenshotEnabled|setContentSensitivity',
+    );
+    for (final k in ['android/app/src/main', 'lib']) {
+      for (final f in Directory(
+        k,
+      ).listSync(recursive: true).whereType<File>()) {
+        if (!RegExp(r'\.(kt|java|xml|dart)$').hasMatch(f.path)) continue;
+        expect(yasak.hasMatch(f.readAsStringSync()), isFalse, reason: f.path);
+      }
+    }
+  });
+
   Future<(Kilit, SahteArac, Ayarlar)> kur({bool? acik}) async {
     SharedPreferences.setMockInitialValues({'uygulamaKilidi': ?acik});
     final a = await Ayarlar.yukle();
@@ -64,7 +76,6 @@ void main() {
         hasLength(1),
         reason: 'açılışta kendiliğinden sorar',
       );
-      expect(arac.gizli, isTrue);
       expect(find.text('Atölye kilitli'), findsOneWidget);
       await t.tap(find.text('gizli'), warnIfMissed: false);
       expect(basildi, 0);
@@ -112,7 +123,7 @@ void main() {
       expect(a.uygulamaKilidi, isNull, reason: 'doğrulanmadan açılmaz');
       arac.sonuc = true;
       expect(await k.ayarla(true), isTrue);
-      expect((a.uygulamaKilidi, arac.gizli), (true, true));
+      expect(a.uygulamaKilidi, isTrue);
       final n = arac.sorulan.length;
       expect(await k.dogrula('uzak'), isTrue);
       expect(arac.sorulan.length, n);
