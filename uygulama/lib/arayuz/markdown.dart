@@ -1,5 +1,6 @@
 // Folio'nun yapay zekâ yanıt çizicisinden (lib/ui/ai/ai_markdown.dart) uyarlandı.
 // Ekler: satır içi koddaki dosya yolları ve bağlantılar [Markdown.onLink] ile açılır.
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:markdown/markdown.dart' as md;
@@ -35,25 +36,78 @@ class Markdown extends StatefulWidget {
   State<Markdown> createState() => _MarkdownState();
 }
 
+/// En üst düzeyde çizilmiş bir blok.
+class _Cizili {
+  _Cizili(this.node, this.taps, this.widgets);
+  final md.Node node;
+  final List<TapGestureRecognizer> taps;
+  final List<Widget> widgets;
+}
+
 class _MarkdownState extends State<Markdown> {
-  final _taps = <TapGestureRecognizer>[];
+  /// Çizilmekte olan bloğun dokunma tanıyıcıları (bloğuyla yaşar, bırakılır).
+  var _taps = <TapGestureRecognizer>[];
+
+  /// Çizilmiş en üst bloklar: yanıt akarken yalnız değişen (çoğunlukla son)
+  /// blok yeniden kurulur, öncekilerin aynı widget'ı kalır.
+  var _cizili = <_Cizili>[];
+  Object? _kosul;
 
   String get text => widget.text;
   List<md.Node>? _nodes;
   String? _nodesFor;
   double get size => widget.size;
 
-  void _forget() {
-    for (final t in _taps) {
-      t.dispose();
+  static void _birak(Iterable<_Cizili> bloklar) {
+    for (final b in bloklar) {
+      for (final t in b.taps) {
+        t.dispose();
+      }
     }
-    _taps.clear();
   }
 
   @override
   void dispose() {
-    _forget();
+    _birak(_cizili);
     super.dispose();
+  }
+
+  List<_Cizili> _ciz(List<md.Node> nodes, TextStyle base, ColorScheme scheme) {
+    final kosul = (
+      scheme,
+      size,
+      widget.onLink,
+      widget.block,
+      widget.links.isEmpty ? null : widget.links,
+    );
+    final eski = _kosul == kosul && widget.links.isEmpty
+        ? _cizili
+        : const <_Cizili>[];
+    final yeni = <_Cizili>[
+      for (final (i, n) in nodes.indexed)
+        if (i < eski.length && _ayni(eski[i].node, n))
+          eski[i]
+        else
+          _Cizili(n, _taps = [], _block(n, base, scheme, 0)),
+    ];
+    final kalan = Set<_Cizili>.identity()..addAll(yeni);
+    _birak(_cizili.where((b) => !kalan.contains(b)));
+    _kosul = kosul;
+    return _cizili = yeni;
+  }
+
+  static bool _ayni(md.Node a, md.Node b) {
+    if (identical(a, b)) return true;
+    if (a is md.Text) return b is md.Text && a.text == b.text;
+    if (a is! md.Element || b is! md.Element || a.tag != b.tag) return false;
+    final (x, y) = (a.children, b.children);
+    if (x?.length != y?.length || !mapEquals(a.attributes, b.attributes)) {
+      return false;
+    }
+    for (var i = 0; i < (x?.length ?? 0); i++) {
+      if (!_ayni(x![i], y![i])) return false;
+    }
+    return true;
   }
 
   /// [text] with what [Markdown.links] names made links.
@@ -106,7 +160,6 @@ class _MarkdownState extends State<Markdown> {
 
   @override
   Widget build(BuildContext context) {
-    _forget();
     // Sohbet her olayda yeniden çizilir; metin aynıysa yeniden ayrıştırma.
     if (_nodesFor != text) {
       _nodes = md.Document(
@@ -125,7 +178,7 @@ class _MarkdownState extends State<Markdown> {
     return SelectionArea(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [for (final n in nodes) ..._block(n, base, scheme, 0)],
+        children: [for (final b in _ciz(nodes, base, scheme)) ...b.widgets],
       ),
     );
   }

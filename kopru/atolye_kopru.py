@@ -63,7 +63,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.62.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.62.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi"]
@@ -136,6 +136,7 @@ def ajan_rehberi() -> str | None:
         return None
 CIKTI_SINIRI = 4000
 TARAMA_SINIRI = 20000
+TUR_DOSYA_SINIRI = 200  # bir turda tek tek bildirilen dosya; fazlası klasör başına sayıyla
 
 # Kullanıcının seçtiği çalışma biçimi → her CLI'ın kendi ayarı.
 #   otomatik: ajan güvenli işleri kendisi onaylar (varsayılan)
@@ -7642,13 +7643,34 @@ class Oturum:
             yeni = [(y, b) for y, (mt, b) in cikti_tara(self.cwd).items() if c_once.get(y, (None,))[0] != mt]
             if yeni:
                 asyncio.ensure_future(self.ciktilari_gonder(sorted(yeni)[:5]))
-        for yol, mt in sonra.items():
-            if yol not in once:
-                self.dosya(yol, "yeni")
-            elif once[yol] != mt:
-                self.dosya(yol, "degisti")
-        for yol in once.keys() - sonra.keys():
-            self.dosya(yol, "silindi")
+        fark = [(yol, "degisti") for yol, mt in sonra.items() if yol in once and once[yol] != mt]
+        fark += [(yol, "yeni") for yol in sonra if yol not in once]
+        fark += [(yol, "silindi") for yol in once.keys() - sonra.keys()]
+        self.farki_bildir([f for f in fark if os.path.normpath(f[0]) not in self.bildirilen])
+
+    def farki_bildir(self, fark: list[tuple[str, str]]):
+        """Değişen dosyalar sohbete. Çok dosya varsa (projeye bir kopya ya da git çalışma ağacı eklenmiş) kalabalık
+        klasörler tek satırda sayıyla söylenir: 23.12.2026'da 5.720 dosya tek tek yazıldı, uygulama dondu."""
+        if len(fark) > TUR_DOSYA_SINIRI:
+            gruplar: dict[tuple[str, str], list] = {}
+            for f in fark:
+                ust = os.path.relpath(f[0], self.cwd).split(os.sep)
+                gruplar.setdefault((ust[0] if len(ust) > 1 else "", f[1]), []).append(f)
+            toplu = []
+            for anahtar, liste in sorted(gruplar.items(), key=lambda g: -len(g[1])):
+                if len(fark) <= TUR_DOSYA_SINIRI:
+                    break
+                toplu.append((*anahtar, len(liste)))
+                cikan = set(liste)
+                fark = [f for f in fark if f not in cikan]
+            for klasor, eylem, n in toplu[:20]:
+                yer = f"{klasor}/" if klasor else self.cwd.name + "/"
+                self.yay({"ev": "uyari", "bilgi": True, "metin": {
+                    "yeni": _t("{klasor} içinde {n} yeni dosya", klasor=yer, n=n),
+                    "silindi": _t("{klasor} içinde {n} dosya silindi", klasor=yer, n=n),
+                }.get(eylem) or _t("{klasor} içinde {n} dosya değişti", klasor=yer, n=n)})
+        for yol, eylem in fark:
+            self.dosya(yol, eylem)
 
     def _turu_kaydet(self):
         """Turun sonrasının görüntüsü; turda dosya değiştiyse kayıt ve "geri al" için olay."""
@@ -17862,6 +17884,9 @@ EN = {
     "Atölye sunucudan kaldırılamadı": "couldn't remove Atölye from the server",
     "tünel açılamadı": "couldn't open the tunnel",
     "Derleme çıktısı alınamadı ({name}): {e}": "Couldn't fetch the build output ({name}): {e}",
+    "{klasor} içinde {n} yeni dosya": "{n} new files in {klasor}",
+    "{klasor} içinde {n} dosya silindi": "{n} files deleted in {klasor}",
+    "{klasor} içinde {n} dosya değişti": "{n} files changed in {klasor}",
     "ajan çalışıyor; tur bitince geri al": "the agent is working; undo when the turn ends",
     "tur kaydı bulunamadı (en çok son 50 tur saklanır)": "turn record not found (only the last 50 turns are kept)",
     "bu turda geri alınmış bir şey yok": "nothing was undone in this turn",

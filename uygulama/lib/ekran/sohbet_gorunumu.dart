@@ -68,8 +68,13 @@ class _OnayBlok extends _Blok {
 }
 
 class _DosyaBlok extends _Blok {
-  _DosyaBlok(this.dosyalar);
-  final List<DosyaOge> dosyalar;
+  /// Yol → son hali. Harita: tek turda binlerce dosya gelebilir, her dosyada
+  /// listeyi baştan taramak uygulamayı dondurur.
+  final dosyalar = <String, DosyaOge>{};
+  void ekle(DosyaOge o) {
+    dosyalar.remove(o.yol); // en son değişen sona geçsin
+    dosyalar[o.yol] = o;
+  }
 }
 
 class _BittiBlok extends _Blok {
@@ -184,12 +189,10 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
       case OnayOge():
         out.add(_OnayBlok(o));
       case DosyaOge():
-        if (out.lastOrNull case _DosyaBlok(:final dosyalar)) {
-          dosyalar.removeWhere((d) => d.yol == o.yol);
-          dosyalar.add(o);
-        } else {
-          out.add(_DosyaBlok([o]));
-        }
+        final son = out.lastOrNull;
+        final blok = son is _DosyaBlok ? son : _DosyaBlok();
+        if (!identical(son, blok)) out.add(blok);
+        blok.ekle(o);
       case BittiOge():
         out.add(_BittiBlok(o, turMetni.join('\n\n')));
         turMetni.clear();
@@ -1358,7 +1361,10 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       karar: (k) => s.onayla(oge, k),
       projede: _projeIzniVar,
     ),
-    _DosyaBlok(:final dosyalar) => _Dosyalar(dosyalar: dosyalar, ac: _dosyaAc),
+    _DosyaBlok(:final dosyalar) => _Dosyalar(
+      dosyalar: dosyalar.values,
+      ac: _dosyaAc,
+    ),
     _BittiBlok(:final oge, :final yanit) => _BittiSatiri(
       oge: oge,
       yanit: yanit,
@@ -2726,8 +2732,44 @@ class BekleyenOnaylar extends StatelessWidget {
 
 class _Dosyalar extends StatelessWidget {
   const _Dosyalar({required this.dosyalar, required this.ac});
-  final List<DosyaOge> dosyalar;
+  final Iterable<DosyaOge> dosyalar;
   final void Function(String) ac;
+
+  /// Kartta en çok bu kadar düğme çizilir; kalanı dokununca açılan listede.
+  static const _enCok = 24;
+
+  /// Bütün dosyalar: yalnız görünen satırlar çizilir.
+  void _hepsi(BuildContext context) {
+    final liste = dosyalar.toList();
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => ListView.builder(
+        itemCount: liste.length,
+        itemBuilder: (context, i) {
+          final d = liste[i];
+          return ListTile(
+            dense: true,
+            leading: Icon(dosyaSimgesi(d.yol)),
+            title: Text(d.goreli, overflow: TextOverflow.ellipsis),
+            subtitle: Text(_eylem(d)),
+            onTap: d.eylem == 'silindi'
+                ? null
+                : () {
+                    Navigator.pop(context);
+                    ac(d.yol);
+                  },
+          );
+        },
+      ),
+    );
+  }
+
+  static String _eylem(DosyaOge d) => switch (d.eylem) {
+    'yeni' => tx('yeni'),
+    'silindi' => tx('silindi'),
+    _ => tx('değişti'),
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -2739,7 +2781,7 @@ class _Dosyalar extends StatelessWidget {
         spacing: 6,
         runSpacing: 6,
         children: [
-          for (final d in dosyalar)
+          for (final d in dosyalar.take(_enCok))
             ActionChip(
               avatar: Icon(dosyaSimgesi(d.yol), size: 15),
               tooltip: d.goreli,
@@ -2770,11 +2812,7 @@ class _Dosyalar extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    switch (d.eylem) {
-                      'yeni' => tx('yeni'),
-                      'silindi' => tx('silindi'),
-                      _ => tx('değişti'),
-                    },
+                    _eylem(d),
                     style: t.textTheme.labelSmall?.copyWith(
                       color: d.eylem == 'yeni'
                           ? const Color(0xFF22C55E)
@@ -2786,6 +2824,18 @@ class _Dosyalar extends StatelessWidget {
                 ],
               ),
               onPressed: d.eylem == 'silindi' ? null : () => ac(d.yol),
+            ),
+          if (dosyalar.length > _enCok)
+            ActionChip(
+              avatar: const Icon(Icons.more_horiz_rounded, size: 15),
+              label: Text(
+                dosyalar.length - _enCok == 1
+                    ? tx('… ve 1 dosya daha')
+                    : tx('… ve {n} dosya daha', {
+                        'n': dosyalar.length - _enCok,
+                      }),
+              ),
+              onPressed: () => _hepsi(context),
             ),
         ],
       ),

@@ -180,20 +180,19 @@ class _DosyaPaneliState extends State<DosyaPaneli>
             ),
           );
         }
-        return ListView(
+        return ListView.builder(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          children: [
-            for (final o in liste)
-              if (o is TeslimOge)
-                TeslimKarti(
-                  key: ValueKey('panel-teslim-${o.id}'),
-                  oge: o,
-                  calisma: widget.calisma,
-                  ajan: widget.sohbet.ajan,
-                )
-              else if (o is DosyaOge)
-                _ciktiSatiri(t, o),
-          ],
+          itemCount: liste.length,
+          itemBuilder: (context, i) => switch (liste[i]) {
+            final TeslimOge o => TeslimKarti(
+              key: ValueKey('panel-teslim-${o.id}'),
+              oge: o,
+              calisma: widget.calisma,
+              ajan: widget.sohbet.ajan,
+            ),
+            final DosyaOge o => _ciktiSatiri(t, o),
+            _ => const SizedBox.shrink(),
+          },
         );
       },
     );
@@ -271,17 +270,19 @@ class _DosyaPaneliState extends State<DosyaPaneli>
             ),
           );
         }
-        return ListView(
-          children: [
-            for (final d in dosyalar)
-              ListTile(
-                dense: true,
-                leading: Icon(dosyaSimgesi(d.yol)),
-                title: Text(d.goreli, overflow: TextOverflow.ellipsis),
-                subtitle: Text(d.eylem == 'yeni' ? tx('yeni') : tx('değişti')),
-                onTap: () => _dosyaAc(d.yol),
-              ),
-          ],
+        // Yalnız görünen satırlar çizilir: tek turda binlerce dosya olabilir.
+        return ListView.builder(
+          itemCount: dosyalar.length,
+          itemBuilder: (context, i) {
+            final d = dosyalar[i];
+            return ListTile(
+              dense: true,
+              leading: Icon(dosyaSimgesi(d.yol)),
+              title: Text(d.goreli, overflow: TextOverflow.ellipsis),
+              subtitle: Text(d.eylem == 'yeni' ? tx('yeni') : tx('değişti')),
+              onTap: () => _dosyaAc(d.yol),
+            );
+          },
         );
       },
     );
