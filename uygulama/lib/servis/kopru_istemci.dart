@@ -266,6 +266,8 @@ class KopruIstemci {
     'derleme_baslat',
     'derleme_indir',
     'kopru_guncelle',
+    'ses_araci', // onay beklenebilir
+    'gemini_dene',
     'adb_kur',
     'adb_esle',
     'adb_baglan',

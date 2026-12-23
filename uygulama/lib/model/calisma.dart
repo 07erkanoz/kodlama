@@ -188,7 +188,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.64.0';
+  static const gerekenKopruSurumu = '0.65.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -1285,7 +1285,16 @@ class Calisma extends ChangeNotifier {
       // Başka makinedeki köprü tek yoldan güncellenir (SSH ile, kilitli).
       try {
         await uzakKopruyuGuncelle();
-        return !kopruEski;
+        // Köprü kapanıp açılır; yeni sürüm bildirilene dek beklenir (yoksa
+        // güncellenen köprüye "güncellenemedi" deniyordu).
+        for (var i = 0; i < 30; i++) {
+          if (baglanti == BaglantiDurumu.bagli) {
+            await yenile();
+            if (!kopruEski && kopruSurumu != null) return true;
+          }
+          await Future<void>.delayed(const Duration(seconds: 2));
+        }
+        return false;
       } catch (e) {
         hata = '$e';
         return false;
@@ -1745,8 +1754,69 @@ class Calisma extends ChangeNotifier {
       ? 'gemini'
       : 'codex';
 
+  /// Seçilen Yankı düzeninde Gemini iş yapıyor mu.
+  static bool geminiCalisir(YankiSecimi y) =>
+      y.isci == 'gemini' || y.yazili == 'gemini';
+
+  /// Ses açılmadan: Gemini son seçilen işçiyse sohbet ona geçer (ayar
+  /// değişmişken eski sohbette işi eski ajan yapıyordu) ve köprü o düzeni bilmiyorsa
+  /// güncellenir (eski köprü Gemini'yi sessizce atlayıp işi başka ajana
+  /// veriyordu). Dönen metin konuşmanın neden açılamadığıdır.
+  Future<String?> _sesHazirla(Sohbet s) async {
+    final istenen = s.yanki
+        ? YankiSecimi.varsayilan(ayarlar)
+        : const YankiSecimi();
+    if (s.yanki && geminiCalisir(istenen) && !yetenek('gemini_ajan')) {
+      final makine = profil == null ? tx('Bu cihaz') : profilAdi;
+      final eski = istemci;
+      if (!await kopruyuGuncelle()) {
+        return tx(
+          '{m}: köprü eski ({v}), Gemini orada iş yapamaz ve güncellenemedi: {e}',
+          {'m': makine, 'v': kopruSurumu ?? '?', 'e': hata ?? '-'},
+        );
+      }
+      if (!identical(eski, istemci)) {
+        return tx('{m}: köprü güncellendi. Mikrofona yeniden dokun.', {
+          'm': makine,
+        });
+      }
+    }
+    final geminiGerek =
+        sesKaynagi == 'gemini' || (s.yanki && geminiCalisir(istenen));
+    if (geminiGerek && yetenek('kimlik_kanali')) {
+      final d = await istemci.iste('kimlik_durum');
+      final var_ =
+          d['gemini'] == true ||
+          ((d['anahtarlar'] as List?) ?? const []).contains('GEMINI_API_KEY');
+      if (!var_) {
+        return tx('{m}: Gemini API anahtarı yok. Yankı ayarlarından ekle.', {
+          'm': profil == null ? tx('Bu cihaz') : profilAdi,
+        });
+      }
+    }
+    // Yalnız Gemini düzeni taşınır; sohbetin Codex modeli kendisinin kalır.
+    if (s.yanki && !s.calisiyor && geminiCalisir(istenen)) {
+      await s.yankiDegistir(
+        istenen.kopya(ajanModel: () => s.model, ajanEffort: () => s.effort),
+      );
+    }
+    if (yetenek('ses_araci')) {
+      unawaited(
+        istemci
+            .iste('ses_hazirla', {'oturum': s.id})
+            .then((_) {}, onError: (_) {}),
+      );
+    }
+    return null;
+  }
+
+  /// Gemini gerçekten iş yapabiliyor mu (anahtar, model, araç çağrısı).
+  Future<Map<String, dynamic>> geminiDene([String? model]) =>
+      istemci.iste('gemini_dene', {'model': ?model});
+
   /// [s] sohbetinde sesli konuşmayı ayarlardaki seçimlerle başlat.
   Future<void> sesiBaslat(Sohbet s) => s.ses.baslat(
+    hazirla: () => _sesHazirla(s),
     ses: gecerliSes(ayarlar.sesSesi),
     dil: ayarlar.sesDili,
     model: ayarlar.sesModeli.isEmpty ? null : ayarlar.sesModeli,

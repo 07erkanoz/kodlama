@@ -15,7 +15,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// KARE_DIZIN verilirse ekranın görüntüsü de yazılır.
 void main() {
   final dizin = Platform.environment['KARE_DIZIN'];
-  const hepsi = {'gemini_ses', 'isci_acp', 'isci_gemini', 'asistan'};
+  const hepsi = {
+    'gemini_ses',
+    'isci_acp',
+    'isci_gemini',
+    'gemini_ajan',
+    'asistan',
+  };
 
   Future<Calisma> ac(
     WidgetTester t, {
@@ -74,6 +80,21 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     await t.pump(const Duration(milliseconds: 300));
     expect(t.takeException(), isNull);
+  }
+
+  for (final en in [340.0, 900.0]) {
+    testWidgets('köprü Gemini ile iş yapamıyorsa nedeni ve düğmesi görünür '
+        '(${en.toInt()})', (t) async {
+      final c = await ac(t, yetenekler: {'gemini_ses', 'asistan'}, en: en);
+      expect(find.text('Köprüyü güncelle'), findsNothing);
+      c.ayarlar.sesKaynagi = 'gemini';
+      c.kopruSurumu = '0.62.2';
+      c.notifyListeners();
+      await t.pump();
+      expect(find.textContaining('köprü eski (0.62.2)'), findsOneWidget);
+      expect(find.text('Köprüyü güncelle'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
   }
 
   for (final en in [340.0, 412.0, 900.0]) {

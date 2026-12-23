@@ -8,7 +8,8 @@ part of 'sesli_konusma.dart';
 /// dahil ses gider. Sessizlik uzayınca bağlantı kapanır: Live her turda bütün
 /// geçmişi yeniden sayar, kısa oturumlar ucuzdur.
 ///
-/// Gemini işi kendisi yapmaz: "ise_ver" ile sohbetin ajanına verir. Ajanın
+/// Birkaç adımlık ekran işlerini Gemini köprünün ekran araçlarıyla hemen
+/// yapar; ötekileri "ise_ver" ile sohbetin ajanına verir. Ajanın
 /// turu bitince sonucu, onay beklerse ne beklediği Gemini'ye yazıyla
 /// bildirilir ve o söyler (bağlantı kapandıysa yeniden açılır).
 class _GeminiSes {
@@ -53,6 +54,10 @@ class _GeminiSes {
 
   Future<void> baslat() async {
     k._ver(SesDurumu.baglaniyor);
+    if (SesliKonusma.mikrofonsuz) {
+      k._ver(SesDurumu.dinliyor);
+      return;
+    }
     // Mikrofon izni: flutter_recorder kendisi istemez. WebRTC'yle istenmez:
     // WebRTC Android'i görüşme kipine alır, Gemini'nin sesi ahizeden çıkar.
     if (defaultTargetPlatform == TargetPlatform.android &&
@@ -170,6 +175,7 @@ class _GeminiSes {
         'dil': ?dil,
         'model': ?model,
         'sesle_onay': sesleOnay,
+        'dogrudan': true,
       });
       final adres =
           '${r['adres']}?access_token='
@@ -344,7 +350,84 @@ class _GeminiSes {
     if (durdurmaSozu(d.metin)) unawaited(k.bitir());
   }
 
-  bool get _ajanCalisiyor => k.ajanCalisiyor() || _isBekleniyor;
+  bool get _ajanCalisiyor =>
+      k.ajanCalisiyor() || _isBekleniyor || _dogrudan > 0;
+
+  /// Süren doğrudan ekran aracı (uygulama aç, tıkla, yaz) sayısı.
+  int _dogrudan = 0;
+
+  /// Süren ekran aracı kullanıcının onayına takılınca tamamlanır.
+  Completer<String>? _onayaTakildi;
+
+  /// Kısa ekran işini köprüde hemen yapar: ajana gidip gelinmez. Pencere
+  /// öğelerini vermiyorsa ekranın görüntüsü Gemini'ye de gider.
+  Future<Map<String, Object?>> _ekranAraci(
+    String ad,
+    Map<String, dynamic> args,
+  ) async {
+    _dogrudan++;
+    k._ver(SesDurumu.calisiyor);
+    // Araç yanıtı beklenirken Gemini konuşamaz: onay gerekirse yanıt hemen
+    // döner (onayı söylesin), işin sonucu sonra bildirilir.
+    final takildi = _onayaTakildi = Completer<String>();
+    final is_ = _ekranIsi(ad, args);
+    final ilk = await Future.any<Object>([
+      is_.then<Object>((r) => r, onError: (Object e) => (e,)),
+      takildi.future,
+    ]);
+    if (ilk is String) {
+      unawaited(
+        is_.then(
+          (r) => _soyle(
+            tx('[Atölye] Onaydan sonra ekran işinin sonucu: {m}', {
+              'm': _kisalt('${r['sonuc']}', 4000),
+            }),
+          ),
+          onError: (Object e) => _soyle(
+            tx('[Atölye] Ekran işi yapılamadı, kullanıcıya söyle: {e}', {
+              'e': _kisalt('$e', 400),
+            }),
+          ),
+        ),
+      );
+      return {
+        'sonuc': tx(
+          'Henüz yapılmadı: kullanıcının onayı bekleniyor ({o}). Kısaca söyle; '
+          'sonuç ayrıca bildirilecek, aracı yeniden çağırma.',
+          {'o': ilk},
+        ),
+      };
+    }
+    if (ilk case (final Object e,)) throw e;
+    return ilk as Map<String, Object?>;
+  }
+
+  Future<Map<String, Object?>> _ekranIsi(
+    String ad,
+    Map<String, dynamic> args,
+  ) async {
+    try {
+      final r = await k.istemci.iste('ses_araci', {
+        'oturum': k.oturum,
+        'ad': ad,
+        'args': args,
+      });
+      if (r['veri'] case final String veri) {
+        _yolla({
+          'realtimeInput': {
+            'video': {'data': veri, 'mimeType': r['tur'] ?? 'image/jpeg'},
+          },
+        });
+      }
+      return {'sonuc': r['metin'] ?? ''};
+    } finally {
+      _dogrudan--;
+      _sonEtkinlik = DateTime.now();
+      if (!_ajanCalisiyor && k.durum == SesDurumu.calisiyor) {
+        k._ver(SesDurumu.dinliyor);
+      }
+    }
+  }
 
   // --- araçlar
 
@@ -385,6 +468,9 @@ class _GeminiSes {
             await k.onayVer!(o.rid, karar);
             sonuc = {'sonuc': tx('Onay iletildi.')};
           }
+        case 'uygulama_ac' || 'ekrana_bak' || 'ekran_adimlari':
+          sonuc = await _ekranAraci(ad, args);
+          sessiz = false; // sonuca göre sürdürsün ya da söylesin
         default:
           sonuc = {
             'hata': tx('bilinmeyen araç: {ad}', {'ad': ad}),
@@ -392,8 +478,14 @@ class _GeminiSes {
           sessiz = false;
       }
     } catch (e) {
-      sonuc = {'hata': '$e'};
+      final h = '$e'.replaceFirst('Exception: ', '');
+      sonuc = {'hata': h};
       sessiz = false;
+      // Gemini söylemese de neden yapılamadığı ekranda dursun.
+      k.satirlar.add(
+        SesSatiri(false, '(${tx('Yapılamadı: {e}', {'e': _kisalt(h, 300)})})'),
+      );
+      k._bildir();
     }
     _yolla({
       'toolResponse': {
@@ -431,7 +523,11 @@ class _GeminiSes {
         final m = (e['metin'] as String? ?? '').trim();
         if (m.isNotEmpty) _sonMetin = m;
       case 'onay':
-        if (!_isBekleniyor && !k.ajanCalisiyor()) return;
+        if (!_ajanCalisiyor) return;
+        if (_onayaTakildi case final t? when _dogrudan > 0 && !t.isCompleted) {
+          t.complete(_kisalt('${e['ozet'] ?? ''}', 200));
+          return;
+        }
         _soyle(
           tx('[Atölye] Onay bekliyor: {a} — {o}. Kullanıcıya kısaca söyle.', {
             'a': e['arac'] ?? '?',
@@ -443,8 +539,12 @@ class _GeminiSes {
         _isBekleniyor = false;
         final hata = (e['hata'] as String? ?? '').trim();
         _soyle(
-          hata.isNotEmpty && _sonMetin.isEmpty
-              ? tx('[Atölye] İş hatayla bitti: {h}', {'h': _kisalt(hata, 300)})
+          hata.isNotEmpty
+              ? tx(
+                  '[Atölye] İş TAMAMLANMADI, hatayla durdu. Kullanıcıya hatayı '
+                  'söyle, yapıldı deme: {h}',
+                  {'h': _kisalt(hata, 400)},
+                )
               : tx(
                   '[Atölye] İş bitti. Ajanın son mesajı (kullanıcıya iki üç '
                   'cümleyle özetle): {m}',

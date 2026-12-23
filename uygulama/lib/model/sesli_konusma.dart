@@ -103,6 +103,13 @@ class SesliKonusma extends ChangeNotifier {
 
   bool get acik => durum != SesDurumu.kapali;
 
+  /// Denemeler: Gemini oturumu mikrofonsuz açılır, söz yazıyla verilir.
+  @visibleForTesting
+  static bool mikrofonsuz = false;
+
+  @visibleForTesting
+  void yaziylaSoyle(String metin) => _gemini?._soyle(metin);
+
   /// Herhangi bir sesli konuşma açık mı: arka plan servisi bunu izleyip
   /// mikrofon türüne geçer (ekran kilitlenince ses kesilmesin).
   static final herhangiAcik = ValueNotifier<bool>(false);
@@ -120,7 +127,8 @@ class SesliKonusma extends ChangeNotifier {
   }
 
   /// [kaynak] 'gemini' ise Gemini Live ([geminiSes], [geminiModel]),
-  /// yoksa Codex'in realtime sesi ([ses], [model]).
+  /// yoksa Codex'in realtime sesi ([ses], [model]). [hazirla] sesten önce
+  /// çalışır; döndürdüğü metin konuşmanın neden açılamadığıdır.
   Future<void> baslat({
     String? ses,
     String? dil,
@@ -129,6 +137,7 @@ class SesliKonusma extends ChangeNotifier {
     String kaynak = 'codex',
     String? geminiSes,
     String? geminiModel,
+    Future<String?> Function()? hazirla,
   }) async {
     if (acik) return;
     hata = null;
@@ -136,6 +145,20 @@ class SesliKonusma extends ChangeNotifier {
     satirlar.clear();
     _duyulan = _soylenen = null;
     _ver(SesDurumu.baglaniyor);
+    if (hazirla != null) {
+      String? engel;
+      try {
+        engel = await hazirla();
+      } catch (e) {
+        engel = '$e'.replaceFirst('Exception: ', '');
+      }
+      if (durum == SesDurumu.kapali) return; // bu arada kapatıldı
+      if (engel != null) {
+        hata = engel;
+        await bitir();
+        return;
+      }
+    }
     if (kaynak == 'gemini') {
       final g = _gemini = _GeminiSes(
         this,

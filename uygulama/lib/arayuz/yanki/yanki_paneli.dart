@@ -135,8 +135,9 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
       final r = await c.istemci.iste('kimlik_durum');
       if (!mounted) return;
       setState(
-        () => _geminiAnahtari = ((r['anahtarlar'] as List?) ?? const [])
-            .contains('GEMINI_API_KEY'),
+        () => _geminiAnahtari =
+            r['gemini'] == true ||
+            ((r['anahtarlar'] as List?) ?? const []).contains('GEMINI_API_KEY'),
       );
     } catch (_) {}
   }
@@ -144,7 +145,108 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
   Future<void> _geminiAnahtariGir() async {
     if (await geminiAnahtariGir(context, widget.calisma)) {
       await _geminiAnahtariniOku();
+      if (mounted) await _geminiyiDene();
     }
+  }
+
+  bool _deneniyor = false;
+
+  /// Son denemenin sonucu ({tamam, model, sure, asama, hata}).
+  Map<String, dynamic>? _deneme;
+
+  /// Anahtar, model ve araç çağrısı gerçekten çalışıyor mu: küçük bir istekle
+  /// denenir; takıldığı yer Google'ın söylediğiyle gösterilir.
+  Future<void> _geminiyiDene() async {
+    if (_deneniyor || !widget.calisma.yetenek('gemini_dene')) return;
+    setState(() {
+      _deneniyor = true;
+      _deneme = null;
+    });
+    final s = widget.secim();
+    Map<String, dynamic> r;
+    try {
+      r = await widget.calisma.geminiDene(
+        s.isci == 'gemini' ? s.claudeModel : s.yaziliModel,
+      );
+    } catch (e) {
+      r = {'tamam': false, 'hata': '$e'};
+    }
+    if (!mounted) return;
+    setState(() {
+      _deneniyor = false;
+      _deneme = r;
+    });
+  }
+
+  String _denemeMetni(Map<String, dynamic> d) {
+    if (d['tamam'] == true) {
+      return tx('Çalışıyor: {m}, {s} sn', {
+        'm': d['model'] ?? 'Gemini',
+        's': d['sure'] ?? '?',
+      });
+    }
+    final nerede = switch (d['asama']) {
+      'anahtar' => tx('Anahtar kabul edilmedi'),
+      'model' => tx('Model yanıt vermedi ({m})', {'m': d['model'] ?? '?'}),
+      'arac' => tx('Model iş yapamadı ({m})', {'m': d['model'] ?? '?'}),
+      _ => tx('Denenemedi'),
+    };
+    return '$nerede: ${d['hata'] ?? ''}';
+  }
+
+  Future<void> _kopruyuGuncelle() async {
+    final c = widget.calisma;
+    final tamam = await c.kopruyuGuncelle();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          tamam
+              ? tx('Köprü güncellendi.')
+              : tx('Köprü güncellenemedi: {e}', {'e': c.hata ?? '-'}),
+        ),
+      ),
+    );
+    if (tamam) await _geminiAnahtariniOku();
+  }
+
+  /// Bağlı makinenin köprüsü Gemini'nin iş yapmasını bilmiyor: seçenek
+  /// sessizce gizlenmez, nedeni ve tek dokunuşluk çözümü gösterilir.
+  Widget _eskiKopruKarti(ThemeData t) {
+    final c = widget.calisma;
+    final r = t.colorScheme;
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      color: r.errorContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              tx(
+                '{m}: köprü eski ({v}). Gemini orada konuşur ama iş yapamaz.',
+                {'m': c.profilAdi, 'v': c.kopruSurumu ?? '?'},
+              ),
+              style: t.textTheme.bodyMedium?.copyWith(
+                color: r.onErrorContainer,
+              ),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: c.kopruGuncelleniyor ? null : _kopruyuGuncelle,
+              icon: c.kopruGuncelleniyor
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.system_update_alt_rounded),
+              label: Text(tx('Köprüyü güncelle')),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -390,6 +492,8 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
             style: kucuk,
           ),
         ],
+        if (geminiAnahtariGerek && !c.yetenek('gemini_ajan'))
+          _eskiKopruKarti(t),
         baslik(tx('Kim ne yapsın')),
         // İlk sırada sesi taşıyanın kendisi: tek hesap, tek dokunuş.
         if (gemini && geminiIsci)
@@ -471,6 +575,40 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
                 _geminiAnahtari == true ? tx('Değiştir') : tx('Ekle'),
               ),
             ),
+          ),
+        if (geminiAnahtariGerek &&
+            _geminiAnahtari == true &&
+            c.yetenek('gemini_dene'))
+          Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: _deneniyor ? null : _geminiyiDene,
+                icon: _deneniyor
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.play_arrow_rounded),
+                label: Text(tx('Gemini\'yi dene')),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  _deneniyor
+                      ? tx('Deneniyor…')
+                      : _deneme == null
+                      ? ''
+                      : _denemeMetni(_deneme!),
+                  style: kucuk?.copyWith(
+                    color: _deneme == null
+                        ? null
+                        : _deneme!['tamam'] == true
+                        ? Colors.green
+                        : r.error,
+                  ),
+                ),
+              ),
+            ],
           ),
         baslik(tx('Modeller')),
         if (codexVar)
