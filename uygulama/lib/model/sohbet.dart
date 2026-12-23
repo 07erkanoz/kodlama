@@ -421,7 +421,7 @@ class Sohbet extends ChangeNotifier {
     istemci,
     id,
     ajanCalisiyor: () => calisiyor,
-    isVer: gonder,
+    isVer: (istek) => gonder(istek, sesle: true),
     isiDurdur: durdur,
     bekleyenOnay: () {
       for (final o in ogeler.reversed) {
@@ -950,7 +950,13 @@ class Sohbet extends ChangeNotifier {
     return (metin: tx('Çalışıyor'), ayrinti: null, onay: false);
   }
 
-  Future<void> gonder(String metin, {List<String> ekler = const []}) async {
+  /// [sesle]: işi Gemini sesi verdi; Yankı'da araya Codex girmeden doğrudan
+  /// işi yapana gider.
+  Future<void> gonder(
+    String metin, {
+    List<String> ekler = const [],
+    bool sesle = false,
+  }) async {
     final onceki = _ozet['durum'];
     turBasi = DateTime.now();
     _ozet = {..._ozet, 'durum': 'calisiyor'};
@@ -960,6 +966,7 @@ class Sohbet extends ChangeNotifier {
         'oturum': id,
         'metin': metin,
         'ekler': ekler,
+        if (sesle) 'sesle': true,
       });
     } catch (_) {
       // Ulaşmadı: "çalışıyor" göstergesi takılı kalmasın.

@@ -188,7 +188,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.62.2';
+  static const gerekenKopruSurumu = '0.63.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -1750,6 +1750,9 @@ class Calisma extends ChangeNotifier {
     geminiSes: ayarlar.geminiSesi.isEmpty ? null : ayarlar.geminiSesi,
     geminiModel: ayarlar.geminiModeli.isEmpty ? null : ayarlar.geminiModeli,
   );
+
+  /// Ekranda özeti görünen bir ayar değişti (ör. sesi taşıyan).
+  void ayarDegisti() => notifyListeners();
 
   void onizle(String? yol) {
     onizlenen = yol;

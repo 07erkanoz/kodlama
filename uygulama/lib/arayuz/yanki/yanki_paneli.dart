@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../dil/dil.dart';
@@ -36,7 +38,9 @@ Widget yankiCipi({
     cocuklar: [
       const Icon(Icons.graphic_eq_rounded),
       const SizedBox(width: 6),
-      Flexible(child: Text(secim().ozet)),
+      Flexible(
+        child: Text(secim().ozet(gemini: calisma.sesKaynagi == 'gemini')),
+      ),
       const SizedBox(width: 3),
       Icon(
         Icons.expand_more,
@@ -236,18 +240,17 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
     final kucuk = t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant);
     final etkin = !_yaziyor;
 
-    // Üç düzen: hepsi Codex, Codex konuşur Claude çalışır, ya da karışık.
-    final duzen = s.isci == 'codex' && s.yazili == 'codex'
-        ? 'codex'
-        : s.isci == 'claude' && s.yazili == 'claude'
-        ? 'claude'
-        : s.isci == 'opencode' && s.yazili == 'codex'
-        ? 'opencode'
-        : 'karisik';
-    final claudeVar = s.isci == 'claude';
+    final duzen = s.duzen;
     final geminiVar = c.yetenek('gemini_ses');
     final gemini = geminiVar && a.sesKaynagi == 'gemini';
     final acpVar = c.yetenek('isci_acp');
+    // Köprü Gemini'yi işçi olarak tanıyor ve yazıyı her işçiye verebiliyor.
+    final geminiIsci = c.yetenek('isci_gemini');
+    final sesAdi = gemini ? 'Gemini' : 'Codex';
+    // Sesi Gemini taşıyınca Codex yalnız kendisine iş ya da yazı düşerse çalışır.
+    final codexVar = !gemini || s.isci == 'codex' || s.yazili == 'codex';
+    final geminiAnahtariGerek =
+        gemini || s.isci == 'gemini' || s.yazili == 'gemini';
 
     Widget baslik(String ad) => Padding(
       padding: const EdgeInsets.only(top: 22, bottom: 8),
@@ -329,34 +332,58 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
       ),
     );
 
-    Widget ikili(String deger, void Function(String) sec) =>
-        SegmentedButton<String>(
-          showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: 'codex', label: Text('Codex')),
-            ButtonSegment(value: 'claude', label: Text('Claude')),
-          ],
-          selected: {deger},
-          onSelectionChanged: etkin ? (v) => sec(v.first) : null,
-        );
+    Widget secenekler(
+      List<String> adlar,
+      String deger,
+      void Function(String) sec,
+    ) => Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        for (final i in adlar)
+          ChoiceChip(
+            label: Text(isciAdi(i)),
+            selected: deger == i,
+            onSelected: etkin && deger != i ? (_) => sec(i) : null,
+          ),
+      ],
+    );
 
     // İşi yapanı değiştirince önceki ajanın modeli yenisine geçmesin.
     YankiSecimi isciyle(String v) =>
         s.kopya(isci: v, claudeModel: () => null, claudeEffort: () => null);
 
-    final akis = switch (duzen) {
-      'opencode' => tx(
-        'Sen konuşursun → Codex dinler → OpenCode yapar (ücretsiz modeller de) → Codex söyler.',
-      ),
-      'codex' => tx('Sen konuşursun → Codex dinler, işi yapar, söyler.'),
-      'claude' => tx(
-        'Sen konuşursun → Codex dinler → Claude yapar → Codex söyler. Yazdıkların doğrudan Claude\'a gider.',
-      ),
-      _ => tx('Sesle istenen işi {a}, yazdıklarını {b} yapar.', {
-        'a': s.isci == 'claude' ? 'Claude' : 'Codex',
-        'b': s.yazili == 'claude' ? 'Claude' : 'Codex',
-      }),
-    };
+    /// Hem sesle hem yazıyla istenen işi [v] yapar.
+    void hepsini(String v) {
+      if (duzen == v) return;
+      // Eski köprü yazıyı yalnız Codex'e ya da Claude'a verebilir.
+      final yazili = geminiIsci || v == 'claude' ? v : 'codex';
+      _degis(
+        isciyle(v).kopya(
+          yazili: yazili,
+          yaziliModel: () => null,
+          yaziliEffort: () => null,
+        ),
+      );
+    }
+
+    final isci = isciAdi(s.isci);
+    final akis = duzen == 'karisik'
+        ? tx('Sesle istenen işi {a}, yazdıklarını {b} yapar.', {
+            'a': isci,
+            'b': isciAdi(s.yazili),
+          })
+        : gemini && s.isci == 'gemini'
+        ? tx('Sen konuşursun → Gemini dinler, işi yapar, söyler.')
+        : !gemini && s.isci == 'codex'
+        ? tx('Sen konuşursun → Codex dinler, işi yapar, söyler.')
+        : tx('Sen konuşursun → {ses} dinler → {a} yapar → {ses} söyler.', {
+                'ses': sesAdi,
+                'a': isci,
+              }) +
+              (s.yazili == s.isci
+                  ? ' ${tx('Yazdıklarını da {a} yapar.', {'a': isci})}'
+                  : '');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -396,7 +423,11 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
               const ButtonSegment(value: 'gemini', label: Text('Gemini Live')),
             ],
             selected: {gemini ? 'gemini' : 'codex'},
-            onSelectionChanged: (v) => setState(() => a.sesKaynagi = v.first),
+            onSelectionChanged: (v) {
+              a.sesKaynagi = v.first;
+              c.ayarDegisti(); // yazma kutusundaki çip de yenilensin
+              unawaited(_geminiAnahtariniOku());
+            },
           ),
           const SizedBox(height: 6),
           Text(
@@ -412,75 +443,55 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
                   ),
             style: kucuk,
           ),
-          if (gemini && c.yetenek('kimlik_kanali'))
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                _geminiAnahtari == true
-                    ? Icons.check_circle_outline
-                    : Icons.key_outlined,
-                color: _geminiAnahtari == true ? Colors.green : r.error,
-              ),
-              title: Text(tx('Gemini API anahtarı')),
-              subtitle: Text(
-                _geminiAnahtari == null
-                    ? '…'
-                    : _geminiAnahtari!
-                    ? tx('Kayıtlı (bu cihazın köprüsünde)')
-                    : tx('Yok: Gemini sesi için gerekli'),
-              ),
-              trailing: TextButton(
-                onPressed: _geminiAnahtariGir,
-                child: Text(
-                  _geminiAnahtari == true ? tx('Değiştir') : tx('Ekle'),
-                ),
-              ),
-            ),
         ],
         baslik(tx('Kim ne yapsın')),
+        // İlk sırada sesi taşıyanın kendisi: tek hesap, tek dokunuş.
+        if (gemini && geminiIsci)
+          kart(
+            'gemini',
+            Icons.auto_awesome_outlined,
+            tx('Hepsi Gemini'),
+            tx(
+              'Gemini API hem konuşur hem işi yapar hem yazdıklarını yanıtlar. '
+              'Codex ve Claude kotası harcanmaz.',
+            ),
+            () => hepsini('gemini'),
+          ),
         kart(
           'codex',
           Icons.record_voice_over_outlined,
-          tx('Hepsi Codex'),
-          tx('Codex hem konuşur hem işi yapar. En az kota.'),
-          () => _degis(
-            s.kopya(
-              isci: 'codex',
-              yazili: 'codex',
-              yaziliModel: () => null,
-              yaziliEffort: () => null,
-            ),
-          ),
+          gemini
+              ? tx('{ses} konuşur, {a} çalışır', {'ses': sesAdi, 'a': 'Codex'})
+              : tx('Hepsi Codex'),
+          gemini
+              ? tx('Sesle ve yazıyla istediğin işi {a} yapar.', {'a': 'Codex'})
+              : tx('Codex hem konuşur hem işi yapar. En az kota.'),
+          () => hepsini('codex'),
         ),
         kart(
           'claude',
           Icons.engineering_outlined,
-          tx('Codex konuşur, Claude çalışır'),
-          tx('Sesle ve yazıyla istediğin işi Claude yapar.'),
-          () => _degis(
-            s.kopya(
-              isci: 'claude',
-              yazili: 'claude',
-              yaziliModel: () => null,
-              yaziliEffort: () => null,
-            ),
-          ),
+          tx('{ses} konuşur, {a} çalışır', {'ses': sesAdi, 'a': 'Claude'}),
+          tx('Sesle ve yazıyla istediğin işi {a} yapar.', {'a': 'Claude'}),
+          () => hepsini('claude'),
         ),
+        if (!gemini && geminiIsci)
+          kart(
+            'gemini',
+            Icons.auto_awesome_outlined,
+            tx('{ses} konuşur, {a} çalışır', {'ses': sesAdi, 'a': 'Gemini'}),
+            tx('İşi Gemini API yapar; Gemini anahtarın kullanılır.'),
+            () => hepsini('gemini'),
+          ),
         if (acpVar)
           kart(
             'opencode',
             Icons.savings_outlined,
-            tx('Codex konuşur, OpenCode çalışır'),
+            tx('{ses} konuşur, {a} çalışır', {'ses': sesAdi, 'a': 'OpenCode'}),
             tx(
               'İşi OpenCode\'un seçtiğin modeli yapar; ücretsiz modeller de olur (ör. DeepSeek Flash).',
             ),
-            () => _degis(
-              isciyle('opencode').kopya(
-                yazili: 'codex',
-                yaziliModel: () => null,
-                yaziliEffort: () => null,
-              ),
-            ),
+            () => hepsini('opencode'),
           ),
         if (duzen == 'karisik')
           kart(
@@ -491,52 +502,70 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
             () => setState(() => _gelismis = true),
           ),
         Text(akis, style: kucuk),
-        baslik(tx('Modeller')),
-        modelSatiri(
-          'Codex',
-          duzen == 'codex'
-              ? tx('Dinler, konuşur ve işi yapar')
-              : tx('Dinler ve işi {a} anlatır; düşük güç yeter', {
-                  'a': s.isci == 'claude'
-                      ? tx('Claude\'a')
-                      : tx('{a} ajanına', {'a': isciAdi(s.isci)}),
-                }),
-          modelCipi(
-            calisma: c,
-            ajan: 'codex',
-            model: s.ajanModel,
-            effort: s.ajanEffort,
-            altBaslik: 'Yankı · Codex',
-            etkin: etkin,
-            sec: (m, e) =>
-                _degis(s.kopya(ajanModel: () => m, ajanEffort: () => e)),
-          ),
-        ),
-        if (claudeVar)
-          modelSatiri(
-            'Claude',
-            tx('İşi yapar: düzenler, üretir, araştırır'),
-            modelCipi(
-              calisma: c,
-              ajan: 'claude',
-              model: s.claudeModel ?? 'opus',
-              effort: s.claudeEffort,
-              altBaslik: 'Yankı · Claude',
-              etkin: etkin,
-              sec: (m, e) =>
-                  _degis(s.kopya(claudeModel: () => m, claudeEffort: () => e)),
+        if (geminiAnahtariGerek && c.yetenek('kimlik_kanali'))
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              _geminiAnahtari == true
+                  ? Icons.check_circle_outline
+                  : Icons.key_outlined,
+              color: _geminiAnahtari == true ? Colors.green : r.error,
+            ),
+            title: Text(tx('Gemini API anahtarı')),
+            subtitle: Text(
+              _geminiAnahtari == null
+                  ? '…'
+                  : _geminiAnahtari!
+                  ? tx('Kayıtlı (bu cihazın köprüsünde)')
+                  : tx('Yok: Gemini için gerekli'),
+            ),
+            trailing: TextButton(
+              onPressed: _geminiAnahtariGir,
+              child: Text(
+                _geminiAnahtari == true ? tx('Değiştir') : tx('Ekle'),
+              ),
             ),
           ),
-        if (s.isci == 'opencode' || s.isci == 'agy')
+        baslik(tx('Modeller')),
+        if (codexVar)
           modelSatiri(
-            isciAdi(s.isci),
-            tx('İşi yapar: düzenler, üretir, bilgisayarı ve telefonu kullanır'),
+            'Codex',
+            gemini
+                ? (s.isci == 'codex'
+                      ? tx('İşi yapar: düzenler, üretir, araştırır')
+                      : tx('Yazdıklarını yanıtlar'))
+                : s.isci == 'codex'
+                ? tx('Dinler, konuşur ve işi yapar')
+                : tx('Dinler ve işi {a} anlatır; düşük güç yeter', {
+                    'a': s.isci == 'claude'
+                        ? tx('Claude\'a')
+                        : tx('{a} ajanına', {'a': isci}),
+                  }),
+            modelCipi(
+              calisma: c,
+              ajan: 'codex',
+              model: s.ajanModel,
+              effort: s.ajanEffort,
+              altBaslik: 'Yankı · Codex',
+              etkin: etkin,
+              sec: (m, e) =>
+                  _degis(s.kopya(ajanModel: () => m, ajanEffort: () => e)),
+            ),
+          ),
+        if (s.isci != 'codex')
+          modelSatiri(
+            isci,
+            s.isci == 'claude'
+                ? tx('İşi yapar: düzenler, üretir, araştırır')
+                : tx(
+                    'İşi yapar: düzenler, üretir, bilgisayarı ve telefonu kullanır',
+                  ),
             modelCipi(
               calisma: c,
               ajan: s.isci,
-              model: s.claudeModel,
+              model: s.claudeModel ?? (s.isci == 'claude' ? 'opus' : null),
               effort: s.claudeEffort,
-              altBaslik: 'Yankı · ${isciAdi(s.isci)}',
+              altBaslik: 'Yankı · $isci',
               etkin: etkin,
               sec: (m, e) =>
                   _degis(s.kopya(claudeModel: () => m, claudeEffort: () => e)),
@@ -653,17 +682,16 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
                 style: t.textTheme.bodyMedium,
               ),
               const SizedBox(height: 6),
-              SegmentedButton<String>(
-                showSelectedIcon: false,
-                segments: [
+              secenekler(
+                [
                   for (final i in yankiIscileri)
-                    if (acpVar || i == 'codex' || i == 'claude')
-                      ButtonSegment(value: i, label: Text(isciAdi(i))),
+                    if (i == 'gemini'
+                        ? geminiIsci
+                        : acpVar || i == 'codex' || i == 'claude')
+                      i,
                 ],
-                selected: {s.isci},
-                onSelectionChanged: etkin
-                    ? (v) => _degis(isciyle(v.first))
-                    : null,
+                s.isci,
+                (v) => _degis(isciyle(v)),
               ),
               const SizedBox(height: 16),
               Text(
@@ -671,7 +699,8 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
                 style: t.textTheme.bodyMedium,
               ),
               const SizedBox(height: 6),
-              ikili(
+              secenekler(
+                geminiIsci ? yankiIscileri : const ['codex', 'claude'],
                 s.yazili,
                 (v) => _degis(
                   s.kopya(
@@ -685,7 +714,7 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
               modelSatiri(
                 tx('Yazılı mesaj modeli'),
                 tx('Boş bırakırsan yukarıdaki {a} modeli', {
-                  'a': s.yazili == 'claude' ? 'Claude' : 'Codex',
+                  'a': isciAdi(s.yazili),
                 }),
                 modelCipi(
                   calisma: c,
@@ -701,7 +730,7 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
               ),
               const SizedBox(height: 8),
               Text(
-                tx('Ses açıkken Claude\'un durumunu söylesin'),
+                tx('Ses açıkken işi yapanın durumunu söylesin'),
                 style: t.textTheme.bodyMedium,
               ),
               const SizedBox(height: 6),

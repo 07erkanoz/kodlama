@@ -23,7 +23,12 @@ const _opencodeSvg =
     '<path fill="#000" fill-rule="evenodd" d="M4 3h16a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm0 2v14h16V5H4z"/>'
     '<rect x="7" y="8" width="10" height="8" fill="#000"/></svg>';
 
-/// Ajanın işareti: 'claude', 'codex', 'agy' ya da 'opencode'.
+// Gemini API: markanın logosu değil, yalın dört köşeli yıldız.
+const _geminiSvg =
+    '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">'
+    '<path fill="#000" d="M12 1c.6 6.4 4.6 10.4 11 11-6.4.6-10.4 4.6-11 11-.6-6.4-4.6-10.4-11-11 6.4-.6 10.4-4.6 11-11z"/></svg>';
+
+/// Ajanın işareti: 'claude', 'codex', 'agy', 'opencode' ya da 'gemini'.
 class AjanIsareti extends StatelessWidget {
   const AjanIsareti({
     super.key,
@@ -42,6 +47,7 @@ class AjanIsareti extends StatelessWidget {
       'claude' => _claudeSvg,
       'agy' => _agySvg,
       'opencode' => _opencodeSvg,
+      'gemini' => _geminiSvg,
       _ => _codexSvg,
     },
     width: boyut,

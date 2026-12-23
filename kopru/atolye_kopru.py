@@ -63,10 +63,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.62.2"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.63.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -4520,6 +4520,8 @@ AJAN_ADLARI = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity", "open
 
 
 def ajanin_adi(ajan: str | None) -> str:
+    if ajan == "gemini":  # tek başına oturum açılmaz, yalnız Yankı'da işi yapar: AJAN_ADLARI'nda yok
+        return "Gemini"
     return AJAN_ADLARI.get(ajan or "", ajan or "?")
 
 
@@ -7433,10 +7435,10 @@ class Oturum:
         self.yanki: bool = self.asistan or bool(veri.get("yanki"))
         self.claude_model: str | None = veri.get("claude_model")  # Yankı'daki Claude'un modeli (yoksa opus)
         self.claude_effort: str | None = veri.get("claude_effort")
-        # Yankı'da işi yapan: "codex" (Codex kendisi) ya da claude_sor ile "claude", "opencode", "agy"
+        # Yankı'da işi yapan: "codex" (Codex kendisi) ya da "claude", "opencode", "agy", "gemini" (Gemini API)
         self.isci: str = veri.get("isci") if veri.get("isci") in ISCILER else "claude"
-        # Yazılı mesajları kim yanıtlar: "codex" (ses ajanının thread'i) ya da "claude" (doğrudan)
-        self.yazili: str = veri.get("yazili") or "codex"
+        # Yazılı mesajları kim yanıtlar: "codex" (ses ajanının thread'i) ya da öteki işçilerden biri (doğrudan)
+        self.yazili: str = veri.get("yazili") if veri.get("yazili") in ISCILER else "codex"
         self.yazili_model: str | None = veri.get("yazili_model")
         self.yazili_effort: str | None = veri.get("yazili_effort")
         # Ses açıkken Claude'un durumu sese bildirilsin mi: kapali | onemli | hepsi
@@ -7728,6 +7730,10 @@ class Oturum:
         """Ajan CLI'ının yolu: bu cihazda tam yol, uzakta yalın ad."""
         return ad if self.sunucu else (shutil.which(ad) or ad)
 
+    def _ek_ortam(self) -> dict[str, str]:
+        """Ajanın sürecine eklenecek ortam değişkenleri (gizli değerler komut satırına yazılmaz)."""
+        return {}
+
     async def _baslat(self, args: list[str]):
         env = dict(os.environ)
         env.setdefault("TERM", "dumb")
@@ -7741,6 +7747,7 @@ class Oturum:
         elif not self.istemci:
             # Bu makine bir sunucuysa ve bağlı köprü kimlik iletiyorsa (git/gh, Claude anahtarı, API anahtarları).
             env.update(await asyncio.to_thread(yerel_kimlik_ortami, self.ajan))
+        env.update(self._ek_ortam())
         self.surec = await asyncio.create_subprocess_exec(
             *args, cwd=str(self.cwd), env=env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
@@ -8969,15 +8976,16 @@ class CodexOturum(Oturum):
             self.yay({"ev": "bitti", "hata": str(e)})
             self.durum_ver("bos")
 
-    async def gonder(self, metin, ekler):
-        if self.yanki and self.yazili == "claude":
+    async def gonder(self, metin, ekler, sesle: bool = False):
+        """sesle: işi Gemini sesi verdi; yazılı mesajları yanıtlayana değil, doğrudan işi yapana gider."""
+        hedef = self.isci if sesle else self.yazili
+        if self.yanki and hedef != "codex":
             if self.durum == "calisiyor":
                 raise RuntimeError(_t("çalışan bir iş var; bitmesini bekle ya da durdur"))
-            if not self.sunucu and not shutil.which("claude"):
-                raise RuntimeError(_t("Claude Code kurulu değil"))
+            self._isci_hazir(hedef)
             self.tur_basi()
             self.durum_ver("calisiyor")
-            asyncio.create_task(self._claude_yazili(metin, ekler))
+            asyncio.create_task(self._dogrudan(metin, ekler, hedef, sesle))
             return
         await self._hazirla()
         if self.isci_notu and self.yanki:
@@ -9009,7 +9017,7 @@ class CodexOturum(Oturum):
             prm["model"] = self.model
         if self.effort:
             prm["effort"] = self.effort
-        if self.yanki and (self.yazili_model or self.yazili_effort):
+        if self.yanki and not sesle and (self.yazili_model or self.yazili_effort):
             # Yazılı mesajın kendi modeli; tur bitince ses ajanının modeline dönülür.
             if self.yazili_model:
                 prm["model"] = self.yazili_model
@@ -9160,6 +9168,8 @@ class CodexOturum(Oturum):
         ajan = ajan or (self.isci if self.isci in YARDIMCI_SINIFLARI else "claude")
         if ajan == "claude":
             model = model or ASISTAN_CLAUDE_MODELI
+        elif ajan == "gemini":
+            model = model or GEMINI_ISCI_MODELI
         y = self.yardimci
         if y and y.ajan != ajan:
             if y.durum == "calisiyor":
@@ -9173,23 +9183,33 @@ class CodexOturum(Oturum):
             y.model, y.effort = model, effort
         return y
 
-    async def _claude_yazili(self, metin: str, ekler: list[str]):
-        """Yankı'da yazılı mesaj doğrudan Claude'a: Codex hiç çalışmaz."""
+    def _isci_hazir(self, ajan: str):
+        """İşi yapacak ajan bu makinede çalışabilir mi; değilse ne yapılacağını söyleyen hata."""
+        if ajan == "gemini" and not gemini_anahtari():
+            raise RuntimeError(_t("Gemini API anahtarı yok: Ayarlar > Kimlikler'e GEMINI_API_KEY ekle"))
+        if self.sunucu:
+            return
+        if ajan == "gemini" and not shutil.which("opencode"):
+            raise RuntimeError(_t("Gemini'nin dosya düzenleyip komut çalıştırabilmesi için OpenCode gerekli: "
+                                  "Ayarlar > Ajanlar'dan kur. Giriş istemez, Gemini anahtarını kullanır."))
+        if ajan != "gemini" and not shutil.which(self.komut(ajan)):
+            raise RuntimeError(_t("{ad} kurulu değil", ad=ajanin_adi(ajan)))
+
+    async def _dogrudan(self, metin: str, ekler: list[str], ajan: str, sesle: bool = False):
+        """Yankı'da iş doğrudan işçiye (Claude, Gemini, OpenCode, agy): Codex hiç çalışmaz."""
         y = self.yardimci
         hata = None
         try:
-            # seçilmediyse işi yapan Claude'un modeli ve gücü
-            isci_claude = self.isci == "claude"  # işçinin modeli yalnız işçi de Claude'sa geçerli
-            y = await self._yardimci_al(self.yazili_model or (self.claude_model if isci_claude else None),
-                                        self.yazili_effort if self.yazili_model else
-                                        (self.yazili_effort or (self.claude_effort if isci_claude else None)),
-                                        ajan="claude")
+            model, effort = (None, None) if sesle else (self.yazili_model, self.yazili_effort)
+            if self.isci == ajan and not model:  # seçilmediyse işi yapanın modeli ve gücü
+                model, effort = self.claude_model, effort or self.claude_effort
+            y = await self._yardimci_al(model, effort, ajan=ajan)
             if ekler:
                 metin += _t("\n\nEkler (Read aracıyla bakabilirsin):\n") + "\n".join(f"- {e}" for e in ekler)
             y.dogrudan = True
             sonuc = await y.sor(metin)
             if self.ses:
-                y._sese_bildir(_t("Claude yazılı işi bitirdi: {sonuc}", sonuc=kisa(sonuc, 300)))
+                y._sese_bildir(_t("{ad} yazılı işi bitirdi: {sonuc}", ad=y.ad, sonuc=kisa(sonuc, 300)))
         except Exception as e:
             hata = str(e)
         finally:
@@ -9210,8 +9230,7 @@ class CodexOturum(Oturum):
             soru = str((prm.get("arguments") or {}).get("soru") or "").strip()
             if not soru:
                 raise RuntimeError(_t("soru boş"))
-            if not self.sunucu and not shutil.which(self.komut(self.isci)):
-                raise RuntimeError(_t("{ad} kurulu değil", ad=isci_adi(self)))
+            self._isci_hazir(self.isci)
             y = await self._yardimci_al(self.claude_model, self.claude_effort)
             metin, basari = await y.sor(soru), True
         except Exception as e:
@@ -9634,6 +9653,49 @@ async def opencode_modelleri() -> list[dict]:
         liste.append({"id": kimlik, "ad": model, "aciklama": saglayici, "effortlar": [],
                       "varsayilan_effort": None})
     _OPENCODE_MODELLER = (simdi(), liste)
+    return liste
+
+
+# Yankı'da işi Gemini API ile yapan model: seçilmemişse Google'ın "en yeni Flash" takma adı.
+GEMINI_ISCI_MODELI = os.environ.get("ATOLYE_GEMINI_ISCI_MODELI") or "google/gemini-flash-latest"
+_GEMINI_MODELLER: tuple[float, list] | None = None
+
+
+def gemini_model_listesi(satirlar: list[str]) -> list[dict]:
+    """`opencode models google` satırlarından iş yapabilenler: ses, görüntü ve araştırma modelleri elenir."""
+    liste = []
+    for kimlik in satirlar:
+        model = kimlik.strip().removeprefix("google/")
+        if not re.fullmatch(r"gemini-[\w.-]+", model) or re.search(
+                r"tts|image|embedding|live|translate|audio|customtools|computer-use|omni", model):
+            continue
+        yeni = model.endswith("-latest")
+        ad = " ".join(p.capitalize() for p in model.removesuffix("-latest").split("-"))
+        liste.append({"id": f"google/{model}", "ad": f"{ad} ({_t('en yeni')})" if yeni else ad,
+                      "aciklama": "Gemini API", "effortlar": [], "varsayilan_effort": None})
+
+    def sira(m):
+        sayi = re.search(r"-(\d+(?:\.\d+)?)", m["id"])
+        return (not m["id"].endswith("-latest"), -float(sayi.group(1)) if sayi else 0, m["id"])
+    liste.sort(key=sira)
+    for m in liste:
+        m["varsayilan"] = m["id"] == GEMINI_ISCI_MODELI
+    return liste
+
+
+async def gemini_modelleri() -> list[dict]:
+    global _GEMINI_MODELLER
+    if _GEMINI_MODELLER and simdi() - _GEMINI_MODELLER[0] < 600:
+        return _GEMINI_MODELLER[1]
+    yol = shutil.which("opencode")
+    if not yol:
+        return gemini_model_listesi([GEMINI_ISCI_MODELI])
+    # OpenCode listeyi yalnız bir anahtar varken gösterir; listelerken anahtar kullanılmaz
+    kod, out, _ = await calistir([yol, "models", "google"], sure=60, ortam={"GEMINI_API_KEY": "liste"})
+    liste = gemini_model_listesi(ANSI.sub("", out).splitlines()) if kod == 0 else []
+    if not liste:
+        return gemini_model_listesi([GEMINI_ISCI_MODELI])
+    _GEMINI_MODELLER = (simdi(), liste)
     return liste
 
 
@@ -10392,9 +10454,7 @@ def gemini_anahtari() -> str | None:
 
 
 def gemini_tanitimi(o: "Oturum", dil: str | None, sesle_onay: bool) -> str:
-    ajan = ajanin_adi(o.ajan)
-    if o.yanki and o.isci != "codex":
-        ajan = _t("{ajan} (işi {isci} yapar)", ajan=ajan, isci=isci_adi(o))
+    ajan = isci_adi(o) if o.yanki else ajanin_adi(o.ajan)  # Yankı'da iş araya Codex girmeden işçiye gider
     metin = (
         _t("Adın Yankı. Atölye uygulamasında kullanıcıyla sesli konuşuyorsun. ")
         + _t(SES_DILLERI.get(dil or "tr", SES_DILLERI["tr"]))
@@ -10526,6 +10586,28 @@ class OpencodeYardimci(_AcpYardimci, OpencodeOturum):
         self._yardimci_kur(ana)
 
 
+class GeminiYardimci(_AcpYardimci, OpencodeOturum):
+    """Gemini API ile işi yapan: araçları OpenCode'dan, modeli kullanıcının Gemini anahtarıyla Google'dan."""
+
+    def __init__(self, ana: "CodexOturum"):
+        super().__init__(ana.k, self._acp_yardimci_veri(ana, "gemini"))
+        self._yardimci_kur(ana)
+
+    def _ek_ortam(self) -> dict[str, str]:
+        a = gemini_anahtari()
+        return {"GEMINI_API_KEY": a, "GOOGLE_GENERATIVE_AI_API_KEY": a} if a and not self.sunucu else {}
+
+    async def _oturum_ayarla(self):
+        # Model açılamazsa OpenCode kendi varsayılanına (başka bir şirketin modeline) düşerdi: iş ona gitmesin.
+        try:
+            await self._rpc("session/set_config_option",
+                            {"sessionId": self.sid, "configId": "model", "value": self.model})
+        except RuntimeError as e:
+            await Oturum.kapat(self)
+            raise RuntimeError(_t("Gemini modeli açılamadı ({model}): {e}", model=self.model, e=e)) from None
+        await super()._oturum_ayarla()
+
+
 class AgyYardimci(_AcpYardimci, AcpOturum):
     def __init__(self, ana: "CodexOturum"):
         super().__init__(ana.k, self._acp_yardimci_veri(ana, "agy"))
@@ -10533,7 +10615,7 @@ class AgyYardimci(_AcpYardimci, AcpOturum):
 
 
 YARDIMCI_SINIFLARI: dict[str, type] = {"claude": ClaudeYardimci, "opencode": OpencodeYardimci,
-                                       "agy": AgyYardimci}
+                                       "agy": AgyYardimci, "gemini": GeminiYardimci}
 ISCILER = ("codex", *YARDIMCI_SINIFLARI)
 
 
@@ -13638,6 +13720,8 @@ class Kopru:
             return await agy_modelleri()
         if ajan == "opencode":
             return await opencode_modelleri()
+        if ajan == "gemini":
+            return await gemini_modelleri()
         if ajan != "codex":
             return []
         if self._codex_modelleri and simdi() - self._codex_modelleri[0] < 600:
@@ -14403,7 +14487,9 @@ class Kopru:
                 hafiza = ""
             ajana = hafiza + self.telefon_adb_notu(o) + metin  # sohbette görünmez, yalnız ajana gider
             if o.inceleme_acik() and not m.get("_ic"):
-                await o.gonder(inceleme_notu(o) + ajana, ekler)
+                ajana = inceleme_notu(o) + ajana
+            if m.get("sesle") and isinstance(o, CodexOturum):
+                await o.gonder(ajana, ekler, sesle=True)
             else:
                 await o.gonder(ajana, ekler)
             return {}
@@ -14466,7 +14552,7 @@ class Kopru:
             for k in ("claude_model", "claude_effort", "yazili_model", "yazili_effort"):
                 if k in m:
                     setattr(o, k, (m.get(k) or "").strip() or None)
-            if m.get("yazili") in ("claude", "codex"):
+            if m.get("yazili") in ISCILER:
                 o.yazili = m["yazili"]
             if m.get("durum_notu") in ("kapali", "onemli", "hepsi"):
                 o.durum_notu = m["durum_notu"]
@@ -18026,7 +18112,6 @@ EN = {
     "Bu sohbette işi sen yapıyorsun; claude_sor kapalı": "You do the work in this chat; claude_sor is off",
     "{ad} kurulu değil": "{ad} is not installed",
     "İş: {ad}": "Task: {ad}",
-    "{ajan} (işi {isci} yapar)": "{ajan} ({isci} does the work)",
     "Adın Yankı. Atölye uygulamasında kullanıcıyla sesli konuşuyorsun. ":
         "Your name is Yankı. You are talking with the user by voice in the Atölye app. ",
     " Kısa ve doğal konuş; kod, dosya yolu ya da uzun çıktı okuma, özetle. Bu sohbetin ajanı {ajan}. "
@@ -18188,7 +18273,13 @@ EN = {
     "yok": "none",
     " · araçlar: {mcp}": " · tools: {mcp}",
     " · LifeOS MCP bulunamadı": " · LifeOS MCP not found",
-    "Claude yazılı işi bitirdi: {sonuc}": "Claude finished the written task: {sonuc}",
+    "{ad} yazılı işi bitirdi: {sonuc}": "{ad} finished the written task: {sonuc}",
+    "Gemini'nin dosya düzenleyip komut çalıştırabilmesi için OpenCode gerekli: "
+    "Ayarlar > Ajanlar'dan kur. Giriş istemez, Gemini anahtarını kullanır.":
+        "Gemini needs OpenCode to edit files and run commands: install it in Settings > Agents. "
+        "It needs no sign-in; it uses your Gemini key.",
+    "Gemini modeli açılamadı ({model}): {e}": "Could not open the Gemini model ({model}): {e}",
+    "en yeni": "latest",
     "bilinmeyen araç: {tool}": "unknown tool: {tool}",
     "Claude bu sohbette kapalı; işi kendin yap": "Claude is disabled in this chat; do the work yourself",
     "soru boş": "the question is empty",

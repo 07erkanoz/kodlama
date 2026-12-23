@@ -89,16 +89,29 @@ const Map<String, String> enSehirGorev = {
   'Değiştirilemedi: {e}': 'Could not change: {e}',
   'Sen konuşursun → Codex dinler, işi yapar, söyler.':
       'You speak → Codex listens, does the work, replies.',
-  'Sen konuşursun → Codex dinler → Claude yapar → Codex söyler. Yazdıkların doğrudan Claude\'a gider.': 'You speak → Codex listens → Claude does the work → Codex replies. What you type goes straight to Claude.',
   'Sesle istenen işi {a}, yazdıklarını {b} yapar.':
       '{a} handles voice requests, {b} handles typed messages.',
   'Kim ne yapsın': 'Who does what',
   'Hepsi Codex': 'All Codex',
+  'Hepsi Gemini': 'All Gemini',
+  'Gemini API hem konuşur hem işi yapar hem yazdıklarını yanıtlar. Codex ve Claude kotası harcanmaz.':
+      'The Gemini API talks, does the work and answers what you type. No Codex or Claude quota is used.',
+  '{ses} konuşur, {a} çalışır': '{ses} talks, {a} works',
+  'Sesle ve yazıyla istediğin işi {a} yapar.': '{a} does what you ask by voice or text.',
+  'İşi Gemini API yapar; Gemini anahtarın kullanılır.':
+      'The Gemini API does the work, using your Gemini key.',
+  'Sen konuşursun → Gemini dinler, işi yapar, söyler.':
+      'You speak → Gemini listens, does the work, replies.',
+  'Sen konuşursun → {ses} dinler → {a} yapar → {ses} söyler.':
+      'You speak → {ses} listens → {a} does the work → {ses} replies.',
+  'Yazdıklarını da {a} yapar.': '{a} also handles what you type.',
+  'Yazdıklarını yanıtlar': 'Answers what you type',
+  'Ses açıkken işi yapanın durumunu söylesin': 'While voice is on, tell me how the worker is doing',
+  'Yok: Gemini için gerekli': 'Missing: needed for Gemini',
+  'Yankı · Hepsi Gemini': 'Yankı · All Gemini',
+  'En yeni Gemini Flash': 'The latest Gemini Flash',
   'Codex hem konuşur hem işi yapar. En az kota.':
       'Codex both talks and does the work. Uses the least quota.',
-  'Codex konuşur, Claude çalışır': 'Codex talks, Claude works',
-  'Sesle ve yazıyla istediğin işi Claude yapar.':
-      'Claude does what you ask by voice or text.',
   'Karışık': 'Mixed',
   'Ayrıntısı Gelişmiş\'te.': 'Details under Advanced.',
   'Modeller': 'Models',
@@ -128,8 +141,6 @@ const Map<String, String> enSehirGorev = {
   'Boş bırakırsan yukarıdaki {a} modeli':
       'Leave empty to use the {a} model above',
   'Yankı · yazılı mesajlar': 'Yankı · typed messages',
-  'Ses açıkken Claude\'un durumunu söylesin':
-      'Speak Claude\'s status while voice is on',
   'Hayır': 'No',
   'Önemli anlar': 'Key moments',
   'Her adım': 'Every step',
@@ -250,7 +261,6 @@ const Map<String, String> enSehirGorev = {
   'Sesli konuşma karşı taraftan kapandı ({neden}).':
       'The voice conversation was closed by the other side ({neden}).',
   'Yankı · Hepsi Codex': 'Yankı · All Codex',
-  'Yankı · Claude çalışır': 'Yankı · Claude works',
   'Yankı · Karışık': 'Yankı · Mixed',
   // Gemini Live sesi ve Yankı'nın işçileri
   'Gemini zamanında cevap vermedi. Biraz sonra yeniden dene.':
@@ -285,14 +295,10 @@ const Map<String, String> enSehirGorev = {
   'aistudio.google.com/apikey adresinden alırsın. Bu cihazın köprüsünde saklanır; telefona ya da Google dışında bir yere gitmez.':
       "Get it at aistudio.google.com/apikey. It's kept in this device's bridge and goes nowhere but Google.",
   'Kayıtlı (bu cihazın köprüsünde)': "Saved (in this device's bridge)",
-  'Yok: Gemini sesi için gerekli': 'Missing: needed for the Gemini voice',
   "Codex'in sesi ChatGPT aboneliğinden düşer; yalnız Codex sohbetlerinde ve Yankı'da çalışır.":
       "Codex's voice counts against your ChatGPT subscription; it works only in Codex chats and Yankı.",
-  'Codex konuşur, OpenCode çalışır': 'Codex talks, OpenCode works',
   "İşi OpenCode'un seçtiğin modeli yapar; ücretsiz modeller de olur (ör. DeepSeek Flash).":
       "The model you pick in OpenCode does the work; free models work too (e.g. DeepSeek Flash).",
-  'Sen konuşursun → Codex dinler → OpenCode yapar (ücretsiz modeller de) → Codex söyler.':
-      'You talk → Codex listens → OpenCode does it (free models too) → Codex tells you.',
   'Dinler ve işi {a} anlatır; düşük güç yeter': 'Listens and explains the task to {a}; low effort is enough',
   "Claude'a": 'Claude',
   '{a} ajanına': 'the {a} agent',

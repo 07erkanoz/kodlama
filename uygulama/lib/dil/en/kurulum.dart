@@ -162,8 +162,7 @@ const Map<String, String> enKurulum = {
   'Tamamla': 'Finish',
   'Girişin bekleniyor…': 'Waiting for you to sign in…',
   'Başlatılamadı: {e}': 'Could not start: {e}',
-  'Codex sesle konuşur; rolleri sen seçersin':
-      'Codex talks by voice; you choose the roles',
+  'Sesle konuş; rolleri sen seçersin': 'Talk by voice; you choose the roles',
   'Yeni Yankı ve Asistan oturumlarının seçimleri':
       'Choices for new Yankı and Assistant sessions',
   'Yeni proje': 'New project',

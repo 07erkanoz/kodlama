@@ -1,8 +1,8 @@
 import '../dil/dil.dart';
 import '../servis/ayarlar.dart';
 
-/// Yankı modunun rolleri ve seçimleri. Ses her zaman Codex'tir; geri kalan
-/// her rolün ajanı, modeli ve düşünme gücü ayrı seçilir.
+/// Yankı modunun rolleri ve seçimleri. Sesi Codex ya da Gemini taşır
+/// (Ayarlar.sesKaynagi); her rolün ajanı, modeli ve düşünme gücü ayrı seçilir.
 class YankiSecimi {
   const YankiSecimi({
     this.ajanModel,
@@ -19,12 +19,14 @@ class YankiSecimi {
   /// Ses ajanı: sesin işi devrettiği Codex (oturumun kendi modeli).
   final String? ajanModel, ajanEffort;
 
-  /// Sesle istenen işi yapan: 'codex' (ses ajanı), 'claude', 'opencode' ya
-  /// da 'agy'. [claudeModel] ve [claudeEffort] işi yapanın modelidir.
+  /// Sesle istenen işi yapan: 'codex' (ses ajanı), 'claude', 'opencode',
+  /// 'agy' ya da 'gemini' (Gemini API). [claudeModel] ve [claudeEffort] işi
+  /// yapanın modelidir.
   final String isci;
   final String? claudeModel, claudeEffort;
 
-  /// Yazılı mesajları yanıtlayan: 'codex' ya da 'claude' (Codex'e uğramaz).
+  /// Yazılı mesajları yanıtlayan: 'codex' ya da öteki işçilerden biri
+  /// (Codex'e uğramaz).
   final String yazili;
   final String? yaziliModel, yaziliEffort;
 
@@ -90,23 +92,31 @@ class YankiSecimi {
     'durum_notu': durumNotu,
   };
 
-  /// Çipte görünen kısa özet.
-  String get ozet => isci == 'codex' && yazili == 'codex'
-      ? tx('Yankı · Hepsi Codex')
-      : isci == 'claude' && yazili == 'claude'
-      ? tx('Yankı · Claude çalışır')
-      : isci == 'opencode' || isci == 'agy'
-      ? tx('Yankı · {a} çalışır', {'a': isciAdi(isci)})
-      : tx('Yankı · Karışık');
+  /// Kim ne yapıyor: hepsi aynı ajansa onun adı, yoksa 'karisik'.
+  /// OpenCode kartı yazıyı Codex'te bırakabilir (eski kayıtlar).
+  String get duzen =>
+      isci == yazili || (isci == 'opencode' && yazili == 'codex')
+      ? isci
+      : 'karisik';
+
+  /// Çipte görünen kısa özet; [gemini]: sesi Gemini taşıyor.
+  String ozet({bool gemini = false}) {
+    if (duzen == 'karisik') return tx('Yankı · Karışık');
+    if (isci == (gemini ? 'gemini' : 'codex')) {
+      return gemini ? tx('Yankı · Hepsi Gemini') : tx('Yankı · Hepsi Codex');
+    }
+    return tx('Yankı · {a} çalışır', {'a': isciAdi(isci)});
+  }
 }
 
 /// Yankı'da işi yapabilenler.
-const yankiIscileri = ['codex', 'claude', 'opencode', 'agy'];
+const yankiIscileri = ['codex', 'claude', 'gemini', 'opencode', 'agy'];
 
 String isciAdi(String isci) => switch (isci) {
   'claude' => 'Claude',
   'opencode' => 'OpenCode',
   'agy' => 'Antigravity',
+  'gemini' => 'Gemini',
   _ => 'Codex',
 };
 

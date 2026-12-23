@@ -249,6 +249,7 @@ List<AyarBolumu> ajanAyarBolumleri({
             'claude' => tx('Claude ayarlarındaki model'),
             'agy' => tx('Antigravity ayarlarındaki model'),
             'opencode' => tx('OpenCode ayarlarındaki model'),
+            'gemini' => tx('En yeni Gemini Flash'),
             _ => tx('Codex ayarlarındaki model'),
           },
           true,

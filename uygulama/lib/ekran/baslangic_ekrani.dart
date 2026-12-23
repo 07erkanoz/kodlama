@@ -175,7 +175,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
     }
   }
 
-  /// Yankı modu yalnız Codex'le (ses Codex'tir) ve köprü destekliyorsa.
+  /// Yankı modu yalnız Codex seçiliyken ve köprü destekliyorsa.
   bool _yankiAcik(String? ajan) =>
       ajan == 'codex' && c.ayarlar.yanki && c.yetenek('asistan');
 
@@ -186,7 +186,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
       FilterChip(
         avatar: const Icon(Icons.graphic_eq_rounded, size: 16),
         label: const Text('Yankı'),
-        tooltip: tx('Codex sesle konuşur; rolleri sen seçersin'),
+        tooltip: tx('Sesle konuş; rolleri sen seçersin'),
         selected: a.yanki,
         visualDensity: VisualDensity.compact,
         onSelected: (v) => setState(() => a.yanki = v),

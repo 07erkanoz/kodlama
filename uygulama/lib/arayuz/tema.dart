@@ -226,6 +226,7 @@ abstract final class Tema {
     'claude' => const Color(0xFFD97757),
     'agy' => const Color(0xFF5B8DEF),
     'opencode' => const Color(0xFFB8BCC6),
+    'gemini' => const Color(0xFF8E75F0),
     _ => const Color(0xFF10A37F),
   };
 }
