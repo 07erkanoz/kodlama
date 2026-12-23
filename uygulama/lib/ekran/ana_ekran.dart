@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../arayuz/yazi_boyutu.dart';
 import '../arayuz/baglanti_seridi.dart';
 import '../arayuz/kilit_kapisi.dart';
 import '../arayuz/kota_dugmesi.dart';
@@ -359,6 +360,7 @@ AppBar _ustCubukIci(
           icon: const Icon(Icons.more_horiz),
           onSelected: (v) async {
             if (v == 'yeni') c.baslangica();
+            if (v == 'yazi') await yaziBoyutuAc(context, c);
             if (v == 'terminal') {
               Navigator.of(context).push(
                 MaterialPageRoute(
@@ -434,6 +436,7 @@ AppBar _ustCubukIci(
                 value: 'catal',
                 child: Text(tx('Buradan çatalla (kopya sohbet)')),
               ),
+            PopupMenuItem(value: 'yazi', child: Text(tx('Yazı boyutu'))),
             PopupMenuItem(value: 'sil', child: Text(tx('Oturumu sil'))),
           ],
         ),
@@ -448,11 +451,14 @@ Widget _govde(Calisma c, {void Function(String)? dosyaAc}) {
   final s = c.secili;
   final icerik = s == null
       ? BaslangicEkrani(calisma: c)
-      : SohbetGorunumu(
-          key: ValueKey(s.id),
-          calisma: c,
-          sohbet: s,
-          dosyaAc: dosyaAc,
+      : SohbetYazisi(
+          oran: c.ayarlar.sohbetYazisi,
+          child: SohbetGorunumu(
+            key: ValueKey(s.id),
+            calisma: c,
+            sohbet: s,
+            dosyaAc: dosyaAc,
+          ),
         );
   // Başka makinelerden gelen onaylar üstte (yalnız birden çok makine varken).
   if (c.makineListesi.length < 2) return icerik;

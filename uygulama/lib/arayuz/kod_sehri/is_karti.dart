@@ -290,6 +290,7 @@ class _Icerik {
       'codex' => 'Codex',
       'agy' => 'Antigravity',
       'opencode' => 'OpenCode',
+      'gemini' => 'Gemini',
       _ => i.ajan,
     };
     final model = i.model == null || i.model!.isEmpty ? '' : ' · ${i.model}';

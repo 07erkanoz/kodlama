@@ -8,6 +8,7 @@ import '../../model/sesli_konusma.dart';
 import '../../model/yanki_secimi.dart';
 import '../ajan_ayarlari.dart';
 import '../ayar_paneli.dart';
+import '../gemini_anahtari.dart';
 import 'yanki_figur.dart';
 
 export '../../model/yanki_secimi.dart';
@@ -141,63 +142,8 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
   }
 
   Future<void> _geminiAnahtariGir() async {
-    final alan = TextEditingController();
-    final v = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tx('Gemini API anahtarı')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              tx(
-                'aistudio.google.com/apikey adresinden alırsın. Bu cihazın '
-                'köprüsünde saklanır; telefona ya da Google dışında bir yere gitmez.',
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: alan,
-              autofocus: true,
-              obscureText: true,
-              enableSuggestions: false,
-              autocorrect: false,
-              decoration: InputDecoration(labelText: tx('Anahtar')),
-              onSubmitted: (v) => Navigator.pop(context, v.trim()),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(tx('Vazgeç')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, alan.text.trim()),
-            child: Text(tx('Kaydet')),
-          ),
-        ],
-      ),
-    );
-    alan.dispose();
-    if (v == null || v.isEmpty || !mounted) return;
-    try {
-      final r = await widget.calisma.istemci.iste('kimlik_ayarla', {
-        'anahtar': 'GEMINI_API_KEY',
-        'deger': v,
-      });
-      if (!mounted) return;
-      setState(
-        () => _geminiAnahtari = ((r['anahtarlar'] as List?) ?? const [])
-            .contains('GEMINI_API_KEY'),
-      );
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(tx('Kaydedilemedi: {e}', {'e': e}))),
-        );
-      }
+    if (await geminiAnahtariGir(context, widget.calisma)) {
+      await _geminiAnahtariniOku();
     }
   }
 

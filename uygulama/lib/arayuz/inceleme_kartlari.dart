@@ -14,6 +14,7 @@ String ajanaYonelme(String ajan) => Dil.ingilizce
         'codex' => "Codex'e",
         'agy' => "Antigravity'ye",
         'opencode' => "OpenCode'a",
+        'gemini' => "Gemini'ye",
         _ => ajan,
       };
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../arayuz/gemini_anahtari.dart';
 import '../arayuz/uzak_klasor_secici.dart';
 import '../arayuz/ajan_ayarlari.dart';
 import '../arayuz/mesaj_kutusu.dart';
@@ -109,7 +110,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
 
   List<String> get _kuruluAjanlar => [
     for (final a in c.ajanlar)
-      if (a['kurulu'] == true) a['ad'] as String,
+      if (ajanHazir(a)) a['ad'] as String,
   ];
 
   String? get _seciliProje {
@@ -123,6 +124,21 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
     final kurulu = _kuruluAjanlar;
     if (_ajan != null && kurulu.contains(_ajan)) return _ajan;
     return kurulu.isNotEmpty ? kurulu.first : null;
+  }
+
+  Future<void> _ajanSec(String v) async {
+    final a = c.ajanlar.where((x) => x['ad'] == v).firstOrNull;
+    // Gemini seçildi ama anahtarı yok: seçince sorulur, girilince seçilir.
+    if (a?['api'] == true && a?['giris'] != true) {
+      if (!await geminiAnahtariGir(context, c) || !mounted) return;
+    }
+    setState(() {
+      if (v != _ajan) {
+        _model = null;
+        _effort = null;
+      }
+      _ajan = v;
+    });
   }
 
   Future<void> _gonder() async {
@@ -500,13 +516,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                         ajan: _AjanSecici(
                           ajanlar: c.ajanlar,
                           secili: ajan,
-                          sec: (v) => setState(() {
-                            if (v != _ajan) {
-                              _model = null;
-                              _effort = null;
-                            }
-                            _ajan = v;
-                          }),
+                          sec: _ajanSec,
                           kur: Termux.destekleniyor ? _ajanKur : null,
                         ),
                       ),
@@ -737,13 +747,14 @@ class _BolumBasligi extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
-    return Row(
+    // Dar ekranda ya da büyük yazıda düğmeler alta iner, taşmaz.
+    return OverflowBar(
+      alignment: MainAxisAlignment.spaceBetween,
       children: [
         Text(
           metin,
           style: t.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
         ),
-        const Spacer(),
         ?sag,
       ],
     );
@@ -970,7 +981,9 @@ class _AjanSecici extends StatelessWidget {
                 final kurulu = a['kurulu'] == true;
                 final on = ad == secili;
                 return Tooltip(
-                  message: kurulu
+                  message: kurulu && !ajanHazir(a)
+                      ? tx('Gemini API anahtarı gerekli')
+                      : kurulu
                       ? '${ajanAdi(ad)} ${a['surum'] ?? ''}'.trim()
                       : tx('{ajan} kurulu değil', {'ajan': ajanAdi(ad)}),
                   child: GestureDetector(
@@ -998,7 +1011,7 @@ class _AjanSecici extends StatelessWidget {
                             : null,
                       ),
                       child: Opacity(
-                        opacity: kurulu ? 1 : .45,
+                        opacity: ajanHazir(a) ? 1 : .45,
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [

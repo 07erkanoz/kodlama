@@ -94,10 +94,10 @@ const Map<String, String> enSehirGorev = {
   'Kim ne yapsın': 'Who does what',
   'Hepsi Codex': 'All Codex',
   'Hepsi Gemini': 'All Gemini',
-  'Gemini API hem konuşur hem işi yapar hem yazdıklarını yanıtlar. Codex ve Claude kotası harcanmaz.':
-      'The Gemini API talks, does the work and answers what you type. No Codex or Claude quota is used.',
+  'Gemini API hem konuşur hem işi yapar hem yazdıklarını yanıtlar. Codex ve Claude kotası harcanmaz.': 'The Gemini API talks, does the work and answers what you type. No Codex or Claude quota is used.',
   '{ses} konuşur, {a} çalışır': '{ses} talks, {a} works',
-  'Sesle ve yazıyla istediğin işi {a} yapar.': '{a} does what you ask by voice or text.',
+  'Sesle ve yazıyla istediğin işi {a} yapar.':
+      '{a} does what you ask by voice or text.',
   'İşi Gemini API yapar; Gemini anahtarın kullanılır.':
       'The Gemini API does the work, using your Gemini key.',
   'Sen konuşursun → Gemini dinler, işi yapar, söyler.':
@@ -106,7 +106,8 @@ const Map<String, String> enSehirGorev = {
       'You speak → {ses} listens → {a} does the work → {ses} replies.',
   'Yazdıklarını da {a} yapar.': '{a} also handles what you type.',
   'Yazdıklarını yanıtlar': 'Answers what you type',
-  'Ses açıkken işi yapanın durumunu söylesin': 'While voice is on, tell me how the worker is doing',
+  'Ses açıkken işi yapanın durumunu söylesin':
+      'While voice is on, tell me how the worker is doing',
   'Yok: Gemini için gerekli': 'Missing: needed for Gemini',
   'Yankı · Hepsi Gemini': 'Yankı · All Gemini',
   'En yeni Gemini Flash': 'The latest Gemini Flash',
@@ -277,29 +278,28 @@ const Map<String, String> enSehirGorev = {
   'Karar izin, hep ya da red olmalı.': 'The decision must be izin, hep or red.',
   'Onay iletildi.': 'Approval sent.',
   'bilinmeyen araç: {ad}': 'unknown tool: {ad}',
-  'Bu sohbete sesle iş verilemiyor.': 'Tasks cannot be given to this chat by voice.',
+  'Bu sohbete sesle iş verilemiyor.':
+      'Tasks cannot be given to this chat by voice.',
   '[Atölye] Onay bekliyor: {a} — {o}. Kullanıcıya kısaca söyle.':
       '[Atölye] Approval waiting: {a} — {o}. Tell the user briefly.',
-  '[Atölye] İş hatayla bitti: {h}': '[Atölye] The task ended with an error: {h}',
-  '[Atölye] İş bitti. Ajanın son mesajı (kullanıcıya iki üç cümleyle özetle): {m}':
-      "[Atölye] The task is done. The agent's last message (summarise it for the user in two or three sentences): {m}",
-  '[Atölye] Sıradaki iş verilemedi: {e}': '[Atölye] Could not hand over the next task: {e}',
+  '[Atölye] İş hatayla bitti: {h}':
+      '[Atölye] The task ended with an error: {h}',
+  '[Atölye] İş bitti. Ajanın son mesajı (kullanıcıya iki üç cümleyle özetle): {m}': "[Atölye] The task is done. The agent's last message (summarise it for the user in two or three sentences): {m}",
+  '[Atölye] Sıradaki iş verilemedi: {e}':
+      '[Atölye] Could not hand over the next task: {e}',
   'Ajan çalışıyor': 'Agent working',
   'Yankı · {a} çalışır': 'Yankı · {a} works',
   'erkek': 'male',
   'Sesi kim taşısın': 'Who carries the voice',
   'Codex sesi': 'Codex voice',
-  'Gemini dinler ve konuşur, işi bu sohbetin ajanına verir, bitince sonucu söyler. Her sohbette çalışır; ücretsiz katmanı var. Sen susarken ses gönderilmez.':
-      "Gemini listens and talks, hands the work to this chat's agent and tells you the result when it's done. Works in every chat; has a free tier. Nothing is sent while you're silent.",
+  'Gemini dinler ve konuşur, işi bu sohbetin ajanına verir, bitince sonucu söyler. Her sohbette çalışır; ücretsiz katmanı var. Sen susarken ses gönderilmez.': "Gemini listens and talks, hands the work to this chat's agent and tells you the result when it's done. Works in every chat; has a free tier. Nothing is sent while you're silent.",
   'Gemini API anahtarı': 'Gemini API key',
-  'aistudio.google.com/apikey adresinden alırsın. Bu cihazın köprüsünde saklanır; telefona ya da Google dışında bir yere gitmez.':
-      "Get it at aistudio.google.com/apikey. It's kept in this device's bridge and goes nowhere but Google.",
+  'aistudio.google.com/apikey adresinden alırsın. Bu cihazın köprüsünde saklanır; telefona ya da Google dışında bir yere gitmez.': "Get it at aistudio.google.com/apikey. It's kept in this device's bridge and goes nowhere but Google.",
   'Kayıtlı (bu cihazın köprüsünde)': "Saved (in this device's bridge)",
-  "Codex'in sesi ChatGPT aboneliğinden düşer; yalnız Codex sohbetlerinde ve Yankı'da çalışır.":
-      "Codex's voice counts against your ChatGPT subscription; it works only in Codex chats and Yankı.",
-  "İşi OpenCode'un seçtiğin modeli yapar; ücretsiz modeller de olur (ör. DeepSeek Flash).":
-      "The model you pick in OpenCode does the work; free models work too (e.g. DeepSeek Flash).",
-  'Dinler ve işi {a} anlatır; düşük güç yeter': 'Listens and explains the task to {a}; low effort is enough',
+  "Codex'in sesi ChatGPT aboneliğinden düşer; yalnız Codex sohbetlerinde ve Yankı'da çalışır.": "Codex's voice counts against your ChatGPT subscription; it works only in Codex chats and Yankı.",
+  "İşi OpenCode'un seçtiğin modeli yapar; ücretsiz modeller de olur (ör. DeepSeek Flash).": "The model you pick in OpenCode does the work; free models work too (e.g. DeepSeek Flash).",
+  'Dinler ve işi {a} anlatır; düşük güç yeter':
+      'Listens and explains the task to {a}; low effort is enough',
   "Claude'a": 'Claude',
   '{a} ajanına': 'the {a} agent',
   'İşi yapar: düzenler, üretir, bilgisayarı ve telefonu kullanır':
@@ -308,4 +308,16 @@ const Map<String, String> enSehirGorev = {
   'Gemini Live modeli': 'Gemini Live model',
   'Boş: köprünün varsayılanı': "Empty: the bridge's default",
   'Ör. gemini-live-1.': 'E.g. gemini-live-1.',
+  'Sohbet yazı boyutu': 'Chat text size',
+  'Yazı boyutu': 'Text size',
+  'Yazıyı küçült': 'Smaller text',
+  'Yazıyı büyüt': 'Larger text',
+  'Sohbette yazılar bu boyutta görünür.': 'Chat text will appear at this size.',
+  'Kurulum istemez; işi kendi API anahtarınla yapar':
+      'Nothing to install; works with your own API key',
+  'Anahtarı değiştir': 'Change key',
+  'Anahtar gir': 'Enter key',
+  'Gemini API anahtarı gerekli': 'Gemini API key needed',
+  'Anahtar kayıtlı': 'Key saved',
+  'Anahtar yok': 'No key',
 };

@@ -2942,15 +2942,21 @@ class _BittiSatiriState extends State<_BittiSatiri> {
               ),
             ),
           if (widget.incelet != null)
-            TextButton.icon(
-              onPressed: widget.incelet,
-              style: TextButton.styleFrom(
-                foregroundColor: r.onSurfaceVariant,
-                visualDensity: VisualDensity.compact,
-                textStyle: t.textTheme.labelMedium,
+            Flexible(
+              child: TextButton.icon(
+                onPressed: widget.incelet,
+                style: TextButton.styleFrom(
+                  foregroundColor: r.onSurfaceVariant,
+                  visualDensity: VisualDensity.compact,
+                  textStyle: t.textTheme.labelMedium,
+                ),
+                icon: const Icon(Icons.rate_review_outlined, size: 16),
+                label: Text(
+                  widget.inceletEtiketi,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-              icon: const Icon(Icons.rate_review_outlined, size: 16),
-              label: Text(widget.inceletEtiketi),
             ),
           if (oge.maliyet != null && !kopyalanir)
             Padding(

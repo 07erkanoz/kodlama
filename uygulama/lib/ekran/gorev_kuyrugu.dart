@@ -253,7 +253,7 @@ class _GorevPenceresiState extends State<_GorevPenceresi> {
 
   List<String> get _kurulu => [
     for (final a in widget.calisma.ajanlar)
-      if (a['kurulu'] == true) a['ad'] as String,
+      if (ajanHazir(a)) a['ad'] as String,
   ];
 
   @override

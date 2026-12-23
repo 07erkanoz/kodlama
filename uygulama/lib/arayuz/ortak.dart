@@ -13,6 +13,10 @@ const monospace = TextStyle(
   fontFamilyFallback: ['JetBrains Mono', 'DejaVu Sans Mono', 'Roboto Mono'],
 );
 
+/// Ajana iş verilebilir mi: kurulu; anahtarla çalışansa anahtarı da var.
+bool ajanHazir(Map<String, dynamic> a) =>
+    a['kurulu'] == true && (a['api'] != true || a['giris'] == true);
+
 String ajanAdi(String ajan) => switch (ajan) {
   'claude' => 'Claude Code',
   'codex' => 'Codex',

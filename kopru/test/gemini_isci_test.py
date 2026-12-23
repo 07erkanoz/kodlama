@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Yankı'da işi Gemini API ile yapan işçi: Codex'siz çalışır, kayıtlı anahtarı alır, model açılamazsa iş başka
-modele düşmez. Sahte `opencode`; gerçek anahtar ve ağ yok.
+"""Gemini API ajanı: tek başına oturum ve Yankı'da işçi. Sahte Google sunucusu; gerçek anahtar ve ağ yok,
+OpenCode ya da başka bir CLI kurulu değil.
 
 Kullanım: python kopru/test/gemini_isci_test.py
 """
@@ -10,123 +10,299 @@ import asyncio
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 G = Path(tempfile.mkdtemp(prefix="atolye-gemini-"))
-for x in ("ev/kayit", "kok/a", "bin", "bos"):
+for x in ("ev/kayit", "kok/a", "gecici"):
     (G / x).mkdir(parents=True)
+tempfile.tempdir = str(G / "gecici")  # sistemin geçici klasörü projeden sayılır; deneme klasörü sayılmasın
 for ad in ("GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY"):
     os.environ.pop(ad, None)
-YOL = os.environ["PATH"]
+
+ISTEKLER: list[dict] = []
+YANITLAR: list = []  # sıradaki yanıtlar: parça listesi, (kod, gövde) ya da ("yavas", saniye)
+
+
+class Google(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _ver(self, kod, govde: bytes, tur="application/json"):
+        self.send_response(kod)
+        self.send_header("Content-Type", tur)
+        self.end_headers()
+        self.wfile.write(govde)
+
+    def do_GET(self):
+        assert self.headers["x-goog-api-key"] == "deneme-anahtari"
+        ad = lambda a, **k: {"name": f"models/{a}", "supportedGenerationMethods": ["generateContent"], **k}
+        if "pageToken" not in self.path:
+            m = {"models": [ad("gemini-3.8-flash", displayName="Gemini 3.8 Flash", inputTokenLimit=1000000, thinking=True),
+                            ad("gemini-3.1-flash-tts-preview"), ad("gemini-embedding-2"), ad("gemini-4-live")],
+                 "nextPageToken": "x"}
+        else:
+            m = {"models": [ad("gemini-flash-latest"), ad("gemini-4-neon", displayName="Gemini Neon"), ad("lyria-3"),
+                            ad("gemini-3.8-flash-001"), ad("gemini-dusunmez", thinking=False),
+                            {"name": "models/gemini-9-baska", "supportedGenerationMethods": ["embedContent"]}]}
+        self._ver(200, json.dumps(m).encode())
+
+    def do_POST(self):
+        g = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        ISTEKLER.append({"yol": self.path, "anahtar": self.headers["x-goog-api-key"], **g})
+        y = YANITLAR.pop(0) if YANITLAR else [{"text": "tamam"}]
+        if isinstance(y, tuple) and y[0] != "yavas":
+            return self._ver(y[0], json.dumps(y[1]).encode())
+        if ":generateContent" in self.path:
+            return self._ver(200, json.dumps(y if isinstance(y, dict) else {
+                "candidates": [{"content": {"parts": y}, "finishReason": "STOP"}]}).encode())
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        if isinstance(y, tuple):
+            time.sleep(y[1])
+            y = [{"text": "geç"}]
+        bitis = "STOP"
+        for p in y:
+            if isinstance(p, str):
+                bitis = p
+                continue
+            self.wfile.write(b"data: " + json.dumps({"candidates": [{"content": {"role": "model", "parts": [p]}}]}).encode()
+                             + b"\r\n\r\n")
+        self.wfile.write(b"data: " + json.dumps({
+            "candidates": [{"content": {"role": "model", "parts": [{"text": ""}]}, "finishReason": bitis}],
+            "usageMetadata": {"promptTokenCount": 100, "cachedContentTokenCount": 40, "candidatesTokenCount": 10,
+                              "thoughtsTokenCount": 5, "totalTokenCount": 115}}).encode() + b"\r\n\r\n")
+
+
+sunucu = ThreadingHTTPServer(("127.0.0.1", 0), Google)
+threading.Thread(target=sunucu.serve_forever, daemon=True).start()
 os.environ.update(ATOLYE_EV=str(G / "ev"), ATOLYE_KOK=str(G / "kok"), HOME=str(G), ATOLYE_KIMLIK_YOK="1",
-                  PATH=f"{G / 'bin'}:/usr/bin:/bin")
+                  PATH="/usr/bin:/bin", ATOLYE_GEMINI_API=f"http://127.0.0.1:{sunucu.server_port}")
 spec = importlib.util.spec_from_file_location("atolye_kopru", Path(__file__).resolve().parent.parent / "atolye_kopru.py")
 k = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(k)
 
-SAHTE = f"""#!{sys.executable}
-import json, os, sys
-def yaz(m): print(json.dumps(m), flush=True)
-open({str(G / 'kayit')!r}, "a").write(json.dumps({{"arg": sys.argv[1:], "anahtar": os.environ.get("GEMINI_API_KEY")}}) + "\\n")
-if sys.argv[1] == "models":
-    print("google/gemini-3.8-flash\\ngoogle/gemini-4-neon\\ngoogle/gemini-flash-latest\\ngoogle/gemini-3.1-flash-tts-preview"
-          "\\ngoogle/gemini-embedding-2\\ngoogle/lyria-3-pro-preview\\ngoogle/gemini-3.1-flash-live-preview"); sys.exit()
-for satir in sys.stdin:
-    m = json.loads(satir); y, p = m.get("method"), m.get("params") or {{}}
-    open({str(G / 'kayit')!r}, "a").write(json.dumps({{"y": y, "p": p}}) + "\\n")
-    if y == "session/set_config_option" and p.get("value") == "google/yok":
-        yaz({{"jsonrpc": "2.0", "id": m["id"], "error": {{"code": 1, "message": "model yok"}}}}); continue
-    if y == "session/prompt":
-        yaz({{"jsonrpc": "2.0", "method": "session/update", "params": {{"update": {{"sessionUpdate": "agent_message_chunk",
-             "content": {{"text": "yaptım"}}}}}}}})
-    yaz({{"jsonrpc": "2.0", "id": m["id"], "result": {{"sessionId": "g1", "stopReason": "end_turn"}}}})
-"""
+# küçük bir MCP sunucusu: okuyan ve değiştiren birer araç
+(G / "mcp.py").write_text('''import json, sys
+for s in sys.stdin:
+    m = json.loads(s)
+    if "id" not in m: continue
+    y, p = m["method"], m.get("params") or {}
+    r = {"serverInfo": {"name": "d", "version": "1"}, "capabilities": {}, "protocolVersion": "2025-06-18"}
+    if y == "tools/list":
+        r = {"tools": [{"name": "kayit_listele", "description": "liste", "annotations": {"readOnlyHint": True},
+                        "inputSchema": {"$schema": "x", "type": "object", "properties": {}}},
+                       {"name": "kayit_sil", "description": "siler", "inputSchema": {"type": "object"}}]}
+    if y == "tools/call": r = {"content": [{"type": "text", "text": "MCP:" + p["name"]}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+''')
+(G / ".claude.json").write_text(json.dumps({"mcpServers": {"deneme": {"command": sys.executable,
+                                                                      "args": [str(G / "mcp.py")]}}}))
 
 
-def sahte_kur():
-    (G / "bin/opencode").write_text(SAHTE)
-    (G / "bin/opencode").chmod(0o755)
-
-
-def kayit() -> list[dict]:
-    f = G / "kayit"
-    r = [json.loads(s) for s in f.read_text().splitlines()] if f.exists() else []
-    f.unlink(missing_ok=True)
-    return r
+def cagri(ad, _imza=None, **args):
+    return {"functionCall": {"name": ad, "args": args, "id": f"c-{ad}"}, **({"thoughtSignature": _imza} if _imza else {})}
 
 
 async def main():
     kp = k.Kopru("t")
     olaylar: list[dict] = []
     kp.yayinla = olaylar.append
+    A = G / "kok/a"
+    (A / "oku.txt").write_text("bir\niki\nüç\n")
+    (A / "AGENTS.md").write_text("Proje kuralı: 42")
 
     async def iste(op, **m):
         return await kp.istek(None, {"op": op, **m})
 
-    async def bekle():
-        for _ in range(200):
-            if o.durum == "bos":
+    async def bekle(o, sart=None):
+        for _ in range(400):
+            if (sart() if sart else o.durum == "bos"):
                 return
             await asyncio.sleep(0.05)
         raise AssertionError("iş bitmedi")
 
-    async def hata(metin, **m):
-        try:
-            await iste("gonder", oturum=o.id, metin="merhaba", **m)
-        except RuntimeError as e:
-            assert metin in str(e), e
-            assert o.durum == "bos"
-            return
-        raise AssertionError("hata beklenirdi")
+    async def yolla(o, metin, *yanitlar, karar=None, **m):
+        """Gönderir, bitmesini bekler; onay çıkarsa karar verilir. Turun olaylarını döner."""
+        olaylar.clear()
+        ISTEKLER.clear()
+        YANITLAR[:] = yanitlar
+        await iste("gonder", oturum=o.id, metin=metin, **m)
+        if karar:
+            await bekle(o, lambda: any(e.get("ev") == "onay" for e in olaylar))
+            await iste("onay", oturum=o.id, rid=next(e["rid"] for e in olaylar if e.get("ev") == "onay"), karar=karar)
+        await bekle(o)
+        assert not YANITLAR, YANITLAR
+        return list(olaylar)
 
-    r = await iste("oturum_ac", ajan="codex", yanki=True, cwd=str(G / "kok/a"), isci="gemini", yazili="gemini")
-    o = kp.oturumlar[r["oturum"]["id"]]
-    assert (o.isci, o.yazili) == ("gemini", "gemini")
-    await hata("anahtarı yok")
+    def son(ev, liste=None):
+        return [e for e in (liste or olaylar) if e.get("ev") == ev]
+
+    def sonuclar(i=-1):
+        return [p["functionResponse"] for p in ISTEKLER[i]["contents"][-1]["parts"]]
+
+    # ajan listesi: kurulum istemez, anahtar yokken "giriş yok"
+    g = next(a for a in await kp.ajanlar() if a["ad"] == "gemini")
+    assert g["kurulu"] and not g["giris"], g
+    adlar = [m["id"] for m in (await iste("modeller", ajan="gemini"))["modeller"]]
+    assert adlar[0] == "gemini-flash-latest" and "gemini-4-neon" in adlar, "anahtarsız da model seçilebilir"
+
+    o = kp.oturumlar[(await iste("oturum_ac", ajan="gemini", cwd=str(A)))["oturum"]["id"]]
+    try:
+        await iste("gonder", oturum=o.id, metin="merhaba")
+        raise AssertionError("anahtarsız çalışmamalı")
+    except RuntimeError as e:
+        assert "anahtarı yok" in str(e) and o.durum == "bos", e
     await iste("kimlik_ayarla", anahtar="GEMINI_API_KEY", deger="deneme-anahtari")
-    await hata("OpenCode gerekli")
-    sahte_kur()
 
-    # yazılı iş: Codex hiç açılmaz, anahtar komut satırında değil ortamda
-    await iste("gonder", oturum=o.id, metin="dosyayı düzelt")
-    await bekle()
-    s = kayit()
-    assert o.surec is None and s[0]["anahtar"] == "deneme-anahtari" and "deneme-anahtari" not in json.dumps(s[0]["arg"]), s[0]
-    assert any(x.get("y") == "session/set_config_option" and x["p"]["value"] == k.GEMINI_ISCI_MODELI for x in s)
-    metinler = [e for e in olaylar if e.get("ev") == "metin"]
-    assert metinler and metinler[-1]["metin"] == "yaptım" and metinler[-1]["kaynak"] == "gemini", metinler
-    assert [e for e in olaylar if e.get("ev") == "bitti"][-1]["hata"] is None
-
-    # Gemini sesinin verdiği iş, yazıyı Codex yanıtlasa da doğrudan işi yapana gider
-    await iste("yanki_ayar", oturum=o.id, yazili="codex", claude_model="google/gemini-4-neon")
-    olaylar.clear()
-    await iste("gonder", oturum=o.id, metin="testleri çalıştır", sesle=True)
-    await bekle()
-    s = kayit()
-    assert o.surec is None and any(x.get("p", {}).get("value") == "google/gemini-4-neon" for x in s), s
-    assert "Gemini" in k.gemini_tanitimi(o, "tr", False)
-
-    # model açılamıyor: iş OpenCode'un varsayılan modeline gitmez
-    await iste("yanki_ayar", oturum=o.id, yazili="gemini", claude_model="google/yok")
-    olaylar.clear()
-    await iste("gonder", oturum=o.id, metin="merhaba")
-    await bekle()
-    assert not any(x.get("y") == "session/prompt" for x in kayit())
-    assert "google/yok" in [e for e in olaylar if e.get("ev") == "bitti"][-1]["hata"], olaylar
-
-    # model listesi: yalnız iş yapabilenler, en yeni önce, varsayılanı işaretli
+    # modeller: yalnız iş yapabilenler, sayfalar birleşir, düşünme düzeyleri modele göre
     m = (await iste("modeller", ajan="gemini"))["modeller"]
-    assert [x["ad"] for x in m] == ["Gemini Flash (en yeni)", "Gemini 4 Neon", "Gemini 3.8 Flash"], m
-    assert [x["id"] for x in m if x["varsayilan"]] == [k.GEMINI_ISCI_MODELI]
-    assert all(x["anahtar"] != "deneme-anahtari" for x in kayit()), "liste için anahtar verilmez"
+    assert [x["ad"] for x in m] == ["Gemini Flash (en yeni)", "Gemini 4 Neon", "Gemini 3.8 Flash", "Gemini Dusunmez"], m
+    assert m[1]["effortlar"] == ["low", "medium", "high", "xhigh"] and m[3]["effortlar"] == [], m
+    assert [x["id"] for x in m if x["varsayilan"]] == ["gemini-flash-latest"]
 
-    # kayıttan açılınca seçim durur; bilinmeyen değer Codex'e döner
-    assert k.CodexOturum(kp, {**o.veri(), "id": "x"}).yazili == "gemini"
-    assert k.CodexOturum(kp, {**o.veri(), "id": "y", "yazili": "baska"}).yazili == "codex"
+    # döngü: okur, düzenler, imza ve kimlik geri gider, düşünce ve metin akar
+    e = await yolla(o, "ikiyi değiştir",
+                    [{"text": "bakıyorum", "thought": True}, cagri("Read", "IMZA1", file_path="oku.txt"),
+                     cagri("Grep", pattern="ik.")],
+                    [cagri("Edit", "IMZA2", file_path="oku.txt", old_string="iki", new_string="2")],
+                    [{"text": "Değiş"}, {"text": "tirdim."}, {"text": "", "thoughtSignature": "SON"}])
+    assert (A / "oku.txt").read_text() == "bir\n2\nüç\n"
+    assert not son("onay", e) and son("metin", e)[-1]["metin"] == "Değiştirdim." and son("dusunce", e)
+    assert [x["ad"] for x in son("arac", e)] == ["Read", "Grep", "Edit"] and not any(x["hata"] for x in son("arac_sonuc", e))
+    assert son("dosya", e)[0]["goreli"] == "oku.txt"
+    b = son("bitti", e)[-1]
+    assert b["hata"] is None and b["jeton"] == 345 and b["jetonlar"]["onbellek_okuma"] == 120, b
+    i1, i2 = ISTEKLER[0], ISTEKLER[1]
+    assert "models/gemini-flash-latest:streamGenerateContent" in i1["yol"] and i1["anahtar"] == "deneme-anahtari"
+    assert "Proje kuralı: 42" in i1["systemInstruction"]["parts"][0]["text"]
+    assert i2["contents"][1]["parts"][0] == cagri("Read", "IMZA1", file_path="oku.txt"), i2["contents"][1]
+    assert i2["contents"][2]["parts"][0]["functionResponse"]["id"] == "c-Read"
+    assert "2\tiki" in i2["contents"][2]["parts"][0]["functionResponse"]["response"]["output"]
+    assert "iki" in i2["contents"][2]["parts"][1]["functionResponse"]["response"]["output"]
+    assert o.icerik[-1]["parts"] == [{"text": "Değiştirdim."}, {"text": "", "thoughtSignature": "SON"}], o.icerik[-1]
+
+    # onay: okuyan komut sorulmaz, değiştiren sorulur; reddedilirse çalışmaz
+    e = await yolla(o, "x", [cagri("Bash", command="cat oku.txt")], [{"text": "ok"}])
+    assert not son("onay", e) and "bir" in son("arac_sonuc", e)[0]["cikti"]
+    e = await yolla(o, "x", [cagri("Bash", command="touch yeni.txt")], [{"text": "peki"}], karar="red")
+    assert not (A / "yeni.txt").exists() and "error" in sonuclar()[0]["response"]
+    e = await yolla(o, "x", [cagri("Bash", command="touch yeni.txt; exit 3")], [{"text": "ok"}], karar="izin")
+    assert (A / "yeni.txt").exists() and "Exit code 3" in sonuclar()[0]["response"]["output"]
+    e = await yolla(o, "x", [cagri("Write", file_path=str(G / "disari.txt"), content="a")], [{"text": "ok"}], karar="red")
+    assert not (G / "disari.txt").exists(), "proje dışına yazma sorulur"
+
+    # serbest kip; arkada bırakılan süreç komutu bekletmez; hatalı araç turu düşürmez
+    o.mod = "serbest"
+    bas = time.monotonic()
+    e = await yolla(o, "x", [cagri("Bash", command="sleep 30 & echo hemen"), cagri("Edit", file_path="yok", old_string="a",
+                                                                                   new_string="b"), cagri("Uydurma"),
+                             cagri("Write", content="x")], [{"text": "ok"}])
+    assert time.monotonic() - bas < 8 and "hemen" in sonuclar()[0]["response"]["output"]
+    assert all("error" in s["response"] for s in sonuclar()[1:]) and len(sonuclar()) == 4 and son("bitti", e)[-1]["hata"] is None
+    e = await yolla(o, "x", [cagri("Glob", pattern="**/*.txt"), cagri("Bash", command="sleep 9", timeout=1)], [{"text": "ok"}])
+    assert "oku.txt" in sonuclar()[0]["response"]["output"] and "still running" in sonuclar()[1]["response"]["output"]
+
+    # MCP: kullanıcının sunucusu da kullanılır; okuyan araç sorulmaz, silen sorulur
+    o.mod = "otomatik"
+    await bekle(o, lambda: o._mcpler["deneme"].hazir)
+    e = await yolla(o, "x", [cagri("mcp__deneme__kayit_listele")], [cagri("mcp__deneme__kayit_sil")], [{"text": "ok"}],
+                    karar="izin")
+    assert len(son("onay", e)) == 1 and "MCP:kayit_sil" in sonuclar()[0]["response"]["output"]
+    t = {f["name"]: f for f in ISTEKLER[0]["tools"][0]["functionDeclarations"]}
+    assert "$schema" not in t["mcp__deneme__kayit_listele"]["parametersJsonSchema"]
+    # Google şemayı kabul etmezse o araç dolaylı verilir, iş sürer
+    no = list(t).index("mcp__deneme__kayit_sil")
+    e = await yolla(o, "x", (400, {"error": {"code": 400, "message": f"tools[0].function_declarations[{no}].parameters bad"}}),
+                    [cagri("mcp_search", query="sil")], [cagri("mcp_call", server="deneme", tool="kayit_listele")],
+                    [{"text": "ok"}])
+    assert "MCP:kayit_listele" in sonuclar()[0]["response"]["output"] and son("bitti", e)[-1]["hata"] is None
+    assert "mcp__deneme__kayit_sil" not in [f["name"] for f in ISTEKLER[1]["tools"][0]["functionDeclarations"]]
+
+    # plan kipi hiçbir dosyayı değiştirmez
+    o.mod = "plan"
+    await yolla(o, "x", [cagri("Write", file_path="plan.txt", content="a")], [{"text": "plan"}])
+    assert not (A / "plan.txt").exists() and "error" in sonuclar()[0]["response"]
+    o.mod = "otomatik"
+
+    # geçici hatada beklenip yeniden denenir; günlük sınırda ve geçersiz anahtarda açık hata
+    bekle429 = {"error": {"code": 429, "message": "slow", "details": [{"retryDelay": "0.1s"}]}}
+    e = await yolla(o, "x", (429, bekle429), (503, {"error": {"code": 503, "message": "x", "details": [
+        {"retryDelay": "0.1s"}]}}), [{"text": "oldu"}])
+    assert son("metin", e)[-1]["metin"] == "oldu" and son("bitti", e)[-1]["hata"] is None
+    n = len(o.icerik)
+    e = await yolla(o, "x", (429, {"error": {"code": 429, "message": "quota", "details": [
+        {"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}))
+    assert "Başka bir Gemini modeli seç" in son("bitti", e)[-1]["hata"] and len(o.icerik) == n
+    e = await yolla(o, "x", (400, {"error": {"code": 400, "message": "API key not valid."}}))
+    assert "anahtarı kabul edilmedi" in son("bitti", e)[-1]["hata"]
+
+    # düşünme düzeyi gider; model kabul etmezse onsuz sürer. Bozuk araç çağrısı ve boş yanıt yeniden denenir
+    o.model, o.effort = "gemini-4-neon", "xhigh"
+    await yolla(o, "x", (400, {"error": {"code": 400, "message": "Thinking level is not supported"}}),
+                ["MALFORMED_FUNCTION_CALL"], [], [{"text": "ok"}])
+    assert ISTEKLER[0]["generationConfig"]["thinkingConfig"]["thinkingLevel"] == "XHIGH" and "gemini-4-neon" in ISTEKLER[0]["yol"]
+    assert "generationConfig" not in ISTEKLER[1]
+    e = await yolla(o, "x", ["SAFETY"])
+    assert "SAFETY" in son("bitti", e)[-1]["hata"]
+
+    # resim: ek olarak ve Read ile
+    (A / "r.png").write_bytes(b"\x89PNG....")
+    await yolla(o, "bak", [cagri("Read", file_path="r.png")], [{"text": "ok"}], ekler=[str(A / "r.png")])
+    assert ISTEKLER[0]["contents"][-1]["parts"][1]["inlineData"]["mimeType"] == "image/png"
+    assert sonuclar()[0]["parts"][0]["inlineData"]["data"]
+
+    # durdurma: yanıt beklerken ve araç çalışırken; geçmiş geçerli kalır, sohbet sürer
+    for y in (("yavas", 5), [cagri("Bash", command="sleep 20"), cagri("Read", file_path="oku.txt")]):
+        olaylar.clear()
+        YANITLAR[:] = [y]
+        o.mod = "serbest"
+        bas = time.monotonic()
+        await iste("gonder", oturum=o.id, metin="uzun iş")
+        await asyncio.sleep(.7)
+        await iste("durdur", oturum=o.id)
+        await bekle(o)
+        assert time.monotonic() - bas < 4 and son("bitti")[-1]["hata"] is None
+    assert len(o.icerik[-1]["parts"]) == 2 and all("functionResponse" in p for p in o.icerik[-1]["parts"]), o.icerik[-1]
+    e = await yolla(o, "devam", [{"text": "sürüyor"}])
+    assert son("metin", e)[-1]["metin"] == "sürüyor"
+
+    # köprü yeniden açılınca konuşma sürer; uzun konuşma özetlenir
+    o2 = k.GeminiOturum(kp, o.veri())
+    kp.oturumlar[o.id] = o2
     await o.kapat()
-    print("✓ Gemini işçisi testi geçti")
+    await yolla(o2, "hatırla", [{"text": "evet"}])
+    assert ISTEKLER[0]["contents"][0]["parts"][0]["text"].endswith("ikiyi değiştir"), ISTEKLER[0]["contents"][0]
+    o2._girdi_jetonu = 10**9
+    await yolla(o2, "yeni istek", [{"text": "ÖZET"}], [{"text": "ok"}])
+    assert "ÖZET" in ISTEKLER[1]["contents"][0]["parts"][0]["text"] and len(ISTEKLER[1]["contents"]) == 3
+    yol = o2._gecmis_yolu()
+    assert yol.stat().st_mode & 0o777 == 0o600
+    await iste("oturum_sil", oturum=o2.id)
+    assert not yol.exists()
+
+    # Yankı: Codex kurulu değilken yazılı ve sesli iş doğrudan Gemini'ye gider; onay ana sohbetten verilir
+    y = kp.oturumlar[(await iste("oturum_ac", ajan="codex", yanki=True, cwd=str(A), isci="gemini", yazili="gemini",
+                                 claude_model="google/gemini-4-neon"))["oturum"]["id"]]
+    e = await yolla(y, "merhaba", [{"text": "yaptım"}])
+    assert y.surec is None and son("metin", e)[-1] == {**son("metin", e)[-1], "metin": "yaptım", "kaynak": "gemini"}
+    assert "models/gemini-4-neon:" in ISTEKLER[0]["yol"], "0.63.0'ın google/ önekli seçimi de çalışır"
+    await iste("yanki_ayar", oturum=y.id, yazili="codex")
+    e = await yolla(y, "dosya aç", [cagri("Bash", command="touch sesli.txt")], [{"text": "açtım"}], karar="izin", sesle=True)
+    assert y.surec is None and (A / "sesli.txt").exists() and son("bitti", e)[-1]["hata"] is None
+    assert "Gemini" in k.gemini_tanitimi(y, "tr", False)
+    assert k.CodexOturum(kp, {**y.veri(), "id": "x"}).isci_sidleri["gemini"].startswith("gm")
+    await y.kapat()
+    k.DIL = "en"
+    assert "limit" in str(k._gemini_hatasi(429, "{}")) and "not accepted" in str(k._gemini_hatasi(403, "{}"))
+    shutil.rmtree(G)
+    print("✓ Gemini ajanı testi geçti")
 
 
 asyncio.run(main())

@@ -259,20 +259,17 @@ class _IsPenceresiState extends State<_IsPenceresi> {
                     child: DropdownButtonFormField<String>(
                       initialValue: _ajan,
                       decoration: InputDecoration(labelText: tx('Ajan')),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'claude',
-                          child: Text('Claude Code'),
-                        ),
-                        DropdownMenuItem(value: 'codex', child: Text('Codex')),
-                        DropdownMenuItem(
-                          value: 'agy',
-                          child: Text('Antigravity'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'opencode',
-                          child: Text('OpenCode'),
-                        ),
+                      items: [
+                        for (final a in [
+                          'claude',
+                          'codex',
+                          'agy',
+                          'opencode',
+                          if (widget.calisma.yetenek('gemini_ajan') ||
+                              _ajan == 'gemini')
+                            'gemini',
+                        ])
+                          DropdownMenuItem(value: a, child: Text(ajanAdi(a))),
                       ],
                       onChanged: (v) => setState(() => _ajan = v ?? _ajan),
                     ),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../arayuz/yazi_boyutu.dart';
 import '../arayuz/ajan_ayarlari.dart';
 import '../arayuz/inceleme_kartlari.dart' show ajanaYonelme;
 import '../arayuz/tam_ekran.dart';
@@ -210,7 +211,8 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
       case 'ajanlar':
         final kurulu = [
           for (final a in c.ajanlar)
-            if (a['kurulu'] == true) ajanAdi(a['ad'] as String),
+            if (a['kurulu'] == true && (a['api'] != true || a['giris'] == true))
+              ajanAdi(a['ad'] as String),
         ];
         return kurulu.isEmpty ? tx('Ajan kurulu değil') : kurulu.join(', ');
       case 'baglanti':
@@ -835,12 +837,15 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
                                       c.temaDegistir(s.first),
                                 ),
                           ),
+                          const SizedBox(height: 16),
+                          YaziBoyutuAyari(calisma: c),
                           const SizedBox(height: 12),
                           ListenableBuilder(
                             listenable: c,
                             builder: (context, _) =>
                                 DropdownButtonFormField<String>(
                                   initialValue: c.ayarlar.dil,
+                                  isExpanded: true,
                                   decoration: InputDecoration(
                                     labelText: tx('Dil'),
                                     prefixIcon: const Icon(Icons.translate),
@@ -955,7 +960,6 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
     // Köprüden ajan listesi gelmedi (bağlı değil ya da yükleniyor): durum
     // bilinmiyor; "kurulu değil" ve Kur gösterilmez.
     final bilinmiyor = c.ajanlar.isEmpty;
-    final bagli = c.baglanti == BaglantiDurumu.bagli;
     final ajanlar = c.ajanlar.isNotEmpty
         ? c.ajanlar
         : const [
@@ -1005,104 +1009,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
             ),
           ),
           for (final a in ajanlar) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                children: [
-                  AjanRozeti(ajan: a['ad'] as String, boyut: 30),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          ajanAdi(a['ad'] as String),
-                          style: t.textTheme.titleSmall,
-                        ),
-                        Text(
-                          bilinmiyor
-                              ? (bagli
-                                    ? tx('yükleniyor…')
-                                    : tx('köprüye bağlı değil'))
-                              : a['kurulu'] == true
-                              ? [
-                                  a['surum'] as String? ?? tx('kurulu'),
-                                  if (a['yeni_surum'] != null)
-                                    tx('yeni sürüm: {v}', {
-                                      'v': a['yeni_surum'],
-                                    }),
-                                ].join(' · ')
-                              : tx('kurulu değil'),
-                          style: t.textTheme.bodySmall?.copyWith(
-                            color: bilinmiyor || a['kurulu'] == true
-                                ? r.onSurfaceVariant
-                                : r.error,
-                          ),
-                        ),
-                        if (a['kurulu'] == true) _girisDurumu(t, a),
-                      ],
-                    ),
-                  ),
-                  // Giriş köprünün çalıştığı her yerde anlamlı; kurulum betiği yalnız Termux'a özgü.
-                  if (a['kurulu'] == true)
-                    (a['giris'] != true || a['giris_sorunu'] != null
-                        ? FilledButton.tonal
-                        : TextButton.new)(
-                      onPressed: () async {
-                        await girisPenceresi(context, c, a['ad'] as String);
-                        await c.yenile();
-                      },
-                      child: Text(
-                        a['giris'] == true && a['giris_sorunu'] == null
-                            ? tx('Yeniden giriş')
-                            : tx('Giriş yap'),
-                      ),
-                    ),
-                  if (termux && !bilinmiyor) ...[
-                    const SizedBox(width: 4),
-                    // Kurulum sürerken ikincisi başlatılmaz (köprü reddeder).
-                    ListenableBuilder(
-                      listenable: c.kurulum,
-                      builder: (context, _) =>
-                          (a['kurulu'] == true && a['yeni_surum'] == null
-                          ? OutlinedButton.new
-                          : FilledButton.new)(
-                            onPressed: c.kurulum.calisiyor
-                                ? null
-                                : () => ajanKur(context, c, a['ad'] as String),
-                            child: Text(
-                              a['kurulu'] == true ? tx('Güncelle') : tx('Kur'),
-                            ),
-                          ),
-                    ),
-                  ],
-                  // Termux dışında (masaüstü, başka makinenin köprüsü) köprü
-                  // o makinede kurar; paketle kuruluysa sudo parolasını sorar.
-                  if (!termux && !bilinmiyor && c.yetenek('ajan_guncelle')) ...[
-                    const SizedBox(width: 4),
-                    (a['kurulu'] == true && a['yeni_surum'] == null
-                        ? OutlinedButton.new
-                        : FilledButton.new)(
-                      onPressed: c.sunucuKurulum['']?.calisiyor == true
-                          ? null
-                          : () => _sunucuyaKur('', [a['ad'] as String]),
-                      child: Text(
-                        a['kurulu'] == true ? tx('Güncelle') : tx('Kur'),
-                      ),
-                    ),
-                  ] else if (!termux &&
-                      !bilinmiyor &&
-                      a['ad'] == 'opencode' &&
-                      a['kurulu'] != true) ...[
-                    const SizedBox(width: 4),
-                    FilledButton(
-                      onPressed: () => opencodeKur(context, c),
-                      child: Text(tx('Kur')),
-                    ),
-                  ],
-                ],
-              ),
-            ),
+            _ajanSatiri(t, a, termux: termux, bilinmiyor: bilinmiyor),
             // Başka bir ajan bu ajana iş verdiğinde ("bunu agy'ye yaptır")
             // kullanılacak model ve effort.
             if (a['kurulu'] == true && c.yetenek('gorev_varsayilani'))
@@ -1126,6 +1033,131 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  /// Bir ajanın adı, durumu ve düğmeleri. Dar ekranda (telefon, büyük yazı)
+  /// düğmeler alta iner; ad ve durum harf harf bölünmez.
+  Widget _ajanSatiri(
+    ThemeData t,
+    Map<String, dynamic> a, {
+    required bool termux,
+    required bool bilinmiyor,
+  }) {
+    final r = t.colorScheme;
+    final bagli = c.baglanti == BaglantiDurumu.bagli;
+    final bilgi = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(ajanAdi(a['ad'] as String), style: t.textTheme.titleSmall),
+        Text(
+          bilinmiyor
+              ? (bagli ? tx('yükleniyor…') : tx('köprüye bağlı değil'))
+              : a['api'] == true
+              ? tx('Kurulum istemez; işi kendi API anahtarınla yapar')
+              : a['kurulu'] == true
+              ? [
+                  a['surum'] as String? ?? tx('kurulu'),
+                  if (a['yeni_surum'] != null)
+                    tx('yeni sürüm: {v}', {'v': a['yeni_surum']}),
+                ].join(' · ')
+              : tx('kurulu değil'),
+          style: t.textTheme.bodySmall?.copyWith(
+            color: bilinmiyor || a['kurulu'] == true
+                ? r.onSurfaceVariant
+                : r.error,
+          ),
+        ),
+        if (a['kurulu'] == true) _girisDurumu(t, a),
+      ],
+    );
+    final dugmeler = <Widget>[
+      // Giriş köprünün çalıştığı her yerde anlamlı; kurulum betiği yalnız Termux'a özgü.
+      if (a['kurulu'] == true)
+        (a['giris'] != true || a['giris_sorunu'] != null
+            ? FilledButton.tonal
+            : TextButton.new)(
+          onPressed: () async {
+            await girisPenceresi(context, c, a['ad'] as String);
+            await c.yenile();
+          },
+          child: Text(
+            a['api'] == true
+                ? (a['giris'] == true
+                      ? tx('Anahtarı değiştir')
+                      : tx('Anahtar gir'))
+                : a['giris'] == true && a['giris_sorunu'] == null
+                ? tx('Yeniden giriş')
+                : tx('Giriş yap'),
+          ),
+        ),
+      if (termux && !bilinmiyor && a['api'] != true) ...[
+        // Kurulum sürerken ikincisi başlatılmaz (köprü reddeder).
+        ListenableBuilder(
+          listenable: c.kurulum,
+          builder: (context, _) =>
+              (a['kurulu'] == true && a['yeni_surum'] == null
+              ? OutlinedButton.new
+              : FilledButton.new)(
+                onPressed: c.kurulum.calisiyor
+                    ? null
+                    : () => ajanKur(context, c, a['ad'] as String),
+                child: Text(a['kurulu'] == true ? tx('Güncelle') : tx('Kur')),
+              ),
+        ),
+      ],
+      // Termux dışında (masaüstü, başka makinenin köprüsü) köprü
+      // o makinede kurar; paketle kuruluysa sudo parolasını sorar.
+      if (!termux &&
+          !bilinmiyor &&
+          a['api'] != true &&
+          c.yetenek('ajan_guncelle')) ...[
+        (a['kurulu'] == true && a['yeni_surum'] == null
+            ? OutlinedButton.new
+            : FilledButton.new)(
+          onPressed: c.sunucuKurulum['']?.calisiyor == true
+              ? null
+              : () => _sunucuyaKur('', [a['ad'] as String]),
+          child: Text(a['kurulu'] == true ? tx('Güncelle') : tx('Kur')),
+        ),
+      ] else if (!termux &&
+          !bilinmiyor &&
+          a['ad'] == 'opencode' &&
+          a['kurulu'] != true) ...[
+        FilledButton(
+          onPressed: () => opencodeKur(context, c),
+          child: Text(tx('Kur')),
+        ),
+      ],
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: LayoutBuilder(
+        builder: (context, k) {
+          final dar =
+              k.maxWidth < MediaQuery.textScalerOf(context).scale(1) * 460;
+          final ust = Row(
+            children: [
+              AjanRozeti(ajan: a['ad'] as String, boyut: 30),
+              const SizedBox(width: 12),
+              Expanded(child: bilgi),
+              if (!dar)
+                for (final d in dugmeler) ...[const SizedBox(width: 4), d],
+            ],
+          );
+          if (!dar || dugmeler.isEmpty) return ust;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ust,
+              Padding(
+                padding: const EdgeInsets.only(left: 42, top: 4),
+                child: Wrap(spacing: 8, runSpacing: 4, children: dugmeler),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1202,11 +1234,17 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
         ? (
             Icons.check_circle_outline_rounded,
             const Color(0xFF16A34A),
-            hesap == null
+            a['api'] == true
+                ? tx('Anahtar kayıtlı')
+                : hesap == null
                 ? tx('Giriş var')
                 : tx('Giriş var · {h}', {'h': hesap}),
           )
-        : (Icons.cancel_outlined, r.error, tx('Giriş yok'));
+        : (
+            Icons.cancel_outlined,
+            r.error,
+            a['api'] == true ? tx('Anahtar yok') : tx('Giriş yok'),
+          );
     return Padding(
       padding: const EdgeInsets.only(top: 2),
       child: Row(

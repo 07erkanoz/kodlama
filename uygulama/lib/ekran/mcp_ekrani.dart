@@ -21,7 +21,8 @@ class _McpEkraniState extends State<McpEkrani> {
 
   List<String> get _ajanlar => [
     for (final a in c.ajanlar)
-      if (a['kurulu'] == true) a['ad'] as String,
+      // Gemini'nin kendi MCP listesi yok: Claude'un ve Codex'inkileri kullanır.
+      if (a['kurulu'] == true && a['api'] != true) a['ad'] as String,
   ];
 
   Future<List<Map>> _liste(String ajan) => _listeler[ajan] ??= c.istemci

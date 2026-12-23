@@ -103,6 +103,10 @@ class Ayarlar {
   String get dil => _p.getString('dil') ?? 'sistem';
   set dil(String v) => _p.setString('dil', v);
 
+  /// Sohbet yazısının boyutu (1: uygulamanın kendi boyutu).
+  double get sohbetYazisi => _p.getDouble('sohbetYazisi') ?? 1;
+  set sohbetYazisi(double v) => _p.setDouble('sohbetYazisi', v);
+
   String get tema => _p.getString('tema') ?? 'sistem';
   set tema(String v) => _p.setString('tema', v);
 

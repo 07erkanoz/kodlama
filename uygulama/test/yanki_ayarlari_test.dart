@@ -30,7 +30,7 @@ void main() {
       ]
       ..modeller['gemini'] = [
         {
-          'id': 'google/gemini-flash-latest',
+          'id': 'gemini-flash-latest',
           'ad': 'Gemini Flash (en yeni)',
           'effortlar': <String>[],
           'varsayilan': true,

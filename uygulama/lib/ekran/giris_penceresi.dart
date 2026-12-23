@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../arayuz/gemini_anahtari.dart';
 import '../arayuz/ortak.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
@@ -23,6 +24,10 @@ Future<void> girisPenceresi(
   String ajan, {
   String? sunucu,
 }) async {
+  if (ajan == 'gemini') {
+    await geminiAnahtariGir(context, c); // hesap yok, anahtar var
+    return;
+  }
   if (ajan == 'opencode') {
     // Köprünün makinesinde OpenCode'un giriş API'si: bağlantı ve kod burada.
     // SSH'li sunucuda ya da eski köprüde terminal açılır.

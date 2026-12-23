@@ -310,6 +310,10 @@ _ajanBilgisi(Calisma calisma, String ajan, String? model) {
     calisma.modelleriYukle(ajan);
     modeller = _yedekModeller[ajan] ?? const [];
   }
+  // 0.63.0 Gemini modelini OpenCode biçiminde ("google/…") saklıyordu.
+  if (ajan == 'gemini' && model != null && model.startsWith('google/')) {
+    model = model.substring(7);
+  }
   final secili =
       modeller.where((m) => m['id'] == model).firstOrNull ??
       (model == null
@@ -419,7 +423,12 @@ Future<void> incelemePaneliAc(
 }) {
   bool kurulu(String ajan) =>
       calisma.ajanlar.isEmpty ||
-      calisma.ajanlar.any((x) => x['ad'] == ajan && x['kurulu'] != false);
+      calisma.ajanlar.any(
+        (x) =>
+            x['ad'] == ajan &&
+            x['kurulu'] != false &&
+            (x['api'] != true || x['giris'] == true),
+      );
   void yaz(Map<String, dynamic>? yeni) => degistir(yeni);
   return ayarPaneliAc(
     context,
@@ -436,13 +445,23 @@ Future<void> incelemePaneliAc(
           secili: ajan ?? '',
           secenekler: [
             ('', tx('Kapalı'), tx('Turlar incelenmez.'), true),
-            for (final x in const ['claude', 'codex', 'agy', 'opencode'])
+            for (final x in [
+              'claude',
+              'codex',
+              'agy',
+              'opencode',
+              if (calisma.yetenek('gemini_ajan')) 'gemini',
+            ])
               (
                 x,
                 ajanKisaAdi(x),
                 x == yazan
                     ? tx('Aynı ajan ama ayrı, temiz bir oturum.')
-                    : (kurulu(x) ? null : tx('Kurulu değil')),
+                    : kurulu(x)
+                    ? null
+                    : x == 'gemini'
+                    ? tx('Gemini API anahtarı gerekli')
+                    : tx('Kurulu değil'),
                 kurulu(x),
               ),
           ],

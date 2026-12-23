@@ -334,6 +334,7 @@ class SehirOyunu {
         'codex' => const Color(0xFFDCEFFF),
         'agy' => const Color(0xFF7AA7FF),
         'opencode' => const Color(0xFFE5E7EB),
+        'gemini' => const Color(0xFF9BB8FF),
         _ => const Color(0xFFFF8A5C),
       }, const V3(0, 9, 6));
 
@@ -961,6 +962,7 @@ class SehirOyunu {
     'codex' => const Color(0xFFDCEFFF),
     'agy' => const Color(0xFF7AA7FF),
     'opencode' => const Color(0xFFE5E7EB),
+    'gemini' => const Color(0xFF9BB8FF),
     _ => const Color(0xFFFF8A5C),
   };
 
