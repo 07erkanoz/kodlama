@@ -115,13 +115,78 @@ atolyeye_don() {
     -f 0x10200000 -n tr.com.lifeos.atolye/.MainActivity >/dev/null 2>&1 || true
 }
 
+# Paketler depodan gerçekten görünüyor mu? (kurulu olması yetmez, listesi inmiş olmalı)
+depo_hazir() {
+  local cikti
+  cikti="$(apt-cache madison python 2>/dev/null)" || return 1
+  [ -n "$cikti" ]
+}
+
+ayna_yaz() {
+  local d="$PREFIX/etc/apt"
+  if [ -f "$d/sources.list.d/main.sources" ]; then
+    sed -i "s|^[[:space:]]*URIs:.*|URIs: $1|" "$d/sources.list.d/main.sources"
+  else
+    mkdir -p "$d"
+    echo "deb $1 stable main" > "$d/sources.list"
+  fi
+}
+
+# "apt update" listeyi indiremese de başarılı dönebilir (yalnız uyarı yazar); sonraki kurulum o zaman
+# "Unable to locate package python" der. Liste gerçekten inene kadar resmi aynalar sırayla denenir; ikinci
+# turda yalnız IPv4 kullanılır (bazı ağlarda IPv6 adresi var ama çalışmıyor).
+depoyu_tazele() {
+  if pkg update -y && depo_hazir; then return 0; fi
+  # Termux'un başka bir dağıtımı (Play Store) kendi deposunu kullanır: ona bu aynalar yazılmaz.
+  local kaynaklar
+  kaynaklar="$(cat "$PREFIX/etc/apt/sources.list" "$PREFIX/etc/apt/sources.list.d/main.sources" 2>/dev/null \
+    | grep -E '^[[:space:]]*(deb|URIs:)[[:space:]]' || true)"
+  if [ -n "$kaynaklar" ] && [[ "$kaynaklar" != *termux-main* ]]; then
+    uyar "bu Termux'un deposunda paketler bulunamadı. Play Store'daki Termux'u kaldırıp Atölye'nin önerdiği sürümü (GitHub ya da F-Droid) kur."
+    return 1
+  fi
+  uyar "paket listesi inmedi; başka aynalar deneniyor"
+  local ayna ipv4
+  for ipv4 in false true; do
+    for ayna in https://packages-cf.termux.dev/apt/termux-main https://packages.termux.dev/apt/termux-main \
+      https://grimler.se/termux/termux-main; do
+      echo "Deneniyor: $ayna"
+      ayna_yaz "$ayna"
+      "${APT[@]}" -o Acquire::ForceIPv4=$ipv4 -o Acquire::Retries=1 \
+        -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update || true
+      if depo_hazir; then
+        if [ "$ipv4" = true ]; then
+          mkdir -p "$PREFIX/etc/apt/apt.conf.d"
+          echo 'Acquire::ForceIPv4 "true";' > "$PREFIX/etc/apt/apt.conf.d/98atolye-ipv4"
+        fi
+        tamam "paket listesi indi"
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
+# Bütün paketleri yükseltir. İlk kurulumda "apt" paketi de yükselir ve --force-confnew yüzünden depo adresini
+# (sources.list) kendi varsayılanıyla değiştirir: inmiş liste eski aynanın olduğundan hiçbir paket bulunamaz
+# (23.12.2026: "Unable to locate package python"). Adres değiştiyse liste yeniden indirilir.
+yukselt() {
+  local sonuc=0
+  "${APT[@]}" full-upgrade || sonuc=1
+  if ! depo_hazir; then
+    echo "Yükseltme depo adresini değiştirdi; paket listesi yeniden indiriliyor"
+    depoyu_tazele || sonuc=1
+  fi
+  return $sonuc
+}
+
 # Termux yarım yükseltmeyi desteklemez: depo tazelenip yalnız bazı paketler kurulursa yenileri, yükseltilmeyen
 # kütüphaneleri arar (22.12.2026: nodejs ve git yeni openssl'in libcrypto.so.4'ünü istedi, openssl eski kaldı;
 # node, git ve Claude kurulumu çalışmaz oldu). Depo her tazelenişte paketlerin hepsi yükseltilir.
 tazele() {
-  pkg update -y || return 1
+  depoyu_tazele || return 1
   local sonuc=0
-  "${APT[@]}" full-upgrade || { uyar "bazı paketler yükseltilemedi; onarılıyor"; onar || sonuc=1; }
+  yukselt || { uyar "bazı paketler yükseltilemedi; onarılıyor"; onar || sonuc=1; }
   kopru_kitapligi
   return $sonuc
 }
@@ -137,7 +202,7 @@ onar() {
   dpkg --configure -a || true
   "${APT[@]}" --fix-broken install || true
   local sonuc=0
-  "${APT[@]}" full-upgrade || sonuc=1
+  yukselt || sonuc=1
   kopru_kitapligi
   return $sonuc
 }
@@ -159,13 +224,13 @@ faz_onyukleme() {
   dis_uygulamalara_izin
 
   adim "Termux depoları güncelleniyor (apt update)"
-  if ! pkg update -y; then
-    uyar "depo güncellenemedi. İnternet bağlantısını kontrol et ya da 'termux-change-repo' ile başka bir ayna seç, sonra komutu yeniden çalıştır."
+  if ! depoyu_tazele; then
+    uyar "Termux'un paket listesi indirilemedi, bu yüzden Python kurulamıyor. İnternet bağlantısını kontrol et (VPN ya da özel DNS varsa kapat), sonra komutu yeniden yapıştır."
     exit 1
   fi
 
   adim "Paketler yükseltiliyor (apt upgrade)"
-  "${APT[@]}" full-upgrade || uyar "bazı paketler yükseltilemedi, devam ediliyor"
+  yukselt || uyar "bazı paketler yükseltilemedi, devam ediliyor"
 
   # Ajanlar da paket kuracak: apt her zaman sorusuz çalışsın, kullanıcının
   # değiştirdiği yapılandırma dosyaları korunsun.
