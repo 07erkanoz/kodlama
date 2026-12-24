@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:atolye/model/calisma.dart';
 import 'package:atolye/model/sesli_konusma.dart';
 import 'package:atolye/model/sohbet.dart';
+import 'package:atolye/model/soz_kesme.dart';
 import 'package:atolye/model/yanki_secimi.dart';
 import 'package:atolye/servis/ayarlar.dart';
 import 'package:atolye/servis/kopru_istemci.dart';
@@ -45,6 +46,8 @@ class _SahteLive {
 
   /// Bu kadar bağlantının ayarını tanımaz (1007).
   int reddet = 0;
+  int baglanti = 0;
+  bool get acik => _ws != null && _ws!.closeCode == null;
   void kopar() => _ws!.close(1011, 'internal');
   void yolla(Map m) => _ws!.add(jsonEncode(m));
   final gelen = StreamController<Map<String, dynamic>>.broadcast();
@@ -52,6 +55,7 @@ class _SahteLive {
   Future<String> ac() async {
     _s = await HttpServer.bind('127.0.0.1', 0);
     _s.listen((i) async {
+      baglanti++;
       final ws = _ws = await WebSocketTransformer.upgrade(i);
       ws.listen((d) {
         final m = (jsonDecode(d as String) as Map).cast<String, dynamic>();
@@ -356,4 +360,204 @@ void main() {
     expect(kopru.hepsi('ses_araci'), hasLength(1));
     await s.ses.bitir();
   }, timeout: sinir);
+
+  /// Köprünün jeton yanıtı: istenen oturum sürdürülüyor.
+  Map<String, FutureOr<Map<String, dynamic>> Function(Map)> surduren(
+    String Function() adres,
+  ) => {
+    'gemini_jeton': (p) => {
+      'jeton': 'j',
+      'adres': adres(),
+      'model': 'm',
+      'sade': 0,
+      'surdu': (p['genel'] as Map)['surdur'] != null,
+    },
+  };
+
+  Iterable<Object?> tutamaklar(_SahteKopru k) =>
+      k.hepsi('gemini_jeton').map((m) => (m['genel'] as Map)['surdur']);
+
+  Future<void> tutamakVer(_SahteLive live, String t) async {
+    live.yolla({
+      'sessionResumptionUpdate': {'newHandle': t, 'resumable': true},
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+
+  test('kapanan konuşma birazdan açılınca kaldığı yerden sürer', () async {
+    final (c, kopru, s, live) = await kur(yetenekler: genelYetenek);
+    await c.sesiBaslat(s);
+    await konus(s, live);
+    await tutamakVer(live, 't1');
+    await s.ses.bitir();
+    await c.sesiBaslat(s);
+    await konus(s, live);
+    expect(tutamaklar(kopru), [null, 't1']);
+    // sürdürülemeyen an: eski tutamak kullanılmaz
+    live.yolla({
+      'sessionResumptionUpdate': {'newHandle': '', 'resumable': false},
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await s.ses.bitir();
+  }, timeout: sinir);
+
+  test('eskimiş oturum yerine yenisi açılır, söylenen kaybolmaz', () async {
+    late String adres;
+    final (c, kopru, s, live) = await kur(yetenekler: genelYetenek);
+    adres = '${(await kopru.iste('gemini_jeton'))['adres']}';
+    kopru.istekler.clear();
+    kopru.yanitlar.addAll(surduren(() => adres));
+    await c.sesiBaslat(s);
+    await konus(s, live);
+    await tutamakVer(live, 'eski');
+    await s.ses.bitir();
+    live.reddet = 1;
+    await c.sesiBaslat(s);
+    await konus(s, live);
+    expect(tutamaklar(kopru), [null, 'eski', null]);
+    expect(
+      kopru.hepsi('gemini_jeton').map((m) => (m['genel'] as Map)['sade']),
+      [0, 0, 0],
+      reason: 'ayarlar suçlanmaz',
+    );
+    expect(s.ses.hata, isNull);
+    await s.ses.bitir();
+  }, timeout: sinir);
+
+  test('araç sonucundan sonra susan Gemini dürtülür, en çok iki kez', () async {
+    final eski = SesliKonusma.durtmeSuresi;
+    SesliKonusma.durtmeSuresi = const Duration(milliseconds: 120);
+    addTearDown(() => SesliKonusma.durtmeSuresi = eski);
+    final (c, _, s, live) = await kur(
+      yetenekler: genelYetenek,
+      ek: {
+        'ses_araci': (_) => {'metin': 'başlıklar'},
+      },
+    );
+    await c.sesiBaslat(s);
+    await konus(s, live);
+    final durtme = <String>[];
+    live.gelen.stream
+        .where((m) => '$m'.contains('konuşmadın'))
+        .listen((m) => durtme.add('$m'));
+    live.yolla({
+      'serverContent': {
+        'modelTurn': {
+          'parts': [
+            {
+              'inlineData': {'data': ''},
+            },
+          ],
+        },
+      },
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(durtme, isEmpty, reason: 'konuştu');
+    await live.cagir('haberler', {});
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    expect(durtme, hasLength(2));
+    await s.ses.bitir();
+  }, timeout: sinir);
+
+  test('süresi dolan bağlantı yanıt beklenirken kapatılmaz', () async {
+    final (c, _, s, live) = await kur(yetenekler: genelYetenek);
+    await c.sesiBaslat(s);
+    await konus(s, live);
+    const yanit = {
+      'serverContent': {
+        'modelTurn': {
+          'parts': [
+            {
+              'inlineData': {'data': ''},
+            },
+          ],
+        },
+        'turnComplete': true,
+      },
+    };
+    live
+      ..yolla(yanit)
+      ..yolla({
+        'serverContent': {
+          'inputTranscription': {'text': 'yarın hava nasıl'},
+        },
+      })
+      ..yolla({
+        'goAway': {'timeLeft': '50s'},
+      });
+    await Future<void>.delayed(const Duration(milliseconds: 6500));
+    expect(live.acik, isTrue, reason: 'model hâlâ düşünüyor');
+    live.yolla(yanit);
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    expect(live.acik, isFalse, reason: 'yanıt bitti, sessizlik var');
+    await s.ses.bitir();
+  }, timeout: const Timeout(Duration(seconds: 15)));
+
+  test('uzun düşünen modelin bağlantısı sessizlik diye kapatılmaz', () async {
+    final eski = SesliKonusma.oturumSessizligi;
+    SesliKonusma.oturumSessizligi = const Duration(seconds: 1);
+    addTearDown(() => SesliKonusma.oturumSessizligi = eski);
+    final (c, _, s, live) = await kur(yetenekler: genelYetenek);
+    await c.sesiBaslat(s);
+    await konus(s, live);
+    live.yolla({
+      'serverContent': {
+        'inputTranscription': {'text': 'yarın hava nasıl'},
+      },
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 3500));
+    expect(live.acik, isTrue);
+    live.yolla({
+      'serverContent': {'turnComplete': true},
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 3000));
+    expect(live.acik, isFalse);
+    await s.ses.bitir();
+  }, timeout: const Timeout(Duration(seconds: 15)));
+
+  group('söz kesme', () {
+    final t0 = DateTime(2026);
+    const parca = Duration(milliseconds: 40);
+
+    /// [ne]: (konuşma algılandı mı, yükseklik), 40 ms'de bir.
+    List<SozKarari> dinle(SozKesme k, List<(bool, double)> ne) => [
+      for (final (i, x) in ne.indexed)
+        k.al(
+          duyuyor: x.$1,
+          seviye: x.$2,
+          sure: parca,
+          simdi: t0.add(parca * i),
+        ),
+    ];
+    List<(bool, double)> n(int kac, bool d, double s) =>
+        List.filled(kac, (d, s));
+
+    test('sızıntıdan belirgin yüksek ses hemen kullanıcınındır', () {
+      final k = dinle(SozKesme(), [...n(25, false, .03), ...n(5, true, .3)]);
+      expect(k.take(25).toSet(), {SozKarari.yok});
+      expect(k.skip(25).toSet(), {SozKarari.gonder});
+    });
+
+    test('kısılınca susan ses yankıdır, üç kezden sonra dinlenmez', () {
+      final k = SozKesme();
+      for (var i = 0; i < 3; i++) {
+        expect(k.guvenilmez, isFalse);
+        final r = dinle(k, [
+          ...n(25, false, .2),
+          ...n(15, true, .25),
+          (false, 0),
+        ]);
+        expect(r[25], SozKarari.bekle);
+        expect(r.last, SozKarari.yanki);
+      }
+      expect(k.guvenilmez, isTrue);
+    });
+
+    test('kısılınca susmayan alçak ses kullanıcınındır', () {
+      final r = dinle(SozKesme(), [...n(25, false, .2), ...n(30, true, .25)]);
+      expect(r[30], SozKarari.bekle);
+      expect(r.last, SozKarari.gonder);
+      expect(r, isNot(contains(SozKarari.yanki)));
+    });
+  });
 }

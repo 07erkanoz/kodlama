@@ -16,6 +16,9 @@ import 'package:url_launcher/url_launcher.dart';
 import '../dil/dil.dart';
 import '../servis/bildirim.dart';
 import '../servis/kopru_istemci.dart';
+import '../servis/ses_gunlugu.dart';
+import '../servis/yankisiz_mikrofon.dart';
+import 'soz_kesme.dart';
 
 part 'gemini_ses.dart';
 
@@ -23,8 +26,9 @@ enum SesDurumu { kapali, baglaniyor, dinliyor, konusuyor, calisiyor }
 
 /// Gemini sesinin ayarları. [genel]: köprü sesin kendi araçlarını biliyor;
 /// [uzak]: köprü başka bir makinede; [dusunme]: '' (en hızlısı), 'low',
-/// 'medium', 'high'; [hassas]: kısık ses de konuşma sayılır; [kulaklik]: Gemini
-/// konuşurken de dinler, sözü kesilebilir.
+/// 'medium', 'high'; [hassas]: kısık ses de konuşma sayılır; [kesme]: Gemini
+/// konuşurken de dinler, kendi sesi mikrofondan ayıklanır; [kulaklik]: ayıklama
+/// gerekmez; [kazanc]: gelenden kaç kat yüksek çalınır.
 class GeminiSesAyari {
   const GeminiSesAyari({
     this.genel = false,
@@ -32,9 +36,12 @@ class GeminiSesAyari {
     this.dusunme = '',
     this.hassas = false,
     this.kulaklik = false,
+    this.kesme = false,
+    this.kazanc = 1,
   });
-  final bool genel, uzak, hassas, kulaklik;
+  final bool genel, uzak, hassas, kulaklik, kesme;
   final String dusunme;
+  final double kazanc;
 }
 
 /// Konuşmanın ekranda görünen bir satırı (kullanıcının dediği ya da sesin
@@ -81,6 +88,15 @@ class SesliKonusma extends ChangeNotifier {
   /// Açık konuşmayı Gemini taşıyorsa (yoksa Codex).
   _GeminiSes? _gemini;
   bool get gemini => _gemini != null;
+
+  /// Son Gemini oturumunun tutamağı, kapandığı an ve modeli: birazdan yeniden
+  /// açılan konuşma onu sürdürür.
+  (String, DateTime, String?)? _sonOturum;
+
+  /// Araç sonucundan sonra bu kadar susan Gemini'den sürdürmesi istenir.
+  @visibleForTesting
+  static Duration oturumSessizligi = const Duration(seconds: 20);
+  static Duration durtmeSuresi = const Duration(seconds: 6);
 
   void _bildir() => notifyListeners();
 
@@ -169,6 +185,7 @@ class SesliKonusma extends ChangeNotifier {
     String? geminiSes,
     String? geminiModel,
     GeminiSesAyari Function()? geminiAyari,
+    double kazanc = 1,
     Future<String?> Function()? hazirla,
   }) async {
     if (acik) return;
@@ -234,6 +251,12 @@ class SesliKonusma extends ChangeNotifier {
         });
         for (final t in _mikrofon!.getAudioTracks()) {
           await pc.addTrack(t, _mikrofon!);
+        }
+        if (kazanc != 1) {
+          pc.onTrack = (e) {
+            if (e.track.kind != 'audio') return;
+            unawaited(Helper.setVolume(kazanc, e.track).catchError((_) {}));
+          };
         }
         final kanal = _kanal = await pc.createDataChannel(
           'oai-events',

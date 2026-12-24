@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../model/calisma.dart';
@@ -48,6 +50,7 @@ class _DosyaPaneliState extends State<DosyaPaneli>
   @override
   void initState() {
     super.initState();
+    unawaited(widget.sohbet.dosyalariGetir());
     _yukle();
   }
 
@@ -63,6 +66,7 @@ class _DosyaPaneliState extends State<DosyaPaneli>
     if (old.sohbet.id != widget.sohbet.id) {
       _klasor = widget.sohbet.panelKlasoru ?? _kok;
       _sekme.index = widget.sohbet.panelSekmesi.clamp(0, 3);
+      unawaited(widget.sohbet.dosyalariGetir());
       _yukle();
     }
   }

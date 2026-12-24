@@ -22,14 +22,20 @@ object Kilit {
     fun acik(b: Context): Boolean =
         b.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE).getBoolean("flutter.uygulamaKilidi", false)
 
+    /** Ayarlarda kapatıldıysa yalnız ekran PIN'i, deseni ya da şifresi sorulur. */
+    private fun parmakIzi(b: Context): Boolean =
+        b.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE).getBoolean("flutter.kilitParmakIzi", true)
+
     fun kullanilabilir(b: Context): Boolean = b.getSystemService(KeyguardManager::class.java).isDeviceSecure
 
-    fun dogrula(e: Activity, neden: String, sonuc: (Boolean) -> Unit) {
+    fun dogrula(e: Activity, neden: String, parmak: Boolean = parmakIzi(e), sonuc: (Boolean) -> Unit) {
         // Ekran kilidini kaldırmak zaten PIN ister: kilitsiz telefonda kullanıcı uygulamanın dışında kalmasın.
         if (!kullanilabilir(e)) return sonuc(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             BiometricPrompt.Builder(e).setTitle("Atölye").setSubtitle(neden)
-                .setAllowedAuthenticators(Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL)
+                .setAllowedAuthenticators(
+                    if (parmak) Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL
+                    else Authenticators.DEVICE_CREDENTIAL)
                 .build().authenticate(CancellationSignal(), e.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult?) = sonuc(true)
                     override fun onAuthenticationError(kod: Int, metin: CharSequence?) = sonuc(false)
@@ -56,7 +62,8 @@ object Kilit {
         MethodChannel(haberci, "atolye/kilit").setMethodCallHandler { c, r ->
             when (c.method) {
                 "kullanilabilir" -> r.success(kullanilabilir(e))
-                "dogrula" -> dogrula(e, c.argument<String>("neden") ?: "") { r.success(it) }
+                "parmakIziSecilir" -> r.success(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                "dogrula" -> dogrula(e, c.argument<String>("neden") ?: "", c.argument<Boolean>("parmakIzi") ?: parmakIzi(e)) { r.success(it) }
                 "uyanik" -> {
                     if (c.argument<Boolean>("acik") == true) e.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else e.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

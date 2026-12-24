@@ -31,6 +31,9 @@ class Kilit extends ChangeNotifier {
   /// Telefonda ekran kilidi var mı (yoksa uygulama kilidi açılamaz).
   Future<bool> kullanilabilir() => _arac.kullanilabilir();
 
+  /// Parmak izi ve yüz ayrıca kapatılabiliyor mu (Android 11 ve sonrası).
+  Future<bool> parmakIziSecilir() => _arac.parmakIziSecilir();
+
   void yasam(AppLifecycleState s, {DateTime? simdi}) {
     final t = simdi ?? DateTime.now();
     if (s == AppLifecycleState.paused || s == AppLifecycleState.hidden) {
@@ -82,8 +85,21 @@ class Kilit extends ChangeNotifier {
     return true;
   }
 
-  Future<bool> _sor(String neden) => _soruluyor ??= _arac
-      .dogrula(neden)
+  /// Parmak izi ve yüzle açmayı açar ya da kapatır. İkisinde de ekran PIN'i
+  /// sorulur: kapatan PIN'ini bilmiyorsa dışarıda kalmasın.
+  Future<bool> parmakIziAyarla(bool v) async {
+    if (_soruluyor != null) return false;
+    final tamam = await _sor(
+      v ? tx('Parmak iziyle açmayı aç') : tx('Parmak iziyle açmayı kapat'),
+      parmakIzi: false,
+    );
+    if (tamam) ayarlar.kilitParmakIzi = v;
+    notifyListeners();
+    return tamam;
+  }
+
+  Future<bool> _sor(String neden, {bool? parmakIzi}) => _soruluyor ??= _arac
+      .dogrula(neden, parmakIzi: parmakIzi ?? ayarlar.kilitParmakIzi)
       // Android yanıt vermezse (pencere sistemce kapandı) düğme ölü kalmasın.
       .timeout(const Duration(minutes: 2), onTimeout: () => false)
       .then((t) {
@@ -105,9 +121,20 @@ class KilitAraci {
     }
   }
 
-  Future<bool> dogrula(String neden) async {
+  Future<bool> parmakIziSecilir() async {
     try {
-      return await _kanal.invokeMethod<bool>('dogrula', {'neden': neden}) ??
+      return await _kanal.invokeMethod<bool>('parmakIziSecilir') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> dogrula(String neden, {bool parmakIzi = true}) async {
+    try {
+      return await _kanal.invokeMethod<bool>('dogrula', {
+            'neden': neden,
+            'parmakIzi': parmakIzi,
+          }) ??
           false;
     } catch (_) {
       return false;

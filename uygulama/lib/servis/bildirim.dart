@@ -36,6 +36,10 @@ abstract final class Bildirim {
   static Future<bool> mikrofonIzni() async =>
       await _cagir<bool>('mikrofonIzni') ?? true;
 
+  /// Telefon, hoparlörden çıkanı mikrofondan ayıklayabiliyor mu.
+  static Future<bool> yankiGidermeVar() async =>
+      await _cagir<bool>('yankiGidermeVar') ?? false;
+
   /// Çalan müzik: durdur, devam, sonraki, onceki, ses_ac, ses_kis.
   static Future<void> medyaTusu(String komut) =>
       _cagir<void>('medyaTusu', {'komut': komut});

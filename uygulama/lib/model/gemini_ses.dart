@@ -10,9 +10,10 @@ part of 'sesli_konusma.dart';
 ///
 /// Kısa işleri (ekran, site, müzik, hava, ajanda…) Gemini köprünün
 /// araçlarıyla hemen yapar; ötekileri "ise_ver" ile sohbetin ajanına verir.
-/// Yeni bağlantıya konuşmanın son satırları da gider: susunca kapanan bağlantı
-/// söylenenleri unutturmaz. İşin ortasında kopan bağlantı kendiliğinden
-/// yenilenir. Ajanın
+/// Susunca kapanan bağlantının yerine açılan, Google'ın verdiği tutamakla kaldığı
+/// yerden sürer (konuşulanları ve araçların bulduklarını bilir); olmazsa
+/// konuşmanın son satırlarıyla başlar. İşin ortasında kopan bağlantı
+/// kendiliğinden yenilenir, araç sonucundan sonra susan Gemini dürtülür. Ajanın
 /// turu bitince sonucu, onay beklerse ne beklediği Gemini'ye yazıyla
 /// bildirilir ve o söyler (bağlantı kapandıysa yeniden açılır).
 class _GeminiSes {
@@ -33,7 +34,6 @@ class _GeminiSes {
   static const girisHizi = 16000, cikisHizi = 24000;
 
   /// Konuşma yokken bağlantı bu kadar sonra kapanır.
-  static const oturumSessizligi = Duration(seconds: 20);
 
   WebSocket? _ws;
   Completer<void>? _hazir;
@@ -42,7 +42,14 @@ class _GeminiSes {
   final _bekleyenMetin = <String>[];
 
   StreamSubscription<AudioDataContainer>? _mik;
-  final _hoparlor = _Hoparlor();
+  late final _hoparlor = _Hoparlor(ayar.kazanc);
+
+  /// Hoparlörden çıkan ses mikrofondan ayıklanıyor: Gemini konuşurken de
+  /// kullanıcı duyulur ([SozKesme]).
+  bool _yankisiz = false;
+  YankisizMikrofon? _giderici;
+  final _kesme = SozKesme();
+  final _tutulan = <Uint8List>[];
 
   /// Hoparlörden ses çıkıyordu; odadaki yankısı bu ana kadar sürebilir.
   bool _kisikti = false;
@@ -51,6 +58,7 @@ class _GeminiSes {
   bool _duyuyor = false;
   bool _akiyor = false;
   DateTime _sonKonusma = DateTime.now();
+  DateTime _sonDuyulan = DateTime(0);
 
   /// Konuşma bittikten sonra bu kadar sessizlik daha gider.
   static const _kuyruk = Duration(milliseconds: 1500);
@@ -85,16 +93,32 @@ class _GeminiSes {
   /// Gemini'ye verilmiş, henüz üzerine konuşmadığı araç sonucu.
   DateTime? _yanitBekleniyor;
   int _yenidenBaglanma = 0;
+  Timer? _durtme;
+
+  /// Google'ın verdiği tutamak: yeni bağlantı bu oturumu sürdürür.
+  String? _tutamak;
+  bool _yenilenecek = false;
+
+  /// Kullanıcının sözü ya da yazısı gitti, Gemini daha karşılık vermedi:
+  /// düşünen model saniyelerce susabilir, bağlantı o sırada kapatılmaz.
+  DateTime? _soruGitti;
+  bool get _cevapBekleniyor => switch (_soruGitti) {
+    final z? => DateTime.now().difference(z) < const Duration(minutes: 1),
+    _ => false,
+  };
 
   bool get _bagli => _ws != null && (_hazir?.isCompleted ?? false);
 
   Future<void> baslat() async {
     k._ver(SesDurumu.baglaniyor);
-    _jetonHazirla();
-    if (SesliKonusma.mikrofonsuz) {
-      k._ver(SesDurumu.dinliyor);
-      return;
+    // Biraz önce kapanan konuşma sürer: "az önce sorduğum" bilinir.
+    if (k._sonOturum case (final t, final z, final m)
+        when m == model &&
+            DateTime.now().difference(z) < const Duration(minutes: 10)) {
+      _tutamak = t;
     }
+    _jetonHazirla();
+    if (SesliKonusma.mikrofonsuz) return _basladi();
     // Mikrofon izni: flutter_recorder kendisi istemez. WebRTC'yle istenmez:
     // WebRTC Android'i görüşme kipine alır, Gemini'nin sesi ahizeden çıkar.
     if (defaultTargetPlatform == TargetPlatform.android &&
@@ -110,26 +134,86 @@ class _GeminiSes {
     }
     _kapi = await _KonusmaKapisi.ac();
     await _Hoparlor.hazirla();
+    final kesilir = ayar.kesme && !ayar.kulaklik;
+    if (kesilir && Platform.isLinux) {
+      _giderici = await YankisizMikrofon.ac(
+        girisHizi,
+        _mikrofon,
+        koptu: () {
+          _giderici = null;
+          _yankisiz = false;
+          SesGunlugu.yaz('yankı giderici kapandı, düz mikrofona geçildi');
+          if (_kapandi) return;
+          unawaited(
+            _duzMikrofon()
+                .then((_) => _kapandi ? _mikrofonuKapat() : null)
+                .catchError((_) {}),
+          );
+        },
+      );
+    }
+    if (_giderici == null) {
+      final telefonunki =
+          kesilir && _android && await Bildirim.yankiGidermeVar();
+      await _duzMikrofon(yankisiz: telefonunki);
+      _yankisiz = telefonunki;
+    } else {
+      _yankisiz = true;
+    }
+    if (_kapandi) return _mikrofonuKapat(); // açılırken kapatıldı
+    SesGunlugu.yaz(
+      'konuşma başladı · ${ayar.kulaklik
+          ? 'kulaklık'
+          : _yankisiz
+          ? 'sözü kesilebilir'
+          : 'konuşurken dinlemez'}',
+    );
+    _basladi();
+  }
+
+  void _basladi() {
+    _sonEtkinlik = DateTime.now();
+    _saat = Timer.periodic(const Duration(seconds: 1), (_) => _tik());
+    k._ver(SesDurumu.dinliyor);
+  }
+
+  /// [yankisiz]: telefonun görüşmelerdeki yankı gidermesiyle.
+  Future<void> _duzMikrofon({bool yankisiz = false}) async {
     final kayit = Recorder.instance;
     await kayit.init(
       format: PCMFormat.s16le,
       sampleRate: girisHizi,
       channels: RecorderChannels.mono,
+      androidInputPreset: yankisiz
+          ? AndroidInputPreset.voiceCommunication
+          : null,
     );
     kayit.start();
     _mik = kayit.uint8ListStream.listen(
       (d) => _mikrofon(Uint8List.fromList(d.rawData)),
     );
     kayit.startStreamingData();
-    _sonEtkinlik = DateTime.now();
-    _saat = Timer.periodic(const Duration(seconds: 1), (_) => _tik());
-    k._ver(SesDurumu.dinliyor);
   }
 
   Future<void> kapat() async {
     _kapandi = true;
     _saat?.cancel();
     _saat = null;
+    _durtme?.cancel();
+    await _mikrofonuKapat();
+    await _hoparlor.sustur();
+    _oturumuKapat();
+    final t = _tutamak;
+    k._sonOturum = t == null ? null : (t, DateTime.now(), model);
+    SesGunlugu.yaz('konuşma bitti');
+    _kapi?.birak();
+    _kapi = null;
+  }
+
+  Future<void> _mikrofonuKapat() async {
+    final giderici = _giderici;
+    _giderici = null;
+    await giderici?.kapat();
     await _mik?.cancel();
     _mik = null;
     try {
@@ -139,25 +223,34 @@ class _GeminiSes {
         kayit.deinit();
       }
     } catch (_) {}
-    await _hoparlor.sustur();
-    _oturumuKapat();
-    _kapi?.birak();
-    _kapi = null;
   }
 
   // --- mikrofon
 
   void _mikrofon(Uint8List pcm) {
     if (_kapandi) return;
-    // Gemini konuşurken mikrofon gitmez: hoparlörden çıkan ses kendisine
-    // soru sanılmasın (yankı giderme her cihazda yok).
     if (k.sessiz) {
+      _tutulan.clear();
+      _kesme.sustu();
+      _hoparlor.kis(false);
       if (k.durum != SesDurumu.konusuyor) k.seviye.value = 0;
       return;
     }
     if (!ayar.kulaklik) {
       final simdi = DateTime.now();
+      if (_hoparlor.caliyor && _yankisiz && !_kesme.guvenilmez) {
+        return _ustuneKonusma(pcm, simdi);
+      }
+      if (_tutulan.isNotEmpty) {
+        // Karar beklerken Gemini sustu: söylenen kullanıcınındı.
+        if (_duyuyor) _sozuGonder();
+        _tutulan.clear();
+      }
+      _kesme.sustu();
+      // Yankı giderme yoksa Gemini konuşurken mikrofon gitmez: hoparlörden
+      // çıkan ses kendisine soru sanılmasın.
       if (_hoparlor.caliyor) {
+        _akisiDuraklat();
         _kisikti = true;
         _yankiSonu = simdi.add(const Duration(milliseconds: 250));
         return;
@@ -187,11 +280,8 @@ class _GeminiSes {
       } else if (_duyuyor || DateTime.now().difference(_sonKonusma) < _kuyruk) {
         _sesGonder(pcm);
         _akiyor = true;
-      } else if (_akiyor) {
-        _akiyor = false;
-        _yolla({
-          'realtimeInput': {'audioStreamEnd': true},
-        });
+      } else {
+        _akisiDuraklat();
       }
     } else if (_ws != null || _aciliyor) {
       _bekleyenSes.add(pcm);
@@ -202,6 +292,57 @@ class _GeminiSes {
         ..addAll(baslayan ?? [pcm]);
       unawaited(_oturumAc());
     }
+  }
+
+  void _akisiDuraklat() {
+    if (!_akiyor) return;
+    _akiyor = false;
+    _yolla({
+      'realtimeInput': {'audioStreamEnd': true},
+    });
+  }
+
+  /// Gemini konuşurken mikrofonun bir parçası: ses kısılır, söz kullanıcının
+  /// olduğu anlaşılınca (başıyla birlikte) gider; Gemini de o zaman susar.
+  void _ustuneKonusma(Uint8List pcm, DateTime simdi) {
+    final baslayan = _kapi?.al(pcm);
+    _duyuyor = _kapi?.duyuyor ?? false;
+    final karar = _kesme.al(
+      duyuyor: _duyuyor,
+      seviye: _pcmSeviye(pcm),
+      sure: Duration(microseconds: pcm.length ~/ 2 * 1000000 ~/ girisHizi),
+      simdi: simdi,
+    );
+    _hoparlor.kis(karar == SozKarari.bekle || karar == SozKarari.gonder);
+    switch (karar) {
+      case SozKarari.yok:
+        _akisiDuraklat();
+      case SozKarari.bekle:
+        _tutulan.addAll(baslayan ?? [pcm]);
+      case SozKarari.gonder:
+        _tutulan.addAll(baslayan ?? [pcm]);
+        _sonKonusma = _sonEtkinlik = simdi;
+        _sozuGonder();
+        _tutulan.clear();
+      case SozKarari.yanki:
+        _tutulan.clear();
+        SesGunlugu.yaz(
+          'kendi sesini duydu${_kesme.guvenilmez ? '; artık konuşurken dinlemiyor' : ''}',
+        );
+    }
+  }
+
+  void _sozuGonder() {
+    if (!_bagli) {
+      _bekleyenSes.addAll(_tutulan);
+      if (_ws == null && DateTime.now().isAfter(_sonrakiDeneme)) {
+        unawaited(_oturumAc());
+      }
+      return;
+    }
+    if (!_akiyor) SesGunlugu.yaz('söze girildi');
+    _tutulan.forEach(_sesGonder);
+    _akiyor = true;
   }
 
   void _sesGonder(Uint8List pcm) => _yolla({
@@ -231,6 +372,7 @@ class _GeminiSes {
         'dusunme': ayar.dusunme,
         'kulak': ayar.hassas ? 'yuksek' : 'dusuk',
         'sade': _sade,
+        'surdur': ?_tutamak,
         'gecmis': [
           for (final s in k.satirlar.reversed.take(12).toList().reversed)
             if (s.metin.trim().isNotEmpty && !s.metin.startsWith('('))
@@ -264,6 +406,7 @@ class _GeminiSes {
     if (_aciliyor || _ws != null || _kapandi) return;
     _aciliyor = true;
     final onceki = k.durum;
+    var surdu = false;
     k._ver(SesDurumu.baglaniyor);
     try {
       final r = await _jetonAl();
@@ -272,6 +415,7 @@ class _GeminiSes {
       final adres =
           '${r['adres']}?access_token='
           '${Uri.encodeQueryComponent('${r['jeton']}')}';
+      surdu = r['surdu'] == true;
       final ws = await WebSocket.connect(adres);
       if (_kapandi) {
         await ws.close(1000);
@@ -295,9 +439,11 @@ class _GeminiSes {
       }
       _bekleyenSes.clear();
       _akiyor = true;
+      SesGunlugu.yaz(surdu ? 'bağlandı, kaldığı yerden' : 'bağlandı');
       for (final m in List.of(_bekleyenMetin)) {
         _metinYolla(m);
       }
+      if (_bekleyenMetin.isNotEmpty) _surdurmesiniBekle();
       _bekleyenMetin.clear();
       k.hata = null;
       _sonEtkinlik = DateTime.now();
@@ -309,6 +455,17 @@ class _GeminiSes {
         );
       }
     } catch (e) {
+      final neden = '$e'.replaceAll(RegExp(r'access_token=[^ ]+'), '');
+      SesGunlugu.yaz('bağlanamadı: ${_kisalt(neden, 200)}');
+      if (surdu && !_kapandi) {
+        // Sürdürülecek oturum eskimiş olabilir: söylenenler beklerken yenisi.
+        final ws = _ws;
+        _tutamak = _ws = null;
+        _hazir = null;
+        unawaited(ws?.close(1000));
+        scheduleMicrotask(_oturumAc);
+        return;
+      }
       if (e is _AyarHatasi && ayar.genel && _sade < 2 && !_kapandi) {
         // Ek ayarlardan birini tanımadı: söylenenler beklerken sade ayarla.
         _sade++;
@@ -351,12 +508,21 @@ class _GeminiSes {
       return; // açılırken düştü: _oturumAc söyler
     }
     _hazir = null;
+    _durtme?.cancel();
+    SesGunlugu.yaz('bağlantı kapandı ($kod) ${_kisalt(neden, 200)}');
+    // Sözü yanıtsız kaldı ya da yanıt yarıda kesildi.
+    final yarim =
+        _isSuruyor ||
+        _duyulan != null ||
+        _cevapBekleniyor ||
+        k.durum == SesDurumu.konusuyor;
+    _soruGitti = null;
     _hoparlor.seviye = 0;
     _duyulan = _soylenen = null;
     if (!_kapandi && k.durum == SesDurumu.konusuyor) {
       k._ver(SesDurumu.dinliyor);
     }
-    if (!_kapandi && _isSuruyor && _yenidenBaglanma < 2) {
+    if (!_kapandi && yarim && _yenidenBaglanma < 2) {
       // İşin ortasında koptu: yeni bağlantı kaldığı yerden sürdürür.
       _yenidenBaglanma++;
       _soyle(
@@ -385,8 +551,45 @@ class _GeminiSes {
     _hazir = null;
     if (ws != null) unawaited(ws.close(1000));
     _kapi?.sifirla();
-    _yanitBekleniyor = null;
+    _yanitBekleniyor = _soruGitti = null;
+    _yenilenecek = false;
+    _durtme?.cancel();
     if (ws != null) _jetonHazirla();
+  }
+
+  /// Gemini'ye cevap ya da haber verildi; bazen üzerine ne konuşur ne de başka
+  /// araç çağırır. Sürdürmesi en çok iki kez istenir.
+  void _surdurmesiniBekle({int kacinci = 0}) {
+    _yanitBekleniyor = DateTime.now();
+    _durtme?.cancel();
+    // Düşünen model daha geç konuşur.
+    final sure = SesliKonusma.durtmeSuresi * (_zamanlama ? 1 : 2);
+    _durtme = Timer(sure, () {
+      if (_kapandi || !_bagli || _yanitBekleniyor == null) return;
+      final mesgul =
+          _dogrudan > 0 ||
+          _hoparlor.caliyor ||
+          DateTime.now().difference(_sonDuyulan) < const Duration(seconds: 2);
+      if (mesgul) return _surdurmesiniBekle(kacinci: kacinci);
+      SesGunlugu.yaz('sessiz kaldı, sürdürmesi istendi');
+      _metinYolla(
+        tx(
+          '[Atölye] Cevap geldi ama konuşmadın. İş bitmediyse sonraki adımı at, '
+          'bittiyse sonucu kısaca söyle.',
+        ),
+      );
+      if (kacinci < 1) {
+        _surdurmesiniBekle(kacinci: kacinci + 1);
+      } else {
+        _yanitBekleniyor = null;
+      }
+    });
+  }
+
+  /// Gemini sürdürdü: konuştu ya da yeni bir araç çağırdı.
+  void _surdurdu() {
+    _yanitBekleniyor = _soruGitti = null;
+    _durtme?.cancel();
   }
 
   /// Süren doğrudan araç ya da Gemini'nin üzerine henüz konuşmadığı sonuç.
@@ -415,10 +618,15 @@ class _GeminiSes {
       if (_hazir case final h? when !h.isCompleted) h.complete();
       return;
     }
+    if (m['sessionResumptionUpdate'] case final Map s) {
+      final t = '${s['newHandle'] ?? ''}';
+      _tutamak = s['resumable'] == true && t.isNotEmpty ? t : null;
+    }
     if (m['serverContent'] case final Map sc) {
       _icerik(sc.cast<String, dynamic>());
     }
     if (m['toolCall'] case final Map tc) {
+      _surdurdu();
       for (final c in (tc['functionCalls'] as List? ?? const [])) {
         if (c is Map) unawaited(_arac(c.cast<String, dynamic>()));
       }
@@ -427,14 +635,17 @@ class _GeminiSes {
       _birakilan.addAll(ids.map((x) => '$x'));
     }
     if (m.containsKey('goAway')) {
-      // Bağlantı birazdan kapanacak: bu tur bitince kendimiz kapatırız.
-      _sonEtkinlik = DateTime.fromMillisecondsSinceEpoch(0);
+      // Bağlantı birazdan kapanacak: ilk sessizlikte kendimiz kapatırız, sonraki
+      // söz kaldığı yerden sürer.
+      _yenilenecek = true;
     }
   }
 
   void _icerik(Map<String, dynamic> sc) {
     _sonEtkinlik = DateTime.now();
     if (sc['inputTranscription'] case {'text': final String t}) {
+      if (_duyulan == null) SesGunlugu.yaz('söz duyuldu');
+      _sonDuyulan = _soruGitti = DateTime.now();
       (_duyulan ??= k._satir(true)).metin += t;
       _soylenen = null;
       k._bildir();
@@ -442,7 +653,8 @@ class _GeminiSes {
     if (sc['modelTurn'] case {'parts': final List parcalar}) {
       for (final p in parcalar) {
         if (p case {'inlineData': {'data': final String veri}}) {
-          _yanitBekleniyor = null;
+          _surdurdu();
+          if (k.durum != SesDurumu.konusuyor) SesGunlugu.yaz('konuşuyor');
           _hoparlor.yaz(base64Decode(veri));
           k.seviye.value = _hoparlor.seviye;
           if (k.durum != SesDurumu.konusuyor) k._ver(SesDurumu.konusuyor);
@@ -456,10 +668,12 @@ class _GeminiSes {
       k._bildir();
     }
     if (sc['interrupted'] == true) {
+      SesGunlugu.yaz('sözü kesildi');
       unawaited(_hoparlor.sustur());
     }
     if (sc['turnComplete'] == true) {
       _yenidenBaglanma = 0;
+      _soruGitti = null;
       _kullaniciSozuBitti();
       _hoparlor.seviye = 0;
       _soylenen = null;
@@ -600,6 +814,7 @@ class _GeminiSes {
     final ad = '${c['name']}';
     final ws = _ws;
     final args = (c['args'] as Map?)?.cast<String, dynamic>() ?? const {};
+    SesGunlugu.yaz('araç: $ad');
     Map<String, Object?> sonuc;
     var sessiz = true;
     try {
@@ -663,7 +878,8 @@ class _GeminiSes {
       }
       return;
     }
-    if (!sessiz) _yanitBekleniyor = DateTime.now();
+    SesGunlugu.yaz('$ad ${sonuc.containsKey('hata') ? 'yapılamadı' : 'bitti'}');
+    if (!sessiz) _surdurmesiniBekle();
     _yolla({
       'toolResponse': {
         'functionResponses': [
@@ -753,6 +969,7 @@ class _GeminiSes {
     _sonEtkinlik = DateTime.now();
     if (_bagli) {
       _metinYolla(metin);
+      _surdurmesiniBekle();
     } else {
       _bekleyenMetin.add(metin);
       unawaited(_oturumAc());
@@ -763,9 +980,12 @@ class _GeminiSes {
   void yaz(String metin) => _soyle(metin);
 
   /// realtimeInput: clientContent o an söylenen sözü keserdi.
-  void _metinYolla(String metin) => _yolla({
-    'realtimeInput': {'text': metin},
-  });
+  void _metinYolla(String metin) {
+    _soruGitti = DateTime.now();
+    _yolla({
+      'realtimeInput': {'text': metin},
+    });
+  }
 
   static String _kisalt(String s, int n) =>
       s.length <= n ? s : '${s.substring(0, n)}…';
@@ -778,11 +998,22 @@ class _GeminiSes {
     final calisiyor = _ajanCalisiyor;
     if (calisiyor || _hoparlor.caliyor) _sonEtkinlik = simdi;
     // Konuşma yokken Gemini bağlantısı kapanır (mikrofon dinlemeyi sürdürür).
+    if (_yenilenecek &&
+        _ws != null &&
+        !_aciliyor &&
+        !_hoparlor.caliyor &&
+        !_isSuruyor &&
+        !_cevapBekleniyor &&
+        simdi.difference(_sonKonusma) > const Duration(seconds: 5)) {
+      SesGunlugu.yaz('bağlantının süresi doldu, sonraki söz yenisinde');
+      _oturumuKapat();
+    }
     if (_ws != null &&
         !_aciliyor &&
         !_hoparlor.caliyor &&
-        simdi.difference(_sonKonusma) > oturumSessizligi &&
-        simdi.difference(_sonEtkinlik) > oturumSessizligi) {
+        !_cevapBekleniyor &&
+        simdi.difference(_sonKonusma) > SesliKonusma.oturumSessizligi &&
+        simdi.difference(_sonEtkinlik) > SesliKonusma.oturumSessizligi) {
       _oturumuKapat();
     }
     if (!calisiyor &&
@@ -814,6 +1045,12 @@ class _AyarHatasi extends StateError {
 
 /// Gemini'nin sesi: bir arabellek akışı, parçalar geldikçe beslenir.
 class _Hoparlor {
+  _Hoparlor(this.kazanc);
+
+  /// Gelenden bu kat yüksek çalınır.
+  final double kazanc;
+  bool _kisik = false;
+
   AudioSource? _kaynak;
   SoundHandle? _tutamak;
   bool _bitti = false;
@@ -852,8 +1089,8 @@ class _Hoparlor {
         format: BufferType.s16le,
         autoDispose: true,
       );
-      _bitti = false;
-      _tutamak = s.play(_kaynak!);
+      _bitti = _kisik = false;
+      _tutamak = s.play(_kaynak!, volume: kazanc);
     }
     s.addAudioDataStream(_kaynak!, pcm);
     seviye = _pcmSeviye(pcm);
@@ -867,6 +1104,20 @@ class _Hoparlor {
       _duyulur.difference(simdi) + const Duration(milliseconds: 150),
       bitir,
     );
+  }
+
+  /// Üstüne konuşulurken kısılır; konuşan yoksa eski yüksekliğine döner.
+  void kis(bool kisik) {
+    final h = _tutamak;
+    if (h == null || kisik == _kisik) return;
+    _kisik = kisik;
+    try {
+      SoLoud.instance.fadeVolume(
+        h,
+        kisik ? kazanc * .2 : kazanc,
+        Duration(milliseconds: kisik ? 60 : 300),
+      );
+    } catch (_) {}
   }
 
   /// Söylenen duyuldu: akış kapanır.

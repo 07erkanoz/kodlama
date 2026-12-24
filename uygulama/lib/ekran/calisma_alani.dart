@@ -104,15 +104,18 @@ class _CalismaAlaniState extends State<CalismaAlani>
         _hata = '$e';
       }
     }
+    await s.dosyalariGetir(); // yüklenmemiş eski bölümlerdekiler de
+    if (!mounted) return;
     final oyun = SehirOyunu(
       sehir: Sehir.kur(dosyalar),
       cwd: s.cwd,
       ajan: s.ajan,
     );
     // Sohbetin şimdiye kadarki hali: değişen dosyalar, çalışıyor mu, bekleyen onay.
+    for (final o in s.dosyalar.reversed) {
+      oyun.olay({'ev': 'dosya', 'yol': o.yol, 'eylem': o.eylem});
+    }
     for (final o in s.ogeler) {
-      if (o is DosyaOge)
-        oyun.olay({'ev': 'dosya', 'yol': o.yol, 'eylem': o.eylem});
       if (o is AracOge) oyun.gecmis.insert(0, '${o.ad} · ${o.ozet}');
       if (o is OnayOge && !o.kapandi) {
         oyun.olay({

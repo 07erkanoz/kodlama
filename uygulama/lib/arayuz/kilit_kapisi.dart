@@ -78,7 +78,11 @@ class _KilitKapisiState extends State<KilitKapisi> with WidgetsBindingObserver {
                       const SizedBox(height: 20),
                       FilledButton.icon(
                         onPressed: k.ac,
-                        icon: const Icon(Icons.fingerprint),
+                        icon: Icon(
+                          k.ayarlar.kilitParmakIzi
+                              ? Icons.fingerprint
+                              : Icons.lock_open_outlined,
+                        ),
                         label: Text(tx('Kilidi aç')),
                       ),
                     ],

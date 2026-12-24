@@ -757,6 +757,15 @@ const Map<String, String> enAyarlar = {
   "Uzak masaüstünü aç": "Open the remote desktop",
   "Yeni makine ekle": "Add a new machine",
   "Uygulama kilidi": "App lock",
+  "Kilit ve parmak izi": "Lock and fingerprint",
+  "Atölye açılırken sorulsun mu": "Whether to ask when Atölye opens",
+  "Açık · parmak izi, yüz ya da PIN": "On · fingerprint, face or PIN",
+  "Açık · yalnız PIN": "On · PIN only",
+  "Parmak izi ve yüzle aç": "Unlock with fingerprint or face",
+  "Kapatırsan yalnız telefonunun PIN'i, deseni ya da şifresi sorulur.":
+      "When off, only your phone's PIN, pattern or password is asked for.",
+  "Parmak iziyle açmayı aç": "Turn on fingerprint unlock",
+  "Parmak iziyle açmayı kapat": "Turn off fingerprint unlock",
   "Atölye açılırken telefonunun parmak izi, yüzü ya da PIN'i sorulur; ayrı bir şifre yoktur. Uzak masaüstü, adb ve cihaz ekleyip kaldırmada yeniden sorulur.": "Atölye asks for your phone's fingerprint, face or PIN when it opens; there's no separate password. It asks again for the remote desktop, adb and adding or removing devices.",
   "Atölye'yi kilitle": "Lock Atölye",
   "Önce telefonuna bir ekran kilidi (PIN ya da desen) koy.":
@@ -807,7 +816,7 @@ const Map<String, String> enAyarlar = {
   "İki parmak: yakınlaştır ve gez": "Two fingers: zoom and move around",
   "Anladım": "Got it",
   "Bağlı bir bilgisayar bulunamadı.": "No connected computer was found.",
-  "Atölye açılırken telefonunun parmak izi, yüzü ya da PIN'i sorulur; ayrı bir şifre yoktur. Adb ve cihaz ekleyip kaldırmada yeniden sorulur.": "Atölye asks for your phone's fingerprint, face or PIN when it opens; there's no separate password. It asks again for adb and adding or removing devices.",
+  "Açıkken Atölye telefonunun parmak izini, yüzünü ya da PIN'ini sorar; ayrı bir şifre yoktur. Adb ve cihaz ekleyip kaldırmada yeniden sorulur.": "Atölye asks for your phone's fingerprint, face or PIN when it opens; there's no separate password. It asks again for adb and adding or removing devices.",
   "Bilgisayarı kullan": "Use a computer",
   // widget_ayarlari (her widget ayrı)
   'Hepsi': 'All',

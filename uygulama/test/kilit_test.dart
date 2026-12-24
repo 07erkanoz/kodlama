@@ -14,11 +14,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 class SahteArac extends KilitAraci {
   bool sonuc = true;
   final sorulan = <String>[];
+  bool? parmakli;
   @override
   Future<bool> kullanilabilir() async => true;
   @override
-  Future<bool> dogrula(String neden) async {
+  Future<bool> parmakIziSecilir() async => true;
+  @override
+  Future<bool> dogrula(String neden, {bool parmakIzi = true}) async {
     sorulan.add(neden);
+    parmakli = parmakIzi;
     return sonuc;
   }
 }
@@ -144,6 +148,47 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets(
+    'kilit ve parmak izi ayarların ana sayfasından ayrı ayrı kapatılır',
+    (t) async {
+      t.view.physicalSize = const Size(344, 1600);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final (k, arac, a) = await kur(acik: true);
+      await k.ac();
+      Kilit.ornek = k;
+      addTearDown(() => Kilit.ornek = null);
+      await t.pumpWidget(
+        MaterialApp(home: AyarlarEkrani(calisma: SahteCalisma(a))),
+      );
+      await t.pump(const Duration(milliseconds: 100));
+      expect(find.text('Açık · parmak izi, yüz ya da PIN'), findsOneWidget);
+      await t.tap(find.text('Kilit ve parmak izi'));
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+
+      // Vazgeçilirse olduğu gibi kalır.
+      arac.sonuc = false;
+      await t.tap(find.text('Parmak izi ve yüzle aç'));
+      await t.pump();
+      expect(a.kilitParmakIzi, isTrue);
+      expect(arac.parmakli, isFalse, reason: 'PIN bilindiği doğrulanır');
+      arac.sonuc = true;
+      await t.tap(find.text('Parmak izi ve yüzle aç'));
+      await t.pump();
+      expect((a.kilitParmakIzi, k.acik), (false, true));
+      await k.ac();
+      expect(arac.parmakli, isFalse);
+
+      await t.tap(find.text('Atölye\'yi kilitle'));
+      await t.pump();
+      expect(k.acik, isFalse);
+      expect(find.text('Parmak izi ve yüzle aç'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
     'ayarlarda kilit ve bağlı cihazlar dar ekranda taşmadan çizilir',
     (t) async {
       t.view.physicalSize = const Size(344, 3000);
@@ -158,7 +203,6 @@ void main() {
         ),
       );
       await t.pump(const Duration(milliseconds: 100));
-      expect(find.text('Uygulama kilidi'), findsOneWidget);
       expect(find.text('Bağlı cihazlar'), findsOneWidget);
       expect(find.text('Galaxy Z Fold8 Ultra'), findsOneWidget);
       expect(find.text('Yeniden izin ver'), findsOneWidget);

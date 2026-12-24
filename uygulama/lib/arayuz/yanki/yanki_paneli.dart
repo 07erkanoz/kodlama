@@ -1,11 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../dil/dil.dart';
 import '../../model/calisma.dart';
 import '../../model/sesli_konusma.dart';
 import '../../model/yanki_secimi.dart';
+import '../../servis/ses_gunlugu.dart';
 import '../ajan_ayarlari.dart';
 import '../ayar_paneli.dart';
 import '../gemini_anahtari.dart';
@@ -178,6 +180,41 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
     });
   }
 
+  Future<void> _gunluguGoster() async {
+    final metin = (await SesGunlugu.oku()).trimRight();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tx('Ses günlüğü')),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            reverse: true, // en sonu görünsün
+            child: SelectableText(
+              metin.isEmpty ? tx('Henüz kayıt yok.') : metin,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            ),
+          ),
+        ),
+        actions: [
+          if (metin.isNotEmpty)
+            TextButton(
+              onPressed: () {
+                unawaited(Clipboard.setData(ClipboardData(text: metin)));
+                Navigator.pop(context);
+              },
+              child: Text(tx('Kopyala')),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tx('Kapat')),
+          ),
+        ],
+      ),
+    );
+  }
+
   String _denemeMetni(Map<String, dynamic> d) {
     if (d['tamam'] == true) {
       return tx('Çalışıyor: {m}, {s} sn', {
@@ -343,9 +380,19 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
           title: Text(tx('Sözünü kesebileyim')),
           subtitle: Text(
             tx(
-              'O konuşurken de dinler. Kulaklıkla kullan; hoparlörde kendi '
-              'sesini duyup susabilir.',
+              'O konuşurken de seni dinler; söze girince susar. Durup dururken '
+              'susuyorsa kapat.',
             ),
+            style: kucuk,
+          ),
+          value: a.geminiKesme,
+          onChanged: (v) => setState(() => a.geminiKesme = v),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(tx('Kulaklıkla konuşuyorum')),
+          subtitle: Text(
+            tx('Mikrofon olduğu gibi dinlenir; hoparlörde açma.'),
             style: kucuk,
           ),
           value: a.geminiKulaklik,
@@ -772,6 +819,19 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
             onChanged: (v) => setState(() => a.sesSesi = v ?? ''),
           ),
         const SizedBox(height: 12),
+        DropdownButtonFormField<double>(
+          key: const ValueKey('ses_kazanci'),
+          initialValue: a.sesKazanci,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: tx('Yankı\'nın ses düzeyi')),
+          items: [
+            DropdownMenuItem(value: 1, child: Text(tx('Normal'))),
+            DropdownMenuItem(value: 2, child: Text(tx('Yüksek'))),
+            DropdownMenuItem(value: 3, child: Text(tx('Çok yüksek'))),
+          ],
+          onChanged: (v) => setState(() => a.sesKazanci = v ?? 1),
+        ),
+        const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           initialValue: a.sesDili,
           isExpanded: true,
@@ -837,6 +897,20 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
               style: kucuk,
             ),
             children: [
+              if (gemini)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.receipt_long_outlined),
+                  title: Text(tx('Ses günlüğü')),
+                  subtitle: Text(
+                    tx(
+                      'Yankı duymadı ya da sustuysa nedenini gösterir. Bu '
+                      'cihazda durur, söylediklerin yazılmaz.',
+                    ),
+                    style: kucuk,
+                  ),
+                  onTap: _gunluguGoster,
+                ),
               const SizedBox(height: 4),
               Text(
                 tx('Sesle istediğin işi kim yapsın'),

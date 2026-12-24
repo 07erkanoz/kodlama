@@ -199,6 +199,21 @@ async def genel(kp, o, iste, gunluk):
     assert gunluk() == [["earthquakes", {}]]
     await hata(ValueError, "arac_calistir", sunucu="lifeos", ad="earthquakes", argumanlar="[")
 
+    # eş anlamlılar ve ekler: ad değil, ne istendiği yazılır
+    araclar = [("yanki", a) for a in k.ses_genel_araclari(False, False, True)] + [("lifeos", {"name": n, "description": d}) for n, d in (
+        ("updates_apply", "Bekleyen güncellemeleri uygular"), ("app_install", "Mağazadan program yükler"),
+        ("server_status", "Bir sunucunun işlemci, bellek, disk durumu"), ("printers", "Yazıcılar ve kuyrukları"),
+        ("phone_contacts", "Telefonun kişilerinde arar"), ("phone_status", "Bağlı telefonun durumu ve programları"))]
+    for soru, ad in (("PC nin durumunu kontrol et", "bilgisayar_durumu"), ("RAM kullanımı", "bilgisayar_durumu"),
+                     ("BİLGİSAYARIN DURUMU", "bilgisayar_durumu"), ("bilgisayarı güncelle", "updates_apply"),
+                     ("uygulama kur", "app_install"), ("sunucu durumu", "server_status"), ("yazıcım nerede", "printers"),
+                     ("telefon rehberinde ara", "phone_contacts"), ("dolar kuru", "doviz_kuru")):
+        assert ad in [a["name"] for _s, a in k.ses_arac_bul(soru, araclar)[:2]], (soru, [a["name"] for _s, a in k.ses_arac_bul(soru, araclar)])
+    assert not k.ses_arac_bul("zzzz", araclar) and not k.ses_arac_bul("bana göster", araclar)
+    for ad, arg in (("bilgisayar_durumu", {}), ("arac_calistir", {"sunucu": "yanki", "ad": "bilgisayar_durumu"})):
+        y = json.loads((await arac(ad, **arg))["metin"])
+        assert 0 < y["bellek"]["dolu_yuzde"] <= 100 and y["en_cok_bellek_kullanan"] and "diskler" in y, y
+
     okur = {"readOnlyHint": True}
     assert k.ses_onay_gerek("baska", {"name": "run_js", "annotations": okur}), "kod çalıştıran, okur dese de sorulur"
     assert not k.ses_onay_gerek("baska", {"name": "kiraci_ara", "annotations": okur})
@@ -228,7 +243,21 @@ async def genel(kp, o, iste, gunluk):
     assert y["sade"] == 1 and not y["zamanlama"], "kabul edilmeyen ayar bir daha denenmez"
     assert s["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "medium"}
     assert s["realtimeInputConfig"]["automaticActivityDetection"]["startOfSpeechSensitivity"].endswith("HIGH")
-    assert "bilgisayarda" not in json.dumps(s), "bu makinedeyken nerede açılacağı sorulmaz"
+    assert '"bilgisayarda"' not in json.dumps(s), "bu makinedeyken nerede açılacağı sorulmaz"
+    # sürdürme: konuşulanları oturum bilir, yazılmaz; eskimişse yenisi açılır ve ayarlar suçlanmaz
+    k._GEMINI_SES_SADE.clear()
+    gecmis = [{"k": True, "m": "Adım Deniz"}]
+    y = await iste_jeton(gecmis=gecmis)
+    s = kurulumlar[-1]
+    assert s["sessionResumption"] == {} and not y["surdu"] and "Adım Deniz" in json.dumps(s, ensure_ascii=False)
+    assert "bilgisayar_durumu" in json.dumps(s) and "aracım yok" in json.dumps(s, ensure_ascii=False)
+    y = await iste_jeton(gecmis=gecmis, surdur="t1")
+    s = kurulumlar[-1]
+    assert s["sessionResumption"] == {"handle": "t1"} and y["surdu"] and "Adım Deniz" not in json.dumps(s, ensure_ascii=False)
+    reddet.append(1)
+    y = await iste_jeton(gecmis=gecmis, surdur="eski")
+    s = kurulumlar[-1]
+    assert s["sessionResumption"] == {} and y["sade"] == 0 and not y["surdu"] and "Adım Deniz" in json.dumps(s, ensure_ascii=False)
     await iste({"op": "gemini_jeton", "oturum": o.id, "model": "gemini-3.8-live", "genel": {"dusunme": "low"}})
     assert "thinkingConfig" not in kurulumlar[-1]["generationConfig"], "3.8 Live düşünme düzeyi almaz"
     await iste({"op": "gemini_jeton", "oturum": o.id})  # eski uygulama

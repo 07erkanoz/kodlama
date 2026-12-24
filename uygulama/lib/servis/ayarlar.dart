@@ -234,14 +234,22 @@ class Ayarlar {
   String get geminiModeli => _p.getString('geminiModeli') ?? '';
   set geminiModeli(String v) => _p.setString('geminiModeli', v);
 
-  /// Gemini sesinin düşünmesi ('' en hızlısı), mikrofon duyarlılığı ve
-  /// konuşurken sözünün kesilebilmesi (kulaklıkla).
+  /// Yankı'nın sesi gelenden kaç kat yüksek çalınsın (1, 2, 3); Codex'in sesi
+  /// müziğe göre belirgin alçak gelir.
+  double get sesKazanci =>
+      (_p.getDouble('sesKazanci') ?? 1).clamp(1, 3).toDouble();
+  set sesKazanci(double v) => _p.setDouble('sesKazanci', v);
+
+  /// Gemini sesinin düşünmesi ('' en hızlısı), mikrofon duyarlılığı,
+  /// konuşurken sözünün kesilebilmesi ve kulaklık (ses ayıklanmaz).
   String get geminiDusunme => _p.getString('geminiDusunme') ?? '';
   set geminiDusunme(String v) => _p.setString('geminiDusunme', v);
   bool get geminiHassas => _p.getBool('geminiHassas') ?? false;
   set geminiHassas(bool v) => _p.setBool('geminiHassas', v);
   bool get geminiKulaklik => _p.getBool('geminiKulaklik') ?? false;
   set geminiKulaklik(bool v) => _p.setBool('geminiKulaklik', v);
+  bool get geminiKesme => _p.getBool('geminiKesme') ?? true;
+  set geminiKesme(bool v) => _p.setBool('geminiKesme', v);
 
   /// Son otomatik güncelleme denetimi (ms, epoch); 0: hiç.
   int get sonGuncellemeDenetimi => _p.getInt('sonGuncellemeDenetimi') ?? 0;
@@ -276,6 +284,11 @@ class Ayarlar {
   bool? get uygulamaKilidi => _p.getBool('uygulamaKilidi');
   set uygulamaKilidi(bool? v) =>
       v == null ? _p.remove('uygulamaKilidi') : _p.setBool('uygulamaKilidi', v);
+
+  /// Kapalıysa kilit yalnız ekran PIN'iyle, deseniyle ya da şifresiyle açılır.
+  /// Android tarafı (Kilit.kt) aynı kaydı okur.
+  bool get kilitParmakIzi => _p.getBool('kilitParmakIzi') ?? true;
+  set kilitParmakIzi(bool v) => _p.setBool('kilitParmakIzi', v);
 
   /// Arka planda kaç dakika kalınca kilitlensin (0: hemen).
   int get kilitDakika => _p.getInt('kilitDakika') ?? 5;

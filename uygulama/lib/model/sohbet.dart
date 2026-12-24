@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../servis/kopru_istemci.dart';
+import '../servis/sohbet_onbellegi.dart';
 import 'yanki_secimi.dart';
 import 'sesli_konusma.dart';
 import '../dil/dil.dart';
@@ -16,7 +17,11 @@ sealed class Oge {
 
 class KullaniciOge extends Oge {
   KullaniciOge(this.metin, this.ekler, {this.inceleme});
-  final String metin;
+  String metin;
+
+  /// Çok uzun ileti kısaltılmış geldiyse tamamını köprüden alır.
+  Future<void> Function()? tamamla;
+  int? _yer;
   final List<String> ekler;
 
   /// Kullanıcının değil, çapraz incelemenin yazana gönderdiği bulgular
@@ -31,26 +36,34 @@ class IncelemeOge extends Oge {
     this.model,
     this.sayi,
     this.ust,
+    this.basiEski = false,
     this.elle = false,
     this.degerlendirme = '',
     this.plan = false,
   });
   final String ajan;
 
+  /// Raporu geldi, başladığı an henüz yüklenmemiş bir bölümde: o bölüm
+  /// gelince [plan], [elle] ve [degerlendirme] tamamlanır.
+  bool basiEski;
+
   /// Kod değil plan incelemesi (plan akışı).
-  final bool plan;
+  bool plan;
   final String? model;
   final int? sayi;
-  final int? ust;
-  final bool elle;
+  int? ust;
+  bool elle;
 
   /// Yazan ajanın önceki bulgulara yanıtı (doğruladığı, düzelttiği, itiraz
   /// ettiği); bu inceleme onu da görerek yapıldı.
-  final String degerlendirme;
+  String degerlendirme;
 
   /// 'basladi' (inceliyor), 'rapor' ya da 'hata'.
   String durum = 'basladi';
   String? karar; // 'onay' | 'duzelt'
+
+  /// Raporun köprüdeki kimliği (eski köprüde null).
+  String? rapor;
   String ozet = '';
   List<Bulgu> bulgular = const [];
   String metin = '';
@@ -203,8 +216,12 @@ class AracOge extends Oge {
   final String aid;
   final String ad;
   final String ozet;
-  final String girdi;
+  String girdi;
   String? cikti;
+
+  /// Uzun içerik kısaltılmış geldiyse tamamını köprüden alır (kart açılınca).
+  Future<void> Function()? tamamla;
+  int? _girdiYeri, _ciktiYeri;
   bool hata = false;
   bool bitti = false;
 
@@ -284,11 +301,18 @@ class UyariOge extends Oge {
 
 /// Bir oturumun sohbeti: öğeler, durum, bekleyen onaylar.
 class Sohbet extends ChangeNotifier {
-  Sohbet(this.istemci, Map<String, dynamic> ozet) : _ozet = ozet {
+  Sohbet(this.istemci, Map<String, dynamic> ozet, {this.onbellek})
+    : _ozet = ozet {
     _abone = istemci.olaylar.listen((m) {
-      if (m['oturum'] == id) isle(m);
+      if (m['oturum'] == id) _canli(m);
     });
   }
+
+  /// Geçmişin eski bir bölümü: ayrı kurulur, sohbetin başına eklenir.
+  Sohbet._bolum(this.istemci, this._ozet) : onbellek = null;
+
+  /// Sohbetin son bölümü bu cihazda da saklanır (uzaktaki köprülerde).
+  final SohbetOnbellegi? onbellek;
 
   final KopruIstemci istemci;
   Map<String, dynamic> _ozet;
@@ -319,6 +343,36 @@ class Sohbet extends ChangeNotifier {
   final _araclar = <String, AracOge>{};
   final _onaylar = <String, OnayOge>{};
   bool yukleniyor = false;
+
+  // Köprü (0.68+) geçmişi bölüm bölüm verir. Yerler kayıt dosyasındaki
+  // konumlardır: [_bas] elimizdeki en eski olayın, [_son] en yeninin sonu.
+  int? _bas, _son;
+
+  /// Köprüde daha eski bölümler var (yukarı kaydırınca gelir).
+  bool get eskiVar => _eskiVar;
+  bool _eskiVar = false;
+  bool eskiYukleniyor = false;
+
+  /// Ekranda eski hâli var, yenileri alınıyor.
+  bool get tazeleniyor => _yukleme != null && ogeler.isNotEmpty;
+
+  /// Geçmiş baştan kuruldu (artar): ekran kaydırma ölçülerini sıfırlar.
+  int kurulum = 0;
+
+  /// O kurulumdan beri başa eklenen eski öğe sayısı.
+  int basaEklenen = 0;
+
+  /// Bağlantı koptu, arada olanlar bilinmiyor: açılınca tazelenir.
+  bool eskidi = false;
+
+  Future<void>? _yukleme;
+  final _bekleyenCanli = <Map<String, dynamic>>[];
+
+  /// Kartı daha eski bir bölümde kalan olaylar; o bölüm gelince işlenir.
+  final _sahipsiz = <Map<String, dynamic>>[];
+
+  /// Sohbetin başından beri değişen dosyalar ve çıktılar (sağ panel).
+  List<Oge> _eskiDosyalar = const [];
 
   /// Dosya panelinde en son bakılan klasör ve sekme: telefonda çekmece her
   /// açılışta yeniden kurulur, kaldığı yerden açılsın diye burada tutulur.
@@ -446,13 +500,13 @@ class Sohbet extends ChangeNotifier {
   List<Oge> get ciktilar {
     final gorulen = <String>{};
     return [
-      for (final o in ogeler.reversed)
-        if (o is TeslimOge)
-          o
-        else if (o is DosyaOge &&
+      for (final o in _panelOgeleri)
+        if (o is TeslimOge) ...[
+          if (gorulen.add('teslim ${o.id}')) o,
+        ] else if (o is DosyaOge &&
+            gorulen.add(o.yol) &&
             o.eylem != 'silindi' &&
-            ciktiDosyasi(o.yol) &&
-            gorulen.add(o.yol))
+            ciktiDosyasi(o.yol))
           o,
     ];
   }
@@ -460,39 +514,360 @@ class Sohbet extends ChangeNotifier {
   List<DosyaOge> get dosyalar {
     final gorulen = <String>{};
     return [
-      for (final o in ogeler.reversed)
-        if (o is DosyaOge && o.eylem != 'silindi' && gorulen.add(o.yol)) o,
+      for (final o in _panelOgeleri)
+        if (o is DosyaOge && gorulen.add(o.yol) && o.eylem != 'silindi') o,
     ];
   }
 
-  Future<void> gecmisiYukle() async {
+  /// En yeniden eskiye; ekranda henüz olmayan bölümlerdekiler dahil.
+  Iterable<Oge> get _panelOgeleri =>
+      ogeler.reversed.followedBy(_eskiDosyalar.reversed);
+
+  /// Sağ panel açılınca: sohbetin tamamındaki dosyalar ve çıktılar.
+  Future<void> dosyalariGetir() {
+    _dosyalarIstendi = true;
+    return _dosyaIstegi ??= _dosyalariGetir().whenComplete(
+      () => _dosyaIstegi = null,
+    );
+  }
+
+  Future<void>? _dosyaIstegi;
+  bool _dosyalarIstendi = false;
+
+  Future<void> _dosyalariGetir() async {
+    if (_yukleme case final y?) await y; // eskisi var mı, geçmişle belli olur
+    if (!_eskiVar || _kapandi) return;
+    try {
+      final k = kurulum;
+      final r = await istemci.iste('sohbet_dosyalari', {'oturum': id});
+      if (_kapandi) return;
+      if (k != kurulum) return _dosyalariGetir(); // arada baştan kuruldu
+      final b = Sohbet._bolum(istemci, _ozet);
+      for (final e in (r['olaylar'] as List)) {
+        b.isle((e as Map).cast<String, dynamic>(), bildir: false);
+      }
+      _eskiDosyalar = b.ogeler;
+      notifyListeners();
+    } catch (_) {} // liste yüklenen bölümlerden görünür
+  }
+
+  /// Yanıttaki göreli yolun tam hali, henüz yüklenmemiş bölümlerde de aranır.
+  Future<String?> yoluBul(String goreli) async {
+    if (!_eskiVar) return null;
+    try {
+      final r = await istemci.iste('sohbette_yol', {
+        'oturum': id,
+        'goreli': goreli,
+      });
+      return r['yol'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _canli(Map<String, dynamic> m) {
+    if (_kapandi) return;
+    if (_yukleme != null) {
+      _bekleyenCanli.add(m); // geçmişin yanıtından sonra, sırasıyla
+      return;
+    }
+    if (eskidi) {
+      // Arada kaçan olaylar var: bu olay da onlarla birlikte kayıttan gelir.
+      // Bellekte duran sohbet açılınca, ekrandaki şimdi (az önce alınamadıysa
+      // birkaç saniye sonra) tazelenir.
+      if (_arkada || _yenidenDene != null) return;
+      _bekleyenCanli.add(m);
+      unawaited(gecmisiYukle());
+      return;
+    }
+    final yer = m['kayit_sonu'];
+    if (yer is int) {
+      if (_son case final s? when yer <= s) return; // geçmişle zaten geldi
+      if (_son != null) _son = yer;
+    }
+    isle(m);
+  }
+
+  Timer? _yenidenDene;
+
+  /// Geçmişi yükler. Elimizde bir bölüm varsa yalnız sonrasını ister.
+  Future<void> gecmisiYukle() {
+    _yenidenDene?.cancel();
+    _yenidenDene = null;
+    return _yukleme ??= _gecmisiYukle().whenComplete(_yuklemeBitti);
+  }
+
+  void _yuklemeBitti() {
+    _yukleme = null;
+    final bekleyen = [..._bekleyenCanli];
+    _bekleyenCanli.clear();
+    if (_kapandi) return;
+    if (eskidi) {
+      // Alınamadı. Bekleyenler işlenmez: araya boşluk girer, sonraki istek de
+      // o boşluğu atlardı. Hepsi kayıtta, sonraki denemede gelir.
+      if (!_arkada && ogeler.isNotEmpty) {
+        _yenidenDene = Timer(const Duration(seconds: 5), () {
+          _yenidenDene = null;
+          if (!_arkada && !_kapandi) unawaited(gecmisiYukle());
+        });
+      }
+    } else {
+      bekleyen.forEach(_canli);
+    }
+    notifyListeners();
+  }
+
+  Future<void> _gecmisiYukle() async {
     // Yeniden bağlanınca sessizce yenilenir; yükleme göstergesi yalnız
     // sohbet boşken (ilk açılış) çıkar, kaydırma yeri korunur.
     yukleniyor = ogeler.isEmpty;
     yuklemeHatasi = null;
-    notifyListeners();
+    eskidi = true; // yanıt gelene dek
+    if (yukleniyor) scheduleMicrotask(_bildir);
     try {
-      final r = await istemci.iste('gecmis', {'oturum': id});
+      if (ogeler.isEmpty && onbellek != null) {
+        final e = await onbellek!.oku(id);
+        if (e != null && !_kapandi) {
+          _bastanKur(e, ozetten: false);
+          yukleniyor = ogeler.isEmpty;
+          _bildir();
+        }
+      }
+      final sonra = _son;
+      final r = await istemci.iste('gecmis', {
+        'oturum': id,
+        'parca': true,
+        'sonra': ?sonra,
+      });
+      if (_kapandi) return;
       _ozet = (r['oturum'] as Map).cast<String, dynamic>();
-      ogeler.clear();
-      _metinler.clear();
-      _dusunceler.clear();
-      _araclar.clear();
-      _onaylar.clear();
-      final bekleyen = ((r['bekleyen'] as List?) ?? const []).toSet();
-      for (final e in (r['olaylar'] as List? ?? const [])) {
-        isle((e as Map).cast<String, dynamic>(), bildir: false);
+      if (r['devam'] == true) {
+        for (final e in (r['olaylar'] as List)) {
+          isle((e as Map).cast<String, dynamic>(), bildir: false);
+        }
+        _son = r['son'] as int;
+        _onaylariEsitle(r);
+        unawaited(onbellek?.ekle(id, sonra!, r));
+      } else {
+        _bastanKur(r);
+        // Eski köprü olayların yerini söylemez: beklerken gelenler zaten
+        // bu geçmişin içinde.
+        if (_son == null) {
+          _bekleyenCanli.clear();
+        } else {
+          unawaited(onbellek?.yaz(id, r));
+        }
       }
-      // geçmişte kalan, artık beklenmeyen onaylar kapalı görünsün
-      for (final o in _onaylar.values) {
-        if (!bekleyen.contains(o.rid)) o.kapandi = true;
-      }
+      _anlikEsitle();
+      eskidi = false;
+      if (_dosyalarIstendi && r['devam'] != true) unawaited(dosyalariGetir());
     } catch (e) {
       yuklemeHatasi = '$e';
     } finally {
       yukleniyor = false;
-      notifyListeners();
     }
+  }
+
+  void _bildir() {
+    if (!_kapandi) notifyListeners();
+  }
+
+  void _bastanKur(Map<String, dynamic> r, {bool ozetten = true}) {
+    ogeler.clear();
+    _metinler.clear();
+    _dusunceler.clear();
+    _araclar.clear();
+    _onaylar.clear();
+    _sahipsiz.clear();
+    _biten.clear();
+    _eskiDosyalar = const [];
+    kurulum++;
+    basaEklenen = 0;
+    _bas = r['bas'] as int?;
+    _son = r['son'] as int?;
+    _eskiVar = r['eski'] == true;
+    for (final e in (r['olaylar'] as List? ?? const [])) {
+      isle((e as Map).cast<String, dynamic>(), bildir: false);
+    }
+    // Saklanan bölümdeki onaylar köprüye sorulana dek kapalı durur.
+    _onaylariEsitle(ozetten ? r : const {});
+  }
+
+  /// Kayda yazılmayan (yalnız canlı gelen) durumlar sohbetin özetinden alınır:
+  /// bağlantı yokken biten alt ajan sürüyor görünmesin, süren de bitmiş.
+  void _anlikEsitle() {
+    if (_ozet['baglam'] != null) _baglam = null;
+    _altAjanlariEsitle();
+  }
+
+  void _altAjanlariEsitle() {
+    // Yankı'nın işçisinin alt ajanları özette yer almaz.
+    if (_ozet['ajan'] != 'claude') return;
+    final suren = {
+      for (final a in (_ozet['alt_ajanlar'] as List? ?? const []))
+        if (a is Map) a['aid'],
+    };
+    for (final MapEntry(key: aid, value: o) in _araclar.entries) {
+      if (suren.contains(aid)) {
+        o.altDurum ??= 'ilerliyor';
+      } else if (o.altDurum != null) {
+        o.altDurum = 'bitti';
+      }
+    }
+  }
+
+  /// Geçmişte kalan, artık beklenmeyen onaylar kapalı görünsün.
+  void _onaylariEsitle(Map<String, dynamic> r) {
+    final bekleyen = ((r['bekleyen'] as List?) ?? const []).toSet();
+    for (final o in _onaylar.values) {
+      o.kapandi = !bekleyen.contains(o.rid);
+    }
+  }
+
+  /// Bir önceki bölümü sohbetin başına ekler (yukarı kaydırınca).
+  Future<void> eskileriYukle() async {
+    if (!_eskiVar || eskiYukleniyor || _yukleme != null) return;
+    eskiYukleniyor = true;
+    eskiHatasi = null;
+    final k = kurulum;
+    scheduleMicrotask(_bildir);
+    try {
+      final r = await istemci.iste('gecmis', {
+        'oturum': id,
+        'parca': true,
+        'once': _bas,
+      });
+      if (_kapandi || k != kurulum) return;
+      final b = Sohbet._bolum(istemci, _ozet).._eskiVar = r['eski'] == true;
+      for (final e in (r['olaylar'] as List)) {
+        final m = (e as Map).cast<String, dynamic>();
+        if (m['ev'] == 'onay' && _onaylar.containsKey(m['rid'])) continue;
+        b.isle(m, bildir: false);
+      }
+      // Sonucu bizde, kartı bu bölümde olan adımlar.
+      final bekleyen = [..._sahipsiz];
+      _sahipsiz.clear();
+      for (final m in bekleyen) {
+        b.isle(m, bildir: false);
+      }
+      for (final o in b._onaylar.values) {
+        o.kapandi = true;
+      }
+      b._dusunmeyiBitir();
+      _sinirlariBirlestir(b);
+      _sahipsiz.addAll(b._sahipsiz);
+      _biten.addAll(b._biten);
+      ogeler.insertAll(0, b.ogeler);
+      basaEklenen += b.ogeler.length;
+      b._metinler.forEach((a, o) => _metinler.putIfAbsent(a, () => o));
+      b._dusunceler.forEach((a, o) => _dusunceler.putIfAbsent(a, () => o));
+      b._araclar.forEach((a, o) => _araclar.putIfAbsent(a, () => o));
+      b._onaylar.forEach((a, o) => _onaylar.putIfAbsent(a, () => o));
+      for (final a in b._araclar.values) {
+        _tamamlayiciKur(a);
+      }
+      for (final o in b.ogeler.whereType<KullaniciOge>()) {
+        if (o._yer case final yer?) _iletiTamamla(o, yer);
+      }
+      _altAjanlariEsitle();
+      _bas = r['bas'] as int?;
+      _eskiVar = r['eski'] == true;
+    } catch (e) {
+      eskiHatasi = '$e';
+    } finally {
+      eskiYukleniyor = false;
+      _bildir();
+    }
+  }
+
+  /// Eski bölüm gelmediyse nedeni ("Yeniden dene" görünür).
+  String? eskiHatasi;
+
+  /// Bir bölümde başlayıp sonrakinde biten işler: eski bölümde yarım
+  /// görünmesin, kartı iki kez çıkmasın.
+  void _sinirlariBirlestir(Sohbet b) {
+    // Bizdeki kart son hali taşır; eskisi (ör. "bekliyor" terminal) atılır.
+    String? kimlik(Oge o) => switch (o) {
+      TerminalIstekOge(:final tid) => 'terminal $tid',
+      TeslimOge(:final id) => 'teslim $id',
+      OnizlemeOge(:final id) => 'onizleme $id',
+      PlanOge(:final id) => 'plan $id',
+      _ => null,
+    };
+    final bizde = {for (final o in ogeler) ?kimlik(o)};
+    b.ogeler.removeWhere((o) => bizde.contains(kimlik(o)));
+
+    final rapor = ogeler.whereType<IncelemeOge>().firstOrNull;
+    final baslangic = b.ogeler.whereType<IncelemeOge>().lastOrNull;
+    if (rapor != null && rapor.basiEski && baslangic != null) {
+      if (baslangic.durum == 'basladi') {
+        rapor
+          ..plan = rapor.plan || baslangic.plan
+          ..elle = baslangic.elle
+          ..ust ??= baslangic.ust
+          ..degerlendirme = baslangic.degerlendirme;
+        b.ogeler.remove(baslangic);
+      }
+      rapor.basiEski = false;
+    }
+
+    // Sonuç bildirmeyen araç turuyla birlikte biter; tur bizde bitti.
+    if (!calisiyor || ogeler.any((o) => o is BittiOge || o is KullaniciOge)) {
+      for (final a in b._araclar.values) {
+        a.bitti = true;
+      }
+    }
+  }
+
+  /// Tamamlanmış metin ve düşünceler: yolda kalmış bir parçaları sonradan
+  /// gelirse eklenmez.
+  final _biten = <String>{};
+
+  void _tamamlayiciKur(AracOge a) {
+    if (a._girdiYeri == null && a._ciktiYeri == null) return;
+    a.tamamla = () async {
+      final g = a._girdiYeri, c = a._ciktiYeri;
+      final t = await _tamOlaylar([?g, ?c]);
+      String tam(int yer, String ev, String alan) => switch (t['$yer']) {
+        final Map e when e['ev'] == ev && e['aid'] == a.aid =>
+          e[alan] as String,
+        _ => throw StateError(tx('kayıt bulunamadı')),
+      };
+      if (g != null) {
+        a
+          ..girdi = tam(g, 'arac', 'girdi')
+          .._girdiYeri = null;
+      }
+      if (c != null) {
+        a
+          ..cikti = tam(c, 'arac_sonuc', 'cikti')
+          .._ciktiYeri = null;
+      }
+      a.tamamla = null;
+      _bildir();
+    };
+  }
+
+  void _iletiTamamla(KullaniciOge o, int yer) {
+    o._yer = yer;
+    o.tamamla = () async {
+      final t = await _tamOlaylar([yer]);
+      o.metin = switch (t['$yer']) {
+        final Map e when e['ev'] == 'kullanici' => e['metin'] as String,
+        _ => throw StateError(tx('kayıt bulunamadı')),
+      };
+      o._yer = null;
+      o.tamamla = null;
+      _bildir();
+    };
+  }
+
+  Future<Map> _tamOlaylar(List<int> yerler) async {
+    final r = await istemci.iste('gecmis_tam', {
+      'oturum': id,
+      'yerler': yerler,
+    });
+    return r['olaylar'] as Map;
   }
 
   void isle(Map<String, dynamic> e, {bool bildir = true}) {
@@ -533,9 +908,13 @@ class Sohbet extends ChangeNotifier {
           ),
         );
       case 'tur_geri_alindi':
+        var bulundu = false;
         for (final o in ogeler.whereType<TurKaydiOge>()) {
-          if (o.no == e['tur_no']) o.geriAlindi = e['ileri'] != true;
+          if (o.no != e['tur_no']) continue;
+          o.geriAlindi = e['ileri'] != true;
+          bulundu = true;
         }
+        if (!bulundu && _eskiVar) _sahipsiz.add(e);
       case 'baglam':
         _baglam = {
           for (final k in const ['kullanilan', 'ust', 'yuzde', 'sikistirma'])
@@ -549,15 +928,15 @@ class Sohbet extends ChangeNotifier {
       case 'kullanici':
         // bulgular yazana gitti: son inceleme kartı "iletildi"
         if (e['inceleme'] != null) {
-          ogeler.reversed.whereType<IncelemeOge>().firstOrNull?.iletildi = true;
+          _incelemeIletildi();
         }
-        ogeler.add(
-          KullaniciOge(
-            e['metin'] as String? ?? '',
-            ((e['ekler'] as List?) ?? const []).cast<String>(),
-            inceleme: (e['inceleme'] as Map?)?.cast<String, dynamic>(),
-          ),
+        final ileti = KullaniciOge(
+          e['metin'] as String? ?? '',
+          ((e['ekler'] as List?) ?? const []).cast<String>(),
+          inceleme: (e['inceleme'] as Map?)?.cast<String, dynamic>(),
         );
+        if (e['kisa'] case final int yer) _iletiTamamla(ileti, yer);
+        ogeler.add(ileti);
       case 'inceleme':
         _incelemeIsle(e);
       case 'plan':
@@ -635,6 +1014,7 @@ class Sohbet extends ChangeNotifier {
       case 'parca':
         _dusunmeyiBitir();
         final anahtar = e['anahtar'] as String? ?? '';
+        if (_biten.contains(anahtar)) break;
         final var_ = _metinler[anahtar];
         if (var_ != null) {
           var_.metin += e['metin'] as String? ?? '';
@@ -649,6 +1029,7 @@ class Sohbet extends ChangeNotifier {
         }
       case 'metin':
         final anahtar = e['anahtar'] as String? ?? '';
+        if (anahtar.isNotEmpty) _biten.add(anahtar);
         final var_ = _metinler[anahtar];
         if (var_ != null) {
           var_
@@ -661,6 +1042,7 @@ class Sohbet extends ChangeNotifier {
         }
       case 'dusunce_parca':
         final anahtar = e['anahtar'] as String? ?? '';
+        if (_biten.contains(anahtar)) break;
         final var_ = _dusunceler[anahtar];
         if (var_ != null) {
           var_.metin += e['metin'] as String? ?? '';
@@ -675,6 +1057,7 @@ class Sohbet extends ChangeNotifier {
         }
       case 'dusunce':
         final anahtar = e['anahtar'] as String? ?? '';
+        if (anahtar.isNotEmpty) _biten.add(anahtar);
         final metin = (e['metin'] as String? ?? '').trim();
         final var_ = _dusunceler[anahtar];
         if (var_ != null) {
@@ -694,6 +1077,10 @@ class Sohbet extends ChangeNotifier {
       case 'arac':
         // Alt ajanın adımı: kendi kartının altına, sohbete karışmadan.
         final ust = _araclar[e['alt']];
+        if (ust == null && e['alt'] != null && _eskiVar) {
+          _sahipsiz.add(e);
+          break;
+        }
         if (ust != null) {
           final a = AracOge(
             e['aid'] as String? ?? '',
@@ -701,6 +1088,8 @@ class Sohbet extends ChangeNotifier {
             e['ozet'] as String? ?? '',
             e['girdi'] as String? ?? '',
           );
+          a._girdiYeri = e['kisa'] as int?;
+          _tamamlayiciKur(a);
           _araclar[a.aid] = a;
           ust.altlar.add(a);
           break;
@@ -713,6 +1102,8 @@ class Sohbet extends ChangeNotifier {
           e['ozet'] as String? ?? '',
           e['girdi'] as String? ?? '',
         );
+        o._girdiYeri = e['kisa'] as int?;
+        _tamamlayiciKur(o);
         _araclar[o.aid] = o;
         ogeler.add(o);
       case 'arac_sonuc':
@@ -721,13 +1112,19 @@ class Sohbet extends ChangeNotifier {
           o
             ..cikti = e['cikti'] as String?
             ..hata = e['hata'] == true
-            ..bitti = true;
+            ..bitti = true
+            .._ciktiYeri = e['kisa'] as int?;
+          _tamamlayiciKur(o);
+        } else if (_eskiVar) {
+          _sahipsiz.add(e);
         }
       case 'alt_ajan':
         final o = _araclar[e['aid']];
         if (o != null) {
           o.altDurum = e['durum'] as String?;
           if (e['arka'] == true) o.arka = true;
+        } else if (_eskiVar) {
+          _sahipsiz.add(e);
         }
       case 'onay':
         final o = OnayOge(
@@ -737,10 +1134,26 @@ class Sohbet extends ChangeNotifier {
           e['girdi'] as String? ?? '',
           e['neden'] as String? ?? '',
         );
+        // Aynı onay yeniden geldiyse açık kartının yerini alır.
+        if (_onaylar[o.rid] case final eski? when !eski.kapandi) {
+          ogeler.remove(eski);
+        }
         _onaylar[o.rid] = o;
         ogeler.add(o);
       case 'onay_kapandi':
         _onaylar[e['rid']]?.kapandi = true;
+      case 'dosyalar':
+        // Art arda gelen dosyalar tek olayda: [göreli, eylem] ya da
+        // proje dışındaysa [yol, eylem, görünen].
+        final kok = e['kok'] as String? ?? '';
+        for (final d in (e['liste'] as List).cast<List>()) {
+          final ic = d[0] as String;
+          ogeler.add(
+            d.length > 2
+                ? DosyaOge(ic, d[2] as String, d[1] as String)
+                : DosyaOge('$kok$ic', ic, d[1] as String),
+          );
+        }
       case 'dosya':
         ogeler.add(
           DosyaOge(
@@ -794,9 +1207,18 @@ class Sohbet extends ChangeNotifier {
         _ozet = {..._ozet, 'durum': e['durum']};
       case 'oturum':
         _ozet = (e['ozet'] as Map).cast<String, dynamic>();
+        _altAjanlariEsitle();
       default:
         return;
     }
+  }
+
+  void _incelemeIletildi() {
+    final son = ogeler.reversed.whereType<IncelemeOge>().firstOrNull;
+    if (son == null && _eskiVar) {
+      _sahipsiz.add({'ev': 'inceleme', 'durum': 'iletildi'});
+    }
+    son?.iletildi = true;
   }
 
   void _incelemeIsle(Map<String, dynamic> e) {
@@ -815,10 +1237,7 @@ class Sohbet extends ChangeNotifier {
       );
       return;
     }
-    if (durum == 'iletildi') {
-      ogeler.reversed.whereType<IncelemeOge>().firstOrNull?.iletildi = true;
-      return;
-    }
+    if (durum == 'iletildi') return _incelemeIletildi();
     if (durum == 'bitti') {
       // Tek incelemede onay: sonuç satırı gereksiz, kartın kendisi söyler.
       final son = ogeler.lastOrNull;
@@ -851,12 +1270,15 @@ class Sohbet extends ChangeNotifier {
         model: e['model'] as String?,
         sayi: (e['sayi'] as num?)?.toInt(),
         ust: (e['ust'] as num?)?.toInt(),
+        basiEski: _eskiVar && !ogeler.any((o) => o is IncelemeOge),
       );
       ogeler.add(kart);
     }
     kart.durum = durum == 'hata' ? 'hata' : 'rapor';
     kart.hata = e['hata'] as String?;
     kart.karar = e['karar'] as String?;
+    kart.rapor = e['rapor'] as String?;
+    if (e['plan'] == true) kart.plan = true;
     kart.metin = e['metin'] as String? ?? '';
     kart.ozet = e['ozet'] as String? ?? '';
     kart.bulgular = [
@@ -886,10 +1308,13 @@ class Sohbet extends ChangeNotifier {
   /// Son turun (yoksa commit edilmemiş farkın) tek seferlik incelemesi.
   Future<void> incelet() => istemci.iste('incelet', {'oturum': id});
 
-  /// Son incelemenin bulgularını yazan ajana gönder: düzeltsin, düzeltme
-  /// turu yeniden incelensin.
-  Future<void> incelemeIlet({bool notlar = false}) =>
-      istemci.iste('inceleme_ilet', {'oturum': id, 'notlar': notlar});
+  /// Son incelemenin kartta görünen bütün bulgularını (notlar da) yazan ajana
+  /// gönder: düzeltsin, düzeltme turu yeniden incelensin.
+  Future<void> incelemeIlet(IncelemeOge kart) => istemci.iste('inceleme_ilet', {
+    'oturum': id,
+    'notlar': true,
+    'rapor': ?kart.rapor,
+  });
 
   void _dusunmeyiBitir() {
     for (final d in _dusunceler.values) {
@@ -1050,9 +1475,34 @@ class Sohbet extends ChangeNotifier {
 
   @override
   void dispose() {
+    _kapandi = true;
+    _yenidenDene?.cancel();
+    _bekleyenCanli.clear();
     _abone?.cancel();
     _ses?.dispose();
     super.dispose();
+  }
+
+  bool _kapandi = false;
+  bool get kapandi => _kapandi;
+
+  /// Başka sohbete geçildi: bu bellekte kalır (geri dönünce hemen açılır),
+  /// sesli konuşması biter.
+  void arkayaGec() {
+    _arkada = true;
+    _yenidenDene?.cancel();
+    _yenidenDene = null;
+    _ses?.dispose();
+    _ses = null;
+  }
+
+  bool _arkada = false;
+
+  /// Bellekteki sohbet yeniden açıldı.
+  void oneGec(Map<String, dynamic> ozet) {
+    _arkada = false;
+    _ozet = ozet;
+    if (eskidi || yuklemeHatasi != null) unawaited(gecmisiYukle());
   }
 }
 

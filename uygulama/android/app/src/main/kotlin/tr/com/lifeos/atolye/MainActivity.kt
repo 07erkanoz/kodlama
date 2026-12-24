@@ -92,6 +92,8 @@ class MainActivity : FlutterActivity() {
                             )
                         }
                     }
+                    "yankiGidermeVar" ->
+                        result.success(android.media.audiofx.AcousticEchoCanceler.isAvailable())
                     "izinIste" -> {
                         if (bildirimIzniVar()) {
                             result.success(true)

@@ -69,7 +69,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
 
   /// Uygulamanın kendi ayarları: makineyle ilgisi yok.
   bool get _makinesiz =>
-      const ['gorunum', 'ses'].contains(widget.kategori) ||
+      const ['gorunum', 'ses', 'kilit'].contains(widget.kategori) ||
       ana.makineListesi.length < 2;
 
   static final _acik = Expando<int>();
@@ -228,6 +228,12 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
         return sunucular == 1
             ? tx('{gh} · 1 sunucu', {'gh': gh})
             : tx('{gh} · {n} sunucu', {'gh': gh, 'n': sunucular});
+      case 'kilit':
+        final k = Kilit.ornek;
+        if (k == null || !k.acik) return tx('Kapalı');
+        return k.ayarlar.kilitParmakIzi
+            ? tx('Açık · parmak izi, yüz ya da PIN')
+            : tx('Açık · yalnız PIN');
       case 'termux':
         final l = ((_araclar?['araclar'] as List?) ?? const []).cast<Map>();
         if (l.isEmpty) return tx('Paketler, depolama, Ubuntu');
@@ -712,8 +718,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
                               ],
                             ),
                     ),
-                  if (_k('baglanti') && Kilit.destekleniyor)
-                    const _KilitBolumu(),
+                  if (_k('kilit') && Kilit.destekleniyor) const _KilitBolumu(),
                   if (_k('baglanti') && c.yetenek('cihaz_anahtari'))
                     _CihazlarBolumu(key: ObjectKey(c.istemci), calisma: c),
                   if (_k('baglanti')) _KopruProfilleriBolumu(calisma: c.ana),
@@ -4596,6 +4601,13 @@ List<AyarKategorisi> get ayarKategorileri => [
     aciklama: tx('Tema, tam ekran, arka planda çalışma, widget'),
     simge: Icons.palette_outlined,
   ),
+  if (Kilit.destekleniyor)
+    (
+      kimlik: 'kilit',
+      ad: tx('Kilit ve parmak izi'),
+      aciklama: tx('Atölye açılırken sorulsun mu'),
+      simge: Icons.fingerprint,
+    ),
   (
     kimlik: 'uygulama',
     ad: tx('Güncelleme ve köprü'),
@@ -4963,10 +4975,14 @@ class _KilitBolumu extends StatefulWidget {
 
 class _KilitBolumuState extends State<_KilitBolumu> {
   bool? _var;
+  bool _parmakSecilir = false;
 
   @override
   void initState() {
     super.initState();
+    Kilit.ornek?.parmakIziSecilir().then((v) {
+      if (mounted) setState(() => _parmakSecilir = v);
+    });
     Kilit.ornek?.kullanilabilir().then((v) {
       if (mounted) setState(() => _var = v);
     });
@@ -4982,7 +4998,7 @@ class _KilitBolumuState extends State<_KilitBolumu> {
         simge: Icons.lock_outline,
         baslik: tx('Uygulama kilidi'),
         aciklama: tx(
-          'Atölye açılırken telefonunun parmak izi, yüzü ya da PIN\'i sorulur; ayrı bir şifre yoktur. '
+          'Açıkken Atölye telefonunun parmak izini, yüzünü ya da PIN\'ini sorar; ayrı bir şifre yoktur. '
           'Adb ve cihaz ekleyip kaldırmada yeniden sorulur.',
         ),
         child: Column(
@@ -5001,6 +5017,18 @@ class _KilitBolumuState extends State<_KilitBolumu> {
               value: k.acik,
               onChanged: _var == true || k.acik ? k.ayarla : null,
             ),
+            if (k.acik && _parmakSecilir)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(tx('Parmak izi ve yüzle aç')),
+                subtitle: Text(
+                  tx(
+                    'Kapatırsan yalnız telefonunun PIN\'i, deseni ya da şifresi sorulur.',
+                  ),
+                ),
+                value: k.ayarlar.kilitParmakIzi,
+                onChanged: k.parmakIziAyarla,
+              ),
             if (k.acik)
               DropdownButtonFormField<int>(
                 initialValue: k.ayarlar.kilitDakika,

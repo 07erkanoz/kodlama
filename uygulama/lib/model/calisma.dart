@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show HttpClient, Socket, SocketException;
+import 'dart:io' show HttpClient, Platform, Socket, SocketException;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException, rootBundle;
@@ -11,6 +11,7 @@ import '../servis/masaustu_kopru.dart';
 import 'yanki_secimi.dart';
 import '../servis/kurulum_sunucusu.dart';
 import '../servis/paylasim.dart';
+import '../servis/sohbet_onbellegi.dart';
 import '../servis/termux.dart';
 import '../servis/yerel_dosya.dart';
 import 'kurulum.dart';
@@ -188,7 +189,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.67.0';
+  static const gerekenKopruSurumu = '0.68.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -263,6 +264,30 @@ class Calisma extends ChangeNotifier {
   String? kok;
   Sohbet? secili;
 
+  /// Açılmış sohbetler bellekte kalır (en son açılan sonda): geri dönünce
+  /// köprüden yeniden yüklenmez, canlı olayları almayı sürdürür.
+  final _acikSohbetler = <String, Sohbet>{};
+  static const _acikEnCok = 8;
+
+  /// Son bölümler cihazda da durur; köprü aynı makinedeyse gerekmez.
+  SohbetOnbellegi? get _onbellek {
+    final id = profil?['id'] as String?;
+    if (id == null && !Platform.isAndroid) return null;
+    final ad = id ?? 'yerel';
+    return _onbellekler[ad] ??= SohbetOnbellegi(kopru: ad);
+  }
+
+  final _onbellekler = <String, SohbetOnbellegi>{};
+
+  void _acikSohbetleriKapat() {
+    for (final s in _acikSohbetler.values) {
+      s.dispose();
+    }
+    _acikSohbetler.clear();
+    if (secili case final s? when !s.kapandi) s.dispose();
+    secili = null;
+  }
+
   /// Paylaş menüsünden gelip hedefi seçilmiş, henüz yazma kutusuna alınmamış
   /// içerik: açık sohbet ya da başlangıç ekranı alır ve boşaltır.
   final paylasim = ValueNotifier<Paylasim?>(null);
@@ -288,8 +313,7 @@ class Calisma extends ChangeNotifier {
     unawaited(istemci.kapat());
     istemci.durum.removeListener(_durumDegisti);
     unawaited(_olayAbone?.cancel());
-    secili?.dispose();
-    secili = null;
+    _acikSohbetleriKapat();
     // Terminaller açıldıkları köprüye bağlı: yeni köprüde yeniden açılsınlar. Açık bir
     // terminal sayfası varsa kendi oturumunu tutmaya devam eder (dispose edilmez).
     _terminaller.clear();
@@ -829,6 +853,7 @@ class Calisma extends ChangeNotifier {
     ayarlar.kopruProfilleri = ayarlar.kopruProfilleri
       ..removeWhere((x) => x['id'] == id);
     if (ayarlar.etkinProfil == id) await profilSec(null);
+    unawaited((_onbellekler.remove(id) ?? SohbetOnbellegi(kopru: id)).bosalt());
     if (p != null && p['sunucu'] != null) {
       try {
         await _yerelde((y) => y.iste('tunel_kapat', {'sunucu': p['sunucu']}));
@@ -932,7 +957,7 @@ class Calisma extends ChangeNotifier {
       if (onaylar != null) {
         _olayAkisi.add({'ev': 'onaylar_esitle', 'onaylar': onaylar});
       }
-      yenile();
+      unawaited(yenile().then((_) => _onceHazirla()));
       // Köprü güncellenmiş ya da yeniden başlamış olabilir: model adları
       // (sürüm numaralarıyla) yeniden alınır.
       _modelHatasi.clear();
@@ -941,7 +966,14 @@ class Calisma extends ChangeNotifier {
       }
       // Bağlantı koptuysa (telefon uyudu, köprü yeniden başladı) arada kaçan
       // olaylar köprüden gelir; gelemediyse açık sohbet geçmişten yüklenir.
-      if (_baglanmisti && !istemci.devam) secili?.gecmisiYukle();
+      if (_baglanmisti && !istemci.devam) {
+        for (final s in _acikSohbetler.values) {
+          s.eskidi = true;
+        }
+        secili?.gecmisiYukle();
+      } else if (secili case final s? when s.eskidi) {
+        unawaited(s.gecmisiYukle()); // bağlantı yokken alınamamıştı
+      }
       _baglanmisti = true;
     }
     notifyListeners();
@@ -1038,7 +1070,16 @@ class Calisma extends ChangeNotifier {
 
   Future<void> yenile() async {
     try {
-      final d = await istemci.iste('durum');
+      // Dördü birlikte istenir: uzak hatta her biri ayrı ayrı beklenmesin.
+      final i = istemci;
+      final istekler = [
+        for (final op in const ['durum', 'projeler', 'ssh_durum', 'oturumlar'])
+          i.iste(op),
+      ];
+      for (final x in istekler) {
+        x.ignore(); // hata beklenen yerde görülür
+      }
+      final d = await istekler[0];
       kopruSurumu = d['surum'] as String?;
       kopruYetenekleri = ((d['yetenekler'] as List?) ?? const [])
           .cast<String>()
@@ -1055,19 +1096,19 @@ class Calisma extends ChangeNotifier {
         (k, v) => MapEntry(k as String, v as List),
       );
       kok = d['kok'] as String?;
-      final p = await istemci.iste('projeler');
+      final p = await istekler[1];
       projeler = ((p['projeler'] as List?) ?? const [])
           .cast<Map>()
           .map((m) => m.cast<String, dynamic>())
           .toList();
       try {
-        final ssh = await istemci.iste('ssh_durum');
+        final ssh = await istekler[2];
         sunucular = ((ssh['sunucular'] as List?) ?? const [])
             .cast<Map>()
             .map((m) => m.cast<String, dynamic>())
             .toList();
       } catch (_) {}
-      final o = await istemci.iste('oturumlar');
+      final o = await istekler[3];
       oturumlar = ((o['oturumlar'] as List?) ?? const [])
           .cast<Map>()
           .map((m) => m.cast<String, dynamic>())
@@ -1146,12 +1187,50 @@ class Calisma extends ChangeNotifier {
       if (secili!.yuklemeHatasi != null) await secili!.gecmisiYukle();
       return;
     }
-    secili?.dispose();
-    final s = Sohbet(istemci, ozet);
+    secili?.arkayaGec();
+    final id = ozet['id'] as String;
+    final acik = _acikSohbetler.remove(id);
+    final s = acik ?? Sohbet(istemci, ozet, onbellek: _onbellek);
+    _acikSohbetler[id] = s;
     secili = s;
     onizlenen = null;
+    while (_acikSohbetler.length > _acikEnCok) {
+      _acikSohbetler.remove(_acikSohbetler.keys.first)!.dispose();
+    }
+    acik?.oneGec(ozet);
     notifyListeners();
-    await s.gecmisiYukle();
+    if (acik == null) await s.gecmisiYukle();
+  }
+
+  DateTime _sonHazirlik = DateTime(0);
+
+  /// En son kullanılan sohbetlerin son bölümü, dokunulmadan önce cihaza alınır
+  /// (sohbet başına ~20 KB): açılınca beklenmez.
+  Future<void> _onceHazirla() async {
+    final onbellek = _onbellek;
+    final simdi = DateTime.now();
+    if (onbellek == null ||
+        !yetenek('gecmis_parca') ||
+        simdi.difference(_sonHazirlik) < const Duration(minutes: 1)) {
+      return;
+    }
+    _sonHazirlik = simdi;
+    final i = istemci;
+    for (final o in oturumlar.take(4).toList()) {
+      final id = o['id'] as String;
+      if (_acikSohbetler.containsKey(id)) continue;
+      final eski = await onbellek.oku(id);
+      if ((eski?['oturum'] as Map?)?['guncelleme'] == o['guncelleme']) continue;
+      if (_bitti || !identical(i, istemci)) return;
+      try {
+        await onbellek.yaz(
+          id,
+          await i.iste('gecmis', {'oturum': id, 'parca': true}),
+        );
+      } catch (_) {
+        return; // bağlantı koptu: açılınca yüklenir
+      }
+    }
   }
 
   Future<void> yeniOturum({
@@ -1537,7 +1616,7 @@ class Calisma extends ChangeNotifier {
     if (cwd != null || sunucu != null) {
       istenenProje = (cwd: cwd, sunucu: sunucu, uzakKlasor: uzakKlasor);
     }
-    secili?.dispose();
+    secili?.arkayaGec();
     secili = null;
     onizlenen = null;
     notifyListeners();
@@ -1649,10 +1728,9 @@ class Calisma extends ChangeNotifier {
   Future<void> oturumSil(String id) async {
     await istemci.iste('oturum_sil', {'oturum': id});
     oturumlar.removeWhere((o) => o['id'] == id);
-    if (secili?.id == id) {
-      secili?.dispose();
-      secili = null;
-    }
+    if (secili?.id == id) secili = null;
+    _acikSohbetler.remove(id)?.dispose();
+    unawaited(_onbellek?.sil(id));
     notifyListeners();
   }
 
@@ -1836,6 +1914,7 @@ class Calisma extends ChangeNotifier {
     kaynak: sesKaynagi,
     geminiSes: ayarlar.geminiSesi.isEmpty ? null : ayarlar.geminiSesi,
     geminiModel: ayarlar.geminiModeli.isEmpty ? null : ayarlar.geminiModeli,
+    kazanc: ayarlar.sesKazanci,
     // Köprü ses açılırken güncellenebilir: yetenekler o zaman okunur.
     geminiAyari: () => GeminiSesAyari(
       genel: yetenek('ses_genel'),
@@ -1843,6 +1922,8 @@ class Calisma extends ChangeNotifier {
       dusunme: ayarlar.geminiDusunme,
       hassas: ayarlar.geminiHassas,
       kulaklik: ayarlar.geminiKulaklik,
+      kesme: ayarlar.geminiKesme,
+      kazanc: ayarlar.sesKazanci,
     ),
   );
 
@@ -1859,7 +1940,7 @@ class Calisma extends ChangeNotifier {
     _bitti = true;
     _toparlama?.cancel();
     _olayAbone?.cancel();
-    secili?.dispose();
+    _acikSohbetleriKapat();
     istemci.durum.removeListener(_durumDegisti);
     istemci.kapat();
     _nesil++;
