@@ -188,7 +188,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.65.0';
+  static const gerekenKopruSurumu = '0.66.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -972,6 +972,17 @@ class Calisma extends ChangeNotifier {
       case 'kota':
         kotalar = {...kotalar, e['ajan'] as String: e['pencereler'] as List};
         notifyListeners();
+      case 'genel_hafiza':
+        // Ajan ya da başka bir cihaz yazdı. Bu cihazda o makineye henüz
+        // gitmemiş değişiklik varsa üstüne yazılmaz, birleştirilir.
+        if (e['metin'] case final String metin) {
+          if (ayarlar.genelHafiza ==
+              ayarlar.genelHafizaTabanlari[_hafizaMakinesi]) {
+            _genelHafizaSakla(_hafizaMakinesi, metin);
+          } else {
+            unawaited(genelHafizaEsitle());
+          }
+        }
       case 'kurulum':
         kurulum.isle(e);
         // Kurulum bitince ajanların kurulu/sürüm bilgisi değişmiştir.
@@ -1035,6 +1046,7 @@ class Calisma extends ChangeNotifier {
       planAkisi = d['plan_akisi'] == true;
       if (yetenek('gorev_varsayilani'))
         unawaited(_gorevVarsayilanlariniGetir());
+      if (yetenek('genel_hafiza')) unawaited(genelHafizaEsitle());
       ajanlar = ((d['ajanlar'] as List?) ?? const [])
           .cast<Map>()
           .map((m) => m.cast<String, dynamic>())
@@ -1981,6 +1993,54 @@ class Calisma extends ChangeNotifier {
       }
     }
     await sec(ozet);
+  }
+
+  // --- genel hafıza: kullanıcının her projede geçerli tercihleri. Her makinenin
+  // köprüsünde bir kopyası durur; uygulama bağlandığı makineyle farkı birleştirir,
+  // böylece bir makinede yazılan ötekilere de ulaşır.
+
+  String get _hafizaMakinesi => profil?['id'] as String? ?? 'yerel';
+
+  void _genelHafizaSakla(String makine, String metin) {
+    ayarlar.genelHafiza = metin;
+    final bilinen = {
+      'yerel',
+      makine,
+      for (final p in ayarlar.kopruProfilleri) p['id'],
+    };
+    ayarlar.genelHafizaTabanlari = {
+      for (final x in ayarlar.genelHafizaTabanlari.entries)
+        if (bilinen.contains(x.key)) x.key: x.value,
+      makine: metin,
+    };
+  }
+
+  /// Aynı anda iki eşitleme olmasın (birden çok makine açık olabilir): sırayla.
+  static Future<void> _hafizaSirasi = Future.value();
+
+  Future<void> genelHafizaEsitle() =>
+      _hafizaSirasi = _hafizaSirasi.then((_) async {
+        final ist = istemci, makine = _hafizaMakinesi;
+        try {
+          final r = await ist.iste('genel_hafiza', {
+            'metin': ayarlar.genelHafiza,
+            'taban': ?ayarlar.genelHafizaTabanlari[makine],
+          });
+          _genelHafizaSakla(makine, r['metin'] as String? ?? '');
+        } catch (_) {} // sonraki bağlantıda yeniden denenir
+      });
+
+  /// Kullanıcının düzenlediği metni kaydeder; bu sırada ajanın eklediği satır
+  /// kaybolmaz ([taban]: düzenlemeye başladığı metin). Kaydedilen hâli döner.
+  Future<String> genelHafizaKaydet(String metin, String taban) async {
+    final makine = _hafizaMakinesi;
+    final r = await istemci.iste('genel_hafiza', {
+      'metin': metin,
+      'taban': taban,
+    });
+    final yeni = r['metin'] as String? ?? '';
+    _genelHafizaSakla(makine, yeni);
+    return yeni;
   }
 
   Future<void> _gorevVarsayilanlariniGetir() async {

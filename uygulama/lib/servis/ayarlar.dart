@@ -56,6 +56,23 @@ class Ayarlar {
   set etkinProfil(String? v) =>
       v == null ? _p.remove('etkinProfil') : _p.setString('etkinProfil', v);
 
+  /// Genel hafızanın bu cihazdaki kopyası: makineler arasında o taşınır.
+  String get genelHafiza => _p.getString('genelHafiza') ?? '';
+  set genelHafiza(String v) => _p.setString('genelHafiza', v);
+
+  /// Makine (profil kimliği ya da 'yerel') → onunla son eşitlenen genel hafıza.
+  Map<String, String> get genelHafizaTabanlari {
+    try {
+      return (jsonDecode(_p.getString('genelHafizaTabanlari') ?? '{}') as Map)
+          .cast<String, String>();
+    } catch (_) {
+      return {};
+    }
+  }
+
+  set genelHafizaTabanlari(Map<String, String> v) =>
+      _p.setString('genelHafizaTabanlari', jsonEncode(v));
+
   /// Linux: kapatınca pencere gizlenip sistem tepsisinde kalsın.
   /// Kenar çubuğundaki sohbetler: projeye göre gruplu (varsayılan) ya da tarihe göre.
   bool get projeyeGoreGrupla => _p.getBool('projeyeGoreGrupla') ?? true;

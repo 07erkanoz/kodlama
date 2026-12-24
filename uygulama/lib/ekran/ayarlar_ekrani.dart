@@ -24,6 +24,7 @@ import '../servis/tailscale.dart';
 import '../servis/termux.dart';
 import 'giris_penceresi.dart';
 import 'gorev_kuyrugu.dart';
+import 'hafiza_sayfasi.dart';
 import 'kurulum_paneli.dart';
 import 'mcp_ekrani.dart';
 import 'terminal_sayfasi.dart';
@@ -568,6 +569,27 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (_k('ajanlar')) _ajanlarBolumu(t),
+                  if (_k('ajanlar') && c.yetenek('genel_hafiza'))
+                    _Bolum(
+                      simge: Icons.psychology_outlined,
+                      baslik: tx('Genel hafıza'),
+                      aciklama: tx(
+                        'Her projede geçerli tercihlerin. Bütün sohbetlerin ajanı '
+                        'okur; sohbette "bunu genel hafızaya yaz" da diyebilirsin.',
+                      ),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: FilledButton.tonalIcon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => HafizaSayfasi(calisma: c),
+                            ),
+                          ),
+                          icon: const Icon(Icons.edit_note_rounded),
+                          label: Text(tx('Gör ve düzenle')),
+                        ),
+                      ),
+                    ),
                   if (_k('ajanlar') && c.yetenek('plan_akisi'))
                     _PlanBolumu(calisma: c),
                   if (_k('ses')) _sesBolumu(t),

@@ -63,10 +63,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.65.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.66.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -2165,8 +2165,8 @@ PLAN_DOSYASI = Path(".atolye") / "plan.md"
 # başka bir ajanın eklediği satırlar bir sonraki mesajla iletilir.
 HAFIZA_DOSYASI = Path(".atolye") / "hafiza.md"
 HAFIZA_BOLUMLERI = {"karar": ("Kararlar", "Decisions"), "bilgi": ("Bilinenler", "Known facts"),
-                    "calisma": ("Son çalışmalar", "Recent work")}
-HAFIZA_SINIRI = {"karar": 40, "bilgi": 60, "calisma": 12}
+                    "calisma": ("Son çalışmalar", "Recent work"), "tercih": ("Tercihler", "Preferences")}
+HAFIZA_SINIRI = {"karar": 40, "bilgi": 60, "calisma": 12, "tercih": 40}
 HAFIZA_NOT_SINIRI = 8000  # ajana giden en çok karakter
 HAFIZA_SATIR_SINIRI = 400
 
@@ -2175,7 +2175,7 @@ def hafiza_bos() -> str:
     return (_t("# Proje hafızası") + "\n\n" + "<!-- " + _t(
         "Atölye: Claude, Codex ve Antigravity bu dosyayı paylaşır; yeni sohbetin ajanı başta okur. "
         "Elle düzenleyebilirsin.") + " -->\n" + "".join(
-        f"\n## {_t(v[0])}\n" for v in HAFIZA_BOLUMLERI.values()))
+        f"\n## {_t(HAFIZA_BOLUMLERI[b][0])}\n" for b in ("karar", "bilgi", "calisma")))
 
 
 def hafiza_coz(metin: str) -> list[list]:
@@ -2241,14 +2241,101 @@ def hafiza_bolum_maddeleri(metin: str, turler: tuple[str, ...] = ("karar", "bilg
             for x in satirlar if x.startswith("- ")]
 
 
-def hafiza_ajana(metin: str) -> str:
+def hafiza_ajana(metin: str, sinir: int = HAFIZA_NOT_SINIRI) -> str:
     """Ajana gidecek biçim: yorumlar ve oturum işaretleri atılır, boş bölümler gösterilmez, uzunsa kesilir."""
     temiz = re.sub(r"<!--.*?-->", "", metin or "", flags=re.S)
     parcalar = [p for p in hafiza_coz(temiz) if p[0] is None or any(x.strip() for x in p[1])]
     sonuc = "\n".join(x.rstrip() for x in hafiza_yaz_metni(parcalar).splitlines()).strip()
-    if len(sonuc) > HAFIZA_NOT_SINIRI:
-        sonuc = sonuc[:HAFIZA_NOT_SINIRI].rsplit("\n", 1)[0] + "\n…"
+    if len(sonuc) > sinir:
+        sonuc = sonuc[:sinir].rsplit("\n", 1)[0] + "\n…"
     return sonuc if hafiza_maddeleri(sonuc) else ""
+
+
+# ---------------------------------------------------------------- genel hafıza
+#
+# EV/hafiza.md: kullanıcının her projede geçerli tercihleri ve bilgileri. Bütün sohbetlerin ajanı (uzak sunucudaki
+# ve Yankı dahil) ilk mesajla alır; sonradan eklenen satırlar süren sohbetlere de bir sonraki mesajla gider.
+# Uygulama makineler arasında taşır: her makine için son eşitlenen metni (taban) saklar, köprü yalnız farkı işler.
+GENEL_NOT_SINIRI = 4000
+GENEL_TURLER = ("tercih", "karar", "bilgi")
+
+
+def genel_hafiza_yolu() -> Path:
+    return EV / "hafiza.md"
+
+
+def genel_hafiza_bos() -> str:
+    return (_t("# Genel hafıza") + "\n\n" + "<!-- " + _t(
+        "Atölye: her projede geçerli tercihlerin; bütün sohbetlerin ajanı okur. Elle düzenleyebilirsin.")
+        + " -->\n" + "".join(f"\n## {_t(HAFIZA_BOLUMLERI[b][0])}\n" for b in ("tercih", "bilgi")))
+
+
+def genel_birlestir(simdiki: str, gelen: str, taban: str | None) -> str:
+    """Üçlü birleştirme: [gelen]in [taban]a göre eklediği ve sildiği satırlar [simdiki]ye uygulanır; böylece iki
+    makinede (ya da ajanla kullanıcı aynı anda) yapılan değişikliklerin ikisi de kalır. Taban yoksa ilk
+    eşitlemedir: iki tarafın satırları toplanır."""
+    if not (gelen or "").strip() and taban is None:
+        return simdiki
+    if not (simdiki or "").strip() and not (taban or "").strip():
+        return gelen
+    if taban is not None and simdiki.strip() == taban.strip():
+        return gelen
+    if gelen.strip() == (simdiki if taban is None else taban).strip():
+        return simdiki
+
+    def anahtar(baslik):
+        return _hafiza_bolum_turu(baslik) or (baslik or "").strip().casefold()
+
+    def govde(x):  # ajanın eklediği satırda tarih ve ajan adı dışında kalan
+        return re.sub(r"^- \d{4}-\d\d-\d\d · [^:]{1,30}: ", "- ", x.strip())
+
+    def satirlar(metin):
+        return [(anahtar(b), b, x.strip()) for b, ic in hafiza_coz(metin or "") if b is not None
+                for x in ic if x.strip()]
+
+    eski = {(a, x) for a, _, x in satirlar(taban or "")}
+    yeni = satirlar(gelen)
+    silinen = eski - {(a, x) for a, _, x in yeni}
+    parcalar = hafiza_coz(simdiki)
+    for p in parcalar:
+        if p[0] is not None:
+            p[1] = [x for x in p[1] if (anahtar(p[0]), x.strip()) not in silinen]
+    for a, baslik, x in yeni:
+        if (a, x) in eski:
+            continue
+        bolum = next((p for p in parcalar if p[0] is not None and anahtar(p[0]) == a), None)
+        if bolum is None:
+            bolum = [baslik, []]
+            parcalar.append(bolum)
+        if govde(x) not in {govde(y) for y in bolum[1]}:
+            bolum[1].append(x)
+    return hafiza_yaz_metni(parcalar)
+
+
+def genel_duzelt(metin: str) -> str:
+    """Elle yazılan düz satırlar maddeye çevrilir (ajana yalnız maddeler gider); başlıksız yazılanlar Tercihler'e
+    taşınır."""
+    parcalar = hafiza_coz(re.sub(r"<!--.*?-->", lambda y: " ".join(y[0].split()), metin or "", flags=re.S))
+
+    def madde(x):
+        x = x.strip()
+        return x if x.startswith(("- ", "#", "<!--")) else "- " + x.lstrip("-*•").strip()
+
+    bas = [x for x in parcalar[0][1] if x.strip() and not x.startswith(("#", "<!--"))]
+    parcalar[0][1] = [x for x in parcalar[0][1] if x not in bas]
+    for p in parcalar[1:]:
+        p[1] = [madde(x) for x in p[1] if x.strip(" -*•\t")]
+    if bas:
+        bolum = next((p for p in parcalar[1:] if _hafiza_bolum_turu(p[0]) == "tercih"), None)
+        if bolum is None:
+            bolum = [f"## {_t(HAFIZA_BOLUMLERI['tercih'][0])}", []]
+            parcalar.insert(1, bolum)
+        bolum[1] += [madde(x) for x in bas if x.strip(" -*•\t")]
+    return hafiza_yaz_metni(parcalar)
+
+
+def madde_izi(madde: str) -> str:
+    return hashlib.sha1(madde.encode()).hexdigest()[:8]
 
 
 def masaustu_ortami() -> dict[str, str]:
@@ -7484,7 +7571,11 @@ class Oturum:
         self._plan_bekleyen: str | None = None
         self.plan_oncesi: str | None = veri.get("plan_oncesi")
         self.son_cevap: str = veri.get("son_cevap") or ""  # ajanın son yanıtı (rapor için)
-        self.raporlar: list[str] = veri.get("raporlar") or []  # ana oturum meşgulken bekleyen raporlar
+        # Ajan meşgulken bekleyen yan oturum raporları ve başka sohbetlerin mesajları ({metin, kimden, cevap, zincir})
+        self.raporlar: list[str | dict] = veri.get("raporlar") or []
+        self.cevap_bekleyen: list[str] = veri.get("cevap_bekleyen") or []  # bu turun cevabını bekleyen sohbetler
+        self.zincir: int = veri.get("zincir") or 0  # kullanıcının son mesajından beri sohbetler arası gidiş geliş
+        self.genel_gorulen: list[str] = veri.get("genel_gorulen") or []  # ajana iletilmiş genel hafıza satırları
         self.olusturma: float = veri.get("olusturma", simdi())
         self.guncelleme: float = veri.get("guncelleme", self.olusturma)
         # Ajanın son yanıtının başı: oturum listesinde "ne yapıldı" özeti olarak görünür.
@@ -7511,6 +7602,9 @@ class Oturum:
             "cihaz": self.cihaz, "cihaz_mcp": self.cihaz_mcp, "son_metin": self.son_metin,
             "istemci": self.istemci, "dis_mcp": self.dis_mcp, "ana_oturum": self.ana_oturum, "son_cevap": self.son_cevap,
             "raporlar": self.raporlar,
+            **({"cevap_bekleyen": self.cevap_bekleyen} if self.cevap_bekleyen else {}),
+            **({"zincir": self.zincir} if self.zincir else {}),
+            **({"genel_gorulen": self.genel_gorulen} if self.genel_gorulen else {}),
             "inceleme": self.inceleme, "inceleyen": self.inceleyen, "incelenen": self.incelenen,
             "plan_oncesi": self.plan_oncesi,
             **({"suruyor": True} if self.durum == "calisiyor" else {}),
@@ -8495,7 +8589,11 @@ OTURUMLAR_NOTU = (
     "sonra işine devam et. Kullanıcı bir komutu kendisinin çalıştırması gerektiğini söylerse de bunu kullan.\n\n"
     "Kullanıcıya bir dosya vermen gerekirse (derlediğin APK, rapor, çıktı) oturumlar aracının kullaniciya_gonder "
     "işlevini kullan: dosya kullanıcının Atölye'sine (telefonda APK kurulumu) ya da söylediği kayıtlı makineye "
-    "gider. Kullanıcıdan yeniden derlemesini ya da dosyayı kendisinin çekmesini isteme."
+    "gider. Kullanıcıdan yeniden derlemesini ya da dosyayı kendisinin çekmesini isteme.\n\n"
+    "Kullanıcının Atölye'deki öteki sohbetlerini de kullanabilirsin (ör. \"Folio sohbeti bunu nasıl çözmüştü?\"): "
+    "sohbet_ara bulur, sohbet_oku konuşmayı okur; ikisi de o sohbetin ajanını çalıştırmaz. Cevap orada yoksa ya da "
+    "kullanıcı isterse sohbete_yaz ile o ajana yaz; onu çalıştırır ve kota harcar. Cevabı "
+    "\"[Sohbet cevabı]\" diye yeni bir mesaj olarak gelir: bekleme, turunu bitir."
 )
 
 
@@ -8541,7 +8639,8 @@ HAFIZA_NOTU = (
     "verilir). Kalıcı bir karar alındığında (kullanıcının tercihi, seçilen yol, yapılmayacak iş) ya da sonraki "
     "ajanın bilmesi gereken bir şey öğrendiğinde (derleme/test komutu, tuzak, ortam gerçeği) oturumlar aracının "
     "hafizaya_yaz işleviyle tek satır ekle. Sıradan iş adımlarını, geçici durumu ve kodda zaten görüneni yazma; "
-    "çalışılan dosyaları Atölye kendisi kaydeder."
+    "çalışılan dosyaları Atölye kendisi kaydeder. Kullanıcının her projede geçerli bir tercihini öğrenirsen "
+    "(nasıl yazmanı istediği, hiç yapılmayacak bir şey) kapsam: genel ile yaz; onu bütün sohbetler okur."
 )
 
 
@@ -11840,7 +11939,7 @@ class Kopru:
                 else:
                     o = self.oturumlar[v["id"]] = SURUCULER[v["ajan"]](self, v)
                     if v.get("suruyor"):  # köprü tur sürerken kapandı: sohbette sonu görünsün
-                        yarim = True
+                        yarim = o._yarim_kaldi = True
                         self.kayda_yaz(o.id, {"oturum": o.id, "zaman": simdi(), "ev": "bitti", "hata": _t(
                             "Atölye yeniden başladı; bu iş yarıda kaldı. Sürdürmek için \"devam et\" yaz.")})
             except (KeyError, TypeError, AttributeError) as e:
@@ -14544,9 +14643,31 @@ class Kopru:
         except (OSError, UnicodeDecodeError):
             return ""
 
+    def genel_yeni(self, o: "Oturum") -> str:
+        """Genel hafızadan ajana henüz gitmemiş olan: yeni ajan bağlamında tamamı, süren sohbette yeni satırlar."""
+        if o.istemci or o.incelenen or isinstance(o, Yardimci) or o.mod == "inceleme":
+            return ""
+        metin = self._hafiza_oku(genel_hafiza_yolu())
+        maddeler = hafiza_bolum_maddeleri(metin, GENEL_TURLER)
+        izler = [madde_izi(x) for x in maddeler]
+        bastan = not o.sid and not getattr(o, "_genel_verildi", False)
+        gorulen = set() if bastan else set(getattr(o, "genel_gorulen", None) or [])
+        o._genel_verildi, o.genel_gorulen = True, izler
+        if bastan:
+            return hafiza_ajana(metin, GENEL_NOT_SINIRI)
+        yeni = [re.sub(r"\s*<!--.*?-->", "", x) for x, iz in zip(maddeler, izler) if iz not in gorulen]
+        return kisa("\n".join(yeni), GENEL_NOT_SINIRI)
+
     def hafiza_notu(self, o: "Oturum") -> str:
         """Ajana gidecek mesajın başına eklenecek hafıza notu. Yeni ajan bağlamında (henüz oturum kimliği yok)
-        hafızanın tamamı ve kayıtlı plan; sürerken yalnız başka ajanların yeni eklediği karar ve bilgiler."""
+        genel hafıza, proje hafızasının tamamı ve kayıtlı plan; sürerken yalnız yeni eklenen satırlar."""
+        genel = self.genel_yeni(o)
+        if genel:
+            genel = _t("[Atölye'nin notu, kullanıcı görmez: kullanıcının her projede geçerli tercihleri ve bilgileri "
+                       "(genel hafıza)]\n{satirlar}\n[Not sonu]\n\n", satirlar=genel)
+        return genel + self._proje_notu(o)
+
+    def _proje_notu(self, o: "Oturum") -> str:
         yol = self.hafiza_yolu(o)
         if yol is None:
             return ""
@@ -14575,8 +14696,38 @@ class Kopru:
         return _t("[Atölye'nin notu, kullanıcı görmez: bu sohbet sürerken başka bir ajan proje hafızasına "
                   "ekledi]\n{satirlar}\n[Not sonu]\n\n", satirlar=temiz)
 
-    def hafizaya_yaz(self, o: "Oturum", tur: str, metin: str) -> str:
+    def genel_hafizaya_yaz(self, o: "Oturum", tur: str, metin: str) -> str:
+        satir = f"{time.strftime('%Y-%m-%d')} · {ajanin_adi(o.ajan)}: {metin}"
+        with HAFIZA_KILIDI:
+            eski = self._hafiza_oku(genel_hafiza_yolu())
+            yeni = hafiza_ekle(eski or genel_hafiza_bos(), "tercih" if tur == "karar" else tur, satir)
+            EV.mkdir(parents=True, exist_ok=True)
+            saglam_yaz(genel_hafiza_yolu(), yeni)
+        eklenen = [madde_izi(x) for x in hafiza_bolum_maddeleri(yeni, GENEL_TURLER)
+                   if x not in hafiza_bolum_maddeleri(eski, GENEL_TURLER)]
+        o.genel_gorulen = [*(getattr(o, "genel_gorulen", None) or []), *eklenen]  # yazana geri gönderilmez
+        self.yayinla({"ev": "genel_hafiza", "metin": yeni})
+        return _t("Genel hafızaya yazıldı; bütün sohbetlerin ajanı okuyacak.")
+
+    def genel_hafiza_esitle(self, gelen: str, taban: str | None) -> str:
+        """Uygulamanın eşitlemesi ve kullanıcının elle düzenlemesi: farkı birleştirir, son metni döner."""
+        if len(gelen.encode()) > 256 * 1024:
+            raise ValueError(_t("hafıza çok uzun"))
+        with HAFIZA_KILIDI:
+            eski = self._hafiza_oku(genel_hafiza_yolu())
+            yeni = genel_birlestir(eski, genel_duzelt(gelen) if gelen.strip() else gelen, taban)
+            if yeni.strip() == eski.strip():
+                return eski
+            yeni = yeni.strip() + "\n"
+            EV.mkdir(parents=True, exist_ok=True)
+            saglam_yaz(genel_hafiza_yolu(), yeni)
+        self.yayinla({"ev": "genel_hafiza", "metin": yeni})
+        return yeni
+
+    def hafizaya_yaz(self, o: "Oturum", tur: str, metin: str, kapsam: str = "proje") -> str:
         """Ajanın hafizaya_yaz aracı: karar ya da bilgi maddesi ekler."""
+        if kapsam == "genel" and tur in ("karar", "bilgi") and str(metin or "").strip():
+            return self.genel_hafizaya_yaz(o, tur, " ".join(str(metin).split()))
         yol = self.hafiza_yolu(o)
         if yol is None:
             raise ValueError(_t("bu sohbetin proje hafızası yok"))
@@ -15494,7 +15645,14 @@ class Kopru:
             ana = self.oturumlar.get(m.get("ana") or "")
             if not ana:
                 raise ValueError(_t("ana oturum bulunamadı"))
-            return {"metin": self.hafizaya_yaz(ana, str(m.get("tur") or ""), str(m.get("metin") or ""))}
+            return {"metin": self.hafizaya_yaz(ana, str(m.get("tur") or ""), str(m.get("metin") or ""),
+                                               str(m.get("kapsam") or "proje"))}
+        if op == "genel_hafiza":  # metin verilirse eşitler (taban: gönderenin son bildiği metin), yoksa okur
+            if m.get("metin") is None:
+                metin = self._hafiza_oku(genel_hafiza_yolu())
+            else:
+                metin = self.genel_hafiza_esitle(str(m["metin"]), None if m.get("taban") is None else str(m["taban"]))
+            return {"metin": metin, "bos": genel_hafiza_bos(), "yol": str(genel_hafiza_yolu())}
         if op == "hafiza_oku":
             o = self._oturum(m)
             yol = self.hafiza_yolu(o)
@@ -15526,6 +15684,8 @@ class Kopru:
             return await self.arac_incelet(ana, str(m.get("ozet") or ""), str(m.get("degerlendirme") or ""))
         if op in ("yan_ac", "yan_modeller", "yan_liste", "yan_durum", "yan_yaz", "yan_durdur"):
             return await self.yan_istek(m)
+        if op in ("yan_sohbet_ara", "yan_sohbet_oku", "yan_sohbete_yaz"):
+            return await self.sohbet_istek(op, m)
         if op == "dis_istemciler":
             return {"istemciler": [{k: v for k, v in x.items() if k != "token"} | self.dis_model(x["paket"]) | {
                 "bagli": any(a == x["paket"] for a in self.dis.values()),
@@ -15699,6 +15859,8 @@ class Kopru:
             ekler = [str(guvenli_yol(e)) for e in m.get("ekler") or []]
             if not metin and not ekler:
                 raise ValueError(_t("boş mesaj"))
+            if ws is not None:
+                o.zincir = 0  # kullanıcı yazdı: sohbetler arası gidiş geliş sayacı baştan
             if o.baslik == o.cwd.name and metin and not self.gecmis(o.id, 1):
                 self.baslik_ver(o, metin)
             elif getattr(o, "asistan", False) and o.baslik == "Asistan" and metin:
@@ -16649,22 +16811,203 @@ class Kopru:
                         _t("[Yan oturum raporu] «{baslik}» ({ajan}, kimlik {id}) {durum}.\n\nSon yanıtı:\n{son_cevap}", baslik=o.baslik, ajan=o.ajan, id=o.id, durum=durum, son_cevap=o.son_cevap or _t('(yanıt yok)')))
                     self.oturumlari_kaydet()
                     await self.raporlari_ilet(ana)
-            elif o.raporlar:
+            await self.sohbetlere_cevapla(o, olay)
+            if o.raporlar:
                 await self.raporlari_ilet(o)
         except Exception as e:
             print(f"rapor iletilemedi: {e}", file=sys.stderr, flush=True)
 
     async def raporlari_ilet(self, ana: "Oturum"):
         await asyncio.sleep(0.5)  # turun kendi bitişi tamamlansın
-        if ana.durum == "calisiyor" or not ana.raporlar or ana.id not in self.oturumlar:
+        if (ana.durum == "calisiyor" or not ana.raporlar or ana.id not in self.oturumlar
+                or getattr(ana, "_iletiliyor", False)):  # aynı anda biten iki oturum raporu iki kez göndermesin
             return
+        ana._iletiliyor = True
         # Raporlar ancak gönderim kabul edilince kuyruktan düşer; hata verirse kalır, ana oturumun bir sonraki
         # turu bitince yeniden denenir. Bu arada gelen yeni raporlar da korunur.
         giden = list(ana.raporlar)
-        metin = "\n\n---\n\n".join(giden)
-        await self.istek(None, {"op": "gonder", "oturum": ana.id, "metin": metin})
-        ana.raporlar = ana.raporlar[len(giden):]
+        mesajlar = [x for x in giden if isinstance(x, dict)]  # başka sohbetlerden
+        onceki = (ana.cevap_bekleyen, ana.zincir, ana.son_cevap)
+        try:
+            if mesajlar:
+                ana.cevap_bekleyen = list(dict.fromkeys(
+                    [*ana.cevap_bekleyen, *(x["kimden"] for x in mesajlar if x.get("cevap"))]))
+                ana.zincir = max([ana.zincir, *(int(x.get("zincir") or 0) for x in mesajlar)])
+                ana.son_cevap = ""  # tur yanıtsız biterse eski yanıt cevap sanılmasın
+            metin = "\n\n---\n\n".join(x["metin"] if isinstance(x, dict) else x for x in giden)
+            await self.istek(None, {"op": "gonder", "oturum": ana.id, "metin": metin})
+            ana.raporlar = ana.raporlar[len(giden):]
+        except BaseException:
+            ana.cevap_bekleyen, ana.zincir, ana.son_cevap = onceki
+            raise
+        finally:
+            ana._iletiliyor = False
         self.oturumlari_kaydet()
+
+    async def bekleyen_raporlari_ilet(self, bekle: float = 20):
+        """Köprü yeniden başladı: iletilmeyi bekleyen raporlar ve mesajlar, kullanıcı yazmadan gider. Turu yarıda
+        kalan sohbette kullanıcının "devam et"i beklenir (o tur bitince iletilir)."""
+        await asyncio.sleep(bekle)
+        for o in list(self.oturumlar.values()):
+            if o.raporlar and o.durum != "calisiyor" and not getattr(o, "_yarim_kaldi", False):
+                try:
+                    await self.raporlari_ilet(o)
+                except Exception as e:
+                    print(f"rapor iletilemedi: {e}", file=sys.stderr, flush=True)
+
+    # --- sohbetler arası: bir sohbetin ajanı kullanıcının öteki sohbetlerini arar ve okur (kayıttan, ajanı
+    # çalıştırmadan), gerekirse o sohbete yazar. Hedef meşgulse mesaj sırada bekler; turunun son yanıtı yazana
+    # "[Sohbet cevabı]" mesajı olarak döner.
+
+    ZINCIR_SINIRI = 6  # kullanıcı yazmadan iki ajan en çok bu kadar gidip gelir (kota sonsuza dek harcanmasın)
+
+    def _sohbetler(self, haric: str) -> list["Oturum"]:
+        return sorted((o for o in self.oturumlar.values() if o.id != haric and not o.istemci and not o.incelenen),
+                      key=lambda o: -o.guncelleme)
+
+    def _sohbet(self, ana_id: str, oid: str) -> "Oturum":
+        o = next((o for o in self._sohbetler(ana_id) if o.id == oid), None)
+        if o is None:
+            raise ValueError(_t("böyle bir sohbet yok; kimliği sohbet_ara ile bul"))
+        return o
+
+    @staticmethod
+    def _sohbet_ozeti(o: "Oturum") -> dict:
+        return {"id": o.id, "baslik": o.baslik, "ajan": o.ajan,
+                "klasor": f"{o.sunucu}:{o.uzak_klasor or '~'}" if o.sunucu else str(o.cwd), "durum": o.durum,
+                "son": time.strftime("%Y-%m-%d %H:%M", time.localtime(o.guncelleme))}
+
+    def _iletiler(self, oid: str) -> list[dict]:
+        """Sohbetin kullanıcı ve ajan mesajları, sırasıyla (araç çıktıları okunmadan elenir)."""
+        out = []
+        try:
+            with open(EV / "kayit" / f"{oid}.jsonl", encoding="utf-8") as f:
+                for satir in f:
+                    if '"kullanici"' not in satir and '"metin"' not in satir:
+                        continue
+                    try:
+                        e = json.loads(satir)
+                    except ValueError:
+                        continue
+                    if e.get("ev") in ("kullanici", "metin") and str(e.get("metin") or "").strip():
+                        out.append(e)
+        except OSError:
+            pass
+        return out
+
+    def sohbet_ara(self, haric: str, sorgu: str, en_cok: int = 10) -> list[dict]:
+        """Sorgusuz: son sohbetler. Sorguyla: kelimeleri başlıkta, klasörde ya da mesajlarda geçenler; en çok
+        kelimesi bulunan ve en yeni olan önce, en iyi iki alıntıyla."""
+        sohbetler = self._sohbetler(haric)
+        kelimeler = list(dict.fromkeys(x for x in re.findall(r"\w+", _ara_norm(sorgu)) if len(x) > 1))[:12]
+        if not kelimeler:
+            return [{**self._sohbet_ozeti(o), "ozet": kisa(o.son_metin, 160)} for o in sohbetler[:en_cok]]
+        bulunan = []
+        for sira, o in enumerate(sohbetler):
+            ad = _ara_norm(f"{o.baslik} {o.sunucu or ''} {o.uzak_klasor or ''} {o.cwd}")
+            adda = {x for x in kelimeler if x in ad}
+            parcalar = []
+            for i, e in enumerate(self._iletiler(o.id)):
+                norm = _ara_norm(e["metin"])
+                var = {x for x in kelimeler if x in norm}
+                if var:
+                    parcalar.append((len(var), i, e, var, norm))
+            hepsi = adda.union(*(p[3] for p in parcalar))
+            if len(hepsi) * 2 < len(kelimeler):
+                continue
+            parcalar.sort(key=lambda p: (-p[0], -p[1]))
+            en_iyi = max(len(adda), parcalar[0][0] if parcalar else 0)
+            alinti = []
+            for _, _, e, var, norm in parcalar[:2]:
+                yer = max(0, min(norm.find(x) for x in var) - 60)
+                alinti.append((_t("Kullanıcı") if e["ev"] == "kullanici" else ajanin_adi(o.ajan)) + ": " + ("…" if yer else "")
+                              + kisa(" ".join(e["metin"][yer:yer + 260].split()), 240))
+            bulunan.append((-len(hepsi), -en_iyi, sira, {**self._sohbet_ozeti(o), "alintilar": alinti}))
+        return [x[3] for x in sorted(bulunan, key=lambda x: x[:3])[:en_cok]]
+
+    def sohbet_oku(self, o: "Oturum", sorgu: str = "", son: int = 6) -> str:
+        """Sohbetin son mesajları ya da sorguya en çok uyan mesajları ve çevresi; en çok ~8000 karakter."""
+        iletiler = self._iletiler(o.id)
+        kelimeler = {x for x in re.findall(r"\w+", _ara_norm(sorgu)) if len(x) > 1}
+        secilen = set(range(max(0, len(iletiler) - max(1, min(son, 30))), len(iletiler)))
+        if kelimeler:
+            puan = sorted(((sum(x in _ara_norm(e["metin"]) for x in kelimeler), i) for i, e in enumerate(iletiler)),
+                          reverse=True)
+            uyan = [i for p, i in puan[:3] if p]
+            if not uyan:
+                return _t("Bu sohbette aranan geçmiyor; sorgu vermeden son mesajları okuyabilirsin.")
+            secilen = {j for i in uyan for j in (i - 1, i, i + 1) if 0 <= j < len(iletiler)}
+        if not secilen:
+            return _t("Bu sohbette henüz mesaj yok.")
+        pay = max(600, 8000 // len(secilen))
+        out = [f"«{o.baslik}» · {ajanin_adi(o.ajan)} · {self._sohbet_ozeti(o)['klasor']}"]
+        onceki = None
+        for i in sorted(secilen):
+            e = iletiler[i]
+            if onceki is not None and i != onceki + 1:
+                out.append("…")
+            onceki = i
+            zaman = time.strftime("%Y-%m-%d %H:%M", time.localtime(e.get("zaman") or 0))
+            out.append(f"[{zaman}] " + (_t("Kullanıcı") if e["ev"] == "kullanici" else ajanin_adi(o.ajan)) + ": "
+                       + kisa(e["metin"].strip(), pay))
+        return "\n\n".join(out)
+
+    async def sohbete_yaz(self, yazan: "Oturum", hedef: "Oturum", metin: str, cevap: bool) -> str:
+        if not metin:
+            raise ValueError(_t("boş mesaj"))
+        if hedef.yanki or hedef.asistan:
+            raise ValueError(_t("Yankı ve Asistan sohbetine yazılamaz; okuyabilirsin"))
+        if yazan.zincir >= self.ZINCIR_SINIRI:
+            raise RuntimeError(_t("kullanıcı yazmadan {n} kez gidip geldiniz; sonucu kullanıcıya özetle ve nasıl "
+                                  "süreceğini sor", n=self.ZINCIR_SINIRI))
+        bas = _t("[Başka sohbetten mesaj] «{baslik}» sohbetinin ajanı ({ajan}, kimlik {id}, klasör {klasor}) yazdı; "
+                 "bunu kullanıcı yazmadı.", baslik=yazan.baslik, ajan=yazan.ajan, id=yazan.id,
+                 klasor=self._sohbet_ozeti(yazan)["klasor"])
+        bas += " " + (_t("Son mesajın ona cevap olarak gider: kısa ve eksiksiz yaz, ayrıca sohbete_yaz çağırma.") if cevap
+                      else _t("Cevap beklemiyor."))
+        ileti = {"metin": f"{bas}\n\n{metin}", "kimden": yazan.id, "cevap": cevap, "zincir": yazan.zincir + 1}
+        hedef.raporlar.append(ileti)
+        self.oturumlari_kaydet()
+        try:
+            await self.raporlari_ilet(hedef)
+        except Exception:
+            hedef.raporlar = [x for x in hedef.raporlar if x is not ileti]
+            self.oturumlari_kaydet()
+            raise
+        sirada = any(x is ileti for x in hedef.raporlar)
+        return ((_t("«{baslik}» şu an çalışıyor; mesaj sırada, turu bitince iletilecek.", baslik=hedef.baslik) if sirada
+                 else _t("«{baslik}» sohbetine iletildi.", baslik=hedef.baslik))
+                + (" " + _t("Cevabı sana yeni bir mesaj olarak gelecek; bekleme, turunu bitirebilirsin.") if cevap else ""))
+
+    async def sohbetlere_cevapla(self, o: "Oturum", olay: dict):
+        """Turu biten sohbetin son yanıtını, ona yazıp cevap bekleyen sohbetlere iletir."""
+        bekleyen, o.cevap_bekleyen = o.cevap_bekleyen, []
+        for kimlik in bekleyen:
+            yazan = self.oturumlar.get(kimlik)
+            if yazan is None:
+                continue
+            durum = _t("hata verdi: ") + str(olay["hata"]) if olay.get("hata") else _t("cevapladı")
+            yazan.raporlar.append({"kimden": o.id, "cevap": False, "zincir": o.zincir, "metin": _t(
+                "[Sohbet cevabı] «{baslik}» ({ajan}, kimlik {id}) {durum}.\n\n{son_cevap}", baslik=o.baslik, ajan=o.ajan,
+                id=o.id, durum=durum, son_cevap=o.son_cevap or _t("(yanıt yok)"))})
+            self.oturumlari_kaydet()
+            try:
+                await self.raporlari_ilet(yazan)
+            except Exception as e:  # sırada kalır; öteki bekleyenler etkilenmesin
+                print(f"cevap iletilemedi: {e}", file=sys.stderr, flush=True)
+
+    async def sohbet_istek(self, op: str, m: dict) -> dict:
+        ana = self.oturumlar.get(m.get("ana") or "")
+        if not ana:
+            raise ValueError(_t("ana oturum bulunamadı"))
+        if op == "yan_sohbet_ara":
+            liste = await asyncio.to_thread(self.sohbet_ara, ana.id, str(m.get("sorgu") or ""))
+            return {"sohbetler": liste} if liste else {"metin": _t("Uyan sohbet bulunamadı.")}
+        o = self._sohbet(ana.id, str(m.get("oturum") or ""))
+        if op == "yan_sohbet_oku":
+            return {"metin": await asyncio.to_thread(self.sohbet_oku, o, str(m.get("sorgu") or ""),
+                                                     int(m.get("son") or 6))}
+        return {"metin": await self.sohbete_yaz(ana, o, str(m.get("metin") or "").strip(), m.get("cevap") is not False)}
 
     # --- çapraz inceleme: oturumun ajanı dosya değiştiren bir turu bitirince başka bir ajan (gizli, yalnız
     # okuyan bir oturum) o turun farkını inceler. "oto" biçiminde önemli bulgular yazana geri gider ve düzeltme
@@ -17628,6 +17971,7 @@ async def ana(port: int, token: str):
     asyncio.get_running_loop().create_task(mcp_beyanlari())
     zamanlayici = asyncio.create_task(k.zamanlayici())
     asyncio.get_running_loop().create_task(k.kuyruk_dongusu())
+    asyncio.get_running_loop().create_task(k.bekleyen_raporlari_ilet())
     asyncio.get_running_loop().create_task(k.hasat_dongusu())
     asyncio.get_running_loop().create_task(k.ertelenen_yeniden_baslama())
     asyncio.get_running_loop().create_task(k.cgroup_bekcisi())
@@ -18514,8 +18858,30 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
              "tur": {"type": "string", "enum": ["karar", "bilgi"],
                      "description": _t("karar: alınan karar ya da kullanıcının tercihi; bilgi: komut, tuzak, ortam "
                                        "gerçeği.")},
-             "metin": {"type": "string", "description": _t("Kısa, kendi başına anlaşılır tek cümle.")}},
+             "metin": {"type": "string", "description": _t("Kısa, kendi başına anlaşılır tek cümle.")},
+             "kapsam": {"type": "string", "enum": ["proje", "genel"],
+                        "description": _t("genel: kullanıcının her projede geçerli tercihi ya da bilgisi. Varsayılan proje.")}},
              "required": ["tur", "metin"]}},
+        {"name": "sohbet_ara",
+         "description": _t("Kullanıcının Atölye'deki öteki sohbetlerini bulur (başlık, klasör ve eski konuşmalarda "
+                           "arar). Ajan çalıştırmaz. Sorgusuz: son sohbetler."),
+         "inputSchema": {"type": "object", "properties": {
+             "sorgu": {"type": "string", "description": _t("Aranacak birkaç kelime.")}}}},
+        {"name": "sohbet_oku",
+         "description": _t("Başka bir sohbetin konuşmasını okur; o sohbetin ajanını çalıştırmaz."),
+         "inputSchema": {"type": "object", "properties": {
+             "oturum": {"type": "string", "description": _t("Sohbetin kimliği (sohbet_ara verir).")},
+             "sorgu": {"type": "string", "description": _t("Verilirse son mesajlar yerine bu kelimelere uyan mesajlar.")},
+             "son": {"type": "integer", "description": _t("Son kaç mesaj (varsayılan 6, en çok 30).")}},
+             "required": ["oturum"]}},
+        {"name": "sohbete_yaz",
+         "description": _t("Başka bir sohbetin ajanına mesaj yazar ve onu çalıştırır (kota harcar); önce sohbet_oku ile "
+                           "bak. Çalışıyorsa mesaj sırada bekler. Cevabı \"[Sohbet cevabı]\" mesajı olarak gelir."),
+         "inputSchema": {"type": "object", "properties": {
+             "oturum": {"type": "string", "description": _t("Sohbetin kimliği (sohbet_ara verir).")},
+             "metin": {"type": "string", "description": _t("Kendi başına anlaşılır mesaj: soru ya da iş, gereken bağlamla.")},
+             "cevap": {"type": "boolean", "description": _t("Cevap istemiyorsan false (varsayılan true).")}},
+             "required": ["oturum", "metin"]}},
         {"name": "incelet",
          "description": (_t("Çapraz inceleme açıksa: bu turdaki değişikliklerini inceleyen ajana (Claude, Codex ya da "
                          "Antigravity) verir ve raporu bekler (birkaç dakika sürebilir). Rapor bu aracın sonucu "
@@ -18531,7 +18897,8 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
     islem = {"oturum_baslat": "yan_ac", "ajan_modelleri": "yan_modeller", "oturumlar": "yan_liste", "oturum_durumu": "yan_durum",
              "oturuma_yaz": "yan_yaz", "oturumu_durdur": "yan_durdur", "incelet": "yan_incele",
              "kullaniciya_calistir": "yan_terminal", "kullaniciya_gonder": "yan_teslim",
-             "tasarim_goster": "yan_onizleme", "diyagram_goster": "yan_diyagram", "hafizaya_yaz": "yan_hafiza"}
+             "tasarim_goster": "yan_onizleme", "diyagram_goster": "yan_diyagram", "hafizaya_yaz": "yan_hafiza",
+             "sohbet_ara": "yan_sohbet_ara", "sohbet_oku": "yan_sohbet_oku", "sohbete_yaz": "yan_sohbete_yaz"}
 
     import threading
     yazma = threading.Lock()
@@ -18547,7 +18914,8 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
             if prm.get("name") not in islem:
                 raise RuntimeError(_t("bilinmeyen araç"))
             sonuc = asyncio.run(iste({"op": islem[prm["name"]], **(prm.get("arguments") or {})}))
-            if prm["name"] in ("incelet", "kullaniciya_calistir", "kullaniciya_gonder", "tasarim_goster", "diyagram_goster", "hafizaya_yaz") and isinstance(sonuc, dict) and sonuc.get("metin"):
+            if prm["name"] in ("incelet", "kullaniciya_calistir", "kullaniciya_gonder", "tasarim_goster", "diyagram_goster", "hafizaya_yaz",
+                                "sohbet_ara", "sohbet_oku", "sohbete_yaz") and isinstance(sonuc, dict) and sonuc.get("metin"):
                 metin, hata = sonuc["metin"], False  # rapor düz metin: ajan doğrudan okusun
             else:
                 metin, hata = json.dumps(sonuc, ensure_ascii=False, indent=1) if sonuc else "tamam", False
@@ -18632,6 +19000,35 @@ EN = {
     "{ajan}: {pencere} kotasının %{bos}'i {sure} içinde sıfırlanacak; «{baslik}» başlatıldı.": "{ajan}: {bos}% of the {pencere} quota resets in {sure}; started «{baslik}».",
     "{ajan}: {pencere} kotasının %{bos}'i {sure} içinde sıfırlanacak ve kullanılmazsa boşa gidecek. Kuyruğa \"yalnız boşa gidecek kotayla\" bir iş eklersen kendiliğinden başlar.": "{ajan}: {bos}% of the {pencere} quota resets in {sure} and will be wasted if unused. Add a task to the queue with \"only with quota that would go unused\" and it starts by itself.",
     "# Proje hafızası": "# Project memory",
+    "# Genel hafıza": "# General memory",
+    "Atölye: her projede geçerli tercihlerin; bütün sohbetlerin ajanı okur. Elle düzenleyebilirsin.": "Atölye: your preferences for every project; the agents of all chats read them. You can edit this by hand.",
+    "[Atölye'nin notu, kullanıcı görmez: kullanıcının her projede geçerli tercihleri ve bilgileri (genel hafıza)]\n{satirlar}\n[Not sonu]\n\n": "[Note from Atölye, the user doesn't see it: the user's preferences and facts for every project (general memory)]\n{satirlar}\n[End of note]\n\n",
+    "Genel hafızaya yazıldı; bütün sohbetlerin ajanı okuyacak.": "Written to the general memory; the agents of all chats will read it.",
+    "böyle bir sohbet yok; kimliği sohbet_ara ile bul": "no such chat; find its ID with sohbet_ara",
+    "Bu sohbette aranan geçmiyor; sorgu vermeden son mesajları okuyabilirsin.": "Nothing in this chat matches; leave out sorgu to read its last messages.",
+    "Bu sohbette henüz mesaj yok.": "This chat has no messages yet.",
+    "Kullanıcı": "User",
+    "Yankı ve Asistan sohbetine yazılamaz; okuyabilirsin": "You can't write to a Yankı or Assistant chat; you can read it",
+    "kullanıcı yazmadan {n} kez gidip geldiniz; sonucu kullanıcıya özetle ve nasıl süreceğini sor": "you went back and forth {n} times without the user writing; sum up the result for the user and ask how to go on",
+    "[Başka sohbetten mesaj] «{baslik}» sohbetinin ajanı ({ajan}, kimlik {id}, klasör {klasor}) yazdı; bunu kullanıcı yazmadı.": "[Message from another chat] Written by the agent of «{baslik}» ({ajan}, ID {id}, folder {klasor}), not by the user.",
+    "Son mesajın ona cevap olarak gider: kısa ve eksiksiz yaz, ayrıca sohbete_yaz çağırma.": "Your last message goes back to it as the answer: keep it short and complete, and don't call sohbete_yaz for it.",
+    "Cevap beklemiyor.": "It doesn't expect an answer.",
+    "«{baslik}» şu an çalışıyor; mesaj sırada, turu bitince iletilecek.": "«{baslik}» is working right now; the message is queued and will be delivered when its turn ends.",
+    "«{baslik}» sohbetine iletildi.": "Delivered to «{baslik}».",
+    "Cevabı sana yeni bir mesaj olarak gelecek; bekleme, turunu bitirebilirsin.": "Its answer will come to you as a new message; don't wait, you can end your turn.",
+    "cevapladı": "answered",
+    "[Sohbet cevabı] «{baslik}» ({ajan}, kimlik {id}) {durum}.\n\n{son_cevap}": "[Sohbet cevabı] (chat reply) «{baslik}» ({ajan}, ID {id}) {durum}.\n\n{son_cevap}",
+    "Uyan sohbet bulunamadı.": "No matching chat found.",
+    "genel: kullanıcının her projede geçerli tercihi ya da bilgisi. Varsayılan proje.": "genel: a preference or fact of the user that holds in every project. Default: proje (this project).",
+    "Kullanıcının Atölye'deki öteki sohbetlerini bulur (başlık, klasör ve eski konuşmalarda arar). Ajan çalıştırmaz. Sorgusuz: son sohbetler.": "Finds the user's other chats in Atölye (searches titles, folders and past conversations). Doesn't run an agent. Without sorgu: the most recent chats.",
+    "Aranacak birkaç kelime.": "A few words to search for.",
+    "Başka bir sohbetin konuşmasını okur; o sohbetin ajanını çalıştırmaz.": "Reads another chat's conversation; doesn't run that chat's agent.",
+    "Sohbetin kimliği (sohbet_ara verir).": "The chat's ID (from sohbet_ara).",
+    "Verilirse son mesajlar yerine bu kelimelere uyan mesajlar.": "If given: the messages matching these words instead of the last ones.",
+    "Son kaç mesaj (varsayılan 6, en çok 30).": "How many of the last messages (default 6, at most 30).",
+    "Başka bir sohbetin ajanına mesaj yazar ve onu çalıştırır (kota harcar); önce sohbet_oku ile bak. Çalışıyorsa mesaj sırada bekler. Cevabı \"[Sohbet cevabı]\" mesajı olarak gelir.": "Writes a message to another chat's agent and runs it (spends quota); look with sohbet_oku first. If it is working, the message waits in line. Its answer comes as a \"[Sohbet cevabı]\" message.",
+    "Kendi başına anlaşılır mesaj: soru ya da iş, gereken bağlamla.": "A self-contained message: the question or task, with the context it needs.",
+    "Cevap istemiyorsan false (varsayılan true).": "false if you don't need an answer (default true).",
     "Atölye: Claude, Codex ve Antigravity bu dosyayı paylaşır; yeni sohbetin ajanı başta okur. Elle düzenleyebilirsin.": "Atölye: Claude, Codex and Antigravity share this file; a new chat's agent reads it first. You can edit it by hand.",
     "Kararlar": "Decisions",
     "Bilinenler": "Known facts",
@@ -18645,7 +19042,7 @@ EN = {
     "boş madde": "empty entry",
     "Proje hafızasına yazıldı ({yol}).": "Written to the project memory ({yol}).",
     "hafıza çok uzun": "the memory is too long",
-    "Projenin ortak hafızası .atolye/hafiza.md (Claude, Codex ve Antigravity paylaşır; yeni sohbetin başında sana verilir). Kalıcı bir karar alındığında (kullanıcının tercihi, seçilen yol, yapılmayacak iş) ya da sonraki ajanın bilmesi gereken bir şey öğrendiğinde (derleme/test komutu, tuzak, ortam gerçeği) oturumlar aracının hafizaya_yaz işleviyle tek satır ekle. Sıradan iş adımlarını, geçici durumu ve kodda zaten görüneni yazma; çalışılan dosyaları Atölye kendisi kaydeder.": "The project's shared memory is .atolye/hafiza.md (shared by Claude, Codex and Antigravity; given to you at the start of a new chat). When a lasting decision is made (the user's preference, the chosen approach, work not to do) or you learn something the next agent should know (build/test command, pitfall, environment fact), add one line with the sessions tool's hafizaya_yaz. Don't write routine steps, temporary state or what the code already shows; Atölye records the files worked on itself.",
+    "Projenin ortak hafızası .atolye/hafiza.md (Claude, Codex ve Antigravity paylaşır; yeni sohbetin başında sana verilir). Kalıcı bir karar alındığında (kullanıcının tercihi, seçilen yol, yapılmayacak iş) ya da sonraki ajanın bilmesi gereken bir şey öğrendiğinde (derleme/test komutu, tuzak, ortam gerçeği) oturumlar aracının hafizaya_yaz işleviyle tek satır ekle. Sıradan iş adımlarını, geçici durumu ve kodda zaten görüneni yazma; çalışılan dosyaları Atölye kendisi kaydeder. Kullanıcının her projede geçerli bir tercihini öğrenirsen (nasıl yazmanı istediği, hiç yapılmayacak bir şey) kapsam: genel ile yaz; onu bütün sohbetler okur.": "The project's shared memory is .atolye/hafiza.md (shared by Claude, Codex and Antigravity; given to you at the start of a new chat). When a lasting decision is made (the user's preference, the chosen approach, work not to do) or you learn something the next agent should know (build/test command, pitfall, environment fact), add one line with the sessions tool's hafizaya_yaz. Don't write routine steps, temporary state or what the code already shows; Atölye records the files worked on itself. If you learn a preference of the user that holds in every project (how they want you to write, something that must never be done), write it with kapsam: genel; every chat reads that.",
     "Projenin ortak hafızasına (.atolye/hafiza.md) tek satır ekler; bu projede sonra açılan her sohbetin ajanı (Claude, Codex, Antigravity) onu başta okur. Kalıcı kararları ve sonraki ajanın bilmesi gereken gerçekleri yaz; iş adımlarını ve geçici durumu yazma.": "Adds one line to the project's shared memory (.atolye/hafiza.md); the agent of every later chat in this project (Claude, Codex, Antigravity) reads it first. Write lasting decisions and facts the next agent should know; not work steps or temporary state.",
     "karar: alınan karar ya da kullanıcının tercihi; bilgi: komut, tuzak, ortam gerçeği.": "karar: a decision made or the user's preference; bilgi: a command, pitfall or environment fact.",
     "Kısa, kendi başına anlaşılır tek cümle.": "One short, self-contained sentence.",
@@ -19240,51 +19637,7 @@ EN = {
     "kurabilirsin.":
         "{ajan} is not installed on the {sunucu} server. You can install it under Settings › Servers › "
         "{sunucu}.",
-    "Atölye'de yan oturum açabilirsin: oturumlar MCP aracının oturum_baslat işleviyle bir işi (ör. "
-    "ayrı bir modülün testleri, bir inceleme, başka bir projedeki değişiklik) Claude ya da Codex'e "
-    "ayrı bir oturumda verirsin; o oturum Atölye'nin listesinde görünür, kullanıcı da içine "
-    "yazabilir. Görevi tek başına anlaşılacak kadar eksiksiz yaz (dosyalar, amaç, bitti sayılacak "
-    "durum). Yan oturum bitince sonucu sana \"[Yan oturum raporu]\" diye yeni bir mesaj olarak gelir; "
-    "beklemek için araç çağırma, kendi işine devam et ya da turunu bitir. oturumlar (liste), "
-    "oturum_durumu, oturuma_yaz ve oturumu_durdur ile yönetirsin. Yalnız gerçekten ayrı ve paralel "
-    "yürüyebilecek işler için aç; küçük işleri kendin yap.\nBaşka bir ajana (Claude, Codex, "
-    "Antigravity = agy, OpenCode = opencode, Gemini API = gemini) işi yalnız kullanıcı isterse ver (ör. \"bunu agy'ye "
-    "yaptır\", \"OpenCode'da deepseek ile yap\"). Kullanıcı yalnız ajanı söylerse model ve effort "
-    "verme: kullanıcının Ayarlar'da o ajan için seçtiği görev modeli kullanılır. Belirli bir model "
-    "söylerse ajan_modelleri ile o ajanın modellerine bak, tam kimliğini model alanına yaz; emin "
-    "değilsen kullanıcıya sor. Yan oturum aynı klasörde çalışır: beklerken onun dosyalarına dokunma; "
-    "rapor gelince sonucu kendin doğrula.\n\nsudo, parola, giriş ya da etkileşim isteyen bir komut "
-    "gerekirse (ör. sudo pacman -S paket) kullanıcıdan kopyalayıp çalıştırmasını isteme: oturumlar "
-    "aracının kullaniciya_calistir işleviyle komutu kullanıcının Atölye terminaline hazırla. "
-    "Kullanıcı Enter'a basıp parolasını girer, çıkış kodu ve çıktı sana döner; sonra işine devam et. "
-    "Kullanıcı bir komutu kendisinin çalıştırması gerektiğini söylerse de bunu kullan.\n\nKullanıcıya "
-    "bir dosya vermen gerekirse (derlediğin APK, rapor, çıktı) oturumlar aracının kullaniciya_gonder "
-    "işlevini kullan: dosya kullanıcının Atölye'sine (telefonda APK kurulumu) ya da söylediği "
-    "kayıtlı makineye gider. Kullanıcıdan yeniden derlemesini ya da dosyayı kendisinin çekmesini "
-    "isteme.":
-        "You can open side sessions in Atölye: with the oturum_baslat function of the oturumlar MCP tool "
-        "you hand a task (e.g. tests for a separate module, a review, a change in another project) to "
-        "Claude or Codex in a separate session; that session appears in Atölye's list and the user can "
-        "write into it too. Write the task completely enough to be understood on its own (files, goal, "
-        "what counts as done). When the side session finishes, its result comes to you as a new message "
-        "labeled \"[Yan oturum raporu]\" (side session report); don't call a tool to wait, continue your "
-        "own work or end your turn. You manage them with oturumlar (list), oturum_durumu, oturuma_yaz "
-        "and oturumu_durdur. Open one only for work that is truly separate and can run in parallel; do "
-        "small tasks yourself.\nHand work to another agent (Claude, Codex, Antigravity = agy, OpenCode = "
-        "opencode) only if the user asks (e.g. \"have agy do this\", \"do it in OpenCode with deepseek\"). "
-        "If the user names only the agent, don't pass a model or effort: the task model the user picked "
-        "for that agent in Settings is used. If they name a specific model, look up that agent's models "
-        "with ajan_modelleri and put its full ID in the model field; if unsure, ask the user. The side "
-        "session works in the same folder: don't touch its files while waiting; when the report arrives, "
-        "verify the result yourself.\n\nIf you need a command that asks for sudo, a password, a login or "
-        "interaction (e.g. sudo pacman -S package), don't ask the user to copy and run it: prepare the "
-        "command in the user's Atölye terminal with the kullaniciya_calistir function of the oturumlar "
-        "tool. The user presses Enter and types their password; the exit code and output come back to "
-        "you; then continue your work. Also use this when the user says they need to run a command "
-        "themselves.\n\nIf you need to give the user a file (an APK you built, a report, an output), use "
-        "the kullaniciya_gonder function of the oturumlar tool: the file goes to the user's Atölye (APK "
-        "install on the phone) or to the registered machine they name. Don't ask the user to rebuild or "
-        "fetch the file themselves.",
+    "Atölye'de yan oturum açabilirsin: oturumlar MCP aracının oturum_baslat işleviyle bir işi (ör. ayrı bir modülün testleri, bir inceleme, başka bir projedeki değişiklik) Claude ya da Codex'e ayrı bir oturumda verirsin; o oturum Atölye'nin listesinde görünür, kullanıcı da içine yazabilir. Görevi tek başına anlaşılacak kadar eksiksiz yaz (dosyalar, amaç, bitti sayılacak durum). Yan oturum bitince sonucu sana \"[Yan oturum raporu]\" diye yeni bir mesaj olarak gelir; beklemek için araç çağırma, kendi işine devam et ya da turunu bitir. oturumlar (liste), oturum_durumu, oturuma_yaz ve oturumu_durdur ile yönetirsin. Yalnız gerçekten ayrı ve paralel yürüyebilecek işler için aç; küçük işleri kendin yap.\nBaşka bir ajana (Claude, Codex, Antigravity = agy, OpenCode = opencode, Gemini API = gemini) işi yalnız kullanıcı isterse ver (ör. \"bunu agy'ye yaptır\", \"OpenCode'da deepseek ile yap\"). Kullanıcı yalnız ajanı söylerse model ve effort verme: kullanıcının Ayarlar'da o ajan için seçtiği görev modeli kullanılır. Belirli bir model söylerse ajan_modelleri ile o ajanın modellerine bak, tam kimliğini model alanına yaz; emin değilsen kullanıcıya sor. Yan oturum aynı klasörde çalışır: beklerken onun dosyalarına dokunma; rapor gelince sonucu kendin doğrula.\n\nsudo, parola, giriş ya da etkileşim isteyen bir komut gerekirse (ör. sudo pacman -S paket) kullanıcıdan kopyalayıp çalıştırmasını isteme: oturumlar aracının kullaniciya_calistir işleviyle komutu kullanıcının Atölye terminaline hazırla. Kullanıcı Enter'a basıp parolasını girer, çıkış kodu ve çıktı sana döner; sonra işine devam et. Kullanıcı bir komutu kendisinin çalıştırması gerektiğini söylerse de bunu kullan.\n\nKullanıcıya bir dosya vermen gerekirse (derlediğin APK, rapor, çıktı) oturumlar aracının kullaniciya_gonder işlevini kullan: dosya kullanıcının Atölye'sine (telefonda APK kurulumu) ya da söylediği kayıtlı makineye gider. Kullanıcıdan yeniden derlemesini ya da dosyayı kendisinin çekmesini isteme.\n\nKullanıcının Atölye'deki öteki sohbetlerini de kullanabilirsin (ör. \"Folio sohbeti bunu nasıl çözmüştü?\"): sohbet_ara bulur, sohbet_oku konuşmayı okur; ikisi de o sohbetin ajanını çalıştırmaz. Cevap orada yoksa ya da kullanıcı isterse sohbete_yaz ile o ajana yaz; onu çalıştırır ve kota harcar. Cevabı \"[Sohbet cevabı]\" diye yeni bir mesaj olarak gelir: bekleme, turunu bitir.": "You can open side sessions in Atölye: with the oturum_baslat function of the oturumlar MCP tool you hand a task (e.g. tests for a separate module, a review, a change in another project) to Claude or Codex in a separate session; that session appears in Atölye's list and the user can write into it too. Write the task completely enough to be understood on its own (files, goal, what counts as done). When the side session finishes, its result comes to you as a new message labeled \"[Yan oturum raporu]\" (side session report); don't call a tool to wait, continue your own work or end your turn. You manage them with oturumlar (list), oturum_durumu, oturuma_yaz and oturumu_durdur. Open one only for work that is truly separate and can run in parallel; do small tasks yourself.\nHand work to another agent (Claude, Codex, Antigravity = agy, OpenCode = opencode) only if the user asks (e.g. \"have agy do this\", \"do it in OpenCode with deepseek\"). If the user names only the agent, don't pass a model or effort: the task model the user picked for that agent in Settings is used. If they name a specific model, look up that agent's models with ajan_modelleri and put its full ID in the model field; if unsure, ask the user. The side session works in the same folder: don't touch its files while waiting; when the report arrives, verify the result yourself.\n\nIf you need a command that asks for sudo, a password, a login or interaction (e.g. sudo pacman -S package), don't ask the user to copy and run it: prepare the command in the user's Atölye terminal with the kullaniciya_calistir function of the oturumlar tool. The user presses Enter and types their password; the exit code and output come back to you; then continue your work. Also use this when the user says they need to run a command themselves.\n\nIf you need to give the user a file (an APK you built, a report, an output), use the kullaniciya_gonder function of the oturumlar tool: the file goes to the user's Atölye (APK install on the phone) or to the registered machine they name. Don't ask the user to rebuild or fetch the file themselves.\n\nYou can also use the user's other chats in Atölye (e.g. \"how did the Folio chat solve this?\"): sohbet_ara finds them, sohbet_oku reads the conversation; neither runs that chat's agent. If the answer isn't there, or the user asks for it, write to that agent with sohbete_yaz; that runs it and spends quota. Its answer comes to you as a new message labeled \"[Sohbet cevabı]\" (chat reply): don't wait, end your turn.",
     "\n\nEkler (Read aracıyla bakabilirsin):\n": "\n\nAttachments (you can view them with the Read tool):\n",
     "Kullanıcı reddetti.": "The user denied it.",
     "{_ana_model} şu an meşgul; bu tur yedek modelle ({model}) sürüyor.":

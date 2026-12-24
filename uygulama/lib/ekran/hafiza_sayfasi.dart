@@ -5,10 +5,11 @@ import '../model/calisma.dart';
 
 /// Projenin ortak hafızası (.atolye/hafiza.md): Claude, Codex ve Antigravity
 /// paylaşır, yeni sohbetin ajanı başta okur. Burada okunur ve elle düzenlenir.
+/// [oturum] verilmezse genel hafıza: her projede geçerli tercihler.
 class HafizaSayfasi extends StatefulWidget {
-  const HafizaSayfasi({super.key, required this.calisma, required this.oturum});
+  const HafizaSayfasi({super.key, required this.calisma, this.oturum});
   final Calisma calisma;
-  final String oturum;
+  final String? oturum;
 
   @override
   State<HafizaSayfasi> createState() => _HafizaSayfasiState();
@@ -17,6 +18,7 @@ class HafizaSayfasi extends StatefulWidget {
 class _HafizaSayfasiState extends State<HafizaSayfasi> {
   final _metin = TextEditingController();
   String _ilk = '';
+  String _taban = ''; // genel hafıza: köprüdeki metin (boşsa şablon gösterilir)
   String? _yol;
   String? _hata;
   bool _yukleniyor = true;
@@ -35,8 +37,22 @@ class _HafizaSayfasiState extends State<HafizaSayfasi> {
     super.dispose();
   }
 
+  bool get _genel => widget.oturum == null;
+
   Future<void> _yukle() async {
     try {
+      if (_genel) {
+        final r = await widget.calisma.istemci.iste('genel_hafiza');
+        if (!mounted) return;
+        _taban = r['metin'] as String? ?? '';
+        _ilk = _taban.trim().isEmpty ? r['bos'] as String? ?? '' : _taban;
+        _metin.text = _ilk;
+        setState(() {
+          _yol = r['yol'] as String?;
+          _yukleniyor = false;
+        });
+        return;
+      }
       final r = await widget.calisma.istemci.iste('hafiza_oku', {
         'oturum': widget.oturum,
       });
@@ -69,11 +85,19 @@ class _HafizaSayfasiState extends State<HafizaSayfasi> {
   Future<void> _kaydet() async {
     setState(() => _kaydediliyor = true);
     try {
-      await widget.calisma.istemci.iste('hafiza_kaydet', {
-        'oturum': widget.oturum,
-        'metin': _metin.text,
-      });
-      _ilk = _metin.text;
+      if (_genel) {
+        final gonderilen = _metin.text;
+        _taban = await widget.calisma.genelHafizaKaydet(gonderilen, _taban);
+        _ilk = _taban;
+        // Kaydederken yazmaya devam edildiyse yazılan silinmez.
+        if (mounted && _metin.text == gonderilen) _metin.text = _taban;
+      } else {
+        await widget.calisma.istemci.iste('hafiza_kaydet', {
+          'oturum': widget.oturum,
+          'metin': _metin.text,
+        });
+        _ilk = _metin.text;
+      }
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(tx('Hafıza kaydedildi.'))));
@@ -118,7 +142,7 @@ class _HafizaSayfasiState extends State<HafizaSayfasi> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(tx('Proje hafızası')),
+          title: Text(tx(_genel ? 'Genel hafıza' : 'Proje hafızası')),
           actions: [
             if (degisti)
               Padding(
@@ -145,13 +169,21 @@ class _HafizaSayfasiState extends State<HafizaSayfasi> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                     child: Text(
-                      tx(
-                        'Claude, Codex ve Antigravity bu projede aynı hafızayı '
-                        'paylaşır: yeni sohbetin ajanı bunu başta okur. Ajanlar '
-                        'kararları ve öğrendiklerini ekler, son çalışmaları '
-                        'Atölye kendisi yazar. İstediğin satırı düzeltip '
-                        'silebilirsin.',
-                      ),
+                      _genel
+                          ? tx(
+                              'Her projede geçerli tercihlerin. Her satıra bir '
+                              'madde yaz, ör. "- Kısa ve Türkçe yaz". Bütün '
+                              'sohbetlerin ajanı okur, süren sohbetlere sonraki '
+                              'mesajınla gider. Öteki makinelerine bağlandıkça '
+                              'kendiliğinden taşınır.',
+                            )
+                          : tx(
+                              'Claude, Codex ve Antigravity bu projede aynı hafızayı '
+                              'paylaşır: yeni sohbetin ajanı bunu başta okur. Ajanlar '
+                              'kararları ve öğrendiklerini ekler, son çalışmaları '
+                              'Atölye kendisi yazar. İstediğin satırı düzeltip '
+                              'silebilirsin.',
+                            ),
                       style: t.textTheme.bodySmall?.copyWith(
                         color: t.colorScheme.onSurfaceVariant,
                       ),
