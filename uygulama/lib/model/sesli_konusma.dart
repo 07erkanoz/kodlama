@@ -5,11 +5,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_recorder/flutter_recorder.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
+import 'package:url_launcher/url_launcher.dart';
 
 import '../dil/dil.dart';
 import '../servis/bildirim.dart';
@@ -18,6 +20,22 @@ import '../servis/kopru_istemci.dart';
 part 'gemini_ses.dart';
 
 enum SesDurumu { kapali, baglaniyor, dinliyor, konusuyor, calisiyor }
+
+/// Gemini sesinin ayarları. [genel]: köprü sesin kendi araçlarını biliyor;
+/// [uzak]: köprü başka bir makinede; [dusunme]: '' (en hızlısı), 'low',
+/// 'medium', 'high'; [hassas]: kısık ses de konuşma sayılır; [kulaklik]: Gemini
+/// konuşurken de dinler, sözü kesilebilir.
+class GeminiSesAyari {
+  const GeminiSesAyari({
+    this.genel = false,
+    this.uzak = false,
+    this.dusunme = '',
+    this.hassas = false,
+    this.kulaklik = false,
+  });
+  final bool genel, uzak, hassas, kulaklik;
+  final String dusunme;
+}
 
 /// Konuşmanın ekranda görünen bir satırı (kullanıcının dediği ya da sesin
 /// cevabı); akarken uzar.
@@ -103,6 +121,19 @@ class SesliKonusma extends ChangeNotifier {
 
   bool get acik => durum != SesDurumu.kapali;
 
+  /// Sesle istenen adresi bu cihazda açar. Android arka plandaki uygulamaya
+  /// başka uygulama açtırmaz ama bunu söylemez: önce bakılır.
+  static Future<bool> Function(String adres) adresAc = (adres) async {
+    if (defaultTargetPlatform == TargetPlatform.android &&
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return false;
+    }
+    return launchUrl(Uri.parse(adres), mode: LaunchMode.externalApplication);
+  };
+
+  /// Çalan müziği yönetir (Android medya tuşları).
+  static Future<void> Function(String komut) medyaTusu = Bildirim.medyaTusu;
+
   /// Denemeler: Gemini oturumu mikrofonsuz açılır, söz yazıyla verilir.
   @visibleForTesting
   static bool mikrofonsuz = false;
@@ -137,6 +168,7 @@ class SesliKonusma extends ChangeNotifier {
     String kaynak = 'codex',
     String? geminiSes,
     String? geminiModel,
+    GeminiSesAyari Function()? geminiAyari,
     Future<String?> Function()? hazirla,
   }) async {
     if (acik) return;
@@ -166,6 +198,7 @@ class SesliKonusma extends ChangeNotifier {
         dil: dil,
         model: geminiModel,
         sesleOnay: sesleOnay,
+        ayar: geminiAyari?.call() ?? const GeminiSesAyari(),
       );
       try {
         await g.baslat();

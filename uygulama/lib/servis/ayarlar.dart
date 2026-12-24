@@ -234,6 +234,15 @@ class Ayarlar {
   String get geminiModeli => _p.getString('geminiModeli') ?? '';
   set geminiModeli(String v) => _p.setString('geminiModeli', v);
 
+  /// Gemini sesinin düşünmesi ('' en hızlısı), mikrofon duyarlılığı ve
+  /// konuşurken sözünün kesilebilmesi (kulaklıkla).
+  String get geminiDusunme => _p.getString('geminiDusunme') ?? '';
+  set geminiDusunme(String v) => _p.setString('geminiDusunme', v);
+  bool get geminiHassas => _p.getBool('geminiHassas') ?? false;
+  set geminiHassas(bool v) => _p.setBool('geminiHassas', v);
+  bool get geminiKulaklik => _p.getBool('geminiKulaklik') ?? false;
+  set geminiKulaklik(bool v) => _p.setBool('geminiKulaklik', v);
+
   /// Son otomatik güncelleme denetimi (ms, epoch); 0: hiç.
   int get sonGuncellemeDenetimi => _p.getInt('sonGuncellemeDenetimi') ?? 0;
   set sonGuncellemeDenetimi(int v) => _p.setInt('sonGuncellemeDenetimi', v);
@@ -275,29 +284,36 @@ class Ayarlar {
   bool get guncellemeDenetle => _p.getBool('guncellemeDenetle') ?? true;
   set guncellemeDenetle(bool v) => _p.setBool('guncellemeDenetle', v);
 
-  /// Ana ekran widget'ı: saydamlık (0–100), köşe (dp), tema ('koyu', 'acik',
-  /// 'sistem', 'duvar'), oturum satırı (0: sığdığı kadar), onay kartı, kota.
-  int get widgetSaydamlik => _p.getInt('widgetSaydamlik') ?? 28;
-  set widgetSaydamlik(int v) => _p.setInt('widgetSaydamlik', v);
-  int get widgetKose => _p.getInt('widgetKose') ?? 20;
-  set widgetKose(int v) => _p.setInt('widgetKose', v);
-  String get widgetTema => _p.getString('widgetTema') ?? 'koyu';
-  set widgetTema(String v) => _p.setString('widgetTema', v);
-  int get widgetOturum => _p.getInt('widgetOturum') ?? 0;
-  set widgetOturum(int v) => _p.setInt('widgetOturum', v);
-  bool get widgetOnay => _p.getBool('widgetOnay') ?? true;
-  set widgetOnay(bool v) => _p.setBool('widgetOnay', v);
-  bool get widgetKota => _p.getBool('widgetKota') ?? true;
-  set widgetKota(bool v) => _p.setBool('widgetKota', v);
+  /// Ana ekran widget'larının ayarları: 'genel' ve kendi ayarı olanlar
+  /// (widget kimliği). Verilmeyen değer widget'ın türüne göredir
+  /// (AtolyeWidget.kt, Ayar).
+  Map<String, Map<String, dynamic>> get widgetAyarlari {
+    final ham = _p.getString('widgetAyarlari');
+    if (ham != null) {
+      try {
+        return {
+          for (final e in (jsonDecode(ham) as Map).entries)
+            '${e.key}': (e.value as Map).cast<String, dynamic>(),
+        };
+      } catch (_) {} // bozuk kayıt: varsayılanlar
+    }
+    // Bütün widget'ların tek ayarı olduğu sürümden (129 ve öncesi).
+    return {
+      'genel': {
+        'saydamlik': _p.getInt('widgetSaydamlik') ?? 28,
+        'kose': _p.getInt('widgetKose') ?? 20,
+        'tema': _p.getString('widgetTema') ?? 'koyu',
+        'oturum': _p.getInt('widgetOturum') ?? 0,
+        'haric': [
+          if (_p.getBool('widgetOnay') == false) 'onay',
+          if (_p.getBool('widgetKota') == false) 'kota',
+        ],
+      },
+    };
+  }
 
-  Map<String, dynamic> get widgetAyari => {
-    'saydamlik': widgetSaydamlik,
-    'kose': widgetKose,
-    'tema': widgetTema,
-    'oturum': widgetOturum,
-    'onay': widgetOnay,
-    'kota': widgetKota,
-  };
+  set widgetAyarlari(Map<String, Map<String, dynamic>> v) =>
+      _p.setString('widgetAyarlari', jsonEncode(v));
 
   bool get kurulumBitti => _p.getBool('kurulumBitti') ?? false;
   set kurulumBitti(bool v) => _p.setBool('kurulumBitti', v);

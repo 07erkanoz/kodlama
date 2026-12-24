@@ -1,11 +1,15 @@
 package tr.com.lifeos.atolye
 
 import android.Manifest
+import android.appwidget.AppWidgetManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.core.content.FileProvider
 import java.io.File
 import androidx.core.app.ActivityCompat
@@ -45,9 +49,10 @@ class MainActivity : FlutterActivity() {
     private fun eylemAdi(niyet: Intent?): String? = when (niyet?.action) {
         AtolyeWidget.YENI -> "yeni"
         AtolyeWidget.ARA -> "ara"
-        AtolyeWidget.AYAR -> "widgetAyar"
-        "tr.com.lifeos.atolye.MASAUSTU" -> "masaustu"
-        "tr.com.lifeos.atolye.TERMINAL" -> "terminal"
+        AtolyeWidget.AYAR -> "widgetAyar:${niyet?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0) ?: 0}"
+        AtolyeWidget.KULLANIM -> "kullanim"
+        AtolyeWidget.MASAUSTU -> "masaustu"
+        AtolyeWidget.TERMINAL -> "terminal"
         else -> null
     }
 
@@ -194,12 +199,26 @@ class MainActivity : FlutterActivity() {
                         AtolyeWidget.kaydet(this@MainActivity, call.argument<String>("json") ?: "{}")
                         result.success(null)
                     }
-                    "widgetVar" -> result.success(AtolyeWidget.ekliMi(this@MainActivity))
+                    "medyaTusu" -> {
+                        medyaTusu(call.argument<String>("komut") ?: "")
+                        result.success(null)
+                    }
+                    "widgetListe" -> result.success(AtolyeWidget.liste(this@MainActivity))
+                    "widgetOnizle" -> try {
+                        result.success(
+                            AtolyeWidget.onizle(
+                                this@MainActivity, call.argument<String>("json") ?: "{}",
+                                call.argument<Int>("kimlik") ?: 0, call.argument<String>("tur") ?: "kucuk",
+                                call.argument<Double>("gen")!!.toFloat(), call.argument<Double>("yuk")!!.toFloat(),
+                            )
+                        )
+                    } catch (e: Exception) {
+                        result.error("cizilemedi", e.message, null)
+                    }
                     "widgetEkle" -> {
                         // Android 8+: başlatıcının "ana ekrana ekle" sorusu.
-                        val yonetici = android.appwidget.AppWidgetManager.getInstance(this@MainActivity)
-                        val sinif = if (call.argument<Boolean>("buyuk") == true) AtolyeWidgetBuyuk::class.java
-                                    else AtolyeWidget::class.java
+                        val yonetici = AppWidgetManager.getInstance(this@MainActivity)
+                        val sinif = AtolyeWidget.sinif(call.argument<String>("tur"))
                         result.success(
                             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                                 yonetici.isRequestPinAppWidgetSupported &&
@@ -421,4 +440,27 @@ class MainActivity : FlutterActivity() {
             bekleyenIzin = null
         }
     }
+}
+
+/** Sesle "durdur", "sonraki", "sesi aç": çalan uygulama ortam tuşuna basılmış gibi uyar. */
+private fun Context.medyaTusu(komut: String) {
+    val ses = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    val yon = when (komut) {
+        "ses_ac" -> AudioManager.ADJUST_RAISE
+        "ses_kis" -> AudioManager.ADJUST_LOWER
+        else -> null
+    }
+    if (yon != null) {
+        repeat(2) { ses.adjustStreamVolume(AudioManager.STREAM_MUSIC, yon, AudioManager.FLAG_SHOW_UI) }
+        return
+    }
+    val tus = when (komut) {
+        "durdur" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+        "devam" -> KeyEvent.KEYCODE_MEDIA_PLAY
+        "sonraki" -> KeyEvent.KEYCODE_MEDIA_NEXT
+        "onceki" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+        else -> return
+    }
+    ses.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, tus))
+    ses.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, tus))
 }

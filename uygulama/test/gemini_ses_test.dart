@@ -42,6 +42,11 @@ class _SahteKopru extends KopruIstemci {
 class _SahteLive {
   late final HttpServer _s;
   WebSocket? _ws;
+
+  /// Bu kadar bağlantının ayarını tanımaz (1007).
+  int reddet = 0;
+  void kopar() => _ws!.close(1011, 'internal');
+  void yolla(Map m) => _ws!.add(jsonEncode(m));
   final gelen = StreamController<Map<String, dynamic>>.broadcast();
 
   Future<String> ac() async {
@@ -50,7 +55,14 @@ class _SahteLive {
       final ws = _ws = await WebSocketTransformer.upgrade(i);
       ws.listen((d) {
         final m = (jsonDecode(d as String) as Map).cast<String, dynamic>();
-        if (m.containsKey('setup')) ws.add(jsonEncode({'setupComplete': {}}));
+        if (m.containsKey('setup')) {
+          if (reddet > 0) {
+            reddet--;
+            ws.close(1007, 'Unknown name');
+            return;
+          }
+          ws.add(jsonEncode({'setupComplete': {}}));
+        }
         gelen.add(m);
       });
     });
@@ -58,13 +70,13 @@ class _SahteLive {
   }
 
   /// [ad] aracını çağırır, uygulamanın araç yanıtını döndürür.
-  Future<Map<String, dynamic>> cagir(String ad, Map args) {
+  Future<Map<String, dynamic>> cagir(String ad, Map args, {String id = 'c1'}) {
     final y = gelen.stream.firstWhere((m) => m.containsKey('toolResponse'));
     _ws!.add(
       jsonEncode({
         'toolCall': {
           'functionCalls': [
-            {'id': 'c1', 'name': ad, 'args': args},
+            {'id': id, 'name': ad, 'args': args},
           ],
         },
       }),
@@ -228,4 +240,120 @@ void main() {
       await s.ses.bitir();
     },
   );
+
+  const genelYetenek = {...yeni, 'ses_genel'};
+
+  test('site elindeki cihazda açılır, müzik tuşu burada basılır', () async {
+    final acilan = <String>[], tuslar = <String>[];
+    final (eskiAc, eskiTus) = (SesliKonusma.adresAc, SesliKonusma.medyaTusu);
+    SesliKonusma.adresAc = (a) async => (acilan..add(a)).length < 2;
+    SesliKonusma.medyaTusu = (k) async => tuslar.add(k);
+    addTearDown(() {
+      SesliKonusma.adresAc = eskiAc;
+      SesliKonusma.medyaTusu = eskiTus;
+    });
+    final (c, kopru, s, live) = await kur(
+      yetenekler: genelYetenek,
+      ek: {
+        'ses_araci': (p) => p['ad'] == 'medya'
+            ? {'metin': 'Tamam', 'medya': 'durdur'}
+            : {'metin': 'açıldı', 'ac': 'https://a.com'},
+      },
+    );
+    await c.sesiBaslat(s);
+    await konus(s, live);
+    expect(
+      (await live.cagir('site_ac', {'adres': 'a.com'}))['sonuc'],
+      'açıldı',
+    );
+    expect(kopru.hepsi('ses_araci').single['uzak'], isFalse);
+    await live.cagir('medya', {'komut': 'durdur'});
+    expect(acilan, ['https://a.com']);
+    expect(tuslar, ['durdur']);
+    // Android açtırmadıysa açıldı denmez
+    final y = await live.cagir('site_ac', {'adres': 'a.com'});
+    expect(y['hata'], contains('Açılamadı'));
+    await s.ses.bitir();
+  }, timeout: sinir);
+
+  test('yeni bağlantı konuşmanın son satırlarını bilir', () async {
+    final (c, kopru, s, live) = await kur(yetenekler: genelYetenek);
+    await c.sesiBaslat(s);
+    expect(kopru.hepsi('gemini_jeton'), hasLength(1), reason: 'önden alınır');
+    s.ses.satirlar
+      ..add(SesSatiri(true, 'Adım Deniz'))
+      ..add(SesSatiri(false, 'Merhaba'))
+      ..add(SesSatiri(false, '(bilgi satırı)'));
+    await konus(s, live);
+    final genel = kopru.hepsi('gemini_jeton').last['genel'] as Map;
+    expect(genel['gecmis'], [
+      {'k': true, 'm': 'Adım Deniz'},
+      {'k': false, 'm': 'Merhaba'},
+    ]);
+    await s.ses.bitir();
+  }, timeout: sinir);
+
+  test('önden alınan jeton konuşma başlayınca kullanılır', () async {
+    final (c, kopru, s, live) = await kur(yetenekler: genelYetenek);
+    await c.sesiBaslat(s);
+    await konus(s, live);
+    expect(kopru.hepsi('gemini_jeton'), hasLength(1));
+    await s.ses.bitir();
+  }, timeout: sinir);
+
+  test('tanınmayan ayarda sade ayarla kendiliğinden bağlanır', () async {
+    final (c, kopru, s, live) = await kur(yetenekler: genelYetenek);
+    live.reddet = 1;
+    await c.sesiBaslat(s);
+    await konus(s, live);
+    expect(
+      kopru.hepsi('gemini_jeton').map((m) => (m['genel'] as Map)['sade']),
+      [0, 1],
+    );
+    expect(s.ses.hata, isNull);
+    await s.ses.bitir();
+  }, timeout: sinir);
+
+  test('iş ortasında kopan bağlantı yenilenir, sonuç yine söylenir', () async {
+    final sonuc = Completer<Map<String, dynamic>>();
+    final (c, kopru, s, live) = await kur(
+      yetenekler: genelYetenek,
+      ek: {'ses_araci': (_) => sonuc.future},
+    );
+    await c.sesiBaslat(s);
+    await konus(s, live);
+    live.cagir('haberler', {}).ignore();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final not = live.yazi();
+    live.kopar();
+    expect(await not, contains('yenilendi'));
+    final son = live.yazi();
+    sonuc.complete({'metin': 'başlıklar'});
+    expect(await son, allOf(contains('haberler'), contains('başlıklar')));
+    await s.ses.bitir();
+  }, timeout: sinir);
+
+  test('araya söz girince aynı iş ikinci kez yapılmaz', () async {
+    final sonuc = Completer<Map<String, dynamic>>();
+    final (c, kopru, s, live) = await kur(
+      yetenekler: genelYetenek,
+      ek: {'ses_araci': (_) => sonuc.future},
+    );
+    await c.sesiBaslat(s);
+    await konus(s, live);
+    final y1 = live.cagir('lifeos_phone_sms', {'number': '1'}, id: 'a');
+    y1.ignore();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    live.yolla({
+      'toolCallCancellation': {
+        'ids': ['a'],
+      },
+    });
+    final y2 = live.cagir('lifeos_phone_sms', {'number': '1'}, id: 'b');
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    sonuc.complete({'metin': 'gitti'});
+    expect((await y2)['sonuc'], 'gitti');
+    expect(kopru.hepsi('ses_araci'), hasLength(1));
+    await s.ses.bitir();
+  }, timeout: sinir);
 }

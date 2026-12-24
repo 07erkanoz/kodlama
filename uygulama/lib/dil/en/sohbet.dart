@@ -362,14 +362,16 @@ const Map<String, String> enSohbet = {
   "Projenin yapısı": "Project structure",
   "Ana parçalar ve aralarındaki bağlantılar": "Main parts and how they connect",
   "Bu sohbette yapılanlar": "What was done in this chat",
-  "Değişen parçalar durumlarıyla, adım adım": "Changed parts with their status, step by step",
+  "Değişen parçalar durumlarıyla, adım adım":
+      "Changed parts with their status, step by step",
   "Konuşulan akış": "The flow we discussed",
   "İstek ve cevap ya da iş akışı": "Request and response, or a workflow",
   "Bu projenin yapısını diyagram_goster ile animasyonlu bir mimari diyagram olarak göster: ana parçalar, aralarındaki bağlantılar, uygun gruplar ve adım adım anlatan hikâye adımları. Kodu okuyarak çıkar, kutu adlarını kısa tut.": "Show this project's structure as an animated architecture diagram with diyagram_goster: the main parts, how they connect, sensible groups and story steps that walk through it. Work it out by reading the code and keep box labels short.",
   "Bu sohbette yaptıklarını diyagram_goster ile göster: dokunduğun parçaları durumlarıyla (yeni, degisti, silindi, sorun) işaretle, aralarındaki bağlantıları çiz ve ne yaptığını adım adım anlatan hikâye adımları ekle.": "Show what you did in this chat with diyagram_goster: mark the parts you touched with their status (yeni, degisti, silindi, sorun), draw how they connect and add story steps that walk through what you did.",
   "Son konuştuğumuz konunun akışını diyagram_goster ile anlat: uygun türü seç (akış ya da sıra diyagramı), adımları sırayla çiz ve hikâye adımları ekle.": "Explain the flow of what we last discussed with diyagram_goster: pick the right type (flow or sequence diagram), draw the steps in order and add story steps.",
   "Not bırak": "Leave a note",
-  "Ne değişsin? (ör. bunu büyüt, rengi koyulaştır)": "What should change? (e.g. make this bigger, darken the color)",
+  "Ne değişsin? (ör. bunu büyüt, rengi koyulaştır)":
+      "What should change? (e.g. make this bigger, darken the color)",
   "Notlar ajana gönderildi.": "Notes sent to the agent.",
   "canlı": "live",
   "Cihaz": "Device",
@@ -377,7 +379,8 @@ const Map<String, String> enSohbet = {
   "Sonraki": "Next",
   "Ajana gönder": "Send to agent",
   "Tasarımlar": "Designs",
-  "{n} ekran · dokun, cihaz çerçevesinde aç": "{n} screens · tap to open in a device frame",
+  "{n} ekran · dokun, cihaz çerçevesinde aç":
+      "{n} screens · tap to open in a device frame",
   "Önizle": "Preview",
   "Tasarımlar hazır · {baslik}": "Designs ready · {baslik}",
   "Önizlemek için dokun.": "Tap to preview.",
@@ -390,11 +393,35 @@ const Map<String, String> enSohbet = {
   "Gemini'yi dene": "Test Gemini",
   "Deneniyor…": "Testing…",
   "{m}: köprü eski ({v}), Gemini orada iş yapamaz ve güncellenemedi: {e}": "{m}: the bridge is old ({v}), Gemini can't work there and it could not be updated: {e}",
-  "{m}: köprü güncellendi. Mikrofona yeniden dokun.": "{m}: bridge updated. Tap the microphone again.",
-  "{m}: Gemini API anahtarı yok. Yankı ayarlarından ekle.": "{m}: no Gemini API key. Add one in Yankı settings.",
-  "[Atölye] Onaydan sonra ekran işinin sonucu: {m}": "[Atölye] Result of the screen job after approval: {m}",
-  "[Atölye] Ekran işi yapılamadı, kullanıcıya söyle: {e}": "[Atölye] The screen job failed, tell the user: {e}",
+  "{m}: köprü güncellendi. Mikrofona yeniden dokun.":
+      "{m}: bridge updated. Tap the microphone again.",
+  "{m}: Gemini API anahtarı yok. Yankı ayarlarından ekle.":
+      "{m}: no Gemini API key. Add one in Yankı settings.",
+  "[Atölye] Onaydan sonra ekran işinin sonucu: {m}":
+      "[Atölye] Result of the screen job after approval: {m}",
+  "[Atölye] Ekran işi yapılamadı, kullanıcıya söyle: {e}":
+      "[Atölye] The screen job failed, tell the user: {e}",
   "Henüz yapılmadı: kullanıcının onayı bekleniyor ({o}). Kısaca söyle; sonuç ayrıca bildirilecek, aracı yeniden çağırma.": "Not done yet: waiting for the user's approval ({o}). Say so briefly; the result will be reported separately, don't call the tool again.",
   "Yapılamadı: {e}": "Failed: {e}",
   "[Atölye] İş TAMAMLANMADI, hatayla durdu. Kullanıcıya hatayı söyle, yapıldı deme: {h}": "[Atölye] The job was NOT completed, it stopped with an error. Tell the user the error, don't say it is done: {h}",
+  // Gemini sesi
+  '[Atölye] Bağlantı kesildi ve yenilendi. Son istek bitmediyse kaldığı yerden sürdür; yapılmış bir adımı yineleme, ekranda çalışıyorsan önce ekrana bak.': '[Atölye] The connection dropped and was renewed. If the last request isn\'t finished, continue where it left off; don\'t repeat a completed step, and if you were working on the screen, look at it first.',
+  '[Atölye] Onaydan sonra işin sonucu: {m}':
+      '[Atölye] Result after approval: {m}',
+  '[Atölye] İş yapılamadı, kullanıcıya söyle: {e}':
+      '[Atölye] It could not be done, tell the user: {e}',
+  'Açılamadı: Atölye ekranda değilken Android izin vermiyor.': 'Couldn\'t open it: Android doesn\'t allow this while Atölye is not on screen.',
+  '[Atölye] Beklemeyi bıraktığın {ad} işi bitti, yeniden çağırma. Kullanıcı vazgeçmediyse sonucu kısaca söyle: {m}': '[Atölye] The {ad} call you stopped waiting for has finished, don\'t call it again. Unless the user changed their mind, say the result briefly: {m}',
+  'Konuşma modeli': 'Voice model',
+  '{m} · önerilen': '{m} · recommended',
+  'Konuşurken düşünme': 'Thinking while talking',
+  'En hızlı': 'Fastest',
+  'Az': 'Low',
+  'Çok (geç cevap verir)': 'High (slower replies)',
+  'Kısık sesi de duy': 'Hear quiet speech',
+  'Uzaktan ya da alçak sesle konuşuyorsan aç.':
+      'Turn on if you speak softly or from a distance.',
+  'Sözünü kesebileyim': 'Let me interrupt',
+  'O konuşurken de dinler. Kulaklıkla kullan; hoparlörde kendi sesini duyup susabilir.': 'Listens while it speaks. Use with headphones; on speakers it may hear itself and stop.',
+  'Gemini dinler ve konuşur. Ekran, site, müzik, hava, haber gibi kısa işleri kendi yapar, büyük işi sohbetin ajanına verip sonucu söyler. Sen susarken ses gönderilmez.': 'Gemini listens and speaks. It does short tasks itself (screen, websites, music, weather, news), hands bigger work to the chat\'s agent and tells you the result. No audio is sent while you are silent.',
 };

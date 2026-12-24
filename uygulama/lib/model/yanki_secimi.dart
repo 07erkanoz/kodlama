@@ -120,7 +120,14 @@ String isciAdi(String isci) => switch (isci) {
   _ => 'Codex',
 };
 
-/// Gemini Live'ın hazır sesleri (ad, cinsiyet).
+/// Seçilebilen Gemini Live modelleri; ilki köprünün varsayılanı.
+const geminiSesModelleri = <(String, String)>[
+  ('gemini-live-1', 'Gemini Live 1'),
+  ('gemini-3.8-live', 'Gemini 3.8 Live'),
+  ('gemini-3.8-live-extended-thinking', 'Gemini 3.8 Live · Extended Thinking'),
+];
+
+/// Gemini Live'ın hazır sesleri (ad, biliniyorsa cinsiyet).
 const geminiSesleri = <(String, String)>[
   ('Kore', 'kadın'),
   ('Aoede', 'kadın'),
@@ -130,6 +137,28 @@ const geminiSesleri = <(String, String)>[
   ('Charon', 'erkek'),
   ('Fenrir', 'erkek'),
   ('Orus', 'erkek'),
+  ('Achernar', ''),
+  ('Achird', ''),
+  ('Algenib', ''),
+  ('Algieba', ''),
+  ('Alnilam', ''),
+  ('Autonoe', ''),
+  ('Callirrhoe', ''),
+  ('Despina', ''),
+  ('Enceladus', ''),
+  ('Erinome', ''),
+  ('Gacrux', ''),
+  ('Iapetus', ''),
+  ('Laomedeia', ''),
+  ('Pulcherrima', ''),
+  ('Rasalgethi', ''),
+  ('Sadachbia', ''),
+  ('Sadaltager', ''),
+  ('Schedar', ''),
+  ('Sulafat', ''),
+  ('Umbriel', ''),
+  ('Vindemiatrix', ''),
+  ('Zubenelgenubi', ''),
 ];
 
 /// Kayıtlı Gemini sesi listede yoksa Gemini'nin varsayılanı.

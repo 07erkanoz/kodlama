@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Üretildi: tool/widget_yerlesim.py, elle düzenlemeyin. Renkler ve boylar AtolyeWidget.kt'de ayarlanır. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1"></FrameLayout>

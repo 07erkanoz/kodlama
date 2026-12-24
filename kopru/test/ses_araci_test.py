@@ -14,6 +14,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -31,6 +32,15 @@ for l in sys.stdin:
     if "id" not in m: continue
     if m["method"] == "initialize":
         r = {{"protocolVersion": "2025-06-18", "capabilities": {{}}, "serverInfo": {{"name": "x", "version": "1"}}}}
+    elif m["method"] == "tools/list":
+        ek = lambda salt, yik=False: {{"readOnlyHint": salt, "destructiveHint": yik}}
+        sema = lambda *z: {{"type": "object", "properties": {{x: {{"type": "string"}} for x in z}}, "required": list(z)}}
+        r = {{"tools": [
+            {{"name": "agenda", "description": "Ajandayı okur", "annotations": ek(True), "inputSchema": sema()}},
+            {{"name": "agenda_add", "description": "Ajandaya yazar", "annotations": ek(False), "inputSchema": sema("title")}},
+            {{"name": "phone_sms", "description": "SMS gönderir", "annotations": ek(False), "inputSchema": sema("number", "text")}},
+            {{"name": "earthquakes", "description": "Son depremler", "annotations": ek(True), "inputSchema": sema()}},
+            {{"name": "screen_click", "description": "Tıklar", "annotations": ek(False), "inputSchema": sema()}}]}}
     else:
         ad, a = m["params"]["name"], m["params"]["arguments"]
         open({str(GUNLUK)!r}, "a").write(json.dumps([ad, a], ensure_ascii=False) + "\\n")
@@ -87,6 +97,142 @@ def gunluk():
     s = [json.loads(x) for x in GUNLUK.read_text().splitlines()] if GUNLUK.exists() else []
     GUNLUK.unlink(missing_ok=True)
     return s
+
+
+RSS = """<?xml version="1.0"?><rss><channel>%s</channel></rss>"""
+SAYFALAR = {
+    "tcmb.gov.tr": '<Tarih_Date Tarih="24.12.2026"><Currency CurrencyCode="USD"><Unit>1</Unit><Isim>ABD DOLARI</Isim>'
+                   '<ForexBuying>50,1</ForexBuying><ForexSelling>50,2</ForexSelling></Currency></Tarih_Date>',
+    "trthaber": RSS % "".join(f"<item><title>TRT {i}</title><description>&lt;b&gt;özet&lt;/b&gt;</description></item>" for i in range(9)),
+    "aa.com.tr": RSS % "<item><title>AA 0</title></item>",
+    "youtube": '"videoRenderer":{"videoId":"abcdefghijk","title":{"runs":[{"text":"Sezen \\"Aksu\\""}]}',
+    "/forecast": json.dumps({"current": {"weather_code": 0, "temperature_2m": 9}, "daily": {
+        "time": ["2026-12-24", "2026-12-25"], "weather_code": [61], "temperature_2m_max": [11, 12]}}),
+}
+
+
+def getir(adres, sure=12):
+    if "geocoding" in adres:
+        yer = lambda il, kod, n: {"name": "Kadıköy", "admin1": il, "country": "Türkiye", "country_code": "TR",
+                                  "feature_code": kod, "population": n, "latitude": 1, "longitude": 2}
+        return json.dumps({"results": [yer("Yalova", "PPL", 900), yer("İstanbul", "PPLA2", 480000)]}
+                          if "name=Kad" in adres and "stanbul" not in adres else {})
+    for parca, metin in SAYFALAR.items():
+        if parca in adres:
+            return metin
+    raise OSError("ulaşılamadı")
+
+
+async def genel(kp, o, iste, gunluk):
+    """Sesin kendi yaptığı işler, oturum ayarları, geçmişin taşınması ve onay kuralı."""
+    k._ses_getir = getir
+    acilan = []
+
+    async def burada(adres):
+        acilan.append(adres)
+    k.ses_burada_ac = burada
+
+    async def arac(_ad, uzak=False, android=False, **args):
+        y = await iste({"op": "ses_araci", "oturum": o.id, "ad": _ad, "args": args, "uzak": uzak, "android": android})
+        return y
+
+    async def hata(tur, _ad, **args):
+        try:
+            await arac(_ad, **args)
+        except tur as e:
+            return str(e)
+        raise AssertionError(f"{_ad} hata vermedi")
+
+    # adres: yalnız web; elindeki cihazda ya da istenirse bilgisayarda açılır
+    assert k.ses_adresi("trthaber.com") == "https://trthaber.com" and k.ses_adresi("localhost:8080/a")
+    for kotu in ("file:///etc/passwd", "javascript:alert(1)", "https://a@b.com", "iki söz", "kelime", "http://[x"):
+        assert k.ses_adresi(kotu) is None, kotu
+    y = await arac("site_ac", uzak=True, android=True, adres="trthaber.com")
+    assert y["ac"] == "https://trthaber.com" and not acilan
+    y = await arac("site_ac", uzak=True, android=True, arama="hava", bilgisayarda=True)
+    assert "ac" not in y and acilan == ["https://www.google.com/search?q=hava"]
+    await hata(ValueError, "site_ac", adres="file:///etc/passwd")
+    y = await arac("muzik_ac", android=True, sorgu="sezen")
+    assert y["ac"].endswith("watch?v=abcdefghijk") and 'Sezen "Aksu"' in y["metin"], y
+    assert (await arac("medya", android=True, komut="durdur"))["medya"] == "durdur"
+    await hata(ValueError, "medya", komut="sil")
+    # bilgi
+    y = json.loads((await arac("doviz_kuru", kodlar=["usd", "XYZ"]))["metin"])
+    assert y["kurlar"][0]["satis"] == "50,2" and y["bulunamayan"] == ["XYZ"]
+    for yer in ("Kadıköy", "Kadıköy, İstanbul", "Kadıköy İstanbul"):
+        y = json.loads((await arac("hava_durumu", yer=yer, gun=2))["metin"])
+        assert "İstanbul" in y["yer"] and y["simdi"]["durum"] == "açık" and y["gunler"][1]["en_yuksek"] == 12, y
+    y = json.loads((await arac("haberler", adet=4))["metin"])["haberler"]
+    assert [x["baslik"] for x in y] == ["TRT 0", "AA 0", "TRT 1", "TRT 2"] and y[0]["ozet"] == "özet", y
+    # LifeOS araçları: okuyan ve zararsız sormaz, SMS sorar; ekran araçları buradan geçmez
+    gunluk()
+    o.mod, o.durum = "otomatik", "calisiyor"  # ajan çalışırken de kullanılır
+    await arac("lifeos_agenda")
+    await arac("lifeos_agenda_add", title="diş")
+    assert not o.onaylar and [x[0] for x in gunluk()] == ["agenda", "agenda_add"]
+    assert "number" in await hata(ValueError, "lifeos_phone_sms", text="a")
+    await hata(ValueError, "lifeos_screen_click")
+    for karar in ("red", "izin"):
+        g = asyncio.create_task(arac("lifeos_phone_sms", number="1", text="a"))
+        for _ in range(200):
+            await asyncio.sleep(.01)
+            if o.onaylar:
+                break
+        assert not gunluk(), "onaydan önce SMS gitmez"
+        await o.onayla(next(iter(o.onaylar)), karar)
+        if karar == "red":
+            try:
+                await g
+                raise AssertionError("reddedilen gitti")
+            except PermissionError:
+                pass
+        else:
+            await g
+    assert gunluk() == [["phone_sms", {"number": "1", "text": "a"}]]
+    o.mod, o.durum = "plan", "bos"
+    await hata(PermissionError, "lifeos_agenda_add", title="x")
+    o.mod = "otomatik"
+    gunluk()
+    y = json.loads((await arac("arac_bul", ihtiyac="son depremler"))["metin"])["araclar"]
+    assert (y[0]["sunucu"], y[0]["ad"]) == ("lifeos", "earthquakes")
+    await arac("arac_calistir", sunucu="lifeos", ad="earthquakes", argumanlar="{}")
+    assert gunluk() == [["earthquakes", {}]]
+    await hata(ValueError, "arac_calistir", sunucu="lifeos", ad="earthquakes", argumanlar="[")
+
+    okur = {"readOnlyHint": True}
+    assert k.ses_onay_gerek("baska", {"name": "run_js", "annotations": okur}), "kod çalıştıran, okur dese de sorulur"
+    assert not k.ses_onay_gerek("baska", {"name": "kiraci_ara", "annotations": okur})
+
+    # jeton: ayarlar, geçmiş ve sade kademe
+    kurulumlar, reddet = [], [1]
+
+    def jeton(anahtar, kurulum):
+        kurulumlar.append(kurulum)
+        if reddet and reddet.pop():
+            raise k.GeminiAyarHatasi("tanınmayan alan")
+        return "j"
+    k.gemini_jetonu_al = jeton
+    k.genel_hafiza_yolu().write_text("## Tercihler\n- Kısa konuş\n", encoding="utf-8")
+    iste_jeton = lambda **g: iste({"op": "gemini_jeton", "oturum": o.id, "dil": "tr", "dogrudan": True, "genel": g})
+    y = await iste_jeton(uzak=True, android=True, gecmis=[{"k": True, "m": "Adım Deniz"}, {"k": False, "m": "Merhaba"}])
+    ilk, son = kurulumlar
+    assert y["sade"] == 1 and y["zamanlama"] and "contextWindowCompression" in ilk and "contextWindowCompression" not in son
+    yonerge = son["systemInstruction"]["parts"][0]["text"]
+    assert "Kullanıcı: Adım Deniz\nSen: Merhaba" in yonerge and "Kısa konuş" in yonerge and time.strftime("%Y") in yonerge
+    assert son["generationConfig"]["speechConfig"]["languageCode"] == "tr-TR" and son["tools"][0] == {"googleSearch": {}}
+    adlar = [t["name"] for t in son["tools"][1]["functionDeclarations"]]
+    assert {"ise_ver", "site_ac", "uygulama_ac", "lifeos_agenda", "lifeos_phone_sms", "arac_bul"} <= set(adlar), adlar
+    assert "lifeos_screen_click" not in adlar and "lifeos_earthquakes" not in adlar and len(adlar) == len(set(adlar))
+    y = await iste_jeton(dusunme="medium", kulak="yuksek")
+    s = kurulumlar[-1]
+    assert y["sade"] == 1 and not y["zamanlama"], "kabul edilmeyen ayar bir daha denenmez"
+    assert s["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "medium"}
+    assert s["realtimeInputConfig"]["automaticActivityDetection"]["startOfSpeechSensitivity"].endswith("HIGH")
+    assert "bilgisayarda" not in json.dumps(s), "bu makinedeyken nerede açılacağı sorulmaz"
+    await iste({"op": "gemini_jeton", "oturum": o.id, "model": "gemini-3.8-live", "genel": {"dusunme": "low"}})
+    assert "thinkingConfig" not in kurulumlar[-1]["generationConfig"], "3.8 Live düşünme düzeyi almaz"
+    await iste({"op": "gemini_jeton", "oturum": o.id})  # eski uygulama
+    assert len(kurulumlar[-1]["tools"]) == 1 and "site_ac" not in json.dumps(kurulumlar[-1])
 
 
 async def main():
@@ -173,6 +319,8 @@ async def main():
     await kp.ses_hazirla(o)
     assert o.yardimci.ajan == "gemini" and o.yardimci._sistem and not ISTEKLER and gunluk() == [["screen_elements", {}]]
     await o.yardimci.kapat()
+    await genel(kp, o, iste, gunluk)
+    await k.SES_ARACLARI.kapat()
     await k.LIFEOS_EKRAN.kapat()
     shutil.rmtree(G)
     print("✓ ses araçları testi geçti")

@@ -947,8 +947,8 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
                       simge: Icons.widgets_outlined,
                       baslik: tx('Ana ekran widget\'ı'),
                       aciklama: tx(
-                        'Çalışan ajanlar, bekleyen onaylar ve son oturumlar ana ekranda. '
-                        'Boyutu serbest; saydamlık, tema ve köşe ayarlanır.',
+                        'Çalışan ajanlar, onaylar, sohbetler, kullanım ve kısayollar ana ekranda. '
+                        'Her widget ayrı ayarlanır: bölümler, düğmeler, renkler, yazı boyu.',
                       ),
                       child: Align(
                         alignment: Alignment.centerLeft,

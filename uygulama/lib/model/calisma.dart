@@ -188,7 +188,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.66.0';
+  static const gerekenKopruSurumu = '0.67.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -1836,6 +1836,14 @@ class Calisma extends ChangeNotifier {
     kaynak: sesKaynagi,
     geminiSes: ayarlar.geminiSesi.isEmpty ? null : ayarlar.geminiSesi,
     geminiModel: ayarlar.geminiModeli.isEmpty ? null : ayarlar.geminiModeli,
+    // Köprü ses açılırken güncellenebilir: yetenekler o zaman okunur.
+    geminiAyari: () => GeminiSesAyari(
+      genel: yetenek('ses_genel'),
+      uzak: profil != null,
+      dusunme: ayarlar.geminiDusunme,
+      hassas: ayarlar.geminiHassas,
+      kulaklik: ayarlar.geminiKulaklik,
+    ),
   );
 
   /// Ekranda özeti görünen bir ayar değişti (ör. sesi taşıyan).

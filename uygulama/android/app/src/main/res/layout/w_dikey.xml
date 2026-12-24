@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Üretildi: tool/widget_yerlesim.py, elle düzenlemeyin. Renkler ve boylar AtolyeWidget.kt'de ayarlanır. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/kok" android:layout_width="match_parent" android:layout_height="match_parent" ><ImageView android:id="@+id/arka" android:layout_width="match_parent" android:layout_height="match_parent" android:src="@drawable/widget_arka_20" android:tint="#14141C" android:scaleType="fitXY" android:importantForAccessibility="no"/><LinearLayout android:id="@+id/govde" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="14dp" ></LinearLayout></FrameLayout>

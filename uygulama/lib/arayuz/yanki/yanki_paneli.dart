@@ -279,6 +279,82 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
 
   bool _gelismis = false;
 
+  /// Gemini sesinin modeli, düşünmesi ve mikrofonu.
+  List<Widget> _geminiAyarlari(TextStyle? kucuk) {
+    final a = widget.calisma.ayarlar;
+    final model = a.geminiModeli.isEmpty
+        ? geminiSesModelleri.first.$1
+        : a.geminiModeli;
+    final genel = widget.calisma.yetenek('ses_genel');
+    return [
+      const SizedBox(height: 12),
+      DropdownButtonFormField<String>(
+        key: ValueKey('gemini_modeli_$model'),
+        initialValue: model,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: tx('Konuşma modeli')),
+        items: [
+          for (final (i, m) in geminiSesModelleri.indexed)
+            DropdownMenuItem(
+              value: m.$1,
+              child: Text(i == 0 ? tx('{m} · önerilen', {'m': m.$2}) : m.$2),
+            ),
+          if (!geminiSesModelleri.any((m) => m.$1 == model))
+            DropdownMenuItem(value: model, child: Text(model)),
+        ],
+        onChanged: (v) => setState(() {
+          a.geminiModeli = v == geminiSesModelleri.first.$1 ? '' : v ?? '';
+          _geminiModeli.text = a.geminiModeli;
+        }),
+      ),
+      if (genel) ...[
+        // 3.8 Live düşünme düzeyi almaz.
+        if (model != 'gemini-3.8-live') ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            key: ValueKey('gemini_dusunme_$model'),
+            initialValue: a.geminiDusunme,
+            isExpanded: true,
+            decoration: InputDecoration(labelText: tx('Konuşurken düşünme')),
+            items: [
+              DropdownMenuItem(value: '', child: Text(tx('En hızlı'))),
+              DropdownMenuItem(value: 'low', child: Text(tx('Az'))),
+              DropdownMenuItem(value: 'medium', child: Text(tx('Orta'))),
+              DropdownMenuItem(
+                value: 'high',
+                child: Text(tx('Çok (geç cevap verir)')),
+              ),
+            ],
+            onChanged: (v) => setState(() => a.geminiDusunme = v ?? ''),
+          ),
+        ],
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(tx('Kısık sesi de duy')),
+          subtitle: Text(
+            tx('Uzaktan ya da alçak sesle konuşuyorsan aç.'),
+            style: kucuk,
+          ),
+          value: a.geminiHassas,
+          onChanged: (v) => setState(() => a.geminiHassas = v),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(tx('Sözünü kesebileyim')),
+          subtitle: Text(
+            tx(
+              'O konuşurken de dinler. Kulaklıkla kullan; hoparlörde kendi '
+              'sesini duyup susabilir.',
+            ),
+            style: kucuk,
+          ),
+          value: a.geminiKulaklik,
+          onChanged: (v) => setState(() => a.geminiKulaklik = v),
+        ),
+      ],
+    ];
+  }
+
   Widget _govde(BuildContext context) {
     final t = Theme.of(context);
     final r = t.colorScheme;
@@ -481,9 +557,9 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
           Text(
             gemini
                 ? tx(
-                    'Gemini dinler ve konuşur, işi bu sohbetin ajanına verir, '
-                    'bitince sonucu söyler. Her sohbette çalışır; ücretsiz '
-                    'katmanı var. Sen susarken ses gönderilmez.',
+                    'Gemini dinler ve konuşur. Ekran, site, müzik, hava, haber '
+                    'gibi kısa işleri kendi yapar, büyük işi sohbetin ajanına '
+                    'verip sonucu söyler. Sen susarken ses gönderilmez.',
                   )
                 : tx(
                     'Codex\'in sesi ChatGPT aboneliğinden düşer; yalnız Codex '
@@ -670,12 +746,13 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
               for (final v in geminiSesleri)
                 DropdownMenuItem(
                   value: v.$1,
-                  child: Text('${v.$1} · ${tx(v.$2)}'),
+                  child: Text(v.$2.isEmpty ? v.$1 : '${v.$1} · ${tx(v.$2)}'),
                 ),
             ],
             onChanged: (v) => setState(() => a.geminiSesi = v ?? ''),
-          )
-        else
+          ),
+        if (gemini) ..._geminiAyarlari(kucuk),
+        if (!gemini)
           DropdownButtonFormField<String>(
             key: const ValueKey('codex_sesi'),
             initialValue: gecerliSes(a.sesSesi) ?? '',
@@ -858,7 +935,7 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
                     hintText: tx('Boş: köprünün varsayılanı'),
                     helperText: tx('Ör. gemini-live-1.'),
                   ),
-                  onChanged: (v) => a.geminiModeli = v.trim(),
+                  onChanged: (v) => setState(() => a.geminiModeli = v.trim()),
                 ),
             ],
           ),

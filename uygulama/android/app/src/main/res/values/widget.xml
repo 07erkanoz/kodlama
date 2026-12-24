@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_aciklama">Çalışan ajanlar, bekleyen onaylar ve sesli konuşma</string>
-    <string name="widget_aciklama_buyuk">Onay kartı, son oturumlar ve kullanım sınırları</string>
+    <string name="widget_aciklama_buyuk">Onay kartı, son sohbetler ve kullanım sınırları</string>
+    <string name="widget_aciklama_kota">Claude, Codex ve öteki ajanların kullanım sınırları</string>
+    <string name="widget_aciklama_dugme">Konuş, yeni sohbet, bilgisayar, terminal: tek dokunuş</string>
+    <string name="widget_ad_buyuk">Atölye · ayrıntılı</string>
+    <string name="widget_ad_kota">Atölye · kullanım</string>
+    <string name="widget_ad_dugme">Atölye · kısayollar</string>
+    <string name="widget_calisiyor">çalışıyor</string>
+    <string name="widget_konus">Konuş</string>
+    <string name="widget_yeni">Yeni</string>
+    <string name="widget_ara">Ara</string>
+    <string name="widget_masaustu">Bilgisayar</string>
 </resources>

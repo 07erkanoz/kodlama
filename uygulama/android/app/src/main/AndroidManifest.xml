@@ -108,7 +108,7 @@
         <receiver
             android:name=".AdbKodAlici"
             android:exported="false" />
-        <!-- Ana ekran widget'ı: iki kayıt (küçük 2×2, ayrıntılı 4×3); ikisi de serbestçe boyutlanır. -->
+        <!-- Ana ekran widget'ı: dört kayıt (küçük, ayrıntılı, kullanım, kısayollar); hepsi serbestçe boyutlanır. -->
         <receiver
             android:name=".AtolyeWidget"
             android:label="Atölye"
@@ -122,7 +122,7 @@
         </receiver>
         <receiver
             android:name=".AtolyeWidgetBuyuk"
-            android:label="Atölye · ayrıntılı"
+            android:label="@string/widget_ad_buyuk"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
@@ -130,6 +130,28 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/atolye_widget_buyuk" />
+        </receiver>
+        <receiver
+            android:name=".AtolyeWidgetKota"
+            android:label="@string/widget_ad_kota"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/atolye_widget_kota" />
+        </receiver>
+        <receiver
+            android:name=".AtolyeWidgetDugme"
+            android:label="@string/widget_ad_dugme"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/atolye_widget_dugme" />
         </receiver>
         <!-- Widget'ı yerleştirirken/yeniden yapılandırırken: Atölye'yi widget ayarlarında açar. -->
         <activity

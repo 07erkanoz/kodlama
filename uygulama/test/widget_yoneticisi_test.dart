@@ -71,18 +71,43 @@ void main() {
     expect(onay['ajanAdi'], 'Claude');
   });
 
-  test('başlık boşsa konum; kota en dolu pencere; ayarlar gider', () {
+  test('başlık boşsa konum; kotanın bütün pencereleri; ayarlar gider', () {
     final o = WidgetYoneticisi.ozet(c, const {});
     final b = (o['oturumlar'] as List).firstWhere((x) => x['id'] == 'b');
     expect(b['baslik'], 'Ofis:/srv');
     expect(b['ajanAdi'], 'Codex');
     expect(o['onay'], isNull);
-    expect((o['kota'] as Map)['claude'], {'yuzde': 62, 'sifirlanma': 4000002000});
-    expect((o['kota'] as Map).containsKey('codex'), isFalse);
+    final kota = (o['kota'] as List).single as Map;
+    expect(kota['ajan'], 'claude');
+    expect(kota['pencereler'], [
+      {'ad': '5 saat', 'yuzde': 30, 'sifirlanma': 4000000000},
+      {'ad': 'Hafta', 'yuzde': 62, 'sifirlanma': 4000002000},
+    ]);
+    // Eski sürümün tek ayarı ortak ayar olur.
     final ayar = o['ayar'] as Map;
     expect(ayar['saydamlik'], 40);
     expect(ayar['tema'], 'duvar');
     expect(ayar['oturum'], 0);
+    expect(ayar['haric'], isEmpty);
     expect(o['bagli'], isFalse);
+  });
+
+  test('bir widget\'ın gösterdiği projenin eski sohbetleri de gider', () {
+    c.oturumlar = [
+      for (var i = 0; i < 40; i++)
+        {'id': 'y$i', 'ajan': 'codex', 'goreli': 'Yeni', 'guncelleme': 100 + i},
+      {'id': 'e', 'ajan': 'claude', 'goreli': 'Eski', 'guncelleme': 1},
+    ];
+    List<Object?> ids() => [
+      for (final x in WidgetYoneticisi.ozet(c, const {})['oturumlar'] as List)
+        x['id'],
+    ];
+    expect(ids(), hasLength(20));
+    c.ayarlar.widgetAyarlari = {
+      ...c.ayarlar.widgetAyarlari,
+      '7': {'proje': 'Eski'},
+    };
+    expect(ids(), hasLength(21));
+    expect(ids().last, 'e');
   });
 }

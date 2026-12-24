@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_aciklama">Running agents, pending approvals and voice conversation</string>
-    <string name="widget_aciklama_buyuk">Approval card, recent sessions and usage limits</string>
+    <string name="widget_aciklama_buyuk">Approval card, recent chats and usage limits</string>
+    <string name="widget_aciklama_kota">Usage limits of Claude, Codex and other agents</string>
+    <string name="widget_aciklama_dugme">Talk, new chat, computer, terminal: one tap</string>
+    <string name="widget_ad_buyuk">Atölye · detailed</string>
+    <string name="widget_ad_kota">Atölye · usage</string>
+    <string name="widget_ad_dugme">Atölye · shortcuts</string>
+    <string name="widget_calisiyor">running</string>
+    <string name="widget_konus">Talk</string>
+    <string name="widget_yeni">New</string>
+    <string name="widget_ara">Search</string>
+    <string name="widget_masaustu">Computer</string>
 </resources>

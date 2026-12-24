@@ -36,6 +36,10 @@ abstract final class Bildirim {
   static Future<bool> mikrofonIzni() async =>
       await _cagir<bool>('mikrofonIzni') ?? true;
 
+  /// Çalan müzik: durdur, devam, sonraki, onceki, ses_ac, ses_kis.
+  static Future<void> medyaTusu(String komut) =>
+      _cagir<void>('medyaTusu', {'komut': komut});
+
   /// Android 13+ bildirim iznini sorar (daha önce verildiyse sormaz).
   static Future<bool> izinIste() async =>
       await _cagir<bool>('izinIste') ?? false;
@@ -95,21 +99,38 @@ abstract final class Bildirim {
   /// Uygulama bir bildirime dokunularak açıldıysa o oturum (bir kez).
   static Future<String?> acilisOturumu() => _cagir<String>('acilisOturumu');
 
-  /// Uygulama bir widget düğmesiyle açıldıysa: 'yeni', 'ara' ya da
-  /// 'widgetAyar' (bir kez).
+  /// Uygulama bir widget düğmesiyle açıldıysa: 'yeni', 'ara', 'kullanim' ya
+  /// da 'widgetAyar:<kimlik>' (bir kez).
   static Future<String?> acilisEylem() => _cagir<String>('acilisEylem');
 
   /// Ana ekran widget'ının göstereceği anlık durum (AtolyeWidget.kt okur).
   static Future<void> widget(String json) =>
       _cagir<void>('widget', {'json': json});
 
-  /// Ana ekranda en az bir Atölye widget'ı var mı.
-  static Future<bool> widgetVar() async =>
-      await _cagir<bool>('widgetVar') ?? false;
+  /// Ana ekrandaki Atölye widget'ları: {kimlik, tur, gen, yuk} (dp).
+  static Future<List<Map<String, dynamic>>> widgetListe() async => [
+    for (final w in await _cagir<List<Object?>>('widgetListe') ?? const [])
+      if (w is Map) w.cast<String, dynamic>(),
+  ];
+
+  /// Widget'ın kendisi, verilen boyda PNG olarak (ayar ekranının önizlemesi).
+  static Future<Uint8List?> widgetOnizle({
+    required String json,
+    required int kimlik,
+    required String tur,
+    required double gen,
+    required double yuk,
+  }) => _cagir<Uint8List>('widgetOnizle', {
+    'json': json,
+    'kimlik': kimlik,
+    'tur': tur,
+    'gen': gen,
+    'yuk': yuk,
+  });
 
   /// Başlatıcının "ana ekrana ekle" sorusunu açar; desteklenmiyorsa false.
-  static Future<bool> widgetEkle({bool buyuk = false}) async =>
-      await _cagir<bool>('widgetEkle', {'buyuk': buyuk}) ?? false;
+  static Future<bool> widgetEkle(String tur) async =>
+      await _cagir<bool>('widgetEkle', {'tur': tur}) ?? false;
 
   /// Uygulama açıkken bir bildirime dokunulunca [acildi], onay bildirimindeki
   /// bir düğmeye basılınca [karar], widget düğmelerinde [eylem] ('yeni',

@@ -1,15 +1,79 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
+import '../arayuz/ortak.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
+import '../model/kota.dart';
 import '../model/widget_yoneticisi.dart';
 import '../servis/bildirim.dart';
 
-/// Ana ekran widget'ının ayarları, canlı önizlemeyle. Önizleme gerçek
-/// oturumları gösterir; her değişiklik ana ekrandaki widget'a hemen gider.
+/// Widget seçicideki türler ve başlangıçta ne gösterdikleri (AtolyeWidget.kt
+/// ile aynı: verilmeyen ayar oradaki varsayılanı alır).
+const _turler = {
+  'kucuk': ('Küçük', Icons.crop_square_rounded, Size(160, 170)),
+  'buyuk': ('Ayrıntılı', Icons.view_agenda_outlined, Size(340, 300)),
+  'kota': ('Kullanım', Icons.donut_large_rounded, Size(230, 150)),
+  'dugme': ('Kısayollar', Icons.apps_rounded, Size(340, 72)),
+};
+const _bolumler = {
+  'ozet': 'Özet: kaç ajan çalışıyor',
+  'onay': 'Onay kartı',
+  'liste': 'Sohbetler',
+  'kota': 'Kullanım sınırları',
+  'dugmeler': 'Düğmeler',
+};
+const _dugmeler = {
+  'konus': ('Konuş', Icons.mic_none),
+  'yeni': ('Yeni', Icons.add),
+  'ara': ('Ara', Icons.search),
+  'masaustu': ('Bilgisayar', Icons.desktop_windows_outlined),
+  'terminal': ('Terminal', Icons.terminal),
+  'kota': ('Kullanım', Icons.bar_chart),
+  'yenile': ('Yenile', Icons.refresh),
+};
+const _temalar = {
+  'koyu': ('Koyu', Color(0xFF14141C)),
+  'siyah': ('Siyah', Color(0xFF000000)),
+  'gece': ('Gece mavisi', Color(0xFF0F1C33)),
+  'acik': ('Açık', Color(0xFFFAFAFC)),
+  'sistem': ('Sistem', null),
+  'duvar': ('Duvar kâğıdı', null),
+};
+const _vurgular = [
+  0xFF8B8CF8,
+  0xFF4C9AFF,
+  0xFF22B8CF,
+  0xFF10B981,
+  0xFFF5B83D,
+  0xFFF0803C,
+  0xFFEF5D6C,
+  0xFFE36BC0,
+];
+
+/// Yalnız özet widget'larının içeriği genel ayarı izler; kullanım ve kısayol
+/// widget'ı genelden yalnız görünümü alır (AtolyeWidget.kt, Veri.ayar).
+const _turunKendi = [
+  'bolumler',
+  'haric',
+  'baslik',
+  'dugmeler',
+  'kotaBicim',
+  'kotaHepsi',
+  'dokun',
+];
+
+/// Ana ekran widget'larının ayarları: hepsi birden ya da her biri ayrı.
+/// Önizleme widget'ın kendi çizimidir; her değişiklik ana ekrana hemen gider.
 class WidgetAyarlari extends StatefulWidget {
-  const WidgetAyarlari({super.key, required this.calisma});
+  const WidgetAyarlari({super.key, required this.calisma, this.kimlik});
   final Calisma calisma;
+
+  /// Bu widget'ın ayarıyla açılır (ana ekranda "ayarla" denince).
+  final int? kimlik;
 
   @override
   State<WidgetAyarlari> createState() => _WidgetAyarlariState();
@@ -17,7 +81,8 @@ class WidgetAyarlari extends StatefulWidget {
 
 class _WidgetAyarlariState extends State<WidgetAyarlari>
     with WidgetsBindingObserver {
-  bool? _ekli;
+  List<Map<String, dynamic>>? _widgetlar;
+  late int? _secili = widget.kimlik;
 
   Calisma get c => widget.calisma;
 
@@ -34,24 +99,97 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
     super.dispose();
   }
 
-  // Başlatıcıdan ("ana ekrana ekle") dönünce yeniden bak.
+  // Başlatıcıdan ("ana ekrana ekle", boyutlandırma) dönünce yeniden bak.
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.resumed) _bak();
   }
 
   Future<void> _bak() async {
-    final v = await Bildirim.widgetVar();
-    if (mounted) setState(() => _ekli = v);
+    final w = await Bildirim.widgetListe();
+    if (!mounted) return;
+    setState(() => _widgetlar = w);
+    // Ana ekrandan kaldırılanların ayarı da gider.
+    final hepsi = c.ayarlar.widgetAyarlari;
+    final duran = {'genel', for (final x in w) '${x['kimlik']}'};
+    if (w.isNotEmpty && hepsi.keys.any((k) => !duran.contains(k))) {
+      c.ayarlar.widgetAyarlari = {
+        for (final e in hepsi.entries)
+          if (duran.contains(e.key)) e.key: e.value,
+      };
+    }
   }
 
-  void _degisti(VoidCallback f) {
-    setState(f);
+  Map<String, dynamic>? get _widget =>
+      _widgetlar?.where((w) => w['kimlik'] == _secili).firstOrNull;
+  String get _tur => _widget?['tur'] as String? ?? 'buyuk';
+  bool get _ozetTuru => _tur == 'kucuk' || _tur == 'buyuk';
+  bool get _dar =>
+      _widget != null && ((_widget!['gen'] as num?) ?? 340).toDouble() < 200;
+
+  /// Seçili widget'ın geçerli ayarı (kendi ayarı yoksa genel).
+  Map<String, dynamic> get _ayar {
+    final hepsi = c.ayarlar.widgetAyarlari;
+    final genel = hepsi['genel'] ?? const <String, dynamic>{};
+    if (_widget == null) return {...genel};
+    return {
+      ...hepsi['$_secili'] ??
+          {
+            for (final e in genel.entries)
+              if (_ozetTuru || !_turunKendi.contains(e.key)) e.key: e.value,
+          },
+    };
+  }
+
+  void _yaz(Map<String, dynamic> degisen) {
+    final yeni = {..._ayar, ...degisen}..removeWhere((_, v) => v == null);
+    setState(
+      () => c.ayarlar.widgetAyarlari = {
+        ...c.ayarlar.widgetAyarlari,
+        _widget == null ? 'genel' : '$_secili': yeni,
+      },
+    );
     WidgetYoneticisi.ornek?.guncelle();
   }
 
-  Future<void> _ekle(bool buyuk) async {
-    final ok = await Bildirim.widgetEkle(buyuk: buyuk);
+  void _geneleDon() {
+    setState(
+      () =>
+          c.ayarlar.widgetAyarlari = c.ayarlar.widgetAyarlari
+            ..remove('$_secili'),
+    );
+    WidgetYoneticisi.ornek?.guncelle();
+  }
+
+  // --- geçerli değerler (AtolyeWidget.kt'deki varsayılanlar)
+
+  List<String> _dizi(Map a, String ad, List<String> yoksa) =>
+      (a[ad] as List?)?.cast<String>() ?? yoksa;
+
+  List<String> _acikBolumler(Map a) => _dizi(a, 'bolumler', [
+    for (final b
+        in _tur == 'kota'
+            ? const ['kota']
+            : _tur == 'dugme'
+            ? const ['dugmeler']
+            : _dar
+            ? const ['ozet', 'dugmeler']
+            : const ['onay', 'liste', 'kota', 'dugmeler'])
+      if (!_dizi(a, 'haric', const []).contains(b)) b,
+  ]);
+
+  List<String> _acikDugmeler(Map a) => _dizi(
+    a,
+    'dugmeler',
+    _tur == 'dugme'
+        ? const ['konus', 'yeni', 'masaustu', 'terminal']
+        : _dar
+        ? const ['konus', 'yeni']
+        : const ['konus', 'yeni', 'ara'],
+  );
+
+  Future<void> _ekle(String tur) async {
+    final ok = await Bildirim.widgetEkle(tur);
     if (!ok && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -67,666 +205,630 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
   }
 
   @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    final a = c.ayarlar;
-    return Scaffold(
-      appBar: AppBar(title: Text(tx('Ana ekran widget\'ı'))),
-      body: ListenableBuilder(
-        listenable: Listenable.merge([
-          c,
-          if (WidgetYoneticisi.ornek != null)
-            WidgetYoneticisi.ornek!.bildirim.onayDegisti,
-        ]),
-        builder: (context, _) {
-          final veri = WidgetYoneticisi.ozet(
-            c,
-            WidgetYoneticisi.ornek?.bildirim.onaylar ?? const {},
-          );
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
-            children: [
-              _Onizleme(veri: veri),
-              const SizedBox(height: 8),
-              Text(
-                tx(
-                  'Widget\'ı kenarlarından çekerek istediğin boya getirebilirsin; '
-                  'içerik sığdığı kadar genişler. Ayarlar bütün Atölye widget\'larına uygulanır.',
-                ),
-                style: t.textTheme.bodySmall?.copyWith(
-                  color: r.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 16),
-              _baslik(t, tx('Saydamlık'), tx('%{n}', {'n': a.widgetSaydamlik})),
-              Slider(
-                value: a.widgetSaydamlik.toDouble(),
-                max: 100,
-                divisions: 20,
-                label: tx('%{n}', {'n': a.widgetSaydamlik}),
-                onChanged: (v) => _degisti(() => a.widgetSaydamlik = v.round()),
-              ),
-              if (a.widgetSaydamlik > 50)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    tx(
-                      'Saydamlık yüksekken yazılar duvar kâğıdına göre zor okunabilir; '
-                      'koyu duvar kâğıdında koyu, açıkta açık tema daha iyi durur.',
-                    ),
-                    style: t.textTheme.bodySmall?.copyWith(
-                      color: r.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              _baslik(t, tx('Köşe yuvarlaklığı'), '${a.widgetKose}'),
-              Slider(
-                value: a.widgetKose.toDouble(),
-                max: 32,
-                divisions: 8,
-                label: '${a.widgetKose}',
-                onChanged: (v) => _degisti(() => a.widgetKose = v.round()),
-              ),
-              const SizedBox(height: 8),
-              _baslik(t, tx('Tema'), null),
-              const SizedBox(height: 8),
-              SegmentedButton<String>(
-                showSelectedIcon: false,
-                segments: [
-                  ButtonSegment(value: 'koyu', label: Text(tx('Koyu'))),
-                  ButtonSegment(value: 'acik', label: Text(tx('Açık'))),
-                  ButtonSegment(value: 'sistem', label: Text(tx('Sistem'))),
-                  ButtonSegment(
-                    value: 'duvar',
-                    label: Text(tx('Duvar kâğıdı')),
-                  ),
-                ],
-                selected: {a.widgetTema},
-                onSelectionChanged: (s) =>
-                    _degisti(() => a.widgetTema = s.first),
-              ),
-              if (a.widgetTema == 'duvar')
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    tx(
-                      'Android 12 ve üstünde renkler duvar kâğıdından gelir; '
-                      'önizleme yaklaşıktır. Daha eski sürümlerde sistem teması kullanılır.',
-                    ),
-                    style: t.textTheme.bodySmall?.copyWith(
-                      color: r.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 16),
-              _baslik(t, tx('Gösterilen oturum'), null),
-              const SizedBox(height: 8),
-              SegmentedButton<int>(
-                showSelectedIcon: false,
-                segments: [
-                  ButtonSegment(value: 0, label: Text(tx('Sığdığı kadar'))),
-                  const ButtonSegment(value: 2, label: Text('2')),
-                  const ButtonSegment(value: 3, label: Text('3')),
-                  const ButtonSegment(value: 5, label: Text('5')),
-                ],
-                selected: {a.widgetOturum},
-                onSelectionChanged: (s) =>
-                    _degisti(() => a.widgetOturum = s.first),
-              ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(tx('Onay kartı')),
-                subtitle: Text(
-                  tx(
-                    'Bekleyen onay widget\'ta düğmeleriyle görünür; uygulamayı açmadan karar verirsin.',
-                  ),
-                ),
-                value: a.widgetOnay,
-                onChanged: (v) => _degisti(() => a.widgetOnay = v),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(tx('Kullanım sınırları')),
-                subtitle: Text(tx('Claude ve Codex kota çubukları.')),
-                value: a.widgetKota,
-                onChanged: (v) => _degisti(() => a.widgetKota = v),
-              ),
-              const Divider(height: 32),
-              Row(
-                children: [
-                  Icon(
-                    _ekli == true
-                        ? Icons.check_circle_outline
-                        : Icons.widgets_outlined,
-                    size: 20,
-                    color: _ekli == true ? r.primary : r.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _ekli == null
-                          ? '…'
-                          : _ekli!
-                          ? tx('Ana ekranda Atölye widget\'ı var.')
-                          : tx('Ana ekranda henüz Atölye widget\'ı yok.'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FilledButton.tonalIcon(
-                    onPressed: () => _ekle(false),
-                    icon: const Icon(Icons.add),
-                    label: Text(tx('Küçüğü ekle')),
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: () => _ekle(true),
-                    icon: const Icon(Icons.add),
-                    label: Text(tx('Ayrıntılıyı ekle')),
-                  ),
-                ],
-              ),
-            ],
-          );
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(tx('Ana ekran widget\'ı'))),
+    body: ListenableBuilder(
+      listenable: Listenable.merge([
+        c,
+        if (WidgetYoneticisi.ornek != null)
+          WidgetYoneticisi.ornek!.bildirim.onayDegisti,
+      ]),
+      builder: (context, _) => LayoutBuilder(
+        builder: (context, k) {
+          final ust = [_secici(), _onizleme(k.maxHeight)];
+          final ayarlar = _ayarListesi(context);
+          // Önizleme ayarlanırken görünür kalsın; alçak ekranda sayfayla kayar.
+          return k.maxHeight < 560
+              ? ListView(children: [...ust, ...ayarlar])
+              : Column(
+                  children: [
+                    ...ust,
+                    Expanded(child: ListView(children: ayarlar)),
+                  ],
+                );
         },
       ),
+    ),
+  );
+
+  String _ad(Map<String, dynamic> w) {
+    final ayni = _widgetlar!.where((x) => x['tur'] == w['tur']).toList();
+    final ad = tx(_turler[w['tur']]?.$1 ?? 'Küçük');
+    return ayni.length < 2 ? ad : '$ad ${ayni.indexOf(w) + 1}';
+  }
+
+  Widget _secici() {
+    final w = _widgetlar ?? const [];
+    if (w.isEmpty) return const SizedBox(height: 8);
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Row(
+        spacing: 8,
+        children: [
+          ChoiceChip(
+            label: Text(tx('Hepsi')),
+            selected: _widget == null,
+            onSelected: (_) => setState(() => _secili = null),
+          ),
+          for (final x in w)
+            ChoiceChip(
+              avatar: Icon(_turler[x['tur']]?.$2, size: 18),
+              showCheckmark: false,
+              label: Text(_ad(x)),
+              selected: _widget != null && _secili == x['kimlik'],
+              onSelected: (_) => setState(() => _secili = x['kimlik'] as int),
+            ),
+        ],
+      ),
     );
   }
 
-  Widget _baslik(ThemeData t, String metin, String? deger) => Row(
-    children: [
-      Expanded(child: Text(metin, style: t.textTheme.titleSmall)),
-      if (deger != null)
-        Text(
-          deger,
-          style: t.textTheme.labelLarge?.copyWith(
-            color: t.colorScheme.onSurfaceVariant,
-          ),
+  Widget _onizleme(double yer) {
+    final json = jsonEncode(
+      WidgetYoneticisi.ozet(
+        c,
+        WidgetYoneticisi.ornek?.bildirim.onaylar ?? const {},
+      ),
+    );
+    final w = _widget;
+    final gosterilen = w == null
+        ? const [('buyuk', 0, Size(340, 300)), ('kucuk', 0, Size(160, 170))]
+        : [
+            (
+              _tur,
+              _secili!,
+              Size(
+                (w['gen'] as num).toDouble().clamp(60, 900),
+                (w['yuk'] as num).toDouble().clamp(40, 900),
+              ),
+            ),
+          ];
+    return Container(
+      height: (yer * .4).clamp(180, 330),
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        // Saydamlığı göstermek için renkli bir "duvar kâğıdı".
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF35507A), Color(0xFF7A5C8E), Color(0xFFD98C5F)],
         ),
+      ),
+      padding: const EdgeInsets.all(14),
+      alignment: Alignment.center,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          spacing: 14,
+          children: [
+            for (final (tur, kimlik, boy) in gosterilen)
+              _Onizleme(json: json, tur: tur, kimlik: kimlik, boy: boy),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _ayarListesi(BuildContext context) {
+    final t = Theme.of(context);
+    final a = _ayar;
+    final bolumler = _acikBolumler(a);
+    final sade = t.textTheme.bodySmall?.copyWith(
+      color: t.colorScheme.onSurfaceVariant,
+    );
+    final kendi =
+        _widget != null && c.ayarlar.widgetAyarlari.containsKey('$_secili');
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                (_widgetlar ?? const []).isEmpty
+                    ? tx('Ana ekranda henüz Atölye widget\'ı yok.')
+                    : _widget == null
+                    ? tx(
+                        'Kendi ayarı olmayan bütün widget\'lar. Birini ayrı '
+                        'ayarlamak için yukarıdan seç.',
+                      )
+                    : kendi
+                    ? tx('Yalnız bu widget.')
+                    : tx(
+                        'Şimdi ortak ayarı kullanıyor; değiştirirsen yalnız bu '
+                        'widget değişir.',
+                      ),
+                style: sade,
+              ),
+            ),
+            if (kendi)
+              TextButton(
+                onPressed: _geneleDon,
+                child: Text(tx('Ortak ayara dön')),
+              ),
+          ],
+        ),
+      ),
+      if ((_widgetlar ?? const []).isEmpty) _ekleKarti(),
+      _kart(tx('Görünüm'), _gorunum(a, sade)),
+      _kart(tx('Bölümler'), _bolumAyari(a, bolumler, sade)),
+      if (bolumler.contains('dugmeler'))
+        _kart(tx('Düğmeler'), _dugmeAyari(a, sade)),
+      if (bolumler.contains('liste'))
+        _kart(tx('Sohbetler'), _listeAyari(a, sade)),
+      if (bolumler.contains('kota'))
+        _kart(tx('Kullanım sınırları'), _kotaAyari(a)),
+      _kart(tx('Dokununca'), [
+        Text(tx('Boş yerine dokununca ne açılsın?'), style: sade),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final d in {
+              'uygulama': tx('Atölye'),
+              for (final e in _dugmeler.entries) e.key: tx(e.value.$1),
+            }.entries)
+              ChoiceChip(
+                label: Text(d.value),
+                selected: (a['dokun'] ?? 'uygulama') == d.key,
+                onSelected: (_) => _yaz({'dokun': d.key}),
+              ),
+          ],
+        ),
+      ]),
+      if ((_widgetlar ?? const []).isNotEmpty) _ekleKarti(),
+      const SizedBox(height: 32),
+    ];
+  }
+
+  Widget _ekleKarti() => _kart(tx('Ana ekrana ekle'), [
+    Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final e in _turler.entries)
+          FilledButton.tonalIcon(
+            onPressed: () => _ekle(e.key),
+            icon: Icon(e.value.$2),
+            label: Text(tx(e.value.$1)),
+          ),
+      ],
+    ),
+  ]);
+
+  Widget _kart(String baslik, List<Widget> icerik) => Card(
+    margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(baslik, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 10),
+          ...icerik,
+        ],
+      ),
+    ),
+  );
+
+  Widget _surgu(
+    String ad,
+    String deger,
+    num v,
+    double enAz,
+    double enCok,
+    int adim,
+    String anahtar,
+  ) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        children: [
+          Expanded(child: Text(ad)),
+          Text(deger, style: Theme.of(context).textTheme.labelLarge),
+        ],
+      ),
+      Slider(
+        value: v.toDouble().clamp(enAz, enCok),
+        min: enAz,
+        max: enCok,
+        divisions: adim,
+        onChanged: (x) => _yaz({anahtar: x.round()}),
+      ),
     ],
   );
-}
 
-// --- önizleme: AtolyeWidget.kt'nin çizdiğinin Flutter karşılığı
-
-class _Renk {
-  const _Renk(this.arka, this.yazi, this.yazi2, this.vurgu, this.koyu);
-  final Color arka, yazi, yazi2, vurgu;
-  final bool koyu;
-
-  Color get onay => koyu ? const Color(0xFFFAC775) : const Color(0xFF854F0B);
-  Color get yesil => koyu ? const Color(0xFF5DCAA5) : const Color(0xFF0F6E56);
-  Color get dugme => koyu ? const Color(0x16FFFFFF) : const Color(0x10000000);
-
-  static const koyuTema = _Renk(
-    Color(0xFF14141C),
-    Color(0xFFECEBFF),
-    Color(0xFFC4C3DE),
-    Color(0xFF8B8CF8),
-    true,
-  );
-  static const acikTema = _Renk(
-    Color(0xFFFAFAFC),
-    Color(0xFF1B1B24),
-    Color(0xFF3E3D4C),
-    Color(0xFF534AB7),
-    false,
-  );
-
-  static _Renk sec(BuildContext context, String tema) {
-    final gece = MediaQuery.platformBrightnessOf(context) == Brightness.dark;
-    switch (tema) {
-      case 'acik':
-        return acikTema;
-      case 'sistem':
-        return gece ? koyuTema : acikTema;
-      case 'duvar':
-        final r = Theme.of(context).colorScheme;
-        return _Renk(
-          r.surface,
-          r.onSurface,
-          r.onSurfaceVariant,
-          r.primary,
-          Theme.of(context).brightness == Brightness.dark,
-        );
-      default:
-        return koyuTema;
-    }
-  }
-}
-
-const _claude = Color(0xFFD97757);
-
-class _Onizleme extends StatelessWidget {
-  const _Onizleme({required this.veri});
-  final Map<String, dynamic> veri;
-
-  @override
-  Widget build(BuildContext context) {
-    final ayar = (veri['ayar'] as Map).cast<String, dynamic>();
-    final r = _Renk.sec(context, ayar['tema'] as String);
-    final opaklik = 1 - (ayar['saydamlik'] as int) / 100;
-    final kose = (ayar['kose'] as int).toDouble();
-    Widget kutu(double g, double y, Widget icerik, {double dolgu = 14}) =>
-        Container(
-          width: g,
-          height: y,
-          padding: EdgeInsets.all(dolgu),
+  List<Widget> _gorunum(Map<String, dynamic> a, TextStyle? sade) {
+    final r = Theme.of(context).colorScheme;
+    final tema = a['tema'] ?? 'koyu';
+    final vurgu = (a['vurgu'] as int?) ?? 0;
+    final saydamlik = (a['saydamlik'] as int?) ?? 28;
+    final kose = (a['kose'] as int?) ?? 20;
+    final yazi = (a['yazi'] as int?) ?? 100;
+    Widget renk(int deger, Widget? icerik, String ad) => Semantics(
+      button: true,
+      selected: vurgu == deger,
+      label: ad,
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: () => _yaz({'vurgu': deger == 0 ? null : deger}),
+        child: Container(
+          width: 40,
+          height: 40,
+          alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: r.arka.withValues(alpha: opaklik),
-            borderRadius: BorderRadius.circular(kose),
+            shape: BoxShape.circle,
+            color: deger == 0 ? r.surfaceContainerHighest : Color(deger),
+            border: Border.all(
+              width: 3,
+              color: vurgu == deger ? r.onSurface : Colors.transparent,
+            ),
           ),
           child: icerik,
-        );
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        color: const Color(0xFF2B3A55),
-        child: Stack(
-          children: [
-            // Saydamlığı görmek için düz renkli "duvar kâğıdı".
-            const Positioned(left: -60, top: 120, child: _Daire(260, _claude)),
-            const Positioned(
-              right: 30,
-              top: -60,
-              child: _Daire(200, Color(0xFF5DCAA5)),
-            ),
-            const Positioned(
-              right: -30,
-              bottom: -30,
-              child: _Daire(140, Color(0xFFEF9F27)),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Wrap(
-                spacing: 14,
-                runSpacing: 14,
-                children: [
-                  kutu(150, 150, _Kucuk(veri: veri, r: r), dolgu: 12),
-                  kutu(316, 56, _Serit(veri: veri, r: r), dolgu: 10),
-                  kutu(316, 300, _Buyuk(veri: veri, r: r, ayar: ayar)),
-                ],
-              ),
-            ),
-          ],
         ),
       ),
     );
-  }
-}
-
-class _Daire extends StatelessWidget {
-  const _Daire(this.cap, this.renk);
-  final double cap;
-  final Color renk;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: cap,
-    height: cap,
-    decoration: BoxDecoration(color: renk, shape: BoxShape.circle),
-  );
-}
-
-TextStyle _s(Color c, double boy, {bool kalin = false}) => TextStyle(
-  color: c,
-  fontSize: boy,
-  fontWeight: kalin ? FontWeight.w600 : FontWeight.w400,
-  height: 1.25,
-);
-
-Color _nokta(Map<String, dynamic> v, _Renk r) => (v['onaySayisi'] as int) > 0
-    ? r.onay
-    : v['bagli'] == true
-    ? r.yesil
-    : const Color(0xFFF09595);
-
-Widget _dugme(_Renk r, IconData simge, [String? yazi]) => Container(
-  height: 34,
-  decoration: BoxDecoration(
-    color: r.dugme,
-    borderRadius: BorderRadius.circular(12),
-  ),
-  child: Row(
-    mainAxisAlignment: MainAxisAlignment.center,
-    children: [
-      Icon(simge, size: 16, color: r.yazi),
-      if (yazi != null) ...[
-        const SizedBox(width: 4),
-        Text(yazi, style: _s(r.yazi, 12)),
-      ],
-    ],
-  ),
-);
-
-Widget _ust(Map<String, dynamic> v, _Renk r, {String? alt}) => SizedBox(
-  height: 22,
-  child: Row(
-    children: [
-      Icon(Icons.terminal_rounded, size: 16, color: r.vurgu),
-      const SizedBox(width: 6),
-      Text('Atölye', style: _s(r.yazi, 14, kalin: true)),
-      if (alt != null) ...[
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            alt,
-            style: _s(r.yazi2, 11),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ] else
-        const Spacer(),
-      Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(color: _nokta(v, r), shape: BoxShape.circle),
+    return [
+      Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          for (final e in _temalar.entries)
+            ChoiceChip(
+              avatar: e.value.$2 == null
+                  ? Icon(
+                      e.key == 'duvar'
+                          ? Icons.wallpaper_outlined
+                          : Icons.brightness_auto_outlined,
+                      size: 18,
+                    )
+                  : DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: e.value.$2,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: r.outlineVariant),
+                      ),
+                      child: const SizedBox.square(dimension: 18),
+                    ),
+              showCheckmark: false,
+              label: Text(tx(e.value.$1)),
+              selected: tema == e.key,
+              onSelected: (_) => _yaz({'tema': e.key}),
+            ),
+        ],
       ),
-      const SizedBox(width: 8),
-      Icon(Icons.refresh, size: 15, color: r.yazi2),
-    ],
-  ),
-);
-
-class _Kucuk extends StatelessWidget {
-  const _Kucuk({required this.veri, required this.r});
-  final Map<String, dynamic> veri;
-  final _Renk r;
-
-  @override
-  Widget build(BuildContext context) {
-    final n = veri['calisan'] as int;
-    final onay = veri['onaySayisi'] as int;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _ust(veri, r),
-        const SizedBox(height: 4),
-        Text('$n', style: _s(r.yazi, 24)),
+      const SizedBox(height: 14),
+      Text(tx('Vurgu rengi')),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          renk(
+            0,
+            const Icon(Icons.auto_awesome, size: 18),
+            tx('Temanın rengi'),
+          ),
+          for (final (i, v) in _vurgular.indexed)
+            renk(v, null, tx('Renk {n}', {'n': i + 1})),
+        ],
+      ),
+      const SizedBox(height: 14),
+      _surgu(
+        tx('Yazı boyu'),
+        tx('%{n}', {'n': yazi}),
+        yazi,
+        80,
+        150,
+        14,
+        'yazi',
+      ),
+      _surgu(
+        tx('Saydamlık'),
+        tx('%{n}', {'n': saydamlik}),
+        saydamlik,
+        0,
+        100,
+        20,
+        'saydamlik',
+      ),
+      if (saydamlik > 50)
         Text(
-          n > 0 ? tx('ajan çalışıyor') : tx('boşta'),
-          style: _s(r.yazi2, 11),
-        ),
-        if (onay > 0)
-          Container(
-            margin: const EdgeInsets.only(top: 4),
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            decoration: BoxDecoration(
-              color: const Color(0x38EF9F27),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              tx('{n} onay bekliyor', {'n': onay}),
-              style: _s(r.onay, 11),
-            ),
+          tx(
+            'Saydamlık yüksekken yazılar duvar kâğıdına göre zor okunabilir; '
+            'koyu duvar kâğıdında koyu, açıkta açık tema daha iyi durur.',
           ),
-        const Spacer(),
-        Row(
-          children: [
-            Expanded(child: _dugme(r, Icons.mic_none)),
-            const SizedBox(width: 6),
-            Expanded(child: _dugme(r, Icons.add)),
-          ],
+          style: sade,
         ),
-      ],
-    );
-  }
-}
-
-class _Serit extends StatelessWidget {
-  const _Serit({required this.veri, required this.r});
-  final Map<String, dynamic> veri;
-  final _Renk r;
-
-  @override
-  Widget build(BuildContext context) {
-    final n = veri['calisan'] as int;
-    final onay = veri['onaySayisi'] as int;
-    final parca = [
-      if (n > 0) tx('{n} çalışıyor', {'n': n}),
-      if (onay > 0) onay == 1 ? tx('1 onay') : tx('{n} onay', {'n': onay}),
+      _surgu(tx('Köşe yuvarlaklığı'), '$kose', kose, 0, 32, 8, 'kose'),
     ];
-    return Row(
+  }
+
+  /// Açık olanlar kendi sırasıyla, kapalılar altta; tutup sürüklenir.
+  Widget _siralanan({
+    required List<String> acik,
+    required Map<String, (String, IconData?)> hepsi,
+    required void Function(List<String>) degisti,
+  }) {
+    final kapali = [
+      for (final k in hepsi.keys)
+        if (!acik.contains(k)) k,
+    ];
+    final liste = [...acik.where(hepsi.containsKey), ...kapali];
+    return ReorderableListView(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      buildDefaultDragHandles: false,
+      onReorder: (e, y) {
+        final l = [...liste];
+        final x = l.removeAt(e);
+        l.insert(y > e ? y - 1 : y, x);
+        degisti([
+          for (final k in l)
+            if (acik.contains(k)) k,
+        ]);
+      },
       children: [
-        Icon(Icons.terminal_rounded, size: 16, color: r.vurgu),
-        const SizedBox(width: 8),
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(
-            color: _nokta(veri, r),
-            shape: BoxShape.circle,
+        for (final (i, k) in liste.indexed)
+          ListTile(
+            key: ValueKey(k),
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            leading: acik.contains(k)
+                ? ReorderableDragStartListener(
+                    index: i,
+                    child: const Padding(
+                      padding: EdgeInsets.all(8),
+                      child: Icon(Icons.drag_indicator),
+                    ),
+                  )
+                : const SizedBox(width: 40),
+            title: Row(
+              children: [
+                if (hepsi[k]!.$2 != null) ...[
+                  Icon(hepsi[k]!.$2, size: 20),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(child: Text(tx(hepsi[k]!.$1))),
+              ],
+            ),
+            trailing: Switch(
+              value: acik.contains(k),
+              onChanged: (v) => degisti([
+                for (final x in acik)
+                  if (x != k) x,
+                if (v) k,
+              ]),
+            ),
           ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            parca.isEmpty ? tx('Boşta · köprü bağlı') : parca.join(' · '),
-            style: _s(r.yazi, 13),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        SizedBox(width: 44, child: _dugme(r, Icons.mic_none)),
-        const SizedBox(width: 6),
-        SizedBox(width: 44, child: _dugme(r, Icons.add)),
       ],
     );
   }
-}
 
-class _Buyuk extends StatelessWidget {
-  const _Buyuk({required this.veri, required this.r, required this.ayar});
-  final Map<String, dynamic> veri;
-  final _Renk r;
-  final Map<String, dynamic> ayar;
+  Widget _anahtar(String ad, String? alt, bool v, void Function(bool) f) =>
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(ad),
+        subtitle: alt == null ? null : Text(alt),
+        value: v,
+        onChanged: f,
+      );
 
-  @override
-  Widget build(BuildContext context) {
-    final n = veri['calisan'] as int;
-    final onay = ayar['onay'] == true ? veri['onay'] as Map? : null;
-    final kota = ayar['kota'] == true ? veri['kota'] as Map? : null;
-    final oturumlar = (veri['oturumlar'] as List).cast<Map>();
-    // AtolyeWidget.kt ile aynı yer hesabı (önizleme 300 dp yüksekliğinde).
-    var kalan = 300.0 - 28 - 22;
-    if (onay != null) kalan -= 100;
-    kalan -= 42;
-    final kotaGoster = kota != null && kalan >= 42 + 26 * 2;
-    if (kotaGoster) kalan -= 42;
-    final sinir = (ayar['oturum'] as int) > 0 ? ayar['oturum'] as int : 8;
-    final satir = [
-      ((kalan - 8) / 26).floor(),
-      sinir,
-      oturumlar.length,
-    ].reduce((a, b) => a < b ? a : b).clamp(0, 8);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _ust(
-          veri,
-          r,
-          alt: n > 0 ? tx('· {n} çalışıyor', {'n': n}) : tx('· köprü bağlı'),
-        ),
-        if (onay != null)
-          Container(
-            margin: const EdgeInsets.only(top: 10),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: const Color(0x29EF9F27),
-              borderRadius: BorderRadius.circular(12),
+  List<Widget> _bolumAyari(
+    Map<String, dynamic> a,
+    List<String> acik,
+    TextStyle? sade,
+  ) => [
+    Text(
+      tx(
+        'Sırasını tutup sürükleyerek değiştir. Yer yetmezse sığmayan gizlenir.',
+      ),
+      style: sade,
+    ),
+    _siralanan(
+      acik: acik,
+      hepsi: {for (final e in _bolumler.entries) e.key: (e.value, null)},
+      degisti: (l) {
+        if (l.isNotEmpty) _yaz({'bolumler': l, 'haric': null});
+      },
+    ),
+    _anahtar(
+      tx('Başlık satırı'),
+      tx('Atölye adı, bağlantı durumu ve yenileme.'),
+      a['baslik'] as bool? ?? _ozetTuru,
+      (v) => _yaz({'baslik': v}),
+    ),
+  ];
+
+  List<Widget> _dugmeAyari(Map<String, dynamic> a, TextStyle? sade) => [
+    _siralanan(
+      acik: _acikDugmeler(a),
+      hepsi: _dugmeler,
+      degisti: (l) {
+        if (l.isNotEmpty) _yaz({'dugmeler': l});
+      },
+    ),
+    _anahtar(
+      tx('Düğme adları'),
+      tx('Yer varsa simgenin yanında yazar.'),
+      a['dugmeYazi'] as bool? ?? true,
+      (v) => _yaz({'dugmeYazi': v}),
+    ),
+  ];
+
+  List<Widget> _listeAyari(Map<String, dynamic> a, TextStyle? sade) {
+    final projeler = {
+      for (final o in c.oturumlar)
+        if (o['asistan'] != true && ((o['goreli'] as String?) ?? '').isNotEmpty)
+          o['goreli'] as String,
+    }.toList()..sort();
+    final proje = a['proje'] as String? ?? '';
+    return [
+      DropdownButtonFormField<String>(
+        key: ValueKey('proje_${_secili}_$proje'),
+        initialValue: proje,
+        isExpanded: true,
+        decoration: InputDecoration(labelText: tx('Hangi proje')),
+        items: [
+          DropdownMenuItem(value: '', child: Text(tx('Bütün projeler'))),
+          for (final p in {...projeler, if (proje.isNotEmpty) proje})
+            DropdownMenuItem(
+              value: p,
+              child: Text(p, overflow: TextOverflow.ellipsis),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  '${onay['ajanAdi']} · ${onay['baslik']}',
-                  style: _s(r.onay, 12),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${onay['metin']}',
-                  style: _s(r.yazi, 13),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Container(
-                        height: 34,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: r.vurgu,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          tx('İzin ver'),
-                          style: _s(
-                            r.koyu ? const Color(0xFF14141C) : Colors.white,
-                            12,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(child: _dugmeYazi(r, tx('Bu oturumda hep'))),
-                    const SizedBox(width: 6),
-                    Expanded(child: _dugmeYazi(r, tx('Reddet'))),
-                  ],
-                ),
-              ],
+        ],
+        onChanged: (v) => _yaz({'proje': (v ?? '').isEmpty ? null : v}),
+      ),
+      _anahtar(
+        tx('Yalnız çalışanlar'),
+        tx('Çalışan ve onay bekleyen sohbetler.'),
+        a['yalnizCalisan'] == true,
+        (v) => _yaz({'yalnizCalisan': v}),
+      ),
+      _anahtar(
+        tx('İki satırlı liste'),
+        tx('Altta ajan ve proje de yazar.'),
+        a['ikiSatir'] == true,
+        (v) => _yaz({'ikiSatir': v}),
+      ),
+      const SizedBox(height: 4),
+      Text(tx('En çok kaç sohbet')),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        children: [
+          for (final n in const [0, 1, 2, 3, 5, 8])
+            ChoiceChip(
+              label: Text(n == 0 ? tx('Sığdığı kadar') : '$n'),
+              selected: ((a['oturum'] as int?) ?? 0) == n,
+              onSelected: (_) => _yaz({'oturum': n}),
             ),
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> _kotaAyari(Map<String, dynamic> a) {
+    final ajanlar = kotaSirasi(c.guncelKotalar);
+    final secili = _dizi(a, 'kotaAjan', ajanlar);
+    final bicim = a['kotaBicim'] ?? (_tur == 'kota' ? 'halka' : 'cubuk');
+    return [
+      SegmentedButton<String>(
+        segments: [
+          ButtonSegment(
+            value: 'cubuk',
+            icon: const Icon(Icons.linear_scale),
+            label: Text(tx('Çubuk')),
           ),
-        const SizedBox(height: 8),
-        if (oturumlar.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              tx('Henüz oturum yok · + ile başlat'),
-              style: _s(r.yazi2, 12),
-            ),
+          ButtonSegment(
+            value: 'halka',
+            icon: const Icon(Icons.donut_large_rounded),
+            label: Text(tx('Halka')),
           ),
-        for (final o in oturumlar.take(satir))
-          SizedBox(
-            height: 26,
-            child: Row(
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: o['ajan'] == 'claude' ? _claude : r.vurgu,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '${o['ajanAdi']} · ${(o['baslik'] as String?)?.isNotEmpty == true ? o['baslik'] : tx('Yeni oturum')}',
-                    style: _s(r.yazi, 13),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  o['onay'] == true
-                      ? tx('onay bekliyor')
-                      : o['durum'] == 'calisiyor'
-                      ? tx('çalışıyor')
-                      : _once(o['zaman'] as num?),
-                  style: _s(
-                    o['onay'] == true
-                        ? r.onay
-                        : o['durum'] == 'calisiyor'
-                        ? r.yesil
-                        : r.yazi2,
-                    11,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        const Spacer(),
-        if (kotaGoster)
-          for (final a in const ['claude', 'codex'])
-            if (kota[a] is Map)
-              SizedBox(
-                height: 18,
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 52,
-                      child: Text(
-                        a == 'claude' ? 'Claude' : 'Codex',
-                        style: _s(r.yazi2, 11),
-                      ),
-                    ),
-                    Expanded(
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(2),
-                        child: LinearProgressIndicator(
-                          value: ((kota[a]['yuzde'] as num?) ?? 0) / 100,
-                          minHeight: 4,
-                          color: a == 'claude' ? _claude : r.vurgu,
-                          backgroundColor: const Color(0x40888780),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      tx('%{n}', {'n': kota[a]['yuzde']}),
-                      style: _s(r.yazi2, 11),
-                    ),
-                  ],
-                ),
-              ),
-        const SizedBox(height: 8),
-        Row(
+        ],
+        selected: {bicim as String},
+        onSelectionChanged: (s) => _yaz({'kotaBicim': s.first}),
+      ),
+      _anahtar(
+        tx('Bütün sınırlar'),
+        tx('Kapalıyken her ajanın yalnız en dolu sınırı görünür.'),
+        a['kotaHepsi'] as bool? ?? _tur == 'kota',
+        (v) => _yaz({'kotaHepsi': v}),
+      ),
+      if (ajanlar.length > 1)
+        Wrap(
+          spacing: 8,
           children: [
-            Expanded(child: _dugme(r, Icons.mic_none, tx('Konuş'))),
-            const SizedBox(width: 6),
-            Expanded(child: _dugme(r, Icons.add, tx('Yeni'))),
-            const SizedBox(width: 6),
-            Expanded(child: _dugme(r, Icons.search, tx('Ara'))),
+            for (final x in ajanlar)
+              FilterChip(
+                label: Text(ajanKisaAdi(x)),
+                selected: secili.contains(x),
+                onSelected: (v) {
+                  final yeni = [
+                    for (final y in ajanlar)
+                      if (y == x ? v : secili.contains(y)) y,
+                  ];
+                  if (yeni.isEmpty) return;
+                  // Hepsi seçiliyse kayıt yok: sonradan eklenen ajan da çıksın.
+                  _yaz({
+                    'kotaAjan': yeni.length == ajanlar.length ? null : yeni,
+                  });
+                },
+              ),
           ],
         ),
-      ],
-    );
+    ];
   }
 }
 
-Widget _dugmeYazi(_Renk r, String yazi) => Container(
-  height: 34,
-  alignment: Alignment.center,
-  decoration: BoxDecoration(
-    color: r.dugme,
-    borderRadius: BorderRadius.circular(12),
-  ),
-  child: Text(
-    yazi,
-    style: _s(r.yazi, 12),
-    maxLines: 1,
-    overflow: TextOverflow.ellipsis,
-  ),
-);
+/// Widget'ın Android'deki kendi çizimi.
+class _Onizleme extends StatefulWidget {
+  const _Onizleme({
+    required this.json,
+    required this.tur,
+    required this.kimlik,
+    required this.boy,
+  });
+  final String json, tur;
+  final int kimlik;
+  final Size boy;
 
-String _once(num? zaman) {
-  if (zaman == null || zaman <= 0) return '';
-  final d = DateTime.now().millisecondsSinceEpoch ~/ 1000 - zaman.toInt();
-  if (d < 60) return tx('az önce');
-  if (d < 3600) return tx('{n} dk önce', {'n': d ~/ 60});
-  if (d < 86400) return tx('{n} sa önce', {'n': d ~/ 3600});
-  if (d < 172800) return tx('dün');
-  return tx('{n} g önce', {'n': d ~/ 86400});
+  @override
+  State<_Onizleme> createState() => _OnizlemeState();
+}
+
+class _OnizlemeState extends State<_Onizleme> {
+  Uint8List? _resim;
+  bool _suruyor = false, _yine = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_ciz());
+  }
+
+  @override
+  void didUpdateWidget(_Onizleme e) {
+    super.didUpdateWidget(e);
+    if (e.json != widget.json ||
+        e.kimlik != widget.kimlik ||
+        e.tur != widget.tur ||
+        e.boy != widget.boy) {
+      unawaited(_ciz());
+    }
+  }
+
+  /// Sürgü çekilirken birikmesin: süren çizim bitince yalnız sonuncusu çizilir.
+  Future<void> _ciz() async {
+    if (_suruyor) {
+      _yine = true;
+      return;
+    }
+    _suruyor = true;
+    do {
+      _yine = false;
+      final r = await Bildirim.widgetOnizle(
+        json: widget.json,
+        kimlik: widget.kimlik,
+        tur: widget.tur,
+        gen: widget.boy.width,
+        yuk: widget.boy.height,
+      );
+      if (!mounted) return;
+      if (r != null) setState(() => _resim = r);
+    } while (_yine);
+    _suruyor = false;
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox.fromSize(
+    size: widget.boy,
+    child: _resim == null
+        ? null
+        : Image.memory(_resim!, gaplessPlayback: true, fit: BoxFit.contain),
+  );
 }

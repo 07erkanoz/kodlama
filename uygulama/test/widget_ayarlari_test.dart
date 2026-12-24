@@ -1,0 +1,132 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:atolye/ekran/widget_ayarlari.dart';
+import 'package:atolye/model/calisma.dart';
+import 'package:atolye/servis/ayarlar.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  // 1×1 saydam PNG
+  final png = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  );
+  late Calisma c;
+  late List<Map> cizilen, eklenen;
+  late List<Map> widgetlar;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({'widgetTema': 'acik'});
+    c = Calisma(await Ayarlar.yukle());
+    cizilen = [];
+    eklenen = [];
+    widgetlar = [
+      {'kimlik': 5, 'tur': 'buyuk', 'gen': 340.0, 'yuk': 300.0},
+      {'kimlik': 9, 'tur': 'kota', 'gen': 230.0, 'yuk': 150.0},
+    ];
+  });
+
+  Future<void> ac(WidgetTester t, {int? kimlik}) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    t.view
+      ..physicalSize = const Size(420, 2600)
+      ..devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('atolye/bildirim'),
+      (m) async {
+        switch (m.method) {
+          case 'widgetListe':
+            return widgetlar;
+          case 'widgetOnizle':
+            cizilen.add(m.arguments as Map);
+            return Uint8List.fromList(png);
+          case 'widgetEkle':
+            eklenen.add(m.arguments as Map);
+            return true;
+        }
+        return null;
+      },
+    );
+    await t.pumpWidget(
+      MaterialApp(
+        home: WidgetAyarlari(calisma: c, kimlik: kimlik),
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  Future<void> bas(WidgetTester t, String yazi) async {
+    await t.ensureVisible(find.text(yazi).last);
+    await t.tap(find.text(yazi).last);
+    await t.pumpAndSettle();
+  }
+
+  void bitir() => debugDefaultTargetPlatformOverride = null;
+
+  testWidgets('bir widget ayrı ayarlanır, ortak ayar değişmez', (t) async {
+    await ac(t, kimlik: 5);
+    expect(cizilen.last['kimlik'], 5);
+    expect(cizilen.last['gen'], 340.0);
+    await bas(t, 'Gece mavisi');
+    final a = c.ayarlar.widgetAyarlari;
+    expect(a['5']!['tema'], 'gece');
+    expect(a['genel']!['tema'], 'acik');
+    // Önizleme yeni ayarla yeniden çizildi.
+    final json = jsonDecode(cizilen.last['json'] as String) as Map;
+    expect(((json['ayarlar'] as Map)['5'] as Map)['tema'], 'gece');
+    await t.drag(find.byType(ListView).first, const Offset(0, 2000));
+    await t.pumpAndSettle();
+    await bas(t, 'Ortak ayara dön');
+    expect(c.ayarlar.widgetAyarlari.containsKey('5'), isFalse);
+    bitir();
+  });
+
+  testWidgets('bölüm kapatılır, ortak ayar bütün widget\'lara gider', (
+    t,
+  ) async {
+    await ac(t);
+    expect(cizilen.map((x) => x['tur']).toSet(), {'buyuk', 'kucuk'});
+    final satir = find.ancestor(
+      of: find.text('Kullanım sınırları').first,
+      matching: find.byType(ListTile),
+    );
+    await t.ensureVisible(satir);
+    await t.tap(find.descendant(of: satir, matching: find.byType(Switch)));
+    await t.pumpAndSettle();
+    expect(c.ayarlar.widgetAyarlari['genel']!['bolumler'], [
+      'onay',
+      'liste',
+      'dugmeler',
+    ]);
+    bitir();
+  });
+
+  testWidgets(
+    'kullanım widget\'ı ortak içeriği almaz; kaldırılanın ayarı gider',
+    (t) async {
+      c.ayarlar.widgetAyarlari = {
+        'genel': {
+          'tema': 'siyah',
+          'bolumler': ['liste'],
+        },
+        '77': {'tema': 'gece'},
+      };
+      await ac(t, kimlik: 9);
+      expect(c.ayarlar.widgetAyarlari.containsKey('77'), isFalse);
+      expect(find.text('Hangi proje'), findsNothing);
+      await bas(t, 'Çubuk');
+      expect(c.ayarlar.widgetAyarlari['9'], {
+        'tema': 'siyah',
+        'kotaBicim': 'cubuk',
+      });
+      await bas(t, 'Kısayollar');
+      expect(eklenen.single['tur'], 'dugme');
+      bitir();
+    },
+  );
+}

@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Üretildi: tool/widget_yerlesim.py, elle düzenlemeyin. Renkler ve boylar AtolyeWidget.kt'de ayarlanır. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/parcalar" android:layout_width="match_parent" android:layout_height="0dp" android:orientation="horizontal" android:layout_weight="1" android:layout_marginTop="4dp"></LinearLayout>

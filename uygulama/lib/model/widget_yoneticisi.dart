@@ -3,6 +3,9 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../arayuz/ortak.dart';
+import '../arayuz/tema.dart';
+import '../ekran/kullanim_ekrani.dart';
 import '../ekran/oturum_arama.dart';
 import '../ekran/widget_ayarlari.dart';
 import '../ekran/canli_masaustu.dart';
@@ -17,7 +20,8 @@ import '../dil/dil.dart';
 /// Ana ekran widget'ını besler: çalışan ajanlar, bekleyen onaylar, son
 /// oturumlar ve kota. Durum değiştikçe (kısa bir bekleyişle) özet JSON'u
 /// Android tarafına gönderir; widget onu saklayıp çizer (AtolyeWidget.kt).
-/// Widget düğmelerinden gelen "yeni", "ara" ve "widgetAyar" da burada açılır.
+/// Widget düğmelerinden gelen "yeni", "ara", "kullanim" ve "widgetAyar" da
+/// burada açılır.
 class WidgetYoneticisi {
   WidgetYoneticisi(this.c, this.bildirim, this.gezgin) {
     ornek = this;
@@ -36,8 +40,8 @@ class WidgetYoneticisi {
   Timer? _zaman;
   String _son = '';
 
-  /// En çok kaç oturum gönderilir (widget en çok 8 satır gösterir).
-  static const _enCok = 8;
+  /// En çok kaç oturum gönderilir (widget en çok 20 satır gösterir).
+  static const _enCok = 20;
 
   /// Ayar ya da durum değişti: kısa süre içinde gelenler tek gönderimde birleşir.
   void guncelle() {
@@ -53,16 +57,10 @@ class WidgetYoneticisi {
     await Bildirim.widget(json);
   }
 
-  static String _kisaAd(String ajan) => switch (ajan) {
-    'claude' => 'Claude',
-    'codex' => 'Codex',
-    'agy' => 'Antigravity',
-    'opencode' => 'OpenCode',
-    _ =>
-      ajan.isEmpty
-          ? tx('Ajan')
-          : '${ajan[0].toUpperCase()}${ajan.substring(1)}',
-  };
+  static String _kisaAd(String ajan) =>
+      ajan.isEmpty ? tx('Ajan') : ajanKisaAdi(ajan);
+
+  static int _renk(String ajan) => Tema.ajanRengi(ajan).toARGB32();
 
   static String _baslik(Map o) {
     final b = (o['baslik'] as String?)?.trim() ?? '';
@@ -122,17 +120,18 @@ class WidgetYoneticisi {
       };
     }
 
-    // Kota: her ajanın en dolu penceresi.
-    final kota = <String, dynamic>{};
-    for (final a in const ['claude', 'codex']) {
-      final enDolu = enDoluKota(c.guncelKotalar, a);
-      if (enDolu != null) {
-        kota[a] = {
-          'yuzde': kotaYuzdesi(enDolu),
-          'sifirlanma': enDolu['sifirlanma'],
-        };
-      }
-    }
+    final ayarlar = c.ayarlar.widgetAyarlari;
+    // En üsttekiler ve bir widget'ın yalnız onları gösterdiği projelerinkiler.
+    final projeler = {for (final a in ayarlar.values) a['proje']};
+    final projeden = <Object?, int>{};
+    final gonderilen = [
+      for (final (i, o) in oturumlar.indexed)
+        if (i < _enCok ||
+            (projeler.contains(o['goreli']) &&
+                (projeden[o['goreli']] = (projeden[o['goreli']] ?? 0) + 1) <=
+                    _enCok))
+          o,
+    ];
 
     return {
       'bagli': c.baglanti == BaglantiDurumu.bagli,
@@ -140,11 +139,12 @@ class WidgetYoneticisi {
       'onay': onay,
       'onaySayisi': onaySayisi,
       'oturumlar': [
-        for (final o in oturumlar.take(_enCok))
+        for (final o in gonderilen)
           {
             'id': o['id'],
             'ajan': o['ajan'],
             'ajanAdi': _kisaAd((o['ajan'] as String?) ?? ''),
+            'renk': _renk((o['ajan'] as String?) ?? ''),
             'baslik': _baslik(o),
             'yer': o['goreli'],
             'durum': o['durum'],
@@ -152,8 +152,24 @@ class WidgetYoneticisi {
             'onay': bekleyen.contains(o['id']),
           },
       ],
-      'kota': kota.isEmpty ? null : kota,
-      'ayar': c.ayarlar.widgetAyari,
+      'kota': [
+        for (final a in kotaSirasi(c.guncelKotalar))
+          {
+            'ajan': a,
+            'ajanAdi': _kisaAd(a),
+            'renk': _renk(a),
+            'pencereler': [
+              for (final p in c.guncelKotalar[a]!.whereType<Map>())
+                {
+                  'ad': p['ad'],
+                  'yuzde': kotaYuzdesi(p),
+                  'sifirlanma': p['sifirlanma'],
+                },
+            ],
+          },
+      ],
+      'ayar': ayarlar['genel'],
+      'ayarlar': ayarlar,
     };
   }
 
@@ -180,7 +196,24 @@ class WidgetYoneticisi {
     }
     final g = gezgin.currentState;
     if (g == null) return;
+    if (e.startsWith('widgetAyar')) {
+      final kimlik = int.tryParse(e.split(':').last);
+      g.popUntil((r) => r.isFirst);
+      unawaited(
+        g.push(
+          MaterialPageRoute(
+            builder: (_) => WidgetAyarlari(calisma: c, kimlik: kimlik),
+          ),
+        ),
+      );
+      return;
+    }
     switch (e) {
+      case 'kullanim':
+        g.popUntil((r) => r.isFirst);
+        unawaited(
+          g.push(MaterialPageRoute(builder: (_) => KullanimEkrani(calisma: c))),
+        );
       case 'yeni':
         // Başlangıç ekranı yeni oturumun yeri.
         g.popUntil((r) => r.isFirst);
@@ -220,10 +253,6 @@ class WidgetYoneticisi {
             SnackBar(content: Text(tx('Bağlı bir bilgisayar bulunamadı.'))),
           );
         }
-      case 'widgetAyar':
-        unawaited(
-          g.push(MaterialPageRoute(builder: (_) => WidgetAyarlari(calisma: c))),
-        );
     }
   }
 }
