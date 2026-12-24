@@ -4,6 +4,7 @@ Widget çalışırken bu parçalardan kurulur (AtolyeWidget.kt, addView): bölü
 ayara göre değişir. onizleme_* dosyaları yalnız başlatıcının widget seçicisindeki örnek görünümlerdir.
 Widget'larda yalnız izinli sınıflar kullanılabilir: düz View yok, boşluk için FrameLayout.
 """
+import re
 import sys
 from pathlib import Path
 
@@ -207,7 +208,8 @@ parcalar = {
         y="match_parent")]), "vertical"),
 }
 for ad, xml in parcalar.items():
-    yaz(ad, xml)
+    # Örnek görünümler koddan doldurulmaz; aynı parça yinelendiği için kimlikleri de olmaz (lint: DuplicateIds).
+    yaz(ad, re.sub(r'android:id="[^"]*" ', "", xml) if ad.startswith("onizleme_") else xml)
 
 for ad, yol in SIMGELER.items():
     (RES / f"drawable/{ad}.xml").write_text(
