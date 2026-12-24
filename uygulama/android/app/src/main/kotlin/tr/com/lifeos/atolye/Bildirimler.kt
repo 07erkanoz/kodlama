@@ -141,6 +141,28 @@ object Bildirimler {
         }
     }
 
+    /** Widget'tan komut geldi ama uygulama kapalı: dokununca Atölye açılır ve komut gider. */
+    fun komutBildirimi(baglam: Context, oturum: String, metin: String) {
+        kanallariKur(baglam)
+        val b = NotificationCompat.Builder(baglam, KANAL_OLAYLAR)
+            .setSmallIcon(R.drawable.ic_bildirim)
+            .setContentTitle(Dil.m(baglam, "Komut henüz gitmedi", "Command not sent yet"))
+            .setContentText(Dil.m(baglam, "Göndermek için dokun: $metin", "Tap to send: $metin"))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    baglam, 0, AtolyeWidget.komutNiyeti(baglam, oturum, metin),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
+        try {
+            NotificationManagerCompat.from(baglam).notify(91, b.build())
+        } catch (_: SecurityException) {
+            // bildirim izni yok: kısa ileti zaten söyledi
+        }
+    }
+
     fun iptal(baglam: Context, kimlik: Int) = NotificationManagerCompat.from(baglam).cancel(kimlik)
 
     /** Dart tarafına giden kanal (uygulama açıkken; motor yoksa null). */
@@ -201,6 +223,7 @@ class AtolyeServisi : Service() {
             stopSelf()
             // Widget "kapalı" gösterilsin (süreç birazdan biter).
             Bildirimler.kanal = null
+            AtolyeWidget.akisYaz(this, hemen = true)
             AtolyeWidget.hepsiniGuncelle(this)
             // Kullanıcı Atölye'yi bilerek kapattı: ekran ve süreç de kapansın.
             android.os.Process.killProcess(android.os.Process.myPid())

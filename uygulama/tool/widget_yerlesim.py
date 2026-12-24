@@ -19,6 +19,27 @@ SIMGELER = {
     "wi_terminal": "M20,4H4C2.89,4 2,4.9 2,6v12c0,1.1 0.89,2 2,2h16c1.1,0 2,-0.9 2,-2V6C22,4.9 21.11,4 20,4z"
                    "M20,18H4V8h16V18zM18,17h-6v-2h6V17zM7.5,17l-1.41,-1.41L8.67,13l-2.59,-2.59L7.5,9l4,4L7.5,17z",
     "wi_kota": "M5,9.2h3V19H5zM10.6,5h2.8v14h-2.8zM16.2,13H19v6h-2.8z",
+    # akış widget'ı
+    "wi_kalem": "M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c0.39,-0.39 0.39,-1.02 0,-1.41l-2.34,-2.34"
+                "c-0.39,-0.39 -1.02,-0.39 -1.41,0l-1.83,1.83 3.75,3.75 1.83,-1.83z",
+    "wi_dur": "M7,7h10v10H7z",
+    "wi_ac": "M19,19H5V5h7V3H5C3.89,3 3,3.9 3,5v14c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2v-7h-2v7zM14,3v2h3.59l-9.83,9.83 "
+             "1.41,1.41L19,6.41V10h2V3h-7z",
+    "wi_asagi": "M7.41,8.59L12,13.17l4.59,-4.58L18,10l-6,6 -6,-6 1.41,-1.41z",
+    "wi_sol": "M15.41,7.41L14,6l-6,6 6,6 1.41,-1.41L10.83,12z",
+    "wi_sag": "M10,6L8.59,7.41 13.17,12l-4.58,4.59L10,18l6,-6z",
+    "wi_kapat": "M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z",
+    "wi_dosya": "M14,2H6C4.9,2 4.01,2.9 4.01,4L4,20c0,1.1 0.89,2 1.99,2H18c1.1,0 2,-0.9 2,-2V8l-6,-6zM16,18H8v-2h8v2zM16,14H8v-2"
+                "h8v2zM13,9V3.5L18.5,9H13z",
+    "wi_metin": "M20,2H4C2.9,2 2,2.9 2,4v18l4,-4h14c1.1,0 2,-0.9 2,-2V4C22,2.9 21.1,2 20,2zM20,16H5.17L4,17.17V4h16v12z",
+    "wi_sen": "M12,12c2.21,0 4,-1.79 4,-4s-1.79,-4 -4,-4 -4,1.79 -4,4 1.79,4 4,4zM12,14c-2.67,0 -8,1.34 -8,4v2h16v-2"
+              "c0,-2.66 -5.33,-4 -8,-4z",
+    "wi_hata": "M11,15h2v2h-2zM11,7h2v6h-2zM12,2C6.47,2 2,6.5 2,12s4.47,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20"
+               "c-4.42,0 -8,-3.58 -8,-8s3.58,-8 8,-8 8,3.58 8,8 -3.58,8 -8,8z",
+    "wi_onay": "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z",
+    "wi_web": "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 "
+              "8,3.59 8,8 -3.59,8 -8,8zM8,11h8v2H8z",
+    "wi_ajan": "M22,11V3h-7v3H9V3H2v8h7V8h2v10h4v3h7v-8h-7v3h-2V8h2v3z",
 }
 
 
@@ -158,6 +179,99 @@ def dugme(simge="wi_ekle", metin="", buyuk=False, ilk=False, kucuk=False):
         ("" if kucuk else AGIRLIK) + ("" if ilk else ' android:layout_marginStart="6dp"'))
 
 
+# --- akış widget'ı
+
+def kare(id_, src, ek=""):
+    """Yalnız simgeli kare düğme (36dp; yüksekliği satırı belirler)."""
+    return cerceve([zemin(f"{id_}_zemin", "0.12"), resim(f"{id_}_simge", src, "18dp", "18dp", YAZI, 'android:layout_gravity="center"')],
+                   "38dp", "match_parent", id_, ek)
+
+
+def akis_ust(ad="", alt=""):
+    """Sohbetin adı (dokununca liste), ne yaptığı, durdurma ve açma."""
+    return kap("horizontal", [
+        kap("horizontal", [
+            resim("satir_nokta", "widget_nokta", "9dp", "9dp", "#D97757"),
+            kap("vertical", [yazi("ad", ad, 14, g="wrap_content", ek='android:textStyle="bold"'),
+                             yazi("alt_baslik", alt, 11, YAZI2, ek='android:layout_marginTop="1dp"')],
+                "wrap_content", ek=f'{AGIRLIK} android:layout_marginStart="8dp"'),
+            resim("ok", "wi_asagi", "18dp", "18dp", YAZI2, 'android:layout_marginStart="2dp"'),
+            yazi("hap", "", 11, "#FAC775", ek='android:paddingStart="8dp" android:paddingEnd="8dp" android:paddingTop="3dp" '
+                 'android:paddingBottom="3dp" android:layout_marginStart="4dp" android:background="@drawable/widget_hap" '
+                 'android:visibility="gone"'),
+        ], "0dp", "wrap_content", "sec", f"{AGIRLIK} {ORTA}"),
+        kare("sol", "wi_sol", 'android:layout_marginStart="6dp" android:visibility="gone"'),
+        kare("sag", "wi_sag", 'android:layout_marginStart="6dp" android:visibility="gone"'),
+        kare("bir", "wi_dur", 'android:layout_marginStart="6dp" android:visibility="gone"'),
+        kare("iki", "wi_ac", 'android:layout_marginStart="6dp"'),
+    ], y="wrap_content", ek=f'{ORTA} android:minHeight="38dp"')
+
+
+def akis_satir(canli=False, simge="wi_metin", metin="", ek=""):
+    if canli:
+        ilk = ('<ProgressBar android:layout_width="14dp" android:layout_height="match_parent" '
+               'style="?android:attr/progressBarStyleSmall" android:id="@+id/donen" android:indeterminate="true" '
+               f'android:indeterminateTint="{VURGU}" android:indeterminateTintMode="src_in"/>')
+    else:
+        ilk = resim("satir_nokta", simge, "14dp", "match_parent", YAZI2)
+    # Simge yüksekliğini ilk yazı satırından alır: küçük yazıda o da küçülür, satır aralığını açmaz.
+    return kap("horizontal", [
+        cerceve([ilk], "wrap_content", "match_parent", "simge_yer"),
+        yazi("satir_ad", metin, 13, g="0dp", ek=f'{AGIRLIK} android:layout_marginStart="7dp"'),
+        yazi("satir_durum", ek, 11, YAZI2, ek='android:layout_marginStart="8dp" android:layout_marginTop="1dp"'),
+    ], id_="satir", ek='android:paddingTop="3dp" android:paddingBottom="3dp"')
+
+
+def akis_sohbet():
+    """Listedeki sohbet; geniş görünümde seçili olan zeminlidir."""
+    return cerceve([
+        zemin("secili", "0.16"),
+        kap("horizontal", [
+            resim("satir_nokta", "widget_nokta", "9dp", "9dp", "#D97757"),
+            kap("vertical", [yazi("satir_ad", "", 13, g="match_parent"),
+                             yazi("satir_alt", "", 11, YAZI2, "match_parent", 'android:layout_marginTop="1dp"')],
+                "0dp", ek=f'{AGIRLIK} android:layout_marginStart="9dp"'),
+            yazi("satir_durum", "", 11, YAZI2, ek='android:layout_marginStart="8dp"'),
+        ], y="match_parent", ek=f'{ORTA} android:paddingStart="8dp" android:paddingEnd="8dp"'),
+    ], y="0dp", id_="satir", ek=AGIRLIK)
+
+
+def hap_dugme(id_="hizli", metin="", ek=""):
+    # İkinci zemin dolu düğme içindir. Görünmezken de gerekli: FrameLayout eni yazıya göreyken zemini
+    # ancak birden çok match_parent çocuk varsa yazının enine getirir.
+    return cerceve([zemin(f"{id_}_zemin", "0.12"),
+                    resim(f"{id_}_dolu", "widget_yuvarlak", "match_parent", "match_parent", VURGU, 'android:scaleType="fitXY" android:visibility="invisible"'),
+                    yazi(f"{id_}_yazi", metin, 12, ek='android:layout_gravity="center" android:paddingStart="12dp" '
+                         'android:paddingEnd="12dp"')], "wrap_content", "match_parent", id_, ek)
+
+
+def akis_yaz(metin=""):
+    """"Komut yaz": widget'a yazılamaz, dokununca yazma penceresi açılır."""
+    return kap("horizontal", [
+        cerceve([zemin("yaz_zemin", "0.12"),
+                 kap("horizontal", [resim("yaz_simge", "wi_kalem", "15dp", "15dp", YAZI2),
+                                    yazi("yaz_yazi", metin, 13, YAZI2, "0dp", f'{AGIRLIK} android:layout_marginStart="7dp"')],
+                     y="match_parent", ek=f'{ORTA} android:paddingStart="12dp" android:paddingEnd="8dp"')],
+                "0dp", "match_parent", "yaz", AGIRLIK),
+        kare("mik", "wi_mikrofon", 'android:layout_marginStart="6dp"'),
+        hap_dugme("hizli", "", 'android:layout_marginStart="6dp" android:visibility="gone"'),
+    ], y="38dp", ek='android:layout_marginTop="8dp"')
+
+
+def akis_iki():
+    """Geniş ekran: solda sohbetler, sağda akış."""
+    yan = lambda id_, agirlik: kap("vertical", [], "0dp", "match_parent", id_, f'android:layout_weight="{agirlik}"')
+    return cerceve([
+        resim("arka", "widget_arka_20", "match_parent", "match_parent", "#14141C", 'android:scaleType="fitXY"'),
+        kap("horizontal", [
+            yan("yan", 32),
+            cerceve([resim("cizgi", "widget_cubuk_zemin", "1dp", "match_parent", "#FFFFFF",
+                           'android:layout_gravity="center" android:scaleType="fitXY" android:alpha="0.18"')], "21dp", "match_parent"),
+            yan("govde", 68)],
+            y="match_parent", ek='android:padding="14dp"'),
+    ], y="match_parent", id_="kok")
+
+
 def yaz(ad, xml):
     i = xml.index(" ", xml.index("<"))
     (RES / f"layout/{ad}.xml").write_text(UST + f"{xml[:i]} {NS}{xml[i:]}\n", encoding="utf-8")
@@ -193,6 +307,15 @@ parcalar = {
     "w_dugme_buyuk": dugme(buyuk=True), "w_dugme_buyuk_ilk": dugme(buyuk=True, ilk=True),
     "w_dugme_kucuk": dugme(metin=None, kucuk=True),
     "w_bosluk": BOSLUK,
+    "w_akis_iki": akis_iki(),
+    "w_akis_ust": akis_ust(),
+    "w_akis_satirlar": kap("vertical", [], y="0dp", id_="parcalar", ek=f'{AGIRLIK} android:gravity="bottom" android:layout_marginTop="6dp"'),
+    "w_akis_sohbetler": kap("vertical", [], y="0dp", id_="parcalar", ek=f'{AGIRLIK} android:layout_marginTop="4dp"'),
+    "w_akis_satir": akis_satir(), "w_akis_satir_canli": akis_satir(True),
+    "w_akis_sohbet": akis_sohbet(),
+    "w_akis_yaz": akis_yaz(),
+    "w_akis_haplar": SATIR_KABI([], "36dp"),
+    "w_hap_ilk": hap_dugme(), "w_hap": hap_dugme(ek='android:layout_marginStart="6dp"'),
     "onizleme_kucuk": govde(("govde", [baslik(""), ozet(), BOSLUK, SATIR_KABI(
         [dugme("wi_mikrofon", None, ilk=True), dugme("wi_ekle", None)], "38dp")]), "vertical"),
     "onizleme_buyuk": govde(("govde", [
@@ -206,6 +329,10 @@ parcalar = {
         dugme("wi_mikrofon", "@string/widget_konus", True, True), dugme("wi_ekle", "@string/widget_yeni", True),
         dugme("wi_masaustu", "@string/widget_masaustu", True), dugme("wi_terminal", "Terminal", True)],
         y="match_parent")]), "vertical"),
+    "onizleme_akis": govde(("govde", [
+        akis_ust("Atölye", "@string/widget_calisiyor"), BOSLUK,
+        akis_satir(simge="wi_kalem", metin="main.dart", ek="+61 −12"), akis_satir(simge="wi_terminal", metin="flutter test"),
+        akis_yaz("@string/widget_komut_yaz")]), "vertical"),
 }
 for ad, xml in parcalar.items():
     # Örnek görünümler koddan doldurulmaz; aynı parça yinelendiği için kimlikleri de olmaz (lint: DuplicateIds).

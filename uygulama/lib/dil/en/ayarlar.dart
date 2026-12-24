@@ -836,6 +836,38 @@ const Map<String, String> enAyarlar = {
   'Temanın rengi': 'Theme color',
   'Renk {n}': 'Color {n}',
   'Yazı boyu': 'Text size',
+  'Yazı tipi': 'Font',
+  'Dar': 'Condensed',
+  'Serif': 'Serif',
+  'Eş aralıklı': 'Monospace',
+  'Akış': 'Stream',
+  'Hızlı komutlar': 'Quick commands',
+  'Hızlı komut': 'Quick command',
+  'Komut ekle': 'Add command',
+  'Örneğin: Testleri çalıştır': 'For example: Run the tests',
+  'Devam et': 'Continue',
+  'Testleri çalıştır': 'Run the tests',
+  'Özetle': 'Summarize',
+  'Gösterdiği sohbet': 'The chat it shows',
+  'Dokununca görünen sohbete hemen gider. İlki küçük boyda da görünür; '
+          'sırasını tutup sürükleyerek değiştir.':
+      'Tapping one sends it to the shown chat right away. The first one also '
+      'shows on the small size; drag to reorder.',
+  'Hangi sohbeti göstereceğini widget\'ta adına dokunup seçersin. '
+          'Buradakiler o listeyi daraltır.':
+      'You pick the chat on the widget by tapping its name. These narrow that '
+      'list.',
+  'Gönderilemedi: {hata}': 'Not sent: {hata}',
+  'İnceleme bulguları iletildi': 'Review findings sent',
+  '{n} dosya gönderildi': '{n} files sent',
+  'Plan hazır': 'Plan ready',
+  'Sohbet': 'Chat',
+  'hata': 'error',
+  'Alt ajan': 'Subagent',
+  '{ad} inceliyor': '{ad} is reviewing',
+  '{ad} incelemesi': '{ad} review',
+  'Dosya düzenledi': 'Edited a file',
+  'Planı güncelledi': 'Updated the plan',
   'Sırasını tutup sürükleyerek değiştir. Yer yetmezse sığmayan gizlenir.':
       'Drag to reorder. What doesn\'t fit is hidden.',
   'Başlık satırı': 'Title row',

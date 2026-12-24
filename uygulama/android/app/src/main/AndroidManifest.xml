@@ -106,9 +106,12 @@
             android:name=".OnayAlici"
             android:exported="false" />
         <receiver
+            android:name=".AkisAlici"
+            android:exported="false" />
+        <receiver
             android:name=".AdbKodAlici"
             android:exported="false" />
-        <!-- Ana ekran widget'ı: dört kayıt (küçük, ayrıntılı, kullanım, kısayollar); hepsi serbestçe boyutlanır. -->
+        <!-- Ana ekran widget'ı: beş kayıt (küçük, ayrıntılı, kullanım, kısayollar, akış); hepsi serbestçe boyutlanır. -->
         <receiver
             android:name=".AtolyeWidget"
             android:label="Atölye"
@@ -153,6 +156,27 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/atolye_widget_dugme" />
         </receiver>
+        <!-- Akış: seçilen sohbetin son adımları, onayı ve hızlı komutlar. -->
+        <receiver
+            android:name=".AtolyeWidgetAkis"
+            android:label="@string/widget_ad_akis"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/atolye_widget_akis" />
+        </receiver>
+        <!-- Akış widget'ındaki "Komut yaz": ana ekranın üstünde açılan küçük yazma penceresi. -->
+        <activity
+            android:name=".KomutPenceresi"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:theme="@style/KomutPenceresi"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:windowSoftInputMode="adjustResize|stateVisible" />
         <!-- Widget'ı yerleştirirken/yeniden yapılandırırken: Atölye'yi widget ayarlarında açar. -->
         <activity
             android:name=".WidgetAyarEtkinligi"

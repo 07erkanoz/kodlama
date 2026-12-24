@@ -111,7 +111,12 @@ abstract final class Bildirim {
   static Future<void> widget(String json) =>
       _cagir<void>('widget', {'json': json});
 
-  /// Ana ekrandaki Atölye widget'ları: {kimlik, tur, gen, yuk} (dp).
+  /// Akış widget'larının gösterdiği sohbetlerin son adımları.
+  static Future<void> widgetAkis(String json) =>
+      _cagir<void>('widgetAkis', {'json': json});
+
+  /// Ana ekrandaki Atölye widget'ları: {kimlik, tur, gen, yuk} (dp); akış
+  /// widget'ında seçilen sohbet de ({oturum}).
   static Future<List<Map<String, dynamic>>> widgetListe() async => [
     for (final w in await _cagir<List<Object?>>('widgetListe') ?? const [])
       if (w is Map) w.cast<String, dynamic>(),
@@ -144,6 +149,9 @@ abstract final class Bildirim {
     required void Function(String oturum, String rid, String karar) karar,
     required void Function() ses,
     required void Function(String eylem) eylem,
+
+    /// Akış widget'ı ya da yazma penceresi: ulaştıysa null, yoksa nedeni.
+    Future<String?> Function(String oturum, String? metin)? komut,
   }) {
     if (!kanalVar) return;
     _kanal.setMethodCallHandler((cagri) async {
@@ -156,6 +164,8 @@ abstract final class Bildirim {
         ses();
       } else if (cagri.method == 'eylem' && a is String) {
         eylem(a);
+      } else if (cagri.method == 'akisKomut' && a is Map) {
+        return komut?.call('${a['oturum']}', a['metin'] as String?);
       } else if (cagri.method == 'widgetYenile') {
         eylem('widgetYenile');
       }

@@ -53,17 +53,27 @@ class MainActivity : FlutterActivity() {
         AtolyeWidget.KULLANIM -> "kullanim"
         AtolyeWidget.MASAUSTU -> "masaustu"
         AtolyeWidget.TERMINAL -> "terminal"
+        AtolyeWidget.KOMUT -> AtolyeWidget.komut(this, niyet)?.let { "akisKomut:$it" }
         else -> null
     }
 
     private var uzakMedya: UzakMedya? = null
+
+    private var yenidenKuruldu = false
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        yenidenKuruldu = savedInstanceState != null
+        super.onCreate(savedInstanceState)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         Bildirimler.kanallariKur(this)
         acilisOturumu = intent?.getStringExtra(Bildirimler.EK_OTURUM)
         acilisSes = intent?.action == Bildirimler.SES
-        acilisEylem = eylemAdi(intent)
+        // Son uygulamalardan dönünce ya da ekran yeniden kurulunca eski niyet yinelenir: komut ikinci kez gitmesin.
+        val eski = yenidenKuruldu || (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        acilisEylem = if (eski && intent?.action == AtolyeWidget.KOMUT) null else eylemAdi(intent)
         paylasim = Paylasim(this, flutterEngine.dartExecutor.binaryMessenger).also {
             it.isle(intent)
             window.decorView.post { it.birakmayiDinle() }
@@ -199,6 +209,10 @@ class MainActivity : FlutterActivity() {
                     }
                     "widget" -> {
                         AtolyeWidget.kaydet(this@MainActivity, call.argument<String>("json") ?: "{}")
+                        result.success(null)
+                    }
+                    "widgetAkis" -> {
+                        AtolyeWidget.akisKaydet(this@MainActivity, call.argument<String>("json") ?: "{}")
                         result.success(null)
                     }
                     "medyaTusu" -> {

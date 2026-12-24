@@ -12,9 +12,11 @@ import '../ekran/canli_masaustu.dart';
 import '../ekran/terminal_sayfasi.dart';
 import 'kota.dart';
 import '../servis/bildirim.dart';
+import '../servis/kilit.dart';
 import '../servis/kopru_istemci.dart';
 import 'bildirim_yoneticisi.dart';
 import 'calisma.dart';
+import 'widget_akisi.dart';
 import '../dil/dil.dart';
 
 /// Ana ekran widget'ını besler: çalışan ajanlar, bekleyen onaylar, son
@@ -28,6 +30,8 @@ class WidgetYoneticisi {
     c.addListener(guncelle);
     bildirim.onayDegisti.addListener(guncelle);
     bildirim.eylem = _eylem;
+    bildirim.komut = komutGonder;
+    unawaited(akisSecimi());
     guncelle();
     unawaited(_acilistaEylem());
   }
@@ -38,7 +42,12 @@ class WidgetYoneticisi {
   final BildirimYoneticisi bildirim;
   final GlobalKey<NavigatorState> gezgin;
   Timer? _zaman;
-  String _son = '';
+  String _son = '', _sonAkis = '';
+  late final akis = WidgetAkisi(c, _akisDegisti);
+  Timer? _akisZamani;
+
+  /// Ana ekrandaki akış widget'larının seçtiği sohbetler.
+  Map<int, String?> _secimler = const {};
 
   /// En çok kaç oturum gönderilir (widget en çok 20 satır gösterir).
   static const _enCok = 20;
@@ -51,10 +60,106 @@ class WidgetYoneticisi {
   }
 
   Future<void> _gonder() async {
-    final json = jsonEncode(ozet(c, bildirim.onaylar));
+    akis.izle(_gosterilenler());
+    _akisDegisti();
+    final json = jsonEncode(
+      ozet(c, bildirim.onaylar, secili: _secimler.values.nonNulls.toSet()),
+    );
     if (json == _son) return;
     _son = json;
     await Bildirim.widget(json);
+  }
+
+  // --- akış widget'ı
+
+  /// Akış widget'ı eklendi, kaldırıldı ya da başka sohbete geçirildi.
+  Future<void> akisSecimi() async {
+    if (!Bildirim.destekleniyor) return;
+    _secimler = WidgetAkisi.secimler(await Bildirim.widgetListe());
+    guncelle();
+  }
+
+  Set<String> _gosterilenler() {
+    if (_secimler.isEmpty) return const {};
+    final bekleyen = _bekleyenler(bildirim.onaylar);
+    final sirali = _sirala(c, bekleyen);
+    final ayarlar = c.ayarlar.widgetAyarlari;
+    return {
+      for (final e in _secimler.entries)
+        ?WidgetAkisi.gosterilen(
+          e.value,
+          ayarlar['${e.key}'] ?? ayarlar['genel'],
+          sirali,
+          bekleyen,
+        ),
+    };
+  }
+
+  /// Yazı akarken olaylar çok sık gelir: widget saniyede en çok bir kez çizilir.
+  void _akisDegisti() {
+    if (_secimler.isEmpty) return;
+    _akisZamani ??= Timer(const Duration(seconds: 1), () {
+      _akisZamani = null;
+      final json = jsonEncode(akis.json(bildirim.onaylar));
+      if (json == _sonAkis) return;
+      _sonAkis = json;
+      unawaited(Bildirim.widgetAkis(json));
+    });
+  }
+
+  /// Widget'tan gelen komut ([metin] null: ajanı durdur). Ulaştıysa null,
+  /// ulaşmadıysa nedeni.
+  Future<String?> komutGonder(String oturum, String? metin) async {
+    if (c.baglanti != BaglantiDurumu.bagli) {
+      return tx('Köprüye bağlı değil');
+    }
+    try {
+      await c.istemci.iste(metin == null ? 'durdur' : 'gonder', {
+        'oturum': oturum,
+        'metin': ?metin,
+        if (metin != null) 'ekler': const <String>[],
+      });
+      return null;
+    } catch (e) {
+      return '$e';
+    }
+  }
+
+  /// Uygulama widget komutuyla açıldı (kapalıydı ya da kilidi var): sohbet
+  /// açılır, kilit açılıp köprü bağlanınca komut gider. Gidemezse yazma
+  /// kutusunda durur.
+  Future<void> _komutlaAcildi(String ham) async {
+    final k = (jsonDecode(ham) as Map).cast<String, dynamic>();
+    final oturum = k['oturum'] as String? ?? '';
+    final metin = k['metin'] as String?;
+    if (oturum.isEmpty) return;
+    for (var i = 0; i < 160 && c.baglanti != BaglantiDurumu.bagli; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    unawaited(c.oturumuAc(oturum));
+    if (Kilit.ornek case final kilit? when kilit.kilitli) {
+      // Kilit ekranı zaten soruyor; açılana dek bekle.
+      final acildi = Completer<void>();
+      void bak() {
+        if (!kilit.kilitli && !acildi.isCompleted) acildi.complete();
+      }
+
+      kilit.addListener(bak);
+      await acildi.future.timeout(const Duration(minutes: 2), onTimeout: () {});
+      kilit.removeListener(bak);
+      if (kilit.kilitli) {
+        if (metin != null) c.taslakYaz(oturum, metin);
+        return;
+      }
+    }
+    final hata = await komutGonder(oturum, metin);
+    if (hata == null) return;
+    if (metin != null) c.taslakYaz(oturum, metin);
+    final g = gezgin.currentState;
+    if (g == null || !g.mounted) return;
+    ScaffoldMessenger.of(g.context).showSnackBar(
+      SnackBar(content: Text(tx('Gönderilemedi: {hata}', {'hata': hata}))),
+    );
   }
 
   static String _kisaAd(String ajan) =>
@@ -67,31 +172,41 @@ class WidgetYoneticisi {
     return b.isNotEmpty ? b : (o['goreli'] as String?) ?? '';
   }
 
-  /// Widget'ın gösterdiği her şey (test edilebilsin diye ayrı).
-  static Map<String, dynamic> ozet(
-    Calisma c,
+  static Set<String> _bekleyenler(
     Map<String, List<Map<String, dynamic>>> onaylar,
-  ) {
-    final oturumlar = [
-      for (final o in c.oturumlar)
-        if (o['asistan'] != true) o,
-    ];
-    final bekleyen = {
-      for (final e in onaylar.entries)
-        if (e.value.isNotEmpty) e.key,
-    };
-    num zaman(Map o) =>
-        (o['guncelleme'] as num?) ?? (o['olusturma'] as num?) ?? 0;
-    // Sıra: onay bekleyenler, çalışanlar, sonra en son güncellenen.
+  ) => {
+    for (final e in onaylar.entries)
+      if (e.value.isNotEmpty) e.key,
+  };
+
+  static num _zamani(Map o) =>
+      (o['guncelleme'] as num?) ?? (o['olusturma'] as num?) ?? 0;
+
+  /// Sıra: onay bekleyenler, çalışanlar, sonra en son güncellenen.
+  static List<Map<String, dynamic>> _sirala(Calisma c, Set<String> bekleyen) {
     int oncelik(Map o) => bekleyen.contains(o['id'])
         ? 0
         : o['durum'] == 'calisiyor'
         ? 1
         : 2;
-    oturumlar.sort((a, b) {
+    return [
+      for (final o in c.oturumlar)
+        if (o['asistan'] != true) o,
+    ]..sort((a, b) {
       final p = oncelik(a).compareTo(oncelik(b));
-      return p != 0 ? p : zaman(b).compareTo(zaman(a));
+      return p != 0 ? p : _zamani(b).compareTo(_zamani(a));
     });
+  }
+
+  /// Widget'ın gösterdiği her şey (test edilebilsin diye ayrı).
+  static Map<String, dynamic> ozet(
+    Calisma c,
+    Map<String, List<Map<String, dynamic>>> onaylar, {
+    Set<String> secili = const {},
+    Map<String, dynamic>? akislar,
+  }) {
+    final bekleyen = _bekleyenler(onaylar);
+    final oturumlar = _sirala(c, bekleyen);
 
     Map<String, dynamic>? onay;
     var onaySayisi = 0;
@@ -127,6 +242,7 @@ class WidgetYoneticisi {
     final gonderilen = [
       for (final (i, o) in oturumlar.indexed)
         if (i < _enCok ||
+            secili.contains(o['id']) ||
             (projeler.contains(o['goreli']) &&
                 (projeden[o['goreli']] = (projeden[o['goreli']] ?? 0) + 1) <=
                     _enCok))
@@ -148,7 +264,7 @@ class WidgetYoneticisi {
             'baslik': _baslik(o),
             'yer': o['goreli'],
             'durum': o['durum'],
-            'zaman': zaman(o),
+            'zaman': _zamani(o),
             'onay': bekleyen.contains(o['id']),
           },
       ],
@@ -168,6 +284,7 @@ class WidgetYoneticisi {
             ],
           },
       ],
+      'akislar': ?akislar,
       'ayar': ayarlar['genel'],
       'ayarlar': ayarlar,
     };
@@ -183,19 +300,26 @@ class WidgetYoneticisi {
   Future<void> _eylem(String e) async {
     if (e == 'widgetYenile') {
       _son = '';
+      _sonAkis = '';
       if (c.baglanti == BaglantiDurumu.bagli) {
         await c.yenile();
         unawaited(c.kotaYenile());
+      } else {
+        await c.yenidenBaglan();
       }
       guncelle();
       return;
     }
+    if (e == 'akisSecimi') return akisSecimi();
     // Uygulama yeni açıldıysa gezgin hazır olana kadar bekle.
     for (var i = 0; i < 40 && gezgin.currentState == null; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     final g = gezgin.currentState;
     if (g == null) return;
+    if (e.startsWith('akisKomut:')) {
+      return _komutlaAcildi(e.substring('akisKomut:'.length));
+    }
     if (e.startsWith('widgetAyar')) {
       final kimlik = int.tryParse(e.split(':').last);
       g.popUntil((r) => r.isFirst);

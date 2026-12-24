@@ -7,6 +7,9 @@
     <string name="widget_ad_buyuk">Atölye · detailed</string>
     <string name="widget_ad_kota">Atölye · usage</string>
     <string name="widget_ad_dugme">Atölye · shortcuts</string>
+    <string name="widget_ad_akis">Atölye · stream</string>
+    <string name="widget_aciklama_akis">Live stream of the chat you pick, quick commands and approvals</string>
+    <string name="widget_komut_yaz">Write a command</string>
     <string name="widget_calisiyor">running</string>
     <string name="widget_konus">Talk</string>
     <string name="widget_yeni">New</string>

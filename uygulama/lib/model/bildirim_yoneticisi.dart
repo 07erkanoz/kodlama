@@ -30,6 +30,8 @@ class BildirimYoneticisi {
       acildi: _oturumuAc,
       karar: _karar,
       ses: _ses,
+      komut: (oturum, metin) async =>
+          komut == null ? '' : await komut!(oturum, metin),
       eylem: (e) {
         // Linux tepsisindeki "Yeni oturum" (Android'de widget yöneticisi bağlar).
         if (eylem != null) {
@@ -60,6 +62,9 @@ class BildirimYoneticisi {
 
   /// Widget düğmeleri ('yeni', 'ara', 'widgetAyar', 'widgetYenile'); WidgetYoneticisi bağlar.
   void Function(String eylem)? eylem;
+
+  /// Akış widget'ından gelen komut; WidgetYoneticisi bağlar.
+  Future<String?> Function(String oturum, String? metin)? komut;
 
   /// Bildirim kimliği: widget'tan verilen onay da aynı bildirimi kaldırır.
   static int kimlik(String? oturum) => _kimlik(oturum);

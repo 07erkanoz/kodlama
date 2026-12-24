@@ -7,6 +7,9 @@
     <string name="widget_ad_buyuk">Atölye · ayrıntılı</string>
     <string name="widget_ad_kota">Atölye · kullanım</string>
     <string name="widget_ad_dugme">Atölye · kısayollar</string>
+    <string name="widget_ad_akis">Atölye · akış</string>
+    <string name="widget_aciklama_akis">Seçtiğin sohbetin canlı akışı, hızlı komutlar ve onay</string>
+    <string name="widget_komut_yaz">Komut yaz</string>
     <string name="widget_calisiyor">çalışıyor</string>
     <string name="widget_konus">Konuş</string>
     <string name="widget_yeni">Yeni</string>

@@ -18,6 +18,7 @@ const _turler = {
   'buyuk': ('Ayrıntılı', Icons.view_agenda_outlined, Size(340, 300)),
   'kota': ('Kullanım', Icons.donut_large_rounded, Size(230, 150)),
   'dugme': ('Kısayollar', Icons.apps_rounded, Size(340, 72)),
+  'akis': ('Akış', Icons.subject_rounded, Size(340, 180)),
 };
 const _bolumler = {
   'ozet': 'Özet: kaç ajan çalışıyor',
@@ -43,6 +44,15 @@ const _temalar = {
   'sistem': ('Sistem', null),
   'duvar': ('Duvar kâğıdı', null),
 };
+
+/// Kayıttaki ad → görünen ad ve önizlemesinin yazı tipi. Android'in kendi
+/// yazı tipleri: her telefonda vardır.
+const _yaziTipleri = {
+  'sistem': ('Sistem', null),
+  'dar': ('Dar', 'sans-serif-condensed'),
+  'serif': ('Serif', 'serif'),
+  'mono': ('Eş aralıklı', 'monospace'),
+};
 const _vurgular = [
   0xFF8B8CF8,
   0xFF4C9AFF,
@@ -54,8 +64,8 @@ const _vurgular = [
   0xFFE36BC0,
 ];
 
-/// Yalnız özet widget'larının içeriği genel ayarı izler; kullanım ve kısayol
-/// widget'ı genelden yalnız görünümü alır (AtolyeWidget.kt, Veri.ayar).
+/// Yalnız özet widget'larının içeriği genel ayarı izler; ötekiler genelden
+/// yalnız görünümü alır (AtolyeWidget.kt, Veri.ayar).
 const _turunKendi = [
   'bolumler',
   'haric',
@@ -172,6 +182,8 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
             ? const ['kota']
             : _tur == 'dugme'
             ? const ['dugmeler']
+            : _tur == 'akis'
+            ? const <String>[]
             : _dar
             ? const ['ozet', 'dugmeler']
             : const ['onay', 'liste', 'kota', 'dugmeler'])
@@ -187,6 +199,12 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
         ? const ['konus', 'yeni']
         : const ['konus', 'yeni', 'ara'],
   );
+
+  List<String> _komutlar(Map a) => _dizi(a, 'komutlar', [
+    tx('Devam et'),
+    tx('Testleri çalıştır'),
+    tx('Özetle'),
+  ]);
 
   Future<void> _ekle(String tur) async {
     final ok = await Bildirim.widgetEkle(tur);
@@ -265,10 +283,15 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
   }
 
   Widget _onizleme(double yer) {
+    final onaylar =
+        WidgetYoneticisi.ornek?.bildirim.onaylar ??
+        const <String, List<Map<String, dynamic>>>{};
     final json = jsonEncode(
       WidgetYoneticisi.ozet(
         c,
-        WidgetYoneticisi.ornek?.bildirim.onaylar ?? const {},
+        onaylar,
+        secili: {?_widget?['oturum'] as String?},
+        akislar: WidgetYoneticisi.ornek?.akis.json(onaylar),
       ),
     );
     final w = _widget;
@@ -353,8 +376,12 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
         ),
       ),
       if ((_widgetlar ?? const []).isEmpty) _ekleKarti(),
+      if (_tur == 'akis' && _widget != null) ...[
+        _kart(tx('Hızlı komutlar'), _komutAyari(a, sade)),
+        _kart(tx('Sohbet'), _akisSohbeti(a, sade)),
+      ],
       _kart(tx('Görünüm'), _gorunum(a, sade)),
-      _kart(tx('Bölümler'), _bolumAyari(a, bolumler, sade)),
+      if (_tur != 'akis') _kart(tx('Bölümler'), _bolumAyari(a, bolumler, sade)),
       if (bolumler.contains('dugmeler'))
         _kart(tx('Düğmeler'), _dugmeAyari(a, sade)),
       if (bolumler.contains('liste'))
@@ -369,7 +396,9 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
           runSpacing: 4,
           children: [
             for (final d in {
-              'uygulama': tx('Atölye'),
+              'uygulama': _tur == 'akis'
+                  ? tx('Gösterdiği sohbet')
+                  : tx('Atölye'),
               for (final e in _dugmeler.entries) e.key: tx(e.value.$1),
             }.entries)
               ChoiceChip(
@@ -522,11 +551,30 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
         tx('Yazı boyu'),
         tx('%{n}', {'n': yazi}),
         yazi,
-        80,
+        60,
         150,
-        14,
+        18,
         'yazi',
       ),
+      Text(tx('Yazı tipi')),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          for (final e in _yaziTipleri.entries)
+            ChoiceChip(
+              label: Text(
+                tx(e.value.$1),
+                style: TextStyle(fontFamily: e.value.$2),
+              ),
+              selected: (a['yaziTipi'] ?? 'sistem') == e.key,
+              onSelected: (_) =>
+                  _yaz({'yaziTipi': e.key == 'sistem' ? null : e.key}),
+            ),
+        ],
+      ),
+      const SizedBox(height: 14),
       _surgu(
         tx('Saydamlık'),
         tx('%{n}', {'n': saydamlik}),
@@ -660,7 +708,115 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
     ),
   ];
 
-  List<Widget> _listeAyari(Map<String, dynamic> a, TextStyle? sade) {
+  // --- akış widget'ı
+
+  static const _enCokKomut = 8;
+
+  List<Widget> _komutAyari(Map<String, dynamic> a, TextStyle? sade) {
+    final l = _komutlar(a);
+    return [
+      Text(
+        tx(
+          'Dokununca görünen sohbete hemen gider. İlki küçük boyda da görünür; '
+          'sırasını tutup sürükleyerek değiştir.',
+        ),
+        style: sade,
+      ),
+      ReorderableListView(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        buildDefaultDragHandles: false,
+        onReorder: (e, y) {
+          final yeni = [...l];
+          final x = yeni.removeAt(e);
+          yeni.insert(y > e ? y - 1 : y, x);
+          _yaz({'komutlar': yeni});
+        },
+        children: [
+          for (final (i, k) in l.indexed)
+            ListTile(
+              key: ValueKey(k),
+              contentPadding: EdgeInsets.zero,
+              leading: ReorderableDragStartListener(
+                index: i,
+                child: const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Icon(Icons.drag_indicator),
+                ),
+              ),
+              title: Text(k, maxLines: 2, overflow: TextOverflow.ellipsis),
+              onTap: () => _komutYaz(l, i),
+              trailing: IconButton(
+                tooltip: tx('Kaldır'),
+                icon: const Icon(Icons.close),
+                onPressed: () => _yaz({
+                  'komutlar': [...l]..removeAt(i),
+                }),
+              ),
+            ),
+        ],
+      ),
+      if (l.length < _enCokKomut)
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+            onPressed: () => _komutYaz(l, null),
+            icon: const Icon(Icons.add),
+            label: Text(tx('Komut ekle')),
+          ),
+        ),
+    ];
+  }
+
+  Future<void> _komutYaz(List<String> l, int? i) async {
+    final yeni = await showDialog<String>(
+      context: context,
+      builder: (_) => _KomutPenceresi(ilk: i == null ? '' : l[i]),
+    );
+    if (yeni == null || !mounted) return;
+    final baska = [...l];
+    if (i != null) baska.removeAt(i);
+    if (yeni.isEmpty || baska.contains(yeni)) return;
+    _yaz({'komutlar': baska..insert(i ?? baska.length, yeni)});
+  }
+
+  List<Widget> _akisSohbeti(Map<String, dynamic> a, TextStyle? sade) => [
+    Text(
+      tx(
+        'Hangi sohbeti göstereceğini widget\'ta adına dokunup seçersin. '
+        'Buradakiler o listeyi daraltır.',
+      ),
+      style: sade,
+    ),
+    const SizedBox(height: 10),
+    ..._projeVeCalisan(a),
+  ];
+
+  List<Widget> _listeAyari(Map<String, dynamic> a, TextStyle? sade) => [
+    ..._projeVeCalisan(a),
+    _anahtar(
+      tx('İki satırlı liste'),
+      tx('Altta ajan ve proje de yazar.'),
+      a['ikiSatir'] == true,
+      (v) => _yaz({'ikiSatir': v}),
+    ),
+    const SizedBox(height: 4),
+    Text(tx('En çok kaç sohbet')),
+    const SizedBox(height: 8),
+    Wrap(
+      spacing: 8,
+      children: [
+        for (final n in const [0, 1, 2, 3, 5, 8])
+          ChoiceChip(
+            label: Text(n == 0 ? tx('Sığdığı kadar') : '$n'),
+            selected: ((a['oturum'] as int?) ?? 0) == n,
+            onSelected: (_) => _yaz({'oturum': n}),
+          ),
+      ],
+    ),
+  ];
+
+  List<Widget> _projeVeCalisan(Map<String, dynamic> a) {
     final projeler = {
       for (final o in c.oturumlar)
         if (o['asistan'] != true && ((o['goreli'] as String?) ?? '').isNotEmpty)
@@ -688,26 +844,6 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
         tx('Çalışan ve onay bekleyen sohbetler.'),
         a['yalnizCalisan'] == true,
         (v) => _yaz({'yalnizCalisan': v}),
-      ),
-      _anahtar(
-        tx('İki satırlı liste'),
-        tx('Altta ajan ve proje de yazar.'),
-        a['ikiSatir'] == true,
-        (v) => _yaz({'ikiSatir': v}),
-      ),
-      const SizedBox(height: 4),
-      Text(tx('En çok kaç sohbet')),
-      const SizedBox(height: 8),
-      Wrap(
-        spacing: 8,
-        children: [
-          for (final n in const [0, 1, 2, 3, 5, 8])
-            ChoiceChip(
-              label: Text(n == 0 ? tx('Sığdığı kadar') : '$n'),
-              selected: ((a['oturum'] as int?) ?? 0) == n,
-              onSelected: (_) => _yaz({'oturum': n}),
-            ),
-        ],
       ),
     ];
   }
@@ -763,6 +899,46 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
         ),
     ];
   }
+}
+
+class _KomutPenceresi extends StatefulWidget {
+  const _KomutPenceresi({required this.ilk});
+  final String ilk;
+
+  @override
+  State<_KomutPenceresi> createState() => _KomutPenceresiState();
+}
+
+class _KomutPenceresiState extends State<_KomutPenceresi> {
+  late final _yazi = TextEditingController(text: widget.ilk);
+
+  @override
+  void dispose() {
+    _yazi.dispose();
+    super.dispose();
+  }
+
+  void _tamam() => Navigator.pop(context, _yazi.text.trim());
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tx('Hızlı komut')),
+    content: TextField(
+      controller: _yazi,
+      autofocus: true,
+      maxLength: 200,
+      textCapitalization: TextCapitalization.sentences,
+      decoration: InputDecoration(hintText: tx('Örneğin: Testleri çalıştır')),
+      onSubmitted: (_) => _tamam(),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(tx('Vazgeç')),
+      ),
+      FilledButton(onPressed: _tamam, child: Text(tx('Kaydet'))),
+    ],
+  );
 }
 
 /// Widget'ın Android'deki kendi çizimi.

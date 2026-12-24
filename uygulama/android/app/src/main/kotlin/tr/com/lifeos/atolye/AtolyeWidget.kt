@@ -4,23 +4,31 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.TypefaceSpan
 import android.util.SizeF
 import android.util.TypedValue
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.RemoteViews
+import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -43,6 +51,15 @@ import kotlin.math.roundToInt
 open class AtolyeWidget : AppWidgetProvider() {
     override fun onUpdate(baglam: Context, yonetici: AppWidgetManager, kimlikler: IntArray) {
         for (k in kimlikler) ciz(baglam, yonetici, k, turu(javaClass))
+        if (this is AtolyeWidgetAkis) secimiBildir()
+    }
+
+    override fun onDeleted(baglam: Context, kimlikler: IntArray) {
+        if (this !is AtolyeWidgetAkis) return
+        val e = baglam.getSharedPreferences(DEPO, Context.MODE_PRIVATE).edit()
+        for (k in kimlikler) e.remove("akis_$k")
+        e.apply()
+        secimiBildir()
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -67,12 +84,14 @@ open class AtolyeWidget : AppWidgetProvider() {
         const val MASAUSTU = "tr.com.lifeos.atolye.MASAUSTU"
         const val TERMINAL = "tr.com.lifeos.atolye.TERMINAL"
         const val AYAR = "tr.com.lifeos.atolye.WIDGET_AYAR"
+        const val KOMUT = "tr.com.lifeos.atolye.WIDGET_KOMUT"
         private const val DEPO = "atolye_widget"
 
-        /** Widget seçicideki dört kayıt; yalnız ilk boyları ve başlangıç ayarları farklı. */
+        /** Widget seçicideki beş kayıt; ilk boyları ve başlangıç ayarları farklı; akış kendi çizimini kullanır. */
         private val TURLER = linkedMapOf(
             "kucuk" to AtolyeWidget::class.java, "buyuk" to AtolyeWidgetBuyuk::class.java,
             "kota" to AtolyeWidgetKota::class.java, "dugme" to AtolyeWidgetDugme::class.java,
+            "akis" to AtolyeWidgetAkis::class.java,
         )
 
         private fun turu(sinif: Class<*>) = TURLER.entries.firstOrNull { it.value == sinif }?.key ?: "kucuk"
@@ -81,8 +100,98 @@ open class AtolyeWidget : AppWidgetProvider() {
         /** Dart'tan gelen anlık durum (JSON); kaydedip bütün widget'ları çizer. */
         fun kaydet(baglam: Context, json: String) {
             baglam.getSharedPreferences(DEPO, Context.MODE_PRIVATE).edit().putString("durum", json).apply()
-            hepsiniGuncelle(baglam)
+            if (ekranAcik(baglam)) hepsiniGuncelle(baglam)
         }
+
+        // --- akış: gösterilen sohbetlerin son adımları
+
+        private val ana = Handler(Looper.getMainLooper())
+        @Volatile private var akis: String? = null
+        private var kayitBekliyor = false
+        private var ekranBekliyor = false
+
+        /** Yazı akarken saniyede bir gelir: bellekte durur, diske seyrek yazılır, yalnız akış widget'ları çizilir. */
+        fun akisKaydet(baglam: Context, json: String) {
+            akis = json
+            val b = baglam.applicationContext
+            if (!kayitBekliyor) {
+                kayitBekliyor = true
+                ana.postDelayed({ kayitBekliyor = false; akisYaz(b) }, 30_000)
+            }
+            if (ekranAcik(b)) hepsi(b) { y, k, tur -> if (tur == "akis") ciz(b, y, k, tur) }
+        }
+
+        /** [hemen]: süreç birazdan bitiyor. */
+        fun akisYaz(baglam: Context, hemen: Boolean = false) {
+            val e = baglam.getSharedPreferences(DEPO, Context.MODE_PRIVATE).edit().putString("akislar", akis ?: return)
+            if (hemen) e.commit() else e.apply()
+        }
+
+        /** Ekran kapalıyken çizmek pil harcar: açılınca bir kez çizilir. */
+        private fun ekranAcik(baglam: Context): Boolean {
+            if (baglam.getSystemService(PowerManager::class.java).isInteractive) return true
+            if (ekranBekliyor) return false
+            ekranBekliyor = true
+            val b = baglam.applicationContext
+            b.registerReceiver(object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    b.unregisterReceiver(this)
+                    ekranBekliyor = false
+                    hepsiniGuncelle(b)
+                }
+            }, IntentFilter(Intent.ACTION_SCREEN_ON))
+            return false
+        }
+
+        private fun akisDurumu(baglam: Context, kimlik: Int): JSONObject = try {
+            JSONObject(baglam.getSharedPreferences(DEPO, Context.MODE_PRIVATE).getString("akis_$kimlik", null) ?: "{}")
+        } catch (_: Exception) { JSONObject() }
+
+        /** Widget'ta sohbet listesi açıldı, sayfası çevrildi ya da sohbet seçildi. */
+        fun akisSec(baglam: Context, kimlik: Int, liste: Boolean, sayfa: Int, oturum: String?) {
+            val j = akisDurumu(baglam, kimlik).put("liste", liste).put("sayfa", sayfa)
+            if (oturum != null) j.put("oturum", oturum)
+            baglam.getSharedPreferences(DEPO, Context.MODE_PRIVATE).edit().putString("akis_$kimlik", j.toString()).apply()
+            ciz(baglam, AppWidgetManager.getInstance(baglam), kimlik, "akis")
+            if (oturum != null) secimiBildir()
+        }
+
+        /** Dart hangi sohbetleri izleyeceğini buradan öğrenir. */
+        private fun secimiBildir() {
+            Bildirimler.kanal?.let { k -> ana.post { k.invokeMethod("eylem", "akisSecimi") } }
+        }
+
+        /** Yazma penceresi widget'la aynı renkte açılır: zemin, yazı, ikinci yazı, vurgu, vurgunun yazısı. */
+        fun renkler(baglam: Context, kimlik: Int): IntArray {
+            val r = Renk.sec(baglam, Veri.oku(baglam).ayar(kimlik, "akis"))
+            return intArrayOf(r.arka, r.yazi, r.yazi2, r.vurgu, r.vurguYazi)
+        }
+
+        fun komutlar(baglam: Context, kimlik: Int): List<String> {
+            Dil.ingilizce(baglam)
+            return Veri.oku(baglam).ayar(kimlik, "akis").komutlar
+        }
+
+        /**
+         * MainActivity dışarıya açık: başka bir uygulama aynı niyeti kurup ajana komut veremesin diye
+         * widget'ın niyetleri bu cihaza özel anahtarı taşır.
+         */
+        private fun anahtar(baglam: Context): String {
+            val p = baglam.getSharedPreferences(DEPO, Context.MODE_PRIVATE)
+            return p.getString("anahtar", null) ?: java.util.UUID.randomUUID().toString().also { p.edit().putString("anahtar", it).apply() }
+        }
+
+        /** Niyetteki komut; widget'tan gelmediyse null. */
+        fun komut(baglam: Context, niyet: Intent?): String? =
+            niyet?.takeIf { it.action == KOMUT && it.getStringExtra("anahtar") == anahtar(baglam) }?.getStringExtra("komut")
+
+        /** Uygulamayı komutla açar: kapalıyken ya da uygulama kilidi varken komut oradan gider. */
+        fun komutNiyeti(baglam: Context, oturum: String, metin: String?): Intent =
+            Intent(baglam, MainActivity::class.java).setAction(KOMUT)
+                .setData(Uri.fromParts("atolye-komut", "$oturum/${metin ?: "|dur"}", null))
+                .putExtra("anahtar", anahtar(baglam))
+                .putExtra("komut", JSONObject().put("oturum", oturum).also { if (metin != null) it.put("metin", metin) }.toString())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
         private fun hepsi(baglam: Context, f: (AppWidgetManager, Int, String) -> Unit) {
             val yonetici = AppWidgetManager.getInstance(baglam)
@@ -98,7 +207,9 @@ open class AtolyeWidget : AppWidgetProvider() {
             val sonuc = mutableListOf<Map<String, Any>>()
             hepsi(baglam) { y, k, tur ->
                 val (g, yuk) = boy(y.getAppWidgetOptions(k))
-                sonuc += mapOf("kimlik" to k, "tur" to tur, "gen" to g.toDouble(), "yuk" to yuk.toDouble())
+                val w = mutableMapOf<String, Any>("kimlik" to k, "tur" to tur, "gen" to g.toDouble(), "yuk" to yuk.toDouble())
+                if (tur == "akis") akisDurumu(baglam, k).optString("oturum").takeIf { it.isNotEmpty() }?.let { w["oturum"] = it }
+                sonuc += w
             }
             return sonuc
         }
@@ -112,19 +223,20 @@ open class AtolyeWidget : AppWidgetProvider() {
             Dil.ingilizce(baglam) // Dil.s için seçimi tazele
             val v = Veri.oku(baglam)
             val a = v.ayar(kimlik, tur)
+            val secim = if (tur == "akis") akisDurumu(baglam, kimlik) else null
             val sec = yonetici.getAppWidgetOptions(kimlik)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 @Suppress("DEPRECATION")
                 val boylar = sec.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
                 if (!boylar.isNullOrEmpty()) {
                     // Android 12+: başlatıcı her boy için hazır görünümden uygun olanı seçer.
-                    val harita = boylar.distinct().take(8).associateWith { Cizim(baglam, v, a, it.width, it.height).kur() }
+                    val harita = boylar.distinct().take(8).associateWith { Cizim(baglam, v, a, it.width, it.height, kimlik, secim).kur() }
                     yonetici.updateAppWidget(kimlik, RemoteViews(harita))
                     return
                 }
             }
             val (g, y) = boy(sec)
-            yonetici.updateAppWidget(kimlik, Cizim(baglam, v, a, g, y).kur())
+            yonetici.updateAppWidget(kimlik, Cizim(baglam, v, a, g, y, kimlik, secim).kur())
         }
 
         /** Ayar ekranının önizlemesi: widget'ın kendisi, [gen]×[yuk] dp boyunda PNG olarak. */
@@ -135,7 +247,9 @@ open class AtolyeWidget : AppWidgetProvider() {
             val g = (gen * d).roundToInt().coerceIn(1, 2400)
             val y = (yuk * d).roundToInt().coerceIn(1, 2400)
             val kap = FrameLayout(baglam)
-            kap.addView(Cizim(baglam, v, v.ayar(kimlik, tur), gen, yuk).kur().apply(baglam, kap))
+            // Önizlemede liste kapalı durur: ayarlanan görünüm akışın kendisi.
+            val secim = if (tur == "akis") akisDurumu(baglam, kimlik).put("liste", false) else null
+            kap.addView(Cizim(baglam, v, v.ayar(kimlik, tur), gen, yuk, kimlik, secim).kur().apply(baglam, kap))
             kap.measure(
                 View.MeasureSpec.makeMeasureSpec(g, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(y, View.MeasureSpec.EXACTLY),
@@ -156,7 +270,19 @@ open class AtolyeWidget : AppWidgetProvider() {
 
         /** 0: temanın kendi vurgusu. */
         val vurgu = j.optLong("vurgu", 0).toInt()
-        val yazi = (j.optInt("yazi", 100) / 100f).coerceIn(.8f, 1.5f)
+        val yazi = (j.optInt("yazi", 100) / 100f).coerceIn(.6f, 1.5f)
+
+        /** null: telefonun kendi yazı tipi. */
+        val yaziTipi = when (j.optString("yaziTipi")) {
+            "dar" -> "sans-serif-condensed"
+            "serif" -> "serif"
+            "mono" -> "monospace"
+            else -> null
+        }
+
+        /** Akış widget'ının tek dokunuşluk komutları. */
+        val komutlar = dizi(j, "komutlar")
+            ?: listOf(Dil.s("Devam et", "Continue"), Dil.s("Testleri çalıştır", "Run the tests"), Dil.s("Özetle", "Summarize"))
 
         /** Boş: bölümleri tür ve boy seçer. */
         val bolumler = dizi(j, "bolumler")
@@ -193,11 +319,16 @@ open class AtolyeWidget : AppWidgetProvider() {
             val kendi = j.optJSONObject("ayarlar")?.optJSONObject("$kimlik")
             if (kendi != null) return Ayar(kendi, tur)
             val genel = JSONObject((j.optJSONObject("ayar") ?: JSONObject()).toString())
-            // Genel ayarın içeriği özet widget'larınındır; kullanım ve kısayol widget'ı yalnız görünümü alır.
-            if (tur == "kota" || tur == "dugme") {
+            // Genel ayarın içeriği özet widget'larınındır; ötekiler yalnız görünümü alır.
+            if (tur == "kota" || tur == "dugme" || tur == "akis") {
                 for (ad in listOf("bolumler", "haric", "baslik", "dugmeler", "kotaBicim", "kotaHepsi", "dokun")) genel.remove(ad)
             }
             return Ayar(genel, tur)
+        }
+
+        fun oturum(id: String): JSONObject? {
+            val d = j.optJSONArray("oturumlar") ?: return null
+            return (0 until d.length()).firstNotNullOfOrNull { i -> d.getJSONObject(i).takeIf { id.isNotEmpty() && it.optString("id") == id } }
         }
 
         fun oturumlar(a: Ayar): List<JSONObject> {
@@ -234,6 +365,8 @@ open class AtolyeWidget : AppWidgetProvider() {
             fun oku(baglam: Context): Veri {
                 val ham = baglam.getSharedPreferences(DEPO, Context.MODE_PRIVATE).getString("durum", null)
                 val j = try { JSONObject(ham ?: "{}") } catch (_: Exception) { JSONObject() }
+                val akislar = akis ?: baglam.getSharedPreferences(DEPO, Context.MODE_PRIVATE).getString("akislar", null)
+                if (akislar != null) try { j.put("akislar", JSONObject(akislar)) } catch (_: Exception) {}
                 // Flutter motoru yoksa uygulama kapalıdır: son bilinen hâl gösterilir.
                 return Veri(j, Bildirimler.kanal != null)
             }
@@ -299,6 +432,7 @@ open class AtolyeWidget : AppWidgetProvider() {
     /** Bir widget'ın [gen]×[yuk] dp boyundaki görünümü. */
     private class Cizim(
         val baglam: Context, val v: Veri, val a: Ayar, val gen: Float, val yuk: Float,
+        val kimlik: Int = 0, val secim: JSONObject? = null,
     ) {
         val r = Renk.sec(baglam, a)
 
@@ -308,7 +442,8 @@ open class AtolyeWidget : AppWidgetProvider() {
 
         fun kur(): RemoteViews {
             val serit = yuk < 100
-            val g = parca(if (serit) R.layout.w_yatay else R.layout.w_dikey)
+            val akis = if (a.tur == "akis") AkisCizimi(this) else null
+            val g = parca(if (serit) R.layout.w_yatay else if (akis?.iki == true) R.layout.w_akis_iki else R.layout.w_dikey)
             val adim = (a.kose.coerceIn(0, 32) / 4.0).roundToInt() * 4
             g.setImageViewResource(
                 R.id.arka,
@@ -326,11 +461,11 @@ open class AtolyeWidget : AppWidgetProvider() {
             if (serit) {
                 val dolgu = px(if (yuk < 60) 8f else 12f)
                 g.setViewPadding(R.id.govde, px(14f), dolgu, px(14f), dolgu)
-                serit(g)
+                if (akis != null) akis.serit(g) else serit(g)
             } else {
-                dikey(g)
+                if (akis != null) akis.dikey(g) else dikey(g)
             }
-            dokun(g)
+            dokun(g, akis?.oturum)
             return g
         }
 
@@ -341,7 +476,9 @@ open class AtolyeWidget : AppWidgetProvider() {
         fun boya(g: RemoteViews, id: Int, renk: Int) = g.setInt(id, "setColorFilter", renk or 0xFF000000.toInt())
 
         fun yaz(g: RemoteViews, id: Int, metin: CharSequence, renk: Int, boy: Float) {
-            g.setTextViewText(id, metin)
+            g.setTextViewText(id, a.yaziTipi?.let { tip ->
+                SpannableString(metin).apply { setSpan(TypefaceSpan(tip), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+            } ?: metin)
             g.setTextColor(id, renk)
             g.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, boy * a.yazi)
         }
@@ -378,9 +515,9 @@ open class AtolyeWidget : AppWidgetProvider() {
 
         fun niyet(d: Dugme) = if (d.eylem == YENILE) yenile() else ac(d.eylem, d.istek)
 
-        /** Boş yere dokununca: seçilen iş; yoksa onay bekleyen sohbet ya da uygulama. */
-        fun dokun(g: RemoteViews) {
-            val onay = v.onay?.optString("oturum")
+        /** Boş yere dokununca: seçilen iş; yoksa gösterilen ya da onay bekleyen sohbet, o da yoksa uygulama. */
+        fun dokun(g: RemoteViews, gosterilen: String? = null) {
+            val onay = gosterilen ?: v.onay?.optString("oturum")
             val d = dugme(a.dokun)
             g.setOnClickPendingIntent(
                 R.id.kok,
@@ -721,8 +858,8 @@ open class AtolyeWidget : AppWidgetProvider() {
 
         // --- onay
 
-        fun onayKarti(o: JSONObject) = parca(R.layout.w_onay).also { g ->
-            val ek = if (v.onaySayisi > 1) " (+${v.onaySayisi - 1})" else ""
+        fun onayKarti(o: JSONObject, sayi: Int = v.onaySayisi, ic: Float = this.ic) = parca(R.layout.w_onay).also { g ->
+            val ek = if (sayi > 1) " (+${sayi - 1})" else ""
             yaz(g, R.id.onay_baslik, "${o.optString("ajanAdi")} · ${o.optString("baslik")}$ek", r.onayYazi, 12f)
             yaz(g, R.id.onay_metin, o.optString("metin"), r.yazi, 13f)
             val kimlik = o.optInt("kimlik", 90)
@@ -754,12 +891,466 @@ open class AtolyeWidget : AppWidgetProvider() {
             }
         }
     }
+
+    /**
+     * Akış widget'ı: bir sohbetin son adımları, onayı ve hızlı komutlar. Sohbet adına dokununca
+     * widget'ın içinde liste açılır. Kaydırma yoktur, sayfa düğmeleri vardır: başlatıcının kendi
+     * kaydırma hareketleriyle çakışmaz, her Android'de aynı çalışır.
+     */
+    private class AkisCizimi(val c: Cizim) {
+        val v = c.v
+        val a = c.a
+        val r = c.r
+        val o = c.olcek
+        private val hepsi = v.oturumlar(a)
+        private val secili = c.secim?.optString("oturum").orEmpty()
+
+        /** Seçilen sohbet; seçilmediyse ya da silindiyse listenin başındaki (WidgetAkisi.gosterilen ile aynı). */
+        val sohbet: JSONObject? = v.oturum(secili) ?: hepsi.firstOrNull()
+        val oturum: String? = sohbet?.optString("id")
+        private val akis = v.j.optJSONObject("akislar")?.optJSONObject(oturum ?: "")
+        private val onay = if (v.canli) akis?.optJSONObject("onay") else null
+        private val calisiyor = v.canli && sohbet?.optString("durum") == "calisiyor"
+        val iki = c.gen >= 520 && c.yuk >= 170
+        private val listeAcik = !iki && c.secim?.optBoolean("liste") == true
+        private val sayfa = c.secim?.optInt("sayfa") ?: 0
+
+        /** Akışın sütun genişliği. */
+        private val en = if (iki) (c.gen - 49) * .68f else c.ic
+        private val satirBoyu = 6 + 16 * o
+        private val ust = max(38f, 2 + 30 * o)
+        private val kilitli = Kilit.acik(c.baglam)
+
+        // --- niyetler. Veri adresi her düğmeyi ayrı tutar: birinin komutu ötekine geçmez.
+
+        private fun yayin(eylem: String, ayrac: String, doldur: Intent.() -> Unit): PendingIntent = PendingIntent.getBroadcast(
+            c.baglam, 0,
+            Intent(c.baglam, AkisAlici::class.java).setAction(eylem)
+                .setData(Uri.fromParts("atolye-widget", "${c.kimlik}/$ayrac", null)).apply(doldur),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        private fun sec(liste: Boolean, sayfa: Int = 0, oturum: String? = null) =
+            yayin(AkisAlici.SEC, "sec/$liste/$sayfa/${oturum ?: "-"}") {
+                putExtra("kimlik", c.kimlik).putExtra("liste", liste).putExtra("sayfa", sayfa)
+                if (oturum != null) putExtra("oturum", oturum)
+            }
+
+        private fun gonder(oturum: String, metin: String?): PendingIntent =
+            if (v.canli && !kilitli) yayin(AkisAlici.GONDER, "gonder/$oturum/${metin ?: "|dur"}") {
+                putExtra("oturum", oturum)
+                if (metin != null) putExtra("metin", metin)
+            } else etkinlik(AtolyeWidget.komutNiyeti(c.baglam, oturum, metin))
+
+        private fun etkinlik(niyet: Intent): PendingIntent = PendingIntent.getActivity(
+            c.baglam, 0, niyet, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        private fun yazma(ses: Boolean) = etkinlik(
+            Intent(c.baglam, KomutPenceresi::class.java)
+                .setData(Uri.fromParts("atolye-yaz", "${c.kimlik}/$oturum/$ses", null))
+                .putExtra("oturum", oturum).putExtra("baslik", baslik(sohbet!!)).putExtra("kimlik", c.kimlik).putExtra("ses", ses)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+
+        // --- parçalar
+
+        /** Android 12+: aynı parça yeniden çizimde korunur, dönen simge her saniye baştan başlamaz. */
+        private fun RemoteViews.ekle(kap: Int, parca: RemoteViews, sabit: Int) =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) addStableView(kap, parca, sabit) else addView(kap, parca)
+
+        private fun baslik(x: JSONObject): String {
+            val yer = x.optString("yer").trimEnd('/').substringAfterLast('/')
+            return x.optString("baslik").ifBlank { yer.ifBlank { Dil.s("Yeni sohbet", "New chat") } }
+        }
+
+        private fun ajanRengi(x: JSONObject) = if (x.has("renk")) x.optLong("renk").toInt() else r.vurgu
+
+        /** Sohbetin durumu ve rengi. */
+        private fun durum(x: JSONObject): Pair<String, Int> = when {
+            v.canli && x.optBoolean("onay") -> Dil.s("onay bekliyor", "needs approval") to r.onayYazi
+            v.canli && x.optString("durum") == "calisiyor" -> Dil.s("çalışıyor", "running") to r.yesil
+            else -> c.once(x.optDouble("zaman", 0.0)) to r.yazi2
+        }
+
+        private fun kare(g: RemoteViews, ad: String, simge: Int, aciklama: String, niyet: PendingIntent) {
+            val (kap, zemin, resim) = when (ad) {
+                "sol" -> Triple(R.id.sol, R.id.sol_zemin, R.id.sol_simge)
+                "sag" -> Triple(R.id.sag, R.id.sag_zemin, R.id.sag_simge)
+                "bir" -> Triple(R.id.bir, R.id.bir_zemin, R.id.bir_simge)
+                "iki" -> Triple(R.id.iki, R.id.iki_zemin, R.id.iki_simge)
+                else -> Triple(R.id.mik, R.id.mik_zemin, R.id.mik_simge)
+            }
+            g.setViewVisibility(kap, View.VISIBLE)
+            c.boya(g, zemin, r.zemin)
+            c.boya(g, resim, r.yazi)
+            g.setImageViewResource(resim, simge)
+            g.setContentDescription(kap, aciklama)
+            g.setOnClickPendingIntent(kap, niyet)
+        }
+
+        private fun hap(yerlesim: Int, metin: String, niyet: PendingIntent, dolu: Boolean = false) = c.parca(yerlesim).also { hapKur(it, metin, niyet, dolu) }
+
+        private fun hapKur(g: RemoteViews, metin: String, niyet: PendingIntent, dolu: Boolean) {
+            g.setViewVisibility(R.id.hizli, View.VISIBLE)
+            c.boya(g, R.id.hizli_zemin, r.zemin)
+            c.boya(g, R.id.hizli_dolu, r.vurgu)
+            g.setViewVisibility(R.id.hizli_dolu, if (dolu) View.VISIBLE else View.INVISIBLE)
+            c.yaz(g, R.id.hizli_yazi, metin, if (dolu) r.vurguYazi else r.yazi, 12f)
+            g.setOnClickPendingIntent(R.id.hizli, niyet)
+        }
+
+        private fun hapEni(metin: String) = 30 + metin.length * 6.4f * o
+
+        private fun ustParca(): RemoteViews = c.parca(R.layout.w_akis_ust).also { g ->
+            val s = sohbet
+            if (s == null) {
+                c.yaz(g, R.id.ad, "Atölye", r.yazi, 14f)
+                c.yaz(g, R.id.alt_baslik, c.durum(), r.yazi2, 11f)
+                g.setViewVisibility(R.id.ok, View.GONE)
+                g.setViewVisibility(R.id.iki, View.GONE)
+                return@also
+            }
+            c.boya(g, R.id.satir_nokta, ajanRengi(s))
+            c.yaz(g, R.id.ad, baslik(s), r.yazi, 14f)
+            val (yazi, renk) = when {
+                !v.canli -> Dil.s("kapalı · son durum", "closed · last state") to r.yazi2
+                !v.bagli -> Dil.s("köprüye bağlanıyor…", "connecting to bridge…") to r.yazi2
+                onay == null && calisiyor && akis?.isNull("etkinlik") == false ->
+                    akis.optString("etkinlik").replaceFirstChar { it.lowercase(if (Dil.en) java.util.Locale.ENGLISH else java.util.Locale.forLanguageTag("tr")) } to r.yazi2
+                else -> durum(s).let { it.first to if (it.second == r.yesil) r.yazi2 else it.second }
+            }
+            c.yaz(g, R.id.alt_baslik, listOf(s.optString("ajanAdi"), yazi).filter { it.isNotBlank() }.joinToString(" · "), renk, 11f)
+            c.boya(g, R.id.ok, r.yazi2)
+            if (iki) {
+                g.setViewVisibility(R.id.ok, View.GONE)
+                g.setOnClickPendingIntent(R.id.sec, c.sohbetiAc(oturum!!))
+            } else {
+                g.setContentDescription(R.id.sec, Dil.s("${baslik(s)}, sohbet seç", "${baslik(s)}, pick a chat"))
+                g.setOnClickPendingIntent(R.id.sec, sec(true))
+                val bekleyen = if (v.canli) v.oturumlar(a).count { it.optBoolean("onay") && it.optString("id") != oturum } else 0
+                if (bekleyen > 0 && en >= 250 * o) {
+                    g.setViewVisibility(R.id.hap, View.VISIBLE)
+                    c.yaz(g, R.id.hap, Dil.s("+$bekleyen onay", "+$bekleyen waiting"), r.onayYazi, 11f)
+                }
+            }
+            if (calisiyor && v.bagli) kare(g, "bir", R.drawable.wi_dur, Dil.s("Durdur", "Stop"), gonder(oturum!!, null))
+            // Komut satırına yer yoksa yazma düğmesi buraya gelir; sohbet boş yere dokununca açılır.
+            if (v.bagli && onay == null && c.yuk - 28 - ust < 46) kare(g, "iki", R.drawable.wi_kalem, Dil.s("Komut yaz", "Write a command"), yazma(false))
+            else if (en >= 200) kare(g, "iki", R.drawable.wi_ac, Dil.s("Sohbeti aç", "Open chat"), c.sohbetiAc(oturum!!))
+            else g.setViewVisibility(R.id.iki, View.GONE)
+        }
+
+        private fun simge(tur: String) = when (tur) {
+            "sen" -> R.drawable.wi_sen
+            "komut" -> R.drawable.wi_terminal
+            "oku", "dosya" -> R.drawable.wi_dosya
+            "yaz" -> R.drawable.wi_kalem
+            "ara", "inceleme" -> R.drawable.wi_ara
+            "web" -> R.drawable.wi_web
+            "plan" -> R.drawable.wi_onay
+            "hata" -> R.drawable.wi_hata
+            "ajan", "arac" -> R.drawable.wi_ajan
+            else -> R.drawable.wi_metin
+        }
+
+        /** Son adımlar; sığdığı kadar, en yenisi altta. Ajanın yazdığı son söz birkaç satır tutabilir. */
+        private fun satirlar(yer: Float): RemoteViews {
+            val kap = c.parca(R.layout.w_akis_satirlar)
+            kap.removeAllViews(R.id.parcalar)
+            val d = akis?.optJSONArray("satirlar")
+            val liste = if (d == null) emptyList() else List(d.length()) { d.getJSONObject(it) }
+            if (liste.isEmpty()) {
+                val yazi = when {
+                    sohbet == null -> if (v.canli) Dil.s("Henüz sohbet yok", "No chats yet") else Dil.s("Açmak için dokun", "Tap to open")
+                    !v.canli -> Dil.s("Akışı görmek için Atölye'yi aç", "Open Atölye to see the stream")
+                    akis?.optBoolean("hata") == true -> Dil.s("Akış alınamadı", "Could not load the stream")
+                    akis == null || akis.optBoolean("yukleniyor") -> Dil.s("Yükleniyor…", "Loading…")
+                    else -> Dil.s("Henüz bir şey yok", "Nothing here yet")
+                }
+                kap.addView(R.id.parcalar, c.not(yazi))
+                kap.setInt(R.id.parcalar, "setGravity", android.view.Gravity.TOP)
+                return kap
+            }
+            val sigan = max(1, ((yer - 6) / satirBoyu).toInt())
+            var kalan = yer - 6
+            val parcalar = mutableListOf<RemoteViews>()
+            for ((i, x) in liste.asReversed().withIndex()) {
+                if (parcalar.isNotEmpty() && kalan < satirBoyu) break
+                val tur = x.optString("t")
+                val metin = x.optString("m")
+                val ek = x.optString("e")
+                val sigar = (en - 21 - if (ek.isEmpty()) 0f else 8 + ek.length * 6 * o) / (6.5f * o)
+                // Son söz yerin yarısından çoğunu alabilir, eskiler en çok iki satır.
+                val enCok = when {
+                    tur != "metin" -> 1
+                    i == 0 -> max(1, (sigan * .7f).roundToInt())
+                    sigan >= 9 -> 2
+                    else -> 1
+                }
+                val n = min(kotlin.math.ceil(metin.length / sigar * 1.08f).toInt().coerceIn(1, enCok), max(1, 1 + ((kalan - satirBoyu) / (16 * o)).toInt()))
+                kalan -= satirBoyu + (n - 1) * 16 * o
+                val canli = i == 0 && calisiyor && v.bagli
+                val doner = canli && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                val g = c.parca(if (doner) R.layout.w_akis_satir_canli else R.layout.w_akis_satir)
+                // Simge ilk satırın hizasında durur.
+                g.setViewPadding(R.id.simge_yer, 0, 0, 0, ((n - 1) * 15.2f * o * c.baglam.resources.displayMetrics.density).roundToInt())
+                if (doner) {
+                    // Eski Android'lerde her çizimde baştan başlardı: orada simge vurgu renginde durur.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        g.setColorStateList(R.id.donen, "setIndeterminateTintList", android.content.res.ColorStateList.valueOf(r.vurgu))
+                    }
+                } else {
+                    g.setImageViewResource(R.id.satir_nokta, simge(tur))
+                    c.boya(g, R.id.satir_nokta, if (tur == "hata") r.kirmizi else if (tur == "sen" || canli) r.vurgu else r.yazi2)
+                }
+                c.yaz(g, R.id.satir_ad, metin, if (tur == "hata") r.kirmizi else r.yazi, 13f)
+                if (n > 1) g.setInt(R.id.satir_ad, "setMaxLines", n)
+                c.yaz(g, R.id.satir_durum, ek, if (ek.startsWith("+") || ek.startsWith("−")) r.yazi2 else r.kirmizi, 11f)
+                g.setViewVisibility(R.id.satir_durum, if (ek.isEmpty()) View.GONE else View.VISIBLE)
+                parcalar += g
+            }
+            // Satırlar yeri doldurmuyorsa başlığın altından başlar.
+            if (kalan >= satirBoyu) kap.setInt(R.id.parcalar, "setGravity", android.view.Gravity.TOP)
+            // Dönen simgeli satır hep aynı kimlikte: yeniden çizimde yerinde kalır.
+            for ((i, g) in parcalar.asReversed().withIndex()) {
+                if (i == parcalar.lastIndex && calisiyor && v.bagli) kap.ekle(R.id.parcalar, g, 7) else kap.addView(R.id.parcalar, g)
+            }
+            return kap
+        }
+
+        private fun yazSatiri(kisayol: Boolean): RemoteViews = c.parca(R.layout.w_akis_yaz).also { g ->
+            c.boya(g, R.id.yaz_zemin, r.zemin)
+            c.boya(g, R.id.yaz_simge, r.yazi2)
+            if (v.canli && !v.bagli) {
+                g.setImageViewResource(R.id.yaz_simge, R.drawable.wi_yenile)
+                c.yaz(g, R.id.yaz_yazi, Dil.s("Yeniden bağlan", "Reconnect"), r.yazi, 13f)
+                g.setOnClickPendingIntent(R.id.yaz, c.yenile())
+                g.setViewVisibility(R.id.mik, View.GONE)
+                return@also
+            }
+            c.yaz(g, R.id.yaz_yazi, Dil.s("Komut yaz", "Write a command"), r.yazi2, 13f)
+            g.setOnClickPendingIntent(R.id.yaz, yazma(false))
+            kare(g, "mik", R.drawable.wi_mikrofon, Dil.s("Sesle yaz", "Dictate"), yazma(true))
+            val ilk = a.komutlar.firstOrNull()
+            if (kisayol && ilk != null && en - 44 - hapEni(ilk) >= 60 + 62 * o) hapKur(g, ilk, gonder(oturum!!, ilk), true)
+        }
+
+        private fun haplar(): RemoteViews? {
+            if (v.canli && !v.bagli) return null
+            val kap = c.parca(R.layout.w_akis_haplar)
+            kap.removeAllViews(R.id.parcalar)
+            var yer = en
+            for ((i, m) in a.komutlar.withIndex()) {
+                yer -= hapEni(m) + if (i > 0) 6 else 0
+                if (yer < 0 && i > 0) break
+                kap.addView(R.id.parcalar, hap(if (i == 0) R.layout.w_hap_ilk else R.layout.w_hap, m, gonder(oturum!!, m)))
+            }
+            return kap
+        }
+
+        private fun onayJson(x: JSONObject) = JSONObject().put("ajanAdi", sohbet!!.optString("ajanAdi")).put("baslik", baslik(sohbet))
+            .put("metin", listOf(x.optString("arac"), x.optString("metin")).filter { it.isNotBlank() }.joinToString(": "))
+            .put("kimlik", x.optInt("kimlik")).put("oturum", oturum).put("rid", x.optString("rid"))
+
+        // --- sohbet listesi
+
+        private fun sohbetSatiri(x: JSONObject?, isaretli: Boolean): RemoteViews = c.parca(R.layout.w_akis_sohbet).also { g ->
+            c.boya(g, R.id.secili, r.zemin)
+            g.setViewVisibility(R.id.secili, if (isaretli) View.VISIBLE else View.GONE)
+            if (x == null) {
+                c.boya(g, R.id.satir_nokta, r.vurgu)
+                c.yaz(g, R.id.satir_ad, Dil.s("Kendiliğinden", "Automatic"), if (secili.isEmpty()) r.vurgu else r.yazi, 13f)
+                c.yaz(g, if (iki) R.id.satir_alt else R.id.satir_durum, Dil.s("en son çalışan", "latest active"), r.yazi2, 11f)
+            } else {
+                val (yazi, renk) = durum(x)
+                c.boya(g, R.id.satir_nokta, ajanRengi(x))
+                c.yaz(g, R.id.satir_ad, baslik(x), r.yazi, 13f)
+                c.yaz(g, if (iki) R.id.satir_alt else R.id.satir_durum, yazi, renk, 11f)
+            }
+            g.setViewVisibility(if (iki) R.id.satir_durum else R.id.satir_alt, View.GONE)
+            if (!iki && en < 200 * o) g.setViewVisibility(R.id.satir_durum, View.GONE)
+            // Boş kimlik: seçim yok, listenin başındaki izlenir.
+            g.setOnClickPendingIntent(R.id.satir, sec(false, if (iki) sayfa else 0, x?.optString("id") ?: ""))
+        }
+
+        /** Sığan sohbetler; [n] sayfadaki satır sayısı. */
+        private fun sohbetler(yer: Float, satir: Float): Triple<RemoteViews, Int, Int> {
+            val n = max(1, (yer / satir).toInt())
+            val tum = listOf<JSONObject?>(null) + hepsi
+            val sayfalar = (tum.size + n - 1) / n
+            val s = sayfa.coerceIn(0, sayfalar - 1)
+            val kap = c.parca(R.layout.w_akis_sohbetler)
+            kap.removeAllViews(R.id.parcalar)
+            val gosterilen = tum.drop(s * n).take(n)
+            for (x in gosterilen) kap.addView(R.id.parcalar, sohbetSatiri(x, x != null && x.optString("id") == oturum))
+            repeat(n - gosterilen.size) { kap.addView(R.id.parcalar, c.parca(R.layout.w_bosluk)) }
+            return Triple(kap, s, sayfalar)
+        }
+
+        private fun liste(g: RemoteViews) {
+            val (kap, s, sayfalar) = sohbetler(c.yuk - 28 - ust - 4, max(34f, 12 + 18 * o))
+            g.addView(R.id.govde, c.parca(R.layout.w_akis_ust).also { u ->
+                u.setViewVisibility(R.id.satir_nokta, View.GONE)
+                u.setViewVisibility(R.id.ok, View.GONE)
+                val dar = en < 220 * o && sayfalar > 1
+                val kacinci = if (sayfalar > 1) "${s + 1}/$sayfalar" else ""
+                c.yaz(u, R.id.ad, if (dar) kacinci else Dil.s("Sohbet seç", "Pick a chat"), r.yazi, 14f)
+                c.yaz(u, R.id.alt_baslik, kacinci, r.yazi2, 11f)
+                u.setViewVisibility(R.id.alt_baslik, if (sayfalar > 1 && !dar) View.VISIBLE else View.GONE)
+                u.setOnClickPendingIntent(R.id.sec, sec(false))
+                if (sayfalar > 1) sayfaDugmeleri(u, s, sayfalar, true)
+                if (dar) u.setViewVisibility(R.id.sol, View.GONE) // ileri düğmesi başa döner
+                if (en >= 260 * o) kare(u, "bir", R.drawable.wi_ekle, Dil.s("Yeni sohbet", "New chat"), c.ac(YENI, 3))
+                kare(u, "iki", R.drawable.wi_kapat, Dil.s("Kapat", "Close"), sec(false))
+            })
+            g.addView(R.id.govde, kap)
+        }
+
+        private fun sayfaDugmeleri(g: RemoteViews, s: Int, sayfalar: Int, acik: Boolean) {
+            kare(g, "sol", R.drawable.wi_sol, Dil.s("Önceki sayfa", "Previous page"), sec(acik, (s + sayfalar - 1) % sayfalar))
+            kare(g, "sag", R.drawable.wi_sag, Dil.s("Sonraki sayfa", "Next page"), sec(acik, (s + 1) % sayfalar))
+        }
+
+        private fun yan(g: RemoteViews) {
+            g.removeAllViews(R.id.yan)
+            c.boya(g, R.id.cizgi, r.zemin)
+            val (kap, s, sayfalar) = sohbetler(c.yuk - 28 - 50, 14 + 30 * o)
+            g.addView(R.id.yan, kap)
+            g.addView(R.id.yan, c.parca(R.layout.w_akis_ust).also { u ->
+                u.setViewVisibility(R.id.satir_nokta, View.GONE)
+                u.setViewVisibility(R.id.ok, View.GONE)
+                u.setViewVisibility(R.id.alt_baslik, View.GONE)
+                c.yaz(u, R.id.ad, if (sayfalar > 1) "${s + 1}/$sayfalar" else "", r.yazi2, 12f)
+                if (sayfalar > 1) sayfaDugmeleri(u, s, sayfalar, false)
+                kare(u, "iki", R.drawable.wi_ekle, Dil.s("Yeni sohbet", "New chat"), c.ac(YENI, 3))
+            })
+        }
+
+        // --- yerleşimler
+
+        fun dikey(g: RemoteViews) {
+            if (iki) yan(g)
+            if (listeAcik) return liste(g)
+            var kalan = c.yuk - 28
+            val kart = 72 + 30 * o
+            if (sohbet == null) {
+                g.addView(R.id.govde, ustParca())
+                g.addView(R.id.govde, satirlar(kalan - ust))
+                return
+            }
+            val sigmaz = onay != null && kalan < ust + kart
+            if (!sigmaz) {
+                g.addView(R.id.govde, ustParca())
+                kalan -= ust
+            }
+            if (onay != null) {
+                kalan -= kart
+                // Yer varsa onayın üstünde son adımlar, altında komut satırı.
+                val yazi = kalan >= 46 + satirBoyu + 6
+                if (kalan >= satirBoyu + 6) g.ekle(R.id.govde, satirlar(kalan - if (yazi) 46 else 0), 3)
+                else g.addView(R.id.govde, c.parca(R.layout.w_bosluk))
+                g.addView(R.id.govde, c.onayKarti(onayJson(onay), onay.optInt("sayi", 1), en))
+                if (yazi) g.addView(R.id.govde, yazSatiri(true))
+                else if (sigmaz) g.addView(R.id.govde, c.parca(R.layout.w_bosluk))
+                return
+            }
+            if (kalan >= 46) kalan -= 46 else {
+                g.ekle(R.id.govde, satirlar(kalan), 3)
+                return
+            }
+            // Hızlı komutlar kendi satırına ancak akışa en az üç satır kalıyorsa geçer.
+            val haplar = if (a.komutlar.size > 1 && kalan - 44 >= 3 * satirBoyu + 6) haplar() else null
+            if (haplar != null) kalan -= 44
+            if (kalan >= satirBoyu + 6) g.ekle(R.id.govde, satirlar(kalan), 3) else g.addView(R.id.govde, c.parca(R.layout.w_bosluk))
+            if (haplar != null) g.addView(R.id.govde, haplar)
+            g.addView(R.id.govde, yazSatiri(haplar == null))
+        }
+
+        /** Tek satırlık şerit: ad, son adım, yazma. */
+        fun serit(g: RemoteViews) {
+            val s = sohbet
+            g.addView(R.id.govde, c.parca(R.layout.w_akis_ust).also { u ->
+                if (s == null) return@also c.yaz(u, R.id.ad, c.durum(), r.yazi, 13f).also {
+                    u.setViewVisibility(R.id.alt_baslik, View.GONE)
+                    u.setViewVisibility(R.id.ok, View.GONE)
+                    u.setViewVisibility(R.id.iki, View.GONE)
+                }
+                val son = akis?.optJSONArray("satirlar")?.let { it.optJSONObject(it.length() - 1) }?.optString("m").orEmpty()
+                c.boya(u, R.id.satir_nokta, if (onay != null) r.onayYazi else ajanRengi(s))
+                u.setViewVisibility(R.id.ok, View.GONE)
+                c.yaz(u, R.id.ad, baslik(s), r.yazi, 13f)
+                c.yaz(
+                    u, R.id.alt_baslik,
+                    if (onay != null) onayJson(onay).optString("metin") else son.ifEmpty { durum(s).first },
+                    if (onay != null) r.onayYazi else r.yazi2, 11f,
+                )
+                if (c.yuk < 28 + 14 * o + 16) u.setViewVisibility(R.id.alt_baslik, View.GONE)
+                u.setOnClickPendingIntent(R.id.sec, c.sohbetiAc(oturum!!))
+                if (onay != null) {
+                    fun karar(k: String) = Bildirimler.kararNiyeti(c.baglam, onay.optInt("kimlik"), oturum, onay.optString("rid"), k)
+                    kare(u, "bir", R.drawable.wi_onay, Dil.s("İzin ver", "Allow"), karar("izin"))
+                    kare(u, "iki", R.drawable.wi_kapat, Dil.s("Reddet", "Deny"), karar("red"))
+                } else {
+                    if (calisiyor && v.bagli && en >= 220) kare(u, "bir", R.drawable.wi_dur, Dil.s("Durdur", "Stop"), gonder(oturum, null))
+                    kare(u, "iki", R.drawable.wi_kalem, Dil.s("Komut yaz", "Write a command"), yazma(false))
+                }
+            })
+        }
+    }
+}
+
+/** Akış widget'ının düğmeleri: sohbet seçme, hızlı komut, durdurma. */
+class AkisAlici : BroadcastReceiver() {
+    override fun onReceive(baglam: Context, niyet: Intent) {
+        val oturum = niyet.getStringExtra("oturum")
+        if (niyet.action == SEC) {
+            return AtolyeWidget.akisSec(
+                baglam, niyet.getIntExtra("kimlik", 0), niyet.getBooleanExtra("liste", false),
+                niyet.getIntExtra("sayfa", 0), oturum,
+            )
+        }
+        val metin = niyet.getStringExtra("metin")
+        gonder(baglam, oturum ?: return, metin) { hata ->
+            val yazi = when {
+                hata != null -> Dil.m(baglam, "Gönderilemedi: $hata", "Not sent: $hata")
+                metin == null -> Dil.m(baglam, "Durduruluyor", "Stopping")
+                else -> Dil.m(baglam, "Gönderildi: $metin", "Sent: $metin")
+            }
+            Toast.makeText(baglam.applicationContext, yazi, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    companion object {
+        const val SEC = "tr.com.lifeos.atolye.AKIS_SEC"
+        const val GONDER = "tr.com.lifeos.atolye.AKIS_GONDER"
+
+        /** Komutu Dart'a iletir ([metin] null: durdur). [sonuc]: ulaştıysa null, yoksa nedeni. */
+        fun gonder(baglam: Context, oturum: String, metin: String?, sonuc: (String?) -> Unit) {
+            val kanal = Bildirimler.kanal
+            if (kanal == null) {
+                // Süreç arada kapanmış, widget eski hâliyle duruyor: komut bildirime dokununca gider.
+                if (metin != null) Bildirimler.komutBildirimi(baglam, oturum, metin)
+                AtolyeWidget.hepsiniGuncelle(baglam)
+                return sonuc(Dil.m(baglam, "Atölye kapalı", "Atölye is closed"))
+            }
+            Handler(Looper.getMainLooper()).post {
+                kanal.invokeMethod("akisKomut", mapOf("oturum" to oturum, "metin" to metin),
+                    object : io.flutter.plugin.common.MethodChannel.Result {
+                        override fun success(r: Any?) = sonuc((r as? String)?.ifEmpty { Dil.m(baglam, "Atölye hazır değil", "Atölye is not ready") })
+                        override fun error(kod: String, mesaj: String?, ek: Any?) = sonuc(mesaj ?: kod)
+                        override fun notImplemented() = sonuc(Dil.m(baglam, "Atölye hazır değil", "Atölye is not ready"))
+                    })
+            }
+        }
+    }
 }
 
 /** Widget seçicideki öteki kayıtlar: ilk boyları ve başlangıçtaki bölümleri farklı, davranışları aynı. */
 class AtolyeWidgetBuyuk : AtolyeWidget()
 class AtolyeWidgetKota : AtolyeWidget()
 class AtolyeWidgetDugme : AtolyeWidget()
+class AtolyeWidgetAkis : AtolyeWidget()
 
 /**
  * Widget'ın "ayarla" adımı (yerleştirirken ya da uzun basıp yeniden

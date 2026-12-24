@@ -129,4 +129,33 @@ void main() {
       bitir();
     },
   );
+
+  testWidgets('akış widget\'ı: yazı tipi ve hızlı komutlar ayarlanır', (
+    t,
+  ) async {
+    widgetlar.add({
+      'kimlik': 12,
+      'tur': 'akis',
+      'gen': 340.0,
+      'yuk': 180.0,
+      'oturum': 'x',
+    });
+    await ac(t, kimlik: 12);
+    expect(find.text('Bölümler'), findsNothing);
+    await bas(t, 'Eş aralıklı');
+    expect(c.ayarlar.widgetAyarlari['12']!['yaziTipi'], 'mono');
+    await bas(t, 'Komut ekle');
+    await t.enterText(find.byType(TextField).last, 'Commit at');
+    await bas(t, 'Kaydet');
+    expect(c.ayarlar.widgetAyarlari['12']!['komutlar'], [
+      'Devam et',
+      'Testleri çalıştır',
+      'Özetle',
+      'Commit at',
+    ]);
+    await bas(t, 'Sistem');
+    expect(c.ayarlar.widgetAyarlari['12']!.containsKey('yaziTipi'), isFalse);
+    expect(t.takeException(), isNull);
+    bitir();
+  });
 }
