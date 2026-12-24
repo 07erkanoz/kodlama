@@ -16,14 +16,17 @@ void main() {
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
   );
   late Calisma c;
-  late List<Map> cizilen, eklenen;
+  late List<Map> cizilen, eklenen, cevrilen;
   late List<Map> widgetlar;
+  Map<String, dynamic>? bekleyen;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'widgetTema': 'acik'});
     c = Calisma(await Ayarlar.yukle());
     cizilen = [];
     eklenen = [];
+    cevrilen = [];
+    bekleyen = null;
     widgetlar = [
       {'kimlik': 5, 'tur': 'buyuk', 'gen': 340.0, 'yuk': 300.0},
       {'kimlik': 9, 'tur': 'kota', 'gen': 230.0, 'yuk': 150.0},
@@ -45,6 +48,18 @@ void main() {
           case 'widgetOnizle':
             cizilen.add(m.arguments as Map);
             return Uint8List.fromList(png);
+          case 'widgetAyarAl':
+            final b = bekleyen;
+            bekleyen = null;
+            return b == null ? null : jsonEncode(b);
+          case 'widgetTur':
+            final a = m.arguments as Map;
+            cevrilen.add(a);
+            widgetlar = [
+              for (final w in widgetlar)
+                w['kimlik'] == a['kimlik'] ? {...w, 'tur': a['tur']} : w,
+            ];
+            return null;
           case 'widgetEkle':
             eklenen.add(m.arguments as Map);
             return true;
@@ -156,6 +171,51 @@ void main() {
     await bas(t, 'Sistem');
     expect(c.ayarlar.widgetAyarlari['12']!.containsKey('yaziTipi'), isFalse);
     expect(t.takeException(), isNull);
+    bitir();
+  });
+
+  testWidgets('ayrıntılı widget yerinde akışa çevrilir, geri dönülür', (
+    t,
+  ) async {
+    c.ayarlar.widgetAyarlari = {
+      'genel': {'tema': 'acik'},
+      '5': {
+        'tema': 'gece',
+        'bolumler': ['liste'],
+      },
+    };
+    await ac(t);
+    // "Hepsi" açıkken en üstte tanıtılır.
+    expect(find.text('Yeni: Akış widget\'ı'), findsOneWidget);
+    // İçerik ayarını Android ayırır; yenisi oradan alınır.
+    bekleyen = {
+      '5': {'tema': 'gece', 'icerik_buyuk': <String, dynamic>{}},
+    };
+    await bas(t, 'Ayrıntılı → Akış yap');
+    expect(cevrilen.single, {'kimlik': 5, 'tur': 'akis'});
+    expect(find.text('Yeni: Akış widget\'ı'), findsNothing);
+    expect(find.text('Hızlı komutlar'), findsOneWidget);
+    expect(cizilen.last['tur'], 'akis');
+    expect(c.ayarlar.widgetAyarlari['5']!.containsKey('bolumler'), isFalse);
+    expect(c.ayarlar.widgetAyarlari['genel'], {'tema': 'acik'});
+    await t.ensureVisible(find.text('Tür'));
+    await t.pumpAndSettle();
+    await t.tap(
+      find.descendant(
+        of: find.ancestor(of: find.text('Tür'), matching: find.byType(Card)),
+        matching: find.text('Ayrıntılı'),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(cevrilen.last, {'kimlik': 5, 'tur': 'buyuk'});
+    bitir();
+  });
+
+  testWidgets('hiç widget yokken akış tek dokunuşla eklenir', (t) async {
+    widgetlar = [];
+    await ac(t);
+    await bas(t, 'Akış widget\'ı ekle');
+    expect(eklenen.single['tur'], 'akis');
     bitir();
   });
 }

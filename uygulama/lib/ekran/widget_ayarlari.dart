@@ -222,14 +222,29 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
     }
   }
 
+  /// Widget'ı yerinde başka türe çevirir: kaldırıp yeniden eklemek gerekmez,
+  /// "ana ekrana ekle"yi bilmeyen başlatıcıda da çalışır.
+  Future<void> _turYap(Map<String, dynamic> w, String tur) async {
+    final kimlik = w['kimlik'] as int;
+    final eski = w['tur'] as String;
+    setState(() => _secili = kimlik);
+    if (eski == tur) return;
+    await Bildirim.widgetTur(kimlik, tur);
+    await WidgetYoneticisi.ayarlariAl(c);
+    await _bak();
+    WidgetYoneticisi.ornek?.guncelle();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(tx('Ana ekran widget\'ı'))),
     body: ListenableBuilder(
       listenable: Listenable.merge([
         c,
-        if (WidgetYoneticisi.ornek != null)
-          WidgetYoneticisi.ornek!.bildirim.onayDegisti,
+        if (WidgetYoneticisi.ornek case final y?) ...[
+          y.bildirim.onayDegisti,
+          y.akisYenilendi,
+        ],
       ]),
       builder: (context, _) => LayoutBuilder(
         builder: (context, k) {
@@ -375,7 +390,13 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
           ],
         ),
       ),
-      if ((_widgetlar ?? const []).isEmpty) _ekleKarti(),
+      if (_widget case final w?)
+        _kart(tx('Tür'), [_turSecimi(w)])
+      else ...[
+        if (_widgetlar case final l? when !l.any((w) => w['tur'] == 'akis'))
+          _akisTanitimi(l, sade),
+        _ekleKarti(),
+      ],
       if (_tur == 'akis' && _widget != null) ...[
         _kart(tx('Hızlı komutlar'), _komutAyari(a, sade)),
         _kart(tx('Sohbet'), _akisSohbeti(a, sade)),
@@ -409,10 +430,58 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
           ],
         ),
       ]),
-      if ((_widgetlar ?? const []).isNotEmpty) _ekleKarti(),
+      if (_widget != null) _ekleKarti(),
       const SizedBox(height: 32),
     ];
   }
+
+  Widget _turSecimi(Map<String, dynamic> w) => Wrap(
+    spacing: 8,
+    runSpacing: 4,
+    children: [
+      for (final e in _turler.entries)
+        ChoiceChip(
+          avatar: Icon(e.value.$2, size: 18),
+          showCheckmark: false,
+          label: Text(tx(e.value.$1)),
+          selected: w['tur'] == e.key,
+          onSelected: (_) => _turYap(w, e.key),
+        ),
+    ],
+  );
+
+  /// Ana ekranda akış widget'ı yokken: ne olduğu ve tek dokunuşla geçiş.
+  Widget _akisTanitimi(List<Map<String, dynamic>> l, TextStyle? sade) => _kart(
+    tx('Yeni: Akış widget\'ı'),
+    [
+      Text(
+        tx(
+          'Seçtiğin sohbetin son adımlarını canlı gösterir; widget\'tan hızlı '
+          'komut gönderirsin.',
+        ),
+        style: sade,
+      ),
+      const SizedBox(height: 10),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final w in l)
+            FilledButton.icon(
+              onPressed: () => _turYap(w, 'akis'),
+              icon: const Icon(Icons.subject_rounded),
+              label: Text(tx('{ad} → Akış yap', {'ad': _ad(w)})),
+            ),
+          if (l.isEmpty)
+            FilledButton.icon(
+              onPressed: () => _ekle('akis'),
+              icon: const Icon(Icons.add),
+              label: Text(tx('Akış widget\'ı ekle')),
+            ),
+        ],
+      ),
+    ],
+  );
 
   Widget _ekleKarti() => _kart(tx('Ana ekrana ekle'), [
     Wrap(
@@ -593,6 +662,12 @@ class _WidgetAyarlariState extends State<WidgetAyarlari>
           style: sade,
         ),
       _surgu(tx('Köşe yuvarlaklığı'), '$kose', kose, 0, 32, 8, 'kose'),
+      _anahtar(
+        tx('Ayar düğmesi'),
+        tx('Widget\'ın üstünde durur; ayarı ana ekrandan açar.'),
+        a['ayarDugme'] != false,
+        (v) => _yaz({'ayarDugme': v ? null : false}),
+      ),
     ];
   }
 

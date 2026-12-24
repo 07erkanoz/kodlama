@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -103,8 +105,8 @@ abstract final class Bildirim {
   /// Uygulama bir bildirime dokunularak açıldıysa o oturum (bir kez).
   static Future<String?> acilisOturumu() => _cagir<String>('acilisOturumu');
 
-  /// Uygulama bir widget düğmesiyle açıldıysa: 'yeni', 'ara', 'kullanim' ya
-  /// da 'widgetAyar:<kimlik>' (bir kez).
+  /// Uygulama bir widget düğmesiyle açıldıysa: 'yeni', 'ara', 'kullanim'
+  /// (bir kez).
   static Future<String?> acilisEylem() => _cagir<String>('acilisEylem');
 
   /// Ana ekran widget'ının göstereceği anlık durum (AtolyeWidget.kt okur).
@@ -137,13 +139,28 @@ abstract final class Bildirim {
     'yuk': yuk,
   });
 
+  /// Ana ekrandaki widget'ı yerinde başka türe çevirir.
+  static Future<void> widgetTur(int kimlik, String tur) =>
+      _cagir<void>('widgetTur', {'kimlik': kimlik, 'tur': tur});
+
+  /// Widget'ın kendi ayar penceresinde değişenler: {kimlik ya da 'genel':
+  /// ayar} (bir kez).
+  static Future<Map<String, Map<String, dynamic>>> widgetAyarAl() async {
+    final ham = await _cagir<String>('widgetAyarAl');
+    return {
+      if (ham != null)
+        for (final e in (jsonDecode(ham) as Map).entries)
+          '${e.key}': (e.value as Map).cast<String, dynamic>(),
+    };
+  }
+
   /// Başlatıcının "ana ekrana ekle" sorusunu açar; desteklenmiyorsa false.
   static Future<bool> widgetEkle(String tur) async =>
       await _cagir<bool>('widgetEkle', {'tur': tur}) ?? false;
 
   /// Uygulama açıkken bir bildirime dokunulunca [acildi], onay bildirimindeki
   /// bir düğmeye basılınca [karar], widget düğmelerinde [eylem] ('yeni',
-  /// 'ara', 'widgetAyar', 'widgetYenile') çağrılır.
+  /// 'ara', 'widgetAyarDegisti', 'widgetYenile') çağrılır.
   static void dinle({
     required void Function(String oturum) acildi,
     required void Function(String oturum, String rid, String karar) karar,

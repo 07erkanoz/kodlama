@@ -60,7 +60,7 @@ class BildirimYoneticisi {
   Map<String, List<Map<String, dynamic>>> get onaylar => _onaylar;
   final onayDegisti = ValueNotifier<int>(0);
 
-  /// Widget düğmeleri ('yeni', 'ara', 'widgetAyar', 'widgetYenile'); WidgetYoneticisi bağlar.
+  /// Widget düğmeleri ('yeni', 'ara', 'widgetAyarDegisti', 'widgetYenile'); WidgetYoneticisi bağlar.
   void Function(String eylem)? eylem;
 
   /// Akış widget'ından gelen komut; WidgetYoneticisi bağlar.

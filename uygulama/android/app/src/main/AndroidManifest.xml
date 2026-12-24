@@ -177,12 +177,15 @@
             android:theme="@style/KomutPenceresi"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
             android:windowSoftInputMode="adjustResize|stateVisible" />
-        <!-- Widget'ı yerleştirirken/yeniden yapılandırırken: Atölye'yi widget ayarlarında açar. -->
+        <!-- Widget'ın kendi ayar penceresi: üstündeki düğmeden, yerleştirirken ve yeniden yapılandırırken. -->
         <activity
             android:name=".WidgetAyarEtkinligi"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            android:launchMode="singleTop"
+            android:theme="@style/WidgetAyar"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:windowSoftInputMode="adjustResize|stateHidden">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
             </intent-filter>

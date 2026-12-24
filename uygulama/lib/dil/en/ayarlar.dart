@@ -832,6 +832,15 @@ const Map<String, String> enAyarlar = {
   'Boş yerine dokununca ne açılsın?': 'What should tapping an empty area open?',
   'Atölye': 'Atölye',
   'Ana ekrana ekle': 'Add to home screen',
+  'Tür': 'Type',
+  'Ayar düğmesi': 'Settings button',
+  'Widget\'ın üstünde durur; ayarı ana ekrandan açar.':
+      'Sits on the widget; opens its settings on the home screen.',
+  'Yeni: Akış widget\'ı': 'New: Stream widget',
+  'Seçtiğin sohbetin son adımlarını canlı gösterir; widget\'tan hızlı komut gönderirsin.':
+      'Shows the latest steps of the chat you pick, live; send quick commands from the widget.',
+  '{ad} → Akış yap': '{ad} → make it Stream',
+  'Akış widget\'ı ekle': 'Add the Stream widget',
   'Vurgu rengi': 'Accent color',
   'Temanın rengi': 'Theme color',
   'Renk {n}': 'Color {n}',

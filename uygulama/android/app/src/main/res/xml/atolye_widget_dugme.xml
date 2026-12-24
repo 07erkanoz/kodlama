@@ -10,6 +10,7 @@
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/onizleme_dugme"
+    android:previewImage="@drawable/widget_resim_dugme"
     android:previewLayout="@layout/onizleme_dugme"
     android:description="@string/widget_aciklama_dugme"
     android:configure="tr.com.lifeos.atolye.WidgetAyarEtkinligi"

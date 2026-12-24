@@ -10,6 +10,7 @@
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/onizleme_kucuk"
+    android:previewImage="@drawable/widget_resim_kucuk"
     android:previewLayout="@layout/onizleme_kucuk"
     android:description="@string/widget_aciklama"
     android:configure="tr.com.lifeos.atolye.WidgetAyarEtkinligi"

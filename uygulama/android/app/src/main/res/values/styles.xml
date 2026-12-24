@@ -24,4 +24,8 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+    <!-- Widget'ın ayar penceresi: değişiklik arkadaki widget'ta görünsün diye az karartılır. -->
+    <style name="WidgetAyar" parent="@style/KomutPenceresi">
+        <item name="android:backgroundDimAmount">0.15</item>
+    </style>
 </resources>

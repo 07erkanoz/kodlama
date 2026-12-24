@@ -7,7 +7,6 @@ import '../arayuz/ortak.dart';
 import '../arayuz/tema.dart';
 import '../ekran/kullanim_ekrani.dart';
 import '../ekran/oturum_arama.dart';
-import '../ekran/widget_ayarlari.dart';
 import '../ekran/canli_masaustu.dart';
 import '../ekran/terminal_sayfasi.dart';
 import 'kota.dart';
@@ -22,8 +21,7 @@ import '../dil/dil.dart';
 /// Ana ekran widget'ını besler: çalışan ajanlar, bekleyen onaylar, son
 /// oturumlar ve kota. Durum değiştikçe (kısa bir bekleyişle) özet JSON'u
 /// Android tarafına gönderir; widget onu saklayıp çizer (AtolyeWidget.kt).
-/// Widget düğmelerinden gelen "yeni", "ara", "kullanim" ve "widgetAyar" da
-/// burada açılır.
+/// Widget düğmelerinden gelen "yeni", "ara" ve "kullanim" da burada açılır.
 class WidgetYoneticisi {
   WidgetYoneticisi(this.c, this.bildirim, this.gezgin) {
     ornek = this;
@@ -32,6 +30,7 @@ class WidgetYoneticisi {
     bildirim.eylem = _eylem;
     bildirim.komut = komutGonder;
     unawaited(akisSecimi());
+    unawaited(ayarlariAl(c));
     guncelle();
     unawaited(_acilistaEylem());
   }
@@ -45,6 +44,9 @@ class WidgetYoneticisi {
   String _son = '', _sonAkis = '';
   late final akis = WidgetAkisi(c, _akisDegisti);
   Timer? _akisZamani;
+
+  /// Akış değişti: açık duran ayar önizlemesi de yenilensin.
+  final akisYenilendi = ValueNotifier(0);
 
   /// Ana ekrandaki akış widget'larının seçtiği sohbetler.
   Map<int, String?> _secimler = const {};
@@ -68,6 +70,16 @@ class WidgetYoneticisi {
     if (json == _son) return;
     _son = json;
     await Bildirim.widget(json);
+  }
+
+  /// Widget'ın kendi penceresinde değişen ayarlar uygulamanınkine geçer.
+  static Future<void> ayarlariAl(Calisma c) async {
+    if (!Bildirim.destekleniyor) return;
+    final yeni = await Bildirim.widgetAyarAl();
+    if (yeni.isEmpty) return;
+    c.ayarlar.widgetAyarlari = {...c.ayarlar.widgetAyarlari, ...yeni};
+    ornek?.guncelle();
+    ornek?.akisYenilendi.value++; // açık duran ayar sayfası da görsün
   }
 
   // --- akış widget'ı
@@ -103,6 +115,7 @@ class WidgetYoneticisi {
       final json = jsonEncode(akis.json(bildirim.onaylar));
       if (json == _sonAkis) return;
       _sonAkis = json;
+      akisYenilendi.value++;
       unawaited(Bildirim.widgetAkis(json));
     });
   }
@@ -311,6 +324,7 @@ class WidgetYoneticisi {
       return;
     }
     if (e == 'akisSecimi') return akisSecimi();
+    if (e == 'widgetAyarDegisti') return ayarlariAl(c);
     // Uygulama yeni açıldıysa gezgin hazır olana kadar bekle.
     for (var i = 0; i < 40 && gezgin.currentState == null; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -319,18 +333,6 @@ class WidgetYoneticisi {
     if (g == null) return;
     if (e.startsWith('akisKomut:')) {
       return _komutlaAcildi(e.substring('akisKomut:'.length));
-    }
-    if (e.startsWith('widgetAyar')) {
-      final kimlik = int.tryParse(e.split(':').last);
-      g.popUntil((r) => r.isFirst);
-      unawaited(
-        g.push(
-          MaterialPageRoute(
-            builder: (_) => WidgetAyarlari(calisma: c, kimlik: kimlik),
-          ),
-        ),
-      );
-      return;
     }
     switch (e) {
       case 'kullanim':

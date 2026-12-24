@@ -43,13 +43,12 @@ class MainActivity : FlutterActivity() {
     /** Kısayoldan ("Konuş") açıldıysa: Dart açılışta sesi başlatır. */
     private var acilisSes = false
 
-    /** Widget düğmesiyle açıldıysa: "yeni", "ara" ya da "widgetAyar" (Dart bir kez alır). */
+    /** Widget düğmesiyle açıldıysa: "yeni", "ara"… (Dart bir kez alır). */
     private var acilisEylem: String? = null
 
     private fun eylemAdi(niyet: Intent?): String? = when (niyet?.action) {
         AtolyeWidget.YENI -> "yeni"
         AtolyeWidget.ARA -> "ara"
-        AtolyeWidget.AYAR -> "widgetAyar:${niyet?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0) ?: 0}"
         AtolyeWidget.KULLANIM -> "kullanim"
         AtolyeWidget.MASAUSTU -> "masaustu"
         AtolyeWidget.TERMINAL -> "terminal"
@@ -231,6 +230,13 @@ class MainActivity : FlutterActivity() {
                     } catch (e: Exception) {
                         result.error("cizilemedi", e.message, null)
                     }
+                    "widgetTur" -> {
+                        AtolyeWidget.turDegistir(
+                            this@MainActivity, call.argument<Int>("kimlik") ?: 0, call.argument<String>("tur") ?: "",
+                        )
+                        result.success(null)
+                    }
+                    "widgetAyarAl" -> result.success(AtolyeWidget.ayarAl(this@MainActivity))
                     "widgetEkle" -> {
                         // Android 8+: başlatıcının "ana ekrana ekle" sorusu.
                         val yonetici = AppWidgetManager.getInstance(this@MainActivity)

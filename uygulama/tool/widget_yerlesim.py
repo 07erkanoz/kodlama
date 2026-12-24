@@ -18,6 +18,14 @@ SIMGELER = {
                    "M21,16H3V4h18V16z",
     "wi_terminal": "M20,4H4C2.89,4 2,4.9 2,6v12c0,1.1 0.89,2 2,2h16c1.1,0 2,-0.9 2,-2V6C22,4.9 21.11,4 20,4z"
                    "M20,18H4V8h16V18zM18,17h-6v-2h6V17zM7.5,17l-1.41,-1.41L8.67,13l-2.59,-2.59L7.5,9l4,4L7.5,17z",
+    "wi_ayar": "M19.14,12.94c0.04,-0.3 0.06,-0.61 0.06,-0.94c0,-0.32 -0.02,-0.64 -0.07,-0.94l2.03,-1.58c0.18,-0.14 0.23,-0.41 "
+               "0.12,-0.61l-1.92,-3.32c-0.12,-0.22 -0.37,-0.29 -0.59,-0.22l-2.39,0.96c-0.5,-0.38 -1.03,-0.7 -1.62,-0.94L14.4,2.81"
+               "c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41h-3.84c-0.24,0 -0.43,0.17 -0.47,0.41L9.25,5.35C8.66,5.59 8.12,5.92 7.63,6.29"
+               "L5.24,5.33c-0.22,-0.08 -0.47,0 -0.59,0.22L2.74,8.87C2.62,9.08 2.66,9.34 2.86,9.48l2.03,1.58C4.84,11.36 4.8,11.69 "
+               "4.8,12s0.02,0.64 0.07,0.94l-2.03,1.58c-0.18,0.14 -0.23,0.41 -0.12,0.61l1.92,3.32c0.12,0.22 0.37,0.29 0.59,0.22"
+               "l2.39,-0.96c0.5,0.38 1.03,0.7 1.62,0.94l0.36,2.54c0.05,0.24 0.24,0.41 0.48,0.41h3.84c0.24,0 0.44,-0.17 0.47,-0.41"
+               "l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,-3.32c0.12,-0.22 0.07,-0.47 "
+               "-0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 3.6,-3.6s3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z",
     "wi_kota": "M5,9.2h3V19H5zM10.6,5h2.8v14h-2.8zM16.2,13H19v6h-2.8z",
     # akış widget'ı
     "wi_kalem": "M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c0.39,-0.39 0.39,-1.02 0,-1.41l-2.34,-2.34"
@@ -80,6 +88,9 @@ def govde(id_kap, yon):
     return cerceve([
         resim("arka", "widget_arka_20", "match_parent", "match_parent", "#14141C", 'android:scaleType="fitXY"'),
         kap(yon, id_kap[1], y="match_parent", id_=id_kap[0], ek='android:padding="14dp" ' + (ORTA if yon == "horizontal" else "")),
+        # Başlığı olmayan görünümlerde ayar düğmesi köşede durur.
+        cerceve([resim("ayar_kose_simge", "wi_ayar", "16dp", "16dp", YAZI2, 'android:layout_gravity="center"')],
+                "40dp", "40dp", "ayar_kose", 'android:layout_gravity="top|end" android:visibility="gone"'),
     ], y="match_parent", id_="kok")
 
 
@@ -91,6 +102,8 @@ def baslik(alt="· 2"):
         resim("nokta", "widget_nokta", "8dp", "8dp", "#5DCAA5"),
         cerceve([resim("yenile_simge", "wi_yenile", "16dp", "16dp", YAZI2, 'android:layout_gravity="center_vertical|end"')],
                 "32dp", "match_parent", "yenile"),
+        cerceve([resim("ayar_simge", "wi_ayar", "16dp", "16dp", YAZI2, 'android:layout_gravity="center_vertical|end"')],
+                "32dp", "match_parent", "ayar"),
     ], y="24dp", ek=ORTA)
 
 
@@ -204,6 +217,7 @@ def akis_ust(ad="", alt=""):
         kare("sag", "wi_sag", 'android:layout_marginStart="6dp" android:visibility="gone"'),
         kare("bir", "wi_dur", 'android:layout_marginStart="6dp" android:visibility="gone"'),
         kare("iki", "wi_ac", 'android:layout_marginStart="6dp"'),
+        kare("ayar", "wi_ayar", 'android:layout_marginStart="6dp" android:visibility="gone"'),
     ], y="wrap_content", ek=f'{ORTA} android:minHeight="38dp"')
 
 
