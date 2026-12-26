@@ -20,6 +20,7 @@ import '../arayuz/yanki/yanki_paneli.dart';
 import '../model/calisma.dart';
 import '../model/sesli_konusma.dart';
 import '../model/sohbet.dart';
+import '../servis/indirme.dart';
 import '../servis/kopru_istemci.dart' show KopruHatasi;
 import '../servis/pano.dart';
 import '../servis/yerel_dosya.dart';
@@ -1465,7 +1466,10 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
           builder: (_) => OnizlemeSayfasi(calisma: widget.calisma, yol: yol),
         ),
       ),
-      resimAdresi: (yol) => widget.calisma.istemci.dosyaAdresi(yol),
+      resim: (yol) => kopruResmi(
+        widget.calisma.dosyaAnahtari(yol),
+        widget.calisma.dosyaAdresi(yol),
+      ),
       duzenle: _duzenle,
       yenidenGonder: _yenidenGonder,
     ),
@@ -1978,13 +1982,13 @@ class _KullaniciBalonu extends StatelessWidget {
     required this.dosyaAc,
     required this.duzenle,
     required this.yenidenGonder,
-    this.resimAdresi,
+    this.resim,
   });
   final KullaniciOge oge;
   final void Function(String) dosyaAc;
 
   /// Resim ekinin köprüdeki adresi (balonda küçük resim için).
-  final Uri Function(String)? resimAdresi;
+  final ImageProvider Function(String)? resim;
 
   static final _resimUzantisi = RegExp(
     r'\.(png|jpe?g|gif|webp|bmp)$',
@@ -2097,17 +2101,16 @@ class _KullaniciBalonu extends StatelessWidget {
                   alignment: WrapAlignment.end,
                   children: [
                     for (final e in oge.ekler)
-                      if (resimAdresi != null && _resimUzantisi.hasMatch(e))
+                      if (resim != null && _resimUzantisi.hasMatch(e))
                         GestureDetector(
                           onTap: () => dosyaAc(e),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(10),
-                            child: Image.network(
-                              resimAdresi!(e).toString(),
+                            child: Image(
+                              image: ResizeImage(resim!(e), width: 420),
                               height: 140,
                               width: 140,
                               fit: BoxFit.cover,
-                              cacheWidth: 420,
                               errorBuilder: (_, _, _) => Container(
                                 width: 140,
                                 height: 140,

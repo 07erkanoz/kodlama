@@ -110,12 +110,24 @@ abstract final class Bildirim {
   static Future<String?> acilisEylem() => _cagir<String>('acilisEylem');
 
   /// Ana ekran widget'ının göstereceği anlık durum (AtolyeWidget.kt okur).
-  static Future<void> widget(String json) =>
-      _cagir<void>('widget', {'json': json});
+  /// Widget'a ulaştı mı ([widgetAkis] da).
+  static Future<bool> widget(String json) => _ulasti('widget', {'json': json});
 
   /// Akış widget'larının gösterdiği sohbetlerin son adımları.
-  static Future<void> widgetAkis(String json) =>
-      _cagir<void>('widgetAkis', {'json': json});
+  static Future<bool> widgetAkis(String json) =>
+      _ulasti('widgetAkis', {'json': json});
+
+  static Future<bool> _ulasti(String yontem, Object args) async {
+    if (!kanalVar) return false;
+    try {
+      await _kanal.invokeMethod<void>(yontem, args);
+      return true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 
   /// Ana ekrandaki Atölye widget'ları: {kimlik, tur, gen, yuk} (dp); akış
   /// widget'ında seçilen sohbet de ({oturum}).

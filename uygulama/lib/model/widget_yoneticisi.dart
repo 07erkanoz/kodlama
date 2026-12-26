@@ -69,7 +69,26 @@ class WidgetYoneticisi {
     );
     if (json == _son) return;
     _son = json;
-    await Bildirim.widget(json);
+    if (await Bildirim.widget(json)) {
+      _deneme = 0;
+    } else if (_son == json) {
+      _son = ''; // ulaşmadı: gitti sayılmaz
+      _yenidenDene();
+    }
+  }
+
+  int _deneme = 0;
+  Timer? _tekrar;
+
+  /// Widget'a yazılamayan özet, araya yeni değişiklik girmese de yeniden gider
+  /// (2, 4, 8… sn; en çok beş kez).
+  void _yenidenDene() {
+    if (_deneme >= 5) return;
+    _tekrar?.cancel();
+    _tekrar = Timer(Duration(seconds: 2 << _deneme++), () {
+      _akisDegisti();
+      guncelle();
+    });
   }
 
   /// Widget'ın kendi penceresinde değişen ayarlar uygulamanınkine geçer.
@@ -110,13 +129,16 @@ class WidgetYoneticisi {
   /// Yazı akarken olaylar çok sık gelir: widget saniyede en çok bir kez çizilir.
   void _akisDegisti() {
     if (_secimler.isEmpty) return;
-    _akisZamani ??= Timer(const Duration(seconds: 1), () {
+    _akisZamani ??= Timer(const Duration(seconds: 1), () async {
       _akisZamani = null;
       final json = jsonEncode(akis.json(bildirim.onaylar));
       if (json == _sonAkis) return;
       _sonAkis = json;
       akisYenilendi.value++;
-      unawaited(Bildirim.widgetAkis(json));
+      if (!await Bildirim.widgetAkis(json) && _sonAkis == json) {
+        _sonAkis = '';
+        _yenidenDene();
+      }
     });
   }
 
@@ -127,11 +149,15 @@ class WidgetYoneticisi {
       return tx('Köprüye bağlı değil');
     }
     try {
-      await c.istemci.iste(metin == null ? 'durdur' : 'gonder', {
-        'oturum': oturum,
-        'metin': ?metin,
-        if (metin != null) 'ekler': const <String>[],
-      });
+      if (metin == null) {
+        await c.istemci.iste('durdur', {'oturum': oturum});
+      } else {
+        await c.istemci.mesajGonder({
+          'oturum': oturum,
+          'metin': metin,
+          'ekler': const <String>[],
+        });
+      }
       return null;
     } catch (e) {
       return '$e';

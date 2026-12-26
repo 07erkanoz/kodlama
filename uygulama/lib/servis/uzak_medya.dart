@@ -26,12 +26,17 @@ class UzakMedya {
         'yukseklik': yukseklik,
       }))!;
 
-  static Future<void> videoKare(int doku, Uint8List veri, bool anahtar) =>
-      _kanal.invokeMethod('videoKare', {
+  /// Kareyi çözücüye verir; çözücüyü bekleyen kare sayısını döner.
+  static Future<int> videoKare(int doku, Uint8List veri, bool anahtar) async =>
+      await _kanal.invokeMethod<int>('videoKare', {
         'doku': doku,
         'veri': veri,
         'anahtar': anahtar,
-      });
+      }) ??
+      0;
+
+  static Future<int> videoBekleyen(int doku) async =>
+      await _kanal.invokeMethod<int>('videoBekleyen', {'doku': doku}) ?? 0;
 
   static Future<void> videoKapat(int doku) =>
       _kanal.invokeMethod('videoKapat', {'doku': doku});

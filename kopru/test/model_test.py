@@ -15,6 +15,11 @@ os.environ["ATOLYE_EV"], os.environ["ATOLYE_KOK"], os.environ["CLAUDE_CONFIG_DIR
 os.environ.pop("ANTHROPIC_MODEL", None)
 (G / "ev" / "kayit").mkdir(parents=True)
 (G / "kok").mkdir()
+(G / "bin").mkdir()
+for ajan, surum in (("claude", "2.1.354 (Claude Code)"), ("codex", "codex-cli 1.0.0")):  # kurulu görünsünler
+    (G / "bin" / ajan).write_text(f"#!/bin/sh\necho '{surum}'\n")
+    (G / "bin" / ajan).chmod(0o755)
+os.environ["PATH"] = f"{G / 'bin'}:{os.environ['PATH']}"
 spec = importlib.util.spec_from_file_location("atolye_kopru", Path(__file__).resolve().parent.parent / "atolye_kopru.py")
 k = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(k)

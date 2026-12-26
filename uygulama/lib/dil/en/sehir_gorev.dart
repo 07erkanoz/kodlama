@@ -269,6 +269,7 @@ const Map<String, String> enSehirGorev = {
   'Gemini sesi açılamadı: {e}': 'Could not open the Gemini voice: {e}',
   'bağlantı kapandı ({k})': 'connection closed ({k})',
   'istek boş': 'empty request',
+  'Bu iş zaten yapılıyor; bitince bildirilecek.': 'This task is already being done; you will be told when it finishes.',
   'Ajan önceki işi yapıyor; bu iş sıraya alındı.':
       'The agent is busy with the previous task; this one is queued.',
   'İş ajana verildi; bitince bildirilecek.':

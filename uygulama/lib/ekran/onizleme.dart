@@ -13,6 +13,7 @@ import '../arayuz/ortak.dart';
 import '../model/calisma.dart';
 import '../model/sohbet.dart';
 import 'teslim_karti.dart';
+import '../servis/indirme.dart';
 import '../servis/dosya_disari.dart';
 import '../dil/dil.dart';
 import 'tasarim_onizleme.dart';
@@ -109,7 +110,7 @@ class Onizleme extends StatelessWidget {
             padding: const EdgeInsets.all(16),
             child: TeslimKarti(
               oge: TeslimOge(
-                id: 'dosya-$yol',
+                id: calisma.dosyaAnahtari(yol),
                 ad: yol.yolAdi,
                 boyut: 0,
                 aciklama: '',
@@ -129,8 +130,11 @@ class Onizleme extends StatelessWidget {
       return InteractiveViewer(
         maxScale: 8,
         child: Center(
-          child: Image.network(
-            adres.toString(),
+          child: Image(
+            image: kopruResmi(
+              calisma.dosyaAnahtari(yol),
+              calisma.dosyaAdresi(yol),
+            ),
             errorBuilder: (_, e, _) => _Bilgi(
               simge: Icons.broken_image_outlined,
               metin: tx('Resim açılamadı: {e}', {'e': e}),
@@ -716,12 +720,20 @@ List<Widget> _disariDugmeleri(BuildContext context, Calisma c, String yol) {
     IconButton(
       tooltip: tx('Başka uygulamada aç'),
       onPressed: () =>
-          dene(() => baskaUygulamadaAc(c.istemci.dosyaAdresi(yol), ad)),
+          dene(
+            () => baskaUygulamadaAc(
+              c.dosyaAdresi(yol),
+              ad,
+              anahtar: c.dosyaAnahtari(yol),
+            ),
+          ),
       icon: const Icon(Icons.open_in_new),
     ),
     IconButton(
       tooltip: tx('Paylaş'),
-      onPressed: () => dene(() => paylas(c.istemci.dosyaAdresi(yol), ad)),
+      onPressed: () => dene(
+        () => paylas(c.dosyaAdresi(yol), ad, anahtar: c.dosyaAnahtari(yol)),
+      ),
       icon: const Icon(Icons.ios_share),
     ),
   ];

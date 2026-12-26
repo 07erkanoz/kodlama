@@ -78,10 +78,7 @@ const Map<String, String> enKurulum = {
   'Kurulamadı: {e}': 'Couldn\'t install: {e}',
   'İndirilen APK doğrulanamadı (SHA-256 eşleşmedi)':
       'Couldn\'t verify the downloaded APK (SHA-256 mismatch)',
-  'APK alınamadı ({k})': 'Couldn\'t fetch the APK ({k})',
   'bağlantı erken kapandı ({a} / {b})': 'connection closed early ({a} / {b})',
-  'indirme {n} denemede tamamlanamadı ({mb} MB alındı): {e}':
-      'download didn\'t complete after {n} attempts ({mb} MB received): {e}',
   'Güncelleme yalnızca Android\'de kurulabilir':
       'Updates can only be installed on Android',
   'Python sanal ortamı kurulamadı (python3 kurulu mu?): {e}': 'Couldn\'t create a Python virtual environment (is python3 installed?): {e}',

@@ -247,6 +247,49 @@ void main() {
 
   const genelYetenek = {...yeni, 'ses_genel'};
 
+  test('aynı iş ikinci kez verilmez, sesin harcaması bildirilir', () async {
+    final (c, kopru, s, live) = await kur();
+    await c.sesiBaslat(s);
+    await konus(s, live);
+    await live.cagir('ise_ver', {'istek': 'Testleri çalıştır.'});
+    final y = await live.cagir('ise_ver', {
+      'istek': 'testleri  çalıştır',
+    }, id: 'c2');
+    expect(y['sonuc'], contains('zaten yapılıyor'));
+    await live.cagir('ise_ver', {'istek': 'Sürüm notunu yaz'}, id: 'c3');
+    final z = await live.cagir('ise_ver', {
+      'istek': 'sürüm notunu yaz!',
+    }, id: 'c4');
+    expect(z['sonuc'], contains('zaten yapılıyor'));
+    expect(kopru.hepsi('gonder'), hasLength(1));
+
+    // Sayılar tur içinde birikerek gelir: sonuncusu bir kez bildirilir
+    live
+      ..yolla({
+        'usageMetadata': {'promptTokenCount': 900, 'responseTokenCount': 10},
+      })
+      ..yolla({
+        'serverContent': {'turnComplete': true},
+        'usageMetadata': {
+          'promptTokenCount': 1000,
+          'cachedContentTokenCount': 400,
+          'responseTokenCount': 50,
+          'thoughtsTokenCount': 5,
+        },
+      });
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final h = kopru.hepsi('ses_kullanim').single;
+    expect(h['jeton'], 1055);
+    expect(h['jetonlar'], {
+      'giris': 600,
+      'onbellek_okuma': 400,
+      'cikis': 50,
+      'akil': 5,
+    });
+    await s.ses.bitir();
+    expect(kopru.hepsi('ses_kullanim'), hasLength(1));
+  }, timeout: sinir);
+
   test('site elindeki cihazda açılır, müzik tuşu burada basılır', () async {
     final acilan = <String>[], tuslar = <String>[];
     final (eskiAc, eskiTus) = (SesliKonusma.adresAc, SesliKonusma.medyaTusu);

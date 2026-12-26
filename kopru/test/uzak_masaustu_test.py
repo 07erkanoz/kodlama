@@ -85,7 +85,8 @@ async def genel():
     k.lifeos_ekrani = lambda: None
     k.ekran_destegi = lambda: "windows"
     o = object.__new__(k.Kopru)
-    o.oturumlar, o._ws_cihaz = {}, {}
+    o.oturumlar, o._ws_cihaz, o._genel_akislar, o._canli_girdi = {}, {}, {}, {}
+    o._girdi_kilidi = asyncio.Lock()
 
     async def hata(op, **m):
         try:

@@ -14,6 +14,7 @@ class UzakAkis {
     required this.en,
     required this.video,
     this.bilet = 12,
+    this.eksikSure = const Duration(seconds: 4),
   });
 
   final Future<Map<String, dynamic>> Function(String op, Map<String, dynamic> a)
@@ -26,6 +27,11 @@ class UzakAkis {
   final int Function() en;
   final bool Function() video;
   final int bilet;
+
+  /// Aradaki yanıt bu sürede gelmezse kaybolmuştur: akış biter, açan yeniden
+  /// başlatır ve bütün ekran baştan gelir. Beklense görüntü donardı.
+  final Duration eksikSure;
+  Timer? _eksik;
 
   /// Hattın son bilinen hızı (bayt/sn): sonraki açılışta ilk görüntü buna göre.
   static int _hiz = 0;
@@ -40,6 +46,9 @@ class UzakAkis {
   int _alinan = 0, _islenen = 0;
   bool _isleniyor = false;
   final _sira = <Map<String, dynamic>>[];
+
+  /// Her işlenen grupta ve akış biterken tamamlanır. Biletler yalnız bunu
+  /// bekler: akış boyu yaşayan [_bitti] her yanıtta bir dinleyici biriktirirdi.
   var _islendi = Completer<void>();
 
   /// Görüntü gelmeye başladı.
@@ -79,8 +88,16 @@ class UzakAkis {
 
   void dur() {
     if (_bitti.isCompleted) return;
+    _eksik?.cancel();
     _bitti.complete();
+    _uyandir();
     _yolla();
+  }
+
+  void _uyandir() {
+    final eski = _islendi;
+    _islendi = Completer<void>();
+    eski.complete();
   }
 
   void _yolla() => unawaited(
@@ -91,9 +108,11 @@ class UzakAkis {
 
   void _dustu(Object e, StackTrace s) {
     if (_bitti.isCompleted) return;
+    _eksik?.cancel();
     _bitti.completeError(e, s);
     // Başlatma hâlâ yanıt bekliyorsa bu hatayı dinleyen yoktur.
     _bitti.future.ignore();
+    _uyandir();
     _yolla();
   }
 
@@ -115,10 +134,12 @@ class UzakAkis {
         while (_erken.containsKey(_alinan + 1)) {
           _sira.add(_erken.remove(++_alinan)!);
         }
+        _eksik?.cancel();
+        _eksik = _erken.isEmpty ? null : Timer(eksikSure, dur);
         if (!_isleniyor) unawaited(_bosalt());
         // Bilet görüntü ekrana konunca yenilenir: telefon yetişemezse bilgisayar da yavaşlar.
         while (_islenen < s && !_bitti.isCompleted) {
-          await Future.any([_islendi.future, _bitti.future]);
+          await _islendi.future;
         }
       } catch (e, s) {
         return _dustu(e, s);
@@ -134,9 +155,7 @@ class UzakAkis {
         await isle(_sira.sublist(0, n));
         _sira.removeRange(0, n);
         _islenen += n;
-        final eski = _islendi;
-        _islendi = Completer<void>();
-        eski.complete();
+        _uyandir();
       }
     } catch (e, s) {
       _dustu(e, s);

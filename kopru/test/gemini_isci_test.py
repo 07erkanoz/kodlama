@@ -167,6 +167,22 @@ async def main():
     assert m[1]["effortlar"] == ["low", "medium", "high", "xhigh"] and m[3]["effortlar"] == [], m
     assert [x["id"] for x in m if x["varsayilan"]] == ["gemini-flash-latest"]
 
+    # aynı adımı aynı sonuçla yineleyen model: üçüncüde uyarılır, sürerse tur durur; farklı adım sayacı sıfırlar
+    dongu = [[cagri("Read", file_path="oku.txt")] for _ in range(k.GEMINI_BOSUNA + 1)]
+    e = await yolla(o, "döngü", *dongu)
+    assert "yineleyip" in son("bitti", e)[-1]["hata"] and len(ISTEKLER) == k.GEMINI_BOSUNA + 1, son("bitti", e)
+    cikti = [json.dumps(sonuclar(i), ensure_ascii=False) for i in range(1, len(ISTEKLER))]
+    assert "exact call" not in cikti[1] and "exact call 3 times" in cikti[2], cikti[:3]
+    e = await yolla(o, "iki dosya", *[[cagri("Read", file_path=("oku.txt", "AGENTS.md")[i % 2], offset=i // 2 + 1)]
+                                      for i in range(k.GEMINI_BOSUNA + 3)], [{"text": "bitti"}])
+    assert not son("bitti", e)[-1]["hata"], son("bitti", e)
+    # diskten açılan uzun konuşmanın boyu ilk istekten önce bilinir
+    await o._kaydet()
+    o._yuklendi, o.icerik, o._girdi_jetonu = False, [], 0
+    o._yukle()
+    assert o.icerik and o._girdi_jetonu > 100, o._girdi_jetonu
+    o.icerik, o._girdi_jetonu = [], 0
+
     # döngü: okur, düzenler, imza ve kimlik geri gider, düşünce ve metin akar
     e = await yolla(o, "ikiyi değiştir",
                     [{"text": "bakıyorum", "thought": True}, cagri("Read", "IMZA1", file_path="oku.txt"),

@@ -70,6 +70,9 @@ class _GeminiSes {
   /// Ajana verilmiş, sonucu beklenen iş var mı; ajan meşgulken gelenler sırada.
   bool _isBekleniyor = false;
   final _sira = <String>[];
+
+  /// Ajanın şu an yaptığı, sesle verilmiş iş.
+  String? _surenIs;
   String _sonMetin = '';
   bool _kapandi = false;
 
@@ -549,6 +552,7 @@ class _GeminiSes {
     final ws = _ws;
     _ws = null;
     _hazir = null;
+    _kullanimiBildir();
     if (ws != null) unawaited(ws.close(1000));
     _kapi?.sifirla();
     _yanitBekleniyor = _soruGitti = null;
@@ -622,6 +626,7 @@ class _GeminiSes {
       final t = '${s['newHandle'] ?? ''}';
       _tutamak = s['resumable'] == true && t.isNotEmpty ? t : null;
     }
+    if (m['usageMetadata'] case final Map u) _kullanim(u);
     if (m['serverContent'] case final Map sc) {
       _icerik(sc.cast<String, dynamic>());
     }
@@ -639,6 +644,46 @@ class _GeminiSes {
       // söz kaldığı yerden sürer.
       _yenilenecek = true;
     }
+  }
+
+  // --- harcama: Gemini Live sayıları her turda birikerek gelir
+
+  Map<String, int> _harcanan = const {};
+  DateTime? _turBasi;
+
+  void _kullanim(Map u) {
+    int s(String a) => (u[a] as num?)?.toInt() ?? 0;
+    _turBasi ??= DateTime.now();
+    final giris = s('promptTokenCount') + s('toolUsePromptTokenCount');
+    final onbellek = math.min(s('cachedContentTokenCount'), giris);
+    final yeni = {
+      'giris': giris - onbellek,
+      'onbellek_okuma': onbellek,
+      'cikis': s('responseTokenCount'),
+      'akil': s('thoughtsTokenCount'),
+    };
+    int toplam(Map<String, int> m) => m.values.fold(0, (a, b) => a + b);
+    if (toplam(yeni) >= toplam(_harcanan)) _harcanan = yeni;
+  }
+
+  void _kullanimiBildir() {
+    final h = _harcanan, bas = _turBasi;
+    _harcanan = const {};
+    _turBasi = null;
+    final toplam = h.values.fold(0, (a, b) => a + b);
+    if (toplam == 0) return;
+    unawaited(
+      k.istemci
+          .iste('ses_kullanim', {
+            'oturum': k.oturum,
+            'jeton': toplam,
+            'sure': bas == null
+                ? 0
+                : DateTime.now().difference(bas).inMilliseconds,
+            'jetonlar': h,
+          })
+          .then((_) {}, onError: (Object _) {}), // eski köprü bilmez
+    );
   }
 
   void _icerik(Map<String, dynamic> sc) {
@@ -672,6 +717,7 @@ class _GeminiSes {
       unawaited(_hoparlor.sustur());
     }
     if (sc['turnComplete'] == true) {
+      _kullanimiBildir();
       _yenidenBaglanma = 0;
       _soruGitti = null;
       _kullaniciSozuBitti();
@@ -822,7 +868,14 @@ class _GeminiSes {
         case 'ise_ver':
           final istek = '${args['istek'] ?? ''}'.trim();
           if (istek.isEmpty) throw StateError(tx('istek boş'));
-          if (k.ajanCalisiyor() || _isBekleniyor) {
+          final iz = _istekIzi(istek);
+          if ((_isBekleniyor && _surenIs == iz) ||
+              _sira.any((s) => _istekIzi(s) == iz)) {
+            // Gemini aynı işi ikinci kez verdi (söz kesildi, bağlantı yenilendi)
+            sonuc = {
+              'sonuc': tx('Bu iş zaten yapılıyor; bitince bildirilecek.'),
+            };
+          } else if (k.ajanCalisiyor() || _isBekleniyor) {
             _sira.add(istek);
             sonuc = {
               'sonuc': tx('Ajan önceki işi yapıyor; bu iş sıraya alındı.'),
@@ -894,11 +947,17 @@ class _GeminiSes {
     });
   }
 
+  static String _istekIzi(String s) => s
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+      .trim();
+
   Future<void> _isVer(String istek) async {
     final ver = k.isVer;
     if (ver == null) throw StateError(tx('Bu sohbete sesle iş verilemiyor.'));
     _sonMetin = '';
     _isBekleniyor = true;
+    _surenIs = _istekIzi(istek);
     try {
       await ver(istek);
     } catch (_) {

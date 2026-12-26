@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import '../arayuz/ortak.dart';
+import '../arayuz/tema.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
 import 'oturum_listesi.dart' show KotaSinirlari;
@@ -17,7 +18,29 @@ class KullanimEkrani extends StatefulWidget {
   State<KullanimEkrani> createState() => _KullanimEkraniState();
 }
 
-const _ajanlar = ['claude', 'codex'];
+/// Verisi olan ajanlar, hep aynı sırayla.
+List<String> _ajanlariBul(List<Map<String, dynamic>> gunler) {
+  const sira = ['claude', 'codex', 'gemini', 'opencode', 'agy'];
+  final var_ = {
+    for (final g in gunler)
+      for (final e in g.entries)
+        if (e.value is Map) e.key,
+  };
+  if (var_.isEmpty) return const ['claude', 'codex'];
+  return [
+    ...sira.where(var_.contains),
+    ...var_.where((a) => !sira.contains(a)),
+  ];
+}
+
+/// Ajanın bildirdiği jeton. Bildirmediği tur sıfır harcamış sayılmaz.
+String _jetonYazi(num jeton, num bilinmeyen, num tur) => tur == 0
+    ? '0'
+    : jeton == 0
+    ? tx('bilinmiyor')
+    : bilinmeyen > 0
+    ? '≥ ${_kisaSayi(jeton)}'
+    : _kisaSayi(jeton);
 
 class _KullanimEkraniState extends State<KullanimEkrani> {
   late Future<Map<String, dynamic>> _veri = _yukle();
@@ -55,6 +78,11 @@ class _KullanimEkraniState extends State<KullanimEkrani> {
           final gunler = [
             for (final g in d['gunler'] as List)
               (g as Map).cast<String, dynamic>(),
+          ];
+          final ajanlar = _ajanlariBul(gunler);
+          final isler = [
+            for (final i in (d['isler'] as List?) ?? const [])
+              (i as Map).cast<String, dynamic>(),
           ];
           return ListView(
             padding: const EdgeInsets.all(16),
@@ -100,27 +128,36 @@ class _KullanimEkraniState extends State<KullanimEkrani> {
                 ),
               ),
               const SizedBox(height: 12),
-              _Grafik(gunler: gunler, olcu: _olcu),
+              _Grafik(gunler: gunler, ajanlar: ajanlar, olcu: _olcu),
               const SizedBox(height: 8),
-              Row(
+              Wrap(
+                spacing: 12,
+                runSpacing: 4,
                 children: [
-                  for (final a in _ajanlar) ...[
-                    Container(
-                      width: 10,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: _renk(a, r),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
+                  for (final a in ajanlar)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: Tema.ajanRengi(a),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(ajanAdi(a), style: t.textTheme.labelSmall),
+                      ],
                     ),
-                    const SizedBox(width: 4),
-                    Text(ajanAdi(a), style: t.textTheme.labelSmall),
-                    const SizedBox(width: 12),
-                  ],
                 ],
               ),
               const SizedBox(height: 20),
-              _Toplamlar(gunler: gunler),
+              if (isler.isNotEmpty) ...[
+                _Isler(isler: isler),
+                const SizedBox(height: 20),
+              ],
+              _Toplamlar(gunler: gunler, ajanlar: ajanlar),
             ],
           );
         },
@@ -128,9 +165,6 @@ class _KullanimEkraniState extends State<KullanimEkrani> {
     );
   }
 }
-
-Color _renk(String ajan, ColorScheme r) =>
-    ajan == 'claude' ? const Color(0xFFD97757) : r.primary;
 
 num _deger(Map? a, String olcu) => switch (olcu) {
   'tur' => (a?['tur'] as num?) ?? 0,
@@ -144,11 +178,24 @@ String _kisaSayi(num n) => n >= 1e6
     ? tx('{n}B', {'n': (n / 1e3).toStringAsFixed(n >= 1e4 ? 0 : 1)})
     : n.toStringAsFixed(n is int || n >= 10 ? 0 : 1);
 
-/// Günlük yığılmış çubuklar (Claude + Codex).
+/// Günlük yığılmış çubuklar (ajan başına bir renk).
 class _Grafik extends StatelessWidget {
-  const _Grafik({required this.gunler, required this.olcu});
+  const _Grafik({
+    required this.gunler,
+    required this.ajanlar,
+    required this.olcu,
+  });
+  final List<String> ajanlar;
   final List<Map<String, dynamic>> gunler;
   final String olcu;
+
+  String _yazi(Map? a, num deger) => olcu == 'jeton'
+      ? _jetonYazi(
+          deger,
+          (a?['bilinmeyen'] as num?) ?? 0,
+          (a?['tur'] as num?) ?? 0,
+        )
+      : _kisaSayi(deger);
 
   @override
   Widget build(BuildContext context) {
@@ -164,7 +211,7 @@ class _Grafik extends StatelessWidget {
     final bul = {for (final g in gunler) g['gun'] as String: g};
     final degerler = [
       for (final g in gunListesi)
-        [for (final a in _ajanlar) _deger(bul[anahtar(g)]?[a] as Map?, olcu)],
+        [for (final a in ajanlar) _deger(bul[anahtar(g)]?[a] as Map?, olcu)],
     ];
     final enBuyuk = degerler
         .map((x) => x.fold<num>(0, (a, b) => a + b))
@@ -180,19 +227,19 @@ class _Grafik extends StatelessWidget {
               child: Tooltip(
                 message:
                     '${gunListesi[i].day}.${gunListesi[i].month} · '
-                    '${[for (var j = 0; j < _ajanlar.length; j++) '${ajanAdi(_ajanlar[j])}: ${_kisaSayi(degerler[i][j])}'].join(' · ')}',
+                    '${[for (var j = 0; j < ajanlar.length; j++) '${ajanAdi(ajanlar[j])}: ${_yazi(bul[anahtar(gunListesi[i])]?[ajanlar[j]] as Map?, degerler[i][j])}'].join(' · ')}',
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      for (var j = _ajanlar.length - 1; j >= 0; j--)
+                      for (var j = ajanlar.length - 1; j >= 0; j--)
                         Container(
                           height: enBuyuk == 0
                               ? 0
                               : yukseklik * degerler[i][j] / enBuyuk,
                           decoration: BoxDecoration(
-                            color: _renk(_ajanlar[j], r),
+                            color: Tema.ajanRengi(ajanlar[j]),
                             borderRadius: BorderRadius.circular(2),
                           ),
                         ),
@@ -231,10 +278,120 @@ Map<String, String> get _roller => {
   'inceleme': tx('İnceleme'),
   'yan': tx('Yan oturum'),
   'yanki': 'Yankı',
+  'ses': tx('Sesli konuşma'),
 };
 
+/// En çok harcayan sohbetler: jeton asıl işe mi, incelemeye mi, sese mi gitti.
+class _Isler extends StatefulWidget {
+  const _Isler({required this.isler});
+  final List<Map<String, dynamic>> isler;
+
+  @override
+  State<_Isler> createState() => _IslerState();
+}
+
+class _IslerState extends State<_Isler> {
+  bool _hepsi = false;
+  static const _ilk = 6;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final r = t.colorScheme;
+    final soluk = t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant);
+    final turler = {
+      ..._roller,
+      'yeniden': tx('Yeniden deneme'),
+      'ozet': tx('Konuşma özeti'),
+    };
+    num sayi(Map m, String a) => (m[a] as num?) ?? 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          tx('En çok harcayan işler · 30 gün'),
+          style: t.textTheme.titleSmall,
+        ),
+        for (final i in _hepsi ? widget.isler : widget.isler.take(_ilk))
+          () {
+            final dagilim = (i['turler'] as Map? ?? const {});
+            final parcalar = [
+              for (final e in turler.entries)
+                if (dagilim[e.key] case final Map x)
+                  '${e.value} ${_jetonYazi(sayi(x, 'jeton'), sayi(x, 'bilinmeyen'), 1)}',
+            ];
+            final baslik = '${i['baslik'] ?? ''}'.trim();
+            final maliyet = i['maliyet'] as num?;
+            return Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          i['id'] == ''
+                              ? tx('Silinen sohbetler')
+                              : baslik.isEmpty
+                              ? tx('Adsız sohbet')
+                              : baslik,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.textTheme.bodyMedium,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        [
+                          _jetonYazi(
+                            sayi(i, 'jeton'),
+                            sayi(i, 'bilinmeyen'),
+                            1,
+                          ),
+                          if (maliyet != null && maliyet > 0)
+                            '\$${maliyet.toStringAsFixed(2)}',
+                        ].join(' · '),
+                        style: t.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    [
+                      ((i['ajanlar'] as List?) ?? const [])
+                          .map((a) => ajanAdi('$a'))
+                          .join(', '),
+                      ...parcalar,
+                      if (sayi(i, 'yeni') > 0)
+                        tx('önbellek dışı {n}', {
+                          'n': _kisaSayi(sayi(i, 'yeni')),
+                        }),
+                    ].join(' · '),
+                    style: soluk,
+                  ),
+                ],
+              ),
+            );
+          }(),
+        if (widget.isler.length > _ilk)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: () => setState(() => _hepsi = !_hepsi),
+              child: Text(_hepsi ? tx('Daha az göster') : tx('Hepsini göster')),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _Toplamlar extends StatelessWidget {
-  const _Toplamlar({required this.gunler});
+  const _Toplamlar({required this.gunler, required this.ajanlar});
+  final List<String> ajanlar;
   final List<Map<String, dynamic>> gunler;
 
   Map<String, num> _topla(String ajan, int gun) {
@@ -244,6 +401,7 @@ class _Toplamlar extends StatelessWidget {
       'jeton': 0,
       'sure': 0,
       'maliyet': 0,
+      'bilinmeyen': 0,
       for (final k in _parcalar.keys) k: 0,
     };
     for (final g in gunler) {
@@ -296,7 +454,7 @@ class _Toplamlar extends StatelessWidget {
               ],
             ),
             for (final gun in [7, 30])
-              for (final a in _ajanlar)
+              for (final a in ajanlar)
                 () {
                   final x = _topla(a, gun);
                   final dk = (x['sure']! / 60000).round();
@@ -306,7 +464,9 @@ class _Toplamlar extends StatelessWidget {
                         tx('{ajan} · {n} gün', {'ajan': ajanAdi(a), 'n': gun}),
                       ),
                       hucre('${x['tur']}'),
-                      hucre(_kisaSayi(x['jeton']!)),
+                      hucre(
+                        _jetonYazi(x['jeton']!, x['bilinmeyen']!, x['tur']!),
+                      ),
                       hucre(
                         dk >= 60
                             ? tx('{sa} sa {dk} dk', {
@@ -349,7 +509,7 @@ class _Toplamlar extends StatelessWidget {
                 for (final ad in _parcalar.values) hucre(ad, stil: baslik),
               ],
             ),
-            for (final a in _ajanlar)
+            for (final a in ajanlar)
               () {
                 final x = _topla(a, 30);
                 return TableRow(
@@ -363,7 +523,7 @@ class _Toplamlar extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 10),
-        for (final a in _ajanlar)
+        for (final a in ajanlar)
           () {
             final x = _topla(a, 30);
             final roller = [
@@ -384,8 +544,9 @@ class _Toplamlar extends StatelessWidget {
         Text(
           tx(
             'Claude\'un maliyeti API fiyatıyla karşılığıdır; abonelikte ayrıca ödenmez. '
-            'Codex jeton sayar, maliyet bildirmez. Yankı\'da Claude\'a verilen işler '
-            'bu sürümden itibaren sayılır.',
+            'Öteki ajanlar maliyet bildirmez. "≥": bazı turların jetonu bildirilmedi, '
+            'gerçek sayı daha yüksek. Silinen sohbetler ve Gemini\'nin sesi köprü '
+            '0.69\'dan itibaren sayılır.',
           ),
           style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
         ),

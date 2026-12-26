@@ -115,6 +115,50 @@ void main() {
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(minutes: 1));
   });
+
+  testWidgets('widget\'a ulaşmayan güncelleme kendiliğinden yeniden gider', (
+    t,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    SharedPreferences.setMockInitialValues({});
+    final c = Calisma(await Ayarlar.yukle())..istemci = _Kopru();
+    var kir = 2;
+    final gelen = <String>[];
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(kanal, (m) async {
+      if (m.method != 'widget') return null;
+      gelen.add((m.arguments as Map)['json'] as String);
+      if (kir-- > 0) throw PlatformException(code: 'mesgul');
+      return null;
+    });
+    final gezgin = GlobalKey<NavigatorState>();
+    await t.pumpWidget(
+      MaterialApp(navigatorKey: gezgin, home: const Scaffold()),
+    );
+    final y = WidgetYoneticisi(c, BildirimYoneticisi(c), gezgin);
+    Future<void> gec(int sn) async {
+      for (var i = 0; i < sn * 2; i++) {
+        await t.pump(const Duration(milliseconds: 500));
+      }
+    }
+
+    await gec(10);
+    expect(gelen, hasLength(3), reason: 'ikisi ulaşmadı, üçüncüsü ulaştı');
+    expect(gelen.toSet(), hasLength(1));
+    y.guncelle();
+    await gec(5);
+    expect(gelen, hasLength(3), reason: 'aynısı ulaştıysa yeniden gitmez');
+
+    // Hiç ulaşmıyorsa sonsuza dek denenmez
+    kir = 1000;
+    c.oturumlar = [
+      {'id': 'x', 'ajan': 'claude', 'baslik': 'x', 'durum': 'bos'},
+    ];
+    y.guncelle();
+    await gec(120);
+    expect(gelen, hasLength(9));
+    debugDefaultTargetPlatformOverride = null;
+    await t.pumpWidget(const SizedBox());
+  });
 }
 
 class _Kopru extends KopruIstemci {

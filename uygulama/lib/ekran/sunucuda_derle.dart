@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../arayuz/ortak.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
-import '../servis/apk_indir.dart';
+import '../servis/indirme.dart';
 import '../servis/termux.dart';
 import '../model/yol.dart';
 
@@ -152,13 +152,18 @@ class _SunucudaDerleState extends State<SunucudaDerle> {
     }
     setState(() => _kuruluyor = true);
     try {
-      final yerel = await apkIndir(
-        c.istemci.dosyaAdresi(apk),
-        apk.yolAdi,
-        ilerleme: (o) {
-          if (mounted) setState(() => _ilerleme = o);
-        },
-      );
+      final inen = Indirmeler.al(c.dosyaAnahtari(apk), apk.yolAdi);
+      void dinle() {
+        if (mounted) setState(() => _ilerleme = inen.oran);
+      }
+
+      inen.addListener(dinle);
+      final String yerel;
+      try {
+        yerel = await Indirmeler.indir(inen, c.dosyaAdresi(apk));
+      } finally {
+        inen.removeListener(dinle);
+      }
       await Termux.apkKur(yerel);
     } catch (e) {
       m.showSnackBar(

@@ -5,8 +5,9 @@ import 'package:flutter/material.dart';
 import '../arayuz/ortak.dart';
 import '../model/calisma.dart';
 import '../model/sohbet.dart';
-import '../servis/apk_indir.dart';
 import '../servis/dosya_disari.dart';
+import '../servis/indirme.dart';
+import '../servis/indirme_iptali.dart';
 import '../servis/termux.dart';
 import '../dil/dil.dart';
 
@@ -30,8 +31,11 @@ class TeslimKarti extends StatefulWidget {
 
 class _TeslimKartiState extends State<TeslimKarti> {
   bool _calisiyor = false;
-  double? _ilerleme;
   String? _hata;
+
+  /// Kart değil uygulama tutar: sohbeti kaydırınca kart yeniden kurulsa da
+  /// indirme sürer, kart ona kaldığı yerden bağlanır.
+  late Indirme _inen;
 
   TeslimOge get o => widget.oge;
   bool get _kurulabilir => o.apk && o.yol != null && Termux.destekleniyor;
@@ -39,6 +43,7 @@ class _TeslimKartiState extends State<TeslimKarti> {
   @override
   void initState() {
     super.initState();
+    _bagla();
     final yeni =
         o.zaman != null &&
         DateTime.now().millisecondsSinceEpoch / 1000 - o.zaman! < 120;
@@ -56,44 +61,26 @@ class _TeslimKartiState extends State<TeslimKarti> {
     }
   }
 
-  /// Süren indirmeler (köprüdeki yola göre): aynı APK için ikinci bir
-  /// indirme başlamaz, sohbetteki ve paneldeki kart aynı indirmeyi izler.
-  static final _surenler =
-      <String, (Future<String>, ValueNotifier<double?>, IndirmeIptali)>{};
+  void _bagla() {
+    _inen = Indirmeler.al(o.id, o.ad, boyut: o.boyut)..addListener(_degisti);
+  }
 
-  void _iptal() => _surenler[o.yol]?.$3.iptalEt();
+  void _degisti() {
+    if (mounted) setState(() {});
+  }
 
-  Future<String> _indir() async {
-    final yol = o.yol!;
-    final suren = _surenler[yol];
-    final (is_, oran, iptal) =
-        suren ??
-        (() {
-          final oran = ValueNotifier<double?>(null);
-          final iptal = IndirmeIptali();
-          // Dosya adında teslim kimliği: inmiş olan yeniden inmez, aynı adlı
-          // başka derlemeyle karışmaz.
-          final is_ = apkIndir(
-            widget.calisma.istemci.dosyaAdresi(yol),
-            '${o.id}-${o.ad}',
-            boyut: o.boyut,
-            iptal: iptal,
-            ilerleme: (x) => oran.value = x,
-          );
-          return (is_, oran, iptal);
-        })();
-    _surenler[yol] = (is_, oran, iptal);
-    void dinle() {
-      if (mounted) setState(() => _ilerleme = oran.value);
-    }
+  @override
+  void didUpdateWidget(TeslimKarti eski) {
+    super.didUpdateWidget(eski);
+    if (eski.oge.id == o.id) return;
+    _inen.removeListener(_degisti);
+    _bagla();
+  }
 
-    oran.addListener(dinle);
-    try {
-      return await is_;
-    } finally {
-      oran.removeListener(dinle);
-      if (identical(_surenler[yol]?.$1, is_)) _surenler.remove(yol);
-    }
+  @override
+  void dispose() {
+    _inen.removeListener(_degisti);
+    super.dispose();
   }
 
   Future<void> _kur() async {
@@ -113,17 +100,16 @@ class _TeslimKartiState extends State<TeslimKarti> {
       _hata = null;
     });
     try {
-      await Termux.apkKur(await _indir());
+      await Termux.apkKur(
+        await Indirmeler.indir(_inen, widget.calisma.dosyaAdresi(o.yol!)),
+      );
     } on IndirmeIptal {
       // kullanıcı durdurdu: hata yazılmaz
     } catch (e) {
       if (mounted) setState(() => _hata = tx('İndirilemedi: {e}', {'e': e}));
     } finally {
       if (mounted) {
-        setState(() {
-          _calisiyor = false;
-          _ilerleme = null;
-        });
+        setState(() => _calisiyor = false);
       }
     }
   }
@@ -135,6 +121,8 @@ class _TeslimKartiState extends State<TeslimKarti> {
     });
     try {
       await is_();
+    } on IndirmeIptal {
+      // kullanıcı durdurdu: hata yazılmaz
     } catch (e) {
       if (mounted) setState(() => _hata = '$e');
     } finally {
@@ -152,9 +140,11 @@ class _TeslimKartiState extends State<TeslimKarti> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final r = t.colorScheme;
-    final adres = o.yol == null
-        ? null
-        : widget.calisma.istemci.dosyaAdresi(o.yol!);
+    final adres = o.yol == null ? null : widget.calisma.dosyaAdresi(o.yol!);
+    final suruyor = _inen.hal == IndirmeHali.suruyor;
+    final yarim = _inen.hal == IndirmeHali.yarim;
+    final mesgul = _calisiyor || suruyor;
+    final yuzde = _inen.oran == null ? null : (_inen.oran! * 100).floor();
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -228,10 +218,12 @@ class _TeslimKartiState extends State<TeslimKarti> {
                 style: monospace.copyWith(fontSize: 12),
               ),
             ),
-          if (_ilerleme != null || (_calisiyor && o.apk))
+          if (suruyor || yarim)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: LinearProgressIndicator(value: _ilerleme),
+              child: LinearProgressIndicator(
+                value: _inen.oran ?? (yarim ? 0 : null),
+              ),
             ),
           if (_hata != null)
             Padding(
@@ -250,39 +242,62 @@ class _TeslimKartiState extends State<TeslimKarti> {
                 alignment: WrapAlignment.end,
                 children: [
                   TextButton.icon(
-                    onPressed: _calisiyor
+                    onPressed: mesgul
                         ? null
-                        : () => _dene(() => paylas(adres, o.ad)),
+                        : () => _dene(
+                            () => paylas(
+                              adres,
+                              o.ad,
+                              anahtar: o.id,
+                              boyut: o.boyut,
+                            ),
+                          ),
                     icon: const Icon(Icons.share_outlined, size: 16),
                     label: Text(
                       _kurulabilir ? tx('Kaydet / paylaş') : tx('Paylaş'),
                     ),
                   ),
-                  if (_kurulabilir && _calisiyor)
+                  if (suruyor)
                     OutlinedButton.icon(
-                      onPressed: _iptal,
-                      icon: const Icon(Icons.close, size: 16),
+                      onPressed: _inen.durdur,
+                      icon: const Icon(Icons.pause_rounded, size: 16),
                       label: Text(
-                        _ilerleme == null
-                            ? tx('İptal')
-                            : tx('İptal · %{n}', {
-                                'n': (_ilerleme! * 100).round(),
-                              }),
+                        yuzde == null
+                            ? tx('Durdur')
+                            : tx('Durdur · %{n}', {'n': yuzde}),
                       ),
-                    )
-                  else if (_kurulabilir)
-                    FilledButton.icon(
-                      onPressed: _calisiyor ? null : _kur,
-                      icon: const Icon(Icons.install_mobile_outlined, size: 16),
-                      label: Text(tx('Kur')),
                     )
                   else
                     FilledButton.icon(
-                      onPressed: _calisiyor
+                      onPressed: mesgul
                           ? null
-                          : () => _dene(() => baskaUygulamadaAc(adres, o.ad)),
-                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                      label: Text(tx('Aç')),
+                          : _kurulabilir
+                          ? _kur
+                          : () => _dene(
+                              () => baskaUygulamadaAc(
+                                adres,
+                                o.ad,
+                                anahtar: o.id,
+                                boyut: o.boyut,
+                              ),
+                            ),
+                      icon: Icon(
+                        yarim
+                            ? Icons.play_arrow_rounded
+                            : _kurulabilir
+                            ? Icons.install_mobile_outlined
+                            : Icons.open_in_new_rounded,
+                        size: 16,
+                      ),
+                      label: Text(
+                        yarim
+                            ? (yuzde == null
+                                  ? tx('Devam et')
+                                  : tx('Devam et · %{n}', {'n': yuzde}))
+                            : _kurulabilir
+                            ? tx('Kur')
+                            : tx('Aç'),
+                      ),
                     ),
                 ],
               ),

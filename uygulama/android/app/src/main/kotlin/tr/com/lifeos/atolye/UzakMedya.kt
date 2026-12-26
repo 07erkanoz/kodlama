@@ -14,6 +14,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Uzak masaüstünün hareketli görüntüsü (H.264) ve sesi (Opus): köprüden gelen paketler telefonun kendi çözücüsüyle
@@ -43,7 +44,11 @@ class UzakMedya(private val etkinlik: Activity, private val motor: FlutterEngine
                         if (g != null && g.kimlik == (c.argument<Number>("doku"))?.toLong()) {
                             g.ekle(c.argument<ByteArray>("veri")!!, c.argument<Boolean>("anahtar") == true)
                         }
-                        r.success(null)
+                        r.success(g?.bekleyenSayi?.get() ?: 0)
+                    }
+                    "videoBekleyen" -> {
+                        val g = goruntu?.takeIf { it.kimlik == (c.argument<Number>("doku"))?.toLong() }
+                        r.success(g?.bekleyenSayi?.get() ?: 0)
                     }
                     "videoKapat" -> {
                         val g = goruntu
@@ -98,6 +103,9 @@ class UzakMedya(private val etkinlik: Activity, private val motor: FlutterEngine
         private val is_ = HandlerThread("uzak-goruntu").apply { start() }
         private val el = Handler(is_.looper)
 
+        /** Çözücüye henüz girmemiş kareler: Dart buna bakıp yavaşlar. */
+        val bekleyenSayi = AtomicInteger()
+
         // Buradan aşağısına yalnız `el` iş parçacığından dokunulur.
         private var cozucu: MediaCodec? = null
         private val bosYerler = ArrayDeque<Int>()
@@ -119,15 +127,19 @@ class UzakMedya(private val etkinlik: Activity, private val motor: FlutterEngine
         }
 
         fun ekle(veri: ByteArray, anahtar: Boolean) {
+            bekleyenSayi.incrementAndGet()
             el.post {
                 if (bitti) return@post
                 try {
                     if (cozucu == null) {
-                        if (!anahtar) return@post
+                        if (!anahtar) {
+                            bekleyenSayi.decrementAndGet()
+                            return@post
+                        }
                         baslat(veri)
                     }
                     bekleyen.add(veri)
-                    if (bekleyen.size > 45) throw IllegalStateException("cozucu yetismiyor")
+                    if (bekleyen.size > 120) throw IllegalStateException("cozucu yetismiyor")
                     besle()
                 } catch (e: Exception) {
                     dus(e)
@@ -180,10 +192,11 @@ class UzakMedya(private val etkinlik: Activity, private val motor: FlutterEngine
             while (bosYerler.isNotEmpty() && bekleyen.isNotEmpty()) {
                 val yer = bosYerler.removeFirst()
                 val veri = bekleyen.removeFirst()
-                val t = c.getInputBuffer(yer) ?: continue
+                val t = c.getInputBuffer(yer) ?: throw IllegalStateException("girdi yeri yok")
                 t.clear()
                 t.put(veri)
                 c.queueInputBuffer(yer, 0, veri.size, sayi++ * 33_333L, 0)
+                bekleyenSayi.decrementAndGet()
             }
         }
 
@@ -198,6 +211,7 @@ class UzakMedya(private val etkinlik: Activity, private val motor: FlutterEngine
             val c = cozucu
             cozucu = null
             bekleyen.clear()
+            bekleyenSayi.set(0)
             bosYerler.clear()
             try {
                 c?.stop()

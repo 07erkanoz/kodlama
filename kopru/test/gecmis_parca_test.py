@@ -140,6 +140,13 @@ async def ana():
     assert (await iste(op="sohbette_yol", goreli="lib/yok.dart"))["yol"] is None
     assert (await iste(op="sohbette_yol", goreli="ib/3.dart"))["yol"] is None
 
+    # Tur başları: uygulama sakladığı bölümü bunlardan böler, yerleri geçerli imleçtir.
+    d = await iste(op="gecmis", parca=True)
+    ham = dosya.read_bytes()
+    assert d["turlar"] and all(d["olaylar"][i]["ev"] == "kullanici" and json.loads(
+        ham[y:ham.index(b"\n", y)])["ev"] == "kullanici" for i, y in d["turlar"]), d["turlar"]
+    assert [y for _, y in d["turlar"]] == sorted(y for _, y in d["turlar"])
+
     # Eski uygulama: eskisi gibi son 2000 olay, tam içerikle.
     e = (await iste(op="gecmis"))
     assert len(e["olaylar"]) == 2000 and "son" not in e and e["olaylar"][-1]["anahtar"] == "son"

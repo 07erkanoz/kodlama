@@ -238,6 +238,103 @@ void main() {
     },
   );
 
+  group('saklanan bölüm uzayınca', () {
+    late Directory d;
+    late SohbetOnbellegi onbellek;
+    setUp(() async {
+      d = await Directory.systemTemp.createTemp('atolye-onbellek');
+      onbellek = SohbetOnbellegi(klasor: d);
+    });
+    tearDown(() => d.delete(recursive: true));
+
+    // Bir tur: ileti ve üç adım; her olay 10 baytlık yer tutar.
+    Map<String, dynamic> bolum(int bas, int tur, {String ek = ''}) => {
+      'olaylar': [
+        for (var i = 0; i < tur; i++) ...[
+          {'ev': 'kullanici', 'metin': 'Soru ${bas ~/ 40 + i}'},
+          for (var j = 0; j < 3; j++) {'ev': 'metin', 'metin': 'yanıt$ek'},
+        ],
+      ],
+      'bas': bas,
+      'son': bas + tur * 40,
+      'eski': bas > 0,
+      'turlar': [
+        for (var i = 0; i < tur; i++) [i * 4, bas + i * 40],
+      ],
+    };
+
+    void denetle(Map<String, dynamic> m, int son) {
+      final olaylar = m['olaylar'] as List;
+      expect(m['son'], son);
+      expect(olaylar.length, (son - (m['bas'] as int)) ~/ 10);
+      expect((olaylar.first as Map)['metin'], 'Soru ${m['bas'] ~/ 40}');
+      expect(m['eski'], m['bas'] > 0);
+      for (final t in m['turlar'] as List) {
+        expect((olaylar[t[0] as int] as Map)['metin'], 'Soru ${t[1] ~/ 40}');
+      }
+    }
+
+    test('en yeni turlar kalır, imleçler doğru', () async {
+      await onbellek.yaz('o', bolum(0, 100));
+      var son = 4000;
+      for (var i = 0; i < 40; i++) {
+        await onbellek.ekle('o', son, bolum(son, 7));
+        son += 280;
+        final m = (await onbellek.oku('o'))!;
+        denetle(m, son);
+        expect((m['olaylar'] as List).length, inInclusiveRange(300, 600));
+      }
+      expect((await onbellek.oku('o'))!['bas'], greaterThan(0));
+    });
+
+    test('sınır UTF-8 baytıyla; büyük bölüm arka planda çözülür', () async {
+      // 90 bin harf, 180 bin bayt: on turu karakterle sığar, baytla sığmaz
+      final ek = 'ş' * 30000;
+      await onbellek.yaz('o', bolum(0, 4, ek: ek));
+      await onbellek.ekle('o', 160, bolum(160, 5, ek: ek));
+      final f = File('${d.path}/o.json');
+      expect(await f.length(), lessThanOrEqualTo(1500000));
+      denetle((await onbellek.oku('o'))!, 360);
+    });
+
+    test('aynı anda gelen eklemeler birbirini silmez', () async {
+      await onbellek.yaz('o', bolum(0, 5));
+      await Future.wait([
+        for (var i = 0; i < 10; i++)
+          onbellek.ekle('o', 200 + i * 40, bolum(200 + i * 40, 1)),
+      ]);
+      denetle((await onbellek.oku('o'))!, 600);
+    });
+
+    test('bölünecek yeri söylemeyen eski köprüde saklanmaz', () async {
+      await onbellek.yaz('o', bolum(0, 100)..remove('turlar'));
+      await onbellek.ekle('o', 4000, bolum(4000, 60)..remove('turlar'));
+      expect(await onbellek.oku('o'), isNull);
+    });
+  });
+
+  test('dosya paneli açıkken kopan bağlantı: liste yeniden gelir', () async {
+    final k = _Kopru([
+      {'ev': 'dosya', 'yol': '/p/ilk.dart', 'eylem': 'degisti'},
+      ..._turlar(20),
+    ]);
+    final s = Sohbet(k, _ozet);
+    await s.gecmisiYukle();
+    k.kopuk = true;
+    await s.dosyalariGetir(); // istek kayboldu
+    expect(s.dosyalar, isEmpty);
+    k
+      ..kopuk = false
+      ..yay({'ev': 'kullanici', 'metin': 'yeni', 'ekler': []}, gitsin: false);
+    await Future.wait([s.gecmisiYukle(), s.gecmisiYukle()]);
+    await pumpEventQueue();
+    expect(s.dosyalar.map((o) => o.yol), ['/p/ilk.dart']);
+    expect(k.istekler.where((x) => x.$1 == 'gecmis'), hasLength(2));
+    await s.gecmisiYukle(); // liste elde: boşuna istenmez
+    await pumpEventQueue();
+    expect(k.istekler.where((x) => x.$1 == 'sohbet_dosyalari'), hasLength(2));
+  });
+
   test('açılmış sohbete dönünce yeniden yüklenmez', () async {
     SharedPreferences.setMockInitialValues({});
     final c = Calisma(await Ayarlar.yukle());

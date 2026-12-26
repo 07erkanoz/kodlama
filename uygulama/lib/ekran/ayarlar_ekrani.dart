@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -19,6 +20,7 @@ import '../model/telefon_adb.dart';
 import '../model/istemler.dart';
 import '../servis/bildirim.dart';
 import '../servis/guncelleme.dart';
+import '../servis/indirme.dart';
 import '../servis/masaustu_kopru.dart';
 import '../servis/tailscale.dart';
 import '../servis/termux.dart';
@@ -970,6 +972,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
                     ),
                   if (_k('uygulama') && Termux.destekleniyor)
                     _GuncellemeBolumu(calisma: c.ana),
+                  if (_k('uygulama') && !kIsWeb) const InenlerBolumu(),
                   if (_k('uygulama')) _kopruBolumu(t),
                 ],
               ),
@@ -4964,6 +4967,133 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
     );
   }
 }
+
+/// Ayarlar › Uygulama: köprüden inen dosyaların kapladığı yer ve silinmesi.
+class InenlerBolumu extends StatefulWidget {
+  const InenlerBolumu({super.key});
+
+  @override
+  State<InenlerBolumu> createState() => _InenlerBolumuState();
+}
+
+class _InenlerBolumuState extends State<InenlerBolumu> {
+  List<InenDosya>? _liste;
+  bool _hepsi = false, _siliniyor = false;
+  static const _ilk = 5;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_yukle());
+  }
+
+  Future<void> _yukle() async {
+    var l = const <InenDosya>[];
+    try {
+      l = await Indirmeler.liste();
+    } catch (_) {}
+    if (mounted) setState(() => _liste = l);
+  }
+
+  Future<void> _sil(List<InenDosya> dosyalar) async {
+    final haberci = ScaffoldMessenger.of(context);
+    setState(() => _siliniyor = true);
+    final n = await Indirmeler.sil(dosyalar);
+    await _yukle();
+    if (!mounted) return;
+    setState(() => _siliniyor = false);
+    haberci.showSnackBar(
+      SnackBar(content: Text(tx('{n} boşaltıldı', {'n': boyutYazi(n)}))),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = _liste;
+    final toplam = (l ?? const []).fold(0, (t, d) => t + d.boyut);
+    final silinebilir = [
+      for (final d in l ?? const <InenDosya>[])
+        if (!d.suruyor) d,
+    ];
+    return _Bolum(
+      simge: Icons.folder_delete_outlined,
+      baslik: tx('İndirilen dosyalar'),
+      aciklama: tx(
+        'İnen dosya bu cihazda durur, yeniden inmez. İki hafta açılmayanlar ve '
+        'toplam 1,5 GB\'ı aşan en eskiler kendiliğinden silinir. Sildiğini '
+        'sohbetten yine indirebilirsin.',
+      ),
+      child: l == null
+          ? const Center(child: CircularProgressIndicator())
+          : l.isEmpty
+          ? Text(tx('İndirilmiş dosya yok.'))
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Satir(
+                  metin: tx('{n} dosya · {b}', {
+                    'n': l.length,
+                    'b': boyutYazi(toplam),
+                  }),
+                  dugme: FilledButton.tonalIcon(
+                    onPressed: _siliniyor || silinebilir.isEmpty
+                        ? null
+                        : () => _sil(silinebilir),
+                    icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                    label: Text(tx('Hepsini sil')),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                for (final d in _hepsi ? l : l.take(_ilk))
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(
+                      d.ad.isEmpty ? tx('Yarım kalan dosya') : d.ad,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      [
+                        boyutYazi(d.boyut),
+                        if (d.suruyor)
+                          tx('iniyor')
+                        else if (d.yarim)
+                          tx('yarım kaldı'),
+                        goreliZaman(d.zaman.millisecondsSinceEpoch / 1000),
+                      ].join(' · '),
+                    ),
+                    trailing: IconButton(
+                      tooltip: tx('Sil'),
+                      onPressed: _siliniyor || d.suruyor
+                          ? null
+                          : () => _sil([d]),
+                      icon: const Icon(Icons.delete_outline),
+                    ),
+                  ),
+                if (l.length > _ilk)
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton(
+                      onPressed: () => setState(() => _hepsi = !_hepsi),
+                      child: Text(
+                        _hepsi ? tx('Daha az göster') : tx('Hepsini göster'),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
+}
+
+String boyutYazi(int b) => b < 1024
+    ? '$b B'
+    : b < 1048576
+    ? '${(b / 1024).toStringAsFixed(0)} KB'
+    : b < 1073741824
+    ? '${(b / 1048576).toStringAsFixed(1)} MB'
+    : '${(b / 1073741824).toStringAsFixed(2)} GB';
 
 /// Uygulama kilidi: telefonun kendi kilidi sorulur, ayrı şifre yoktur.
 class _KilitBolumu extends StatefulWidget {

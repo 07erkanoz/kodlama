@@ -114,7 +114,9 @@ class Calisma extends ChangeNotifier {
     _toparlama?.cancel();
     _toparlama = null;
     if (_bitti || !_basladi || baglanti == BaglantiDurumu.bagli) return;
-    final sn = 20 * (1 << _toparlamaSayisi.clamp(0, 3)); // 20, 40, 80, 160 sn
+    // İlk deneme erken: ağ değişince (Wi-Fi'dan mobile) tünelin yenilenmesi
+    // gerekir, uygulamanın kendi yeniden bağlanması yetmez.
+    final sn = const [6, 20, 40, 80, 160][_toparlamaSayisi.clamp(0, 4)];
     _toparlama = Timer(Duration(seconds: sn), () async {
       if (_bitti || baglanti == BaglantiDurumu.bagli) return;
       _toparlamaSayisi++;
@@ -189,7 +191,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.68.0';
+  static const gerekenKopruSurumu = '0.69.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -1740,6 +1742,24 @@ class Calisma extends ChangeNotifier {
     if (!dosyaPaneli) onizlenen = null;
     notifyListeners();
   }
+
+  /// Köprüdeki dosyanın adresini her sorulduğunda yeniden verir: indirme
+  /// sürerken bağlantı yenilenirse (tünelin portu, anahtar değişir) kaldığı
+  /// yerden süren istek yeni adrese gider. Başka makineye geçilse de dosya
+  /// kendi makinesinden istenir.
+  Uri Function() dosyaAdresi(String yol) {
+    final makine = etkinMakine;
+    var ist = istemci;
+    return () {
+      ist = makine == etkinMakine
+          ? istemci
+          : arkaMakineler[makine]?.istemci ?? ist;
+      return ist.dosyaAdresi(yol);
+    };
+  }
+
+  /// O dosyanın bu cihazdaki kopyasının anahtarı.
+  String dosyaAnahtari(String yol) => '$etkinMakine|$yol';
 
   /// Proje klasörü başına bir terminal; sayfa kapanınca da yaşar.
   final _terminaller = <String, TerminalOturumu>{};

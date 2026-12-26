@@ -44,7 +44,18 @@ jobs:
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       # Testler Linux'ta çalışır: mikrofon paketinin (flutter_recorder) yerel kütüphanesi ALSA ister.
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-      - run: flutter test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      # Köprünün bütün testleri; biri düşerse ya da atlanırsa sürüm çıkmaz.
+      - name: Köprü testleri
+        working-directory: .
+        run: |
+          python3 -m pip install --disable-pip-version-check websockets pillow
+          cmp kopru/atolye_kopru.py uygulama/assets/kurulum/atolye_kopru.py
+          python3 kopru/test/hepsi.py
+      # Uygulamanın testleri, geçici bir köprüyle: ona gerçekten bağlananlar atlanmasın.
+      - run: python3 ../kopru/test/uygulamayla.py flutter test
 
       - name: Release imzasını hazırla
         if: env.IMZA_JKS != ''

@@ -139,9 +139,9 @@ const Map<String, String> enCekirdek = {
   'Onay iletilemedi · {baslik}': 'Couldn\'t send approval · {baslik}',
   'Köprüye ulaşılamadı. Onaylamak için dokun.':
       'Couldn\'t reach the bridge. Tap to approve.',
-  'APK alınamadı ({kod})': 'Couldn\'t fetch the APK ({kod})',
-  'indirme yarım kaldı ({gelen} / {toplam} MB); bağlantı koptu, yeniden dene':
-      'download incomplete ({gelen} / {toplam} MB); connection lost, try again',
+  'dosya artık orada yok': 'the file is no longer there',
+  'indirme tamamlanamadı ({mb} MB alındı): {e}':
+      'the download could not finish ({mb} MB received): {e}',
   'dosya alınamadı ({kod})': 'couldn\'t fetch the file ({kod})',
   'açacak uygulama bulunamadı': 'no app found to open it',
   'APK yalnızca Android\'de kurulabilir':

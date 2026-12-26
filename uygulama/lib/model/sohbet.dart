@@ -16,8 +16,11 @@ sealed class Oge {
 }
 
 class KullaniciOge extends Oge {
-  KullaniciOge(this.metin, this.ekler, {this.inceleme});
+  KullaniciOge(this.metin, this.ekler, {this.inceleme, this.mesaj});
   String metin;
+
+  /// Gönderenin verdiği kimlik (köprü 0.69+).
+  final String? mesaj;
 
   /// Çok uzun ileti kısaltılmış geldiyse tamamını köprüden alır.
   Future<void> Function()? tamamla;
@@ -533,6 +536,7 @@ class Sohbet extends ChangeNotifier {
 
   Future<void>? _dosyaIstegi;
   bool _dosyalarIstendi = false;
+  int? _dosyaKurulumu; // liste bu kurulum için geldi
 
   Future<void> _dosyalariGetir() async {
     if (_yukleme case final y?) await y; // eskisi var mı, geçmişle belli olur
@@ -541,12 +545,13 @@ class Sohbet extends ChangeNotifier {
       final k = kurulum;
       final r = await istemci.iste('sohbet_dosyalari', {'oturum': id});
       if (_kapandi) return;
-      if (k != kurulum) return _dosyalariGetir(); // arada baştan kuruldu
+      if (k != kurulum) return await _dosyalariGetir(); // arada baştan kuruldu
       final b = Sohbet._bolum(istemci, _ozet);
       for (final e in (r['olaylar'] as List)) {
         b.isle((e as Map).cast<String, dynamic>(), bildir: false);
       }
       _eskiDosyalar = b.ogeler;
+      _dosyaKurulumu = k;
       notifyListeners();
     } catch (_) {} // liste yüklenen bölümlerden görünür
   }
@@ -660,7 +665,10 @@ class Sohbet extends ChangeNotifier {
       }
       _anlikEsitle();
       eskidi = false;
-      if (_dosyalarIstendi && r['devam'] != true) unawaited(dosyalariGetir());
+      // İstek kopan bağlantıda kaybolduysa da yeniden istenir.
+      if (_dosyalarIstendi && _dosyaKurulumu != kurulum) {
+        unawaited(dosyalariGetir());
+      }
     } catch (e) {
       yuklemeHatasi = '$e';
     } finally {
@@ -934,9 +942,20 @@ class Sohbet extends ChangeNotifier {
           e['metin'] as String? ?? '',
           ((e['ekler'] as List?) ?? const []).cast<String>(),
           inceleme: (e['inceleme'] as Map?)?.cast<String, dynamic>(),
+          mesaj: e['mesaj'] as String?,
         );
         if (e['kisa'] case final int yer) _iletiTamamla(ileti, yer);
         ogeler.add(ileti);
+      case 'gonderilemedi':
+        // Ajan mesajı almadı: metin yazma kutusuna döndü, sohbette kalmasın.
+        final i = ogeler.lastIndexWhere(
+          (o) => o is KullaniciOge && o.mesaj == e['mesaj'],
+        );
+        if (i >= 0) {
+          ogeler.removeAt(i);
+        } else if (_eskiVar) {
+          _sahipsiz.add(e);
+        }
       case 'inceleme':
         _incelemeIsle(e);
       case 'plan':
@@ -1387,7 +1406,7 @@ class Sohbet extends ChangeNotifier {
     _ozet = {..._ozet, 'durum': 'calisiyor'};
     notifyListeners();
     try {
-      await istemci.iste('gonder', {
+      await istemci.mesajGonder({
         'oturum': id,
         'metin': metin,
         'ekler': ekler,

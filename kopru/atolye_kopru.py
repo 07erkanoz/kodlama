@@ -54,7 +54,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-from websockets.asyncio.server import serve
+from websockets.asyncio.server import ServerConnection, serve
 from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
@@ -64,10 +64,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.68.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.69.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -269,6 +269,33 @@ def jetonlar(**alanlar) -> dict | None:
     akil (çıkışın içindeki akıl yürütme). Sağlayıcının bildirmediği alan yazılmaz (bilinmiyor)."""
     d = {k: int(v) for k, v in alanlar.items() if v is not None and k in JETON_ALANLARI}
     return d if any(d.values()) else None
+
+
+def acp_jetonlari(u: dict, ajan: str) -> dict | None:
+    """ACP kullanımı. Önbellekten okunan, ajana göre inputTokens'ın içinde ya da ayrıdır; bildirilen toplam hangisi
+    olduğunu söyler. Söylemiyorsa: Antigravity ayrı verir, ötekilerde yeni giriş bilinmiyor sayılır."""
+    g, o, y, c = (u.get(k) for k in ("inputTokens", "cachedReadTokens", "cachedWriteTokens", "outputTokens"))
+    if g is not None and o:
+        t, diger = u.get("totalTokens"), g + (c or 0)
+        ayri = t in (diger + o, diger + o + (y or 0))
+        icinde = t in (diger, diger + (y or 0)) and g >= o
+        if icinde and not ayri:
+            g -= o
+        elif not ayri and ajan != "agy":
+            g = None
+    return jetonlar(giris=g, cikis=c, onbellek_okuma=o, onbellek_yazma=y, akil=u.get("thoughtTokens"))
+
+
+def jetonlari_duzelt(j: dict, toplam: int | None) -> dict:
+    """Köprü 0.68'e dek Antigravity'nin yeni girişinden önbellek bir kez daha düşülüyordu (negatif giriş). Kayda
+    dokunulmaz: toplam yalnız düşülen geri eklenince tutuyorsa okurken düzeltilir; belirsiz negatif giriş atılır."""
+    g, o = j.get("giris"), j.get("onbellek_okuma") or 0
+    if g is None or not o:
+        return j
+    diger = (j.get("cikis") or 0) + (j.get("onbellek_yazma") or 0) + o
+    if toplam and g + diger != toplam and g + o + diger == toplam:
+        return {**j, "giris": g + o}
+    return {k: v for k, v in j.items() if k != "giris"} if g < 0 else j
 
 
 def gizli_yol(p: Path) -> bool:
@@ -3847,6 +3874,171 @@ def canli_olaylari(olaylar, tasi, dugme, teker, tus, yaz):
         raise hata
 
 
+class HatOlcusu:
+    """Uzak hattın ölçüsü: yanıtlarla geri gelen numaralardan ne kadar taşıdığı ve boşken gidiş dönüşü. Bundan
+    fazlası yola çıkarılmaz; çıkarılsaydı görüntü kuyrukta bekleyip bayatlardı."""
+
+    def __init__(self, hiz=None, saat=time.monotonic):
+        self.saat, self.hiz = saat, min(5e7, max(30_000.0, float(hiz or 250_000)))
+        self.gidis, self.gecikme = None, 0.0  # boş hattın gidiş dönüşü; son yanıtın hattaki beklemesi
+        self.yolda, self.yoldaki = deque(), 0  # (no, boy, çıkış, o ana dek varan, ölçünün başı)
+        self.varan, self.varis = 0, 0.0
+        self._gidisler: deque[tuple[float, int, float]] = deque()  # (süre, boy, an), son 15 sn; en kısası hattınki
+        self._hizlar: deque[tuple[float, float]] = deque()  # son 3 sn
+
+    def yer_var(self) -> bool:
+        return self.yoldaki == 0 or self.yoldaki < max(16_000, self.hiz * (self.gidis or .1) * 1.25)
+
+    def gitti(self, no: int, boy: int):
+        an = self.saat()
+        self.yolda.append((no, boy, an, self.varan, self.varis if self.yolda else an))
+        self.yoldaki += boy
+
+    def alindi(self, no: int):
+        son = None
+        while self.yolda and self.yolda[0][0] <= no:
+            son = self.yolda.popleft()
+            self.yoldaki -= son[1]
+            self.varan += son[1]
+        if son is None:
+            return
+        an = self.varis = self.saat()
+        _, boy, cikis, varan, bas = son
+        self._gidisler.append((max(.002, an - cikis), boy, an))
+        while an - self._gidisler[0][2] > 15:
+            self._gidisler.popleft()
+        self.gidis, kucuk, _ = min(self._gidisler)
+        # Büyük kare hattan daha uzun sürede geçer; bu beklemek değildir.
+        self.gecikme = max(0.0, an - cikis - self.gidis - max(0, boy - kucuk) / self.hiz)
+        tasinan = self.varan - varan
+        if tasinan < 8000:
+            return  # küçük parça hat hakkında bir şey söylemez
+        # Önünde veri varken gidenler hattı aralıksız doldurur: iki varış arası tam hızdır. Boş hatta giden
+        # gidiş dönüşü de bekler, olduğundan yavaş gösterir; yola bir kare fazla çıktığından arkası dolu gelir.
+        self._hizlar.append((an, tasinan / max(.002, an - bas)))
+        while an - self._hizlar[0][0] > 3:
+            self._hizlar.popleft()
+        en_cok = max(h for _, h in self._hizlar)
+        if en_cok > self.hiz:
+            self.hiz = min(5e7, en_cok, self.hiz * 1.5)
+        elif len(self._hizlar) >= 3 or self.gecikme > .25:
+            self.hiz = max(30_000.0, en_cok, self.hiz * .8)
+
+
+class GenelAkis:
+    """Uzak masaüstünün kesintisiz görüntüsü, LifeOS dışındaki bilgisayarlarda (LifeOS'un akis_* dili: uygulama hep
+    birkaç istek bekletir, sıradaki yanıtın ne zaman ve ne kadar net gideceğine burası karar verir). Kare başına bir
+    gidiş dönüş beklenmez."""
+    BILET = 15.0  # sn: ekran duruyorsa bekleyen istek bu sürede "bos" ile döner
+    BOS = 60.0  # sn: istek gelmezse akış biter
+    KARE_SURESI = .1  # sn: büyük bir değişiklik hattan en çok bu kadarda geçsin
+    DUZEYLER = ((.5, 45), (.75, 48), (1, 48), (1, 60), (1, 74))  # genişlik payı, JPEG kalitesi
+
+    def __init__(self, m: dict, kare, saat=time.monotonic):
+        self.kare, self.saat, self.hat = kare, saat, HatOlcusu(m.get("hiz"), saat)
+        self.tercih = m.get("kalite") if m.get("kalite") in ("net", "tasarruf") else "oto"
+        self.en, self.no, self.son = 1280, 0, None
+        self.duzey = {"net": 4, "tasarruf": 1}.get(self.tercih, 2 if self.hat.hiz < 400_000 else 3)
+        self.degisti, self.bitti = -1e9, False
+        self.buyuk = (0, -1e9)  # son büyük değişikliğin boyu ve anı
+        self.biletler: deque[tuple[asyncio.Future, float]] = deque()
+        self.uyan = asyncio.Event()
+        self._istek(m)
+        self.istendi = saat()
+        self.gorev = asyncio.ensure_future(self._sur())
+
+    def _istek(self, m: dict):
+        with contextlib.suppress(TypeError, ValueError):
+            self.en = max(320, min(2560, int(m.get("en") or self.en)))
+
+    async def al(self, m: dict) -> dict:
+        self._istek(m)
+        self.istendi = self.saat()
+        if m.get("bas"):
+            self.son = None
+        self.hat.alindi(int(m.get("al") or 0))
+        self._ayarla()
+        if self.bitti:
+            return {"tur": "bitti"}
+        f = asyncio.get_running_loop().create_future()
+        self.biletler.append((f, self.istendi))
+        self.uyan.set()
+        return await f
+
+    def girdi(self):
+        self.uyan.set()  # basılanın sonucu hemen görünsün
+
+    def dur(self):
+        self.bitti = True
+        self.uyan.set()
+
+    def _ayarla(self):
+        """Bir kare hattan KARE_SURESI'nde geçemiyorsa ya da görüntü yolda beklemeye başladıysa kabalaşır, hat
+        taşıyorsa netleşir. Genişlik değişince bütün ekran yeniden gider: netleşme acele etmez."""
+        an, en_cok, en_az = self.saat(), {"tasarruf": 1}.get(self.tercih, 4), 2 if self.tercih == "net" else 0
+        boy = lambda d: self.DUZEYLER[d][0] ** 2 * self.DUZEYLER[d][1]
+        sure = self.buyuk[0] / self.hat.hiz if an - self.buyuk[1] < 1.5 else 0.0
+        if self.duzey > en_az and an - self.degisti > .3 and (sure > self.KARE_SURESI or self.hat.gecikme > .2):
+            self.duzey, self.degisti = self.duzey - 1, an
+        elif (self.duzey < en_cok and an - self.degisti > 3 and self.hat.gecikme < .06
+              and sure * boy(self.duzey + 1) / boy(self.duzey) < self.KARE_SURESI * .7):
+            self.duzey, self.degisti = self.duzey + 1, an
+
+    def _ver(self, yanit: dict) -> bool:
+        while self.biletler:
+            f, _ = self.biletler.popleft()
+            if not f.done():
+                f.set_result(yanit)
+                return True
+        return False
+
+    async def _bekle(self, sure: float):
+        self.uyan.clear()
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(self.uyan.wait(), sure)
+
+    async def _sur(self):
+        hata, durgun = None, 0
+        try:
+            while not self.bitti and self.saat() - self.istendi < self.BOS:
+                while self.biletler and self.biletler[0][0].done():
+                    self.biletler.popleft()  # isteyen gitti
+                if not self.biletler or not self.hat.yer_var():
+                    await self._bekle(.5)
+                    continue
+                pay, kalite = self.DUZEYLER[self.duzey]
+                bas = self.saat()
+                y = await self.kare({"en": max(320, int(self.en * pay)), "kalite": kalite, "son": self.son,
+                                     "net": self.tercih != "tasarruf"})
+                if y.get("ayni"):
+                    if self.biletler and self.saat() - self.biletler[0][1] > self.BILET:
+                        self._ver({"tur": "bos"})
+                    durgun += 1
+                    # Duran ekran için işlemci harcanmaz; bir şeye basılınca beklemeden bakılır.
+                    await self._bekle(.03 if durgun < 30 else .08 if durgun < 100 else .2)
+                    if self.uyan.is_set():
+                        durgun = 0
+                    continue
+                durgun, self.son = 0, y.get("im")
+                self.no += 1
+                if self._ver({"s": self.no, "tur": "parca", "hiz": round(self.hat.hiz),
+                              **{k: y.get(k) for k in ("genislik", "yukseklik", "tam", "parcalar")}}):
+                    boy = sum(len(p[2]) * 3 // 4 for p in y.get("parcalar") or [])
+                    self.hat.gitti(self.no, boy)
+                    if boy >= 8000:
+                        self.buyuk = (boy, self.saat())
+                else:
+                    self.no, self.son = self.no - 1, None  # gönderilemedi: sonraki bütün ekran olsun
+                await asyncio.sleep(max(0.0, .033 - (self.saat() - bas)))
+        except Exception as e:  # noqa: BLE001 — bekleyen her istek duysun
+            hata = e
+        self.bitti = True
+        while self.biletler:
+            f, _ = self.biletler.popleft()
+            if not f.done():
+                f.set_exception(hata) if hata else f.set_result({"tur": "bitti"})
+
+
 class EkranAkisi:
     """Linux'ta ekran görüntüsü, masaüstünden bağımsız: portalın ekran akışı (PipeWire) açık tutulur, en son kare
     bellekte durur; istenince küçültülüp JPEG yapılır (~50 ms; spectacle gibi bir program başlatmak ~700 ms).
@@ -5732,6 +5924,28 @@ class AyrintiliHata(RuntimeError):
         self.ayrinti = ayrinti
 
 
+class RpcHatasi(RuntimeError):
+    """Ajanın bir isteğe verdiği hata yanıtı, koduyla."""
+
+    def __init__(self, hata):
+        hata = hata if isinstance(hata, dict) else {"message": str(hata)}
+        super().__init__(str(hata.get("message") or hata))
+        self.kod = hata.get("code")
+
+
+class RpcYanitsiz(RuntimeError):
+    """Ajan isteği almış da olabilir almamış da: aynı istek kendiliğinden yinelenmez."""
+
+
+_OTURUM_YOK = re.compile(r"(session|thread|rollout|conversation)\b.{0,60}(not found|does not exist)"
+                         r"|no (session|thread|rollout|conversation)\b.{0,40}found|invalid (session|thread) id", re.I | re.S)
+
+
+def ajan_oturumu_yok(e: BaseException) -> bool:
+    """Ajan bu konuşmanın kendisinde olmadığını mı söylüyor; yoksa geçici bir hata mı (ağ, süre, süreç)."""
+    return isinstance(e, RpcHatasi) and (e.kod == -32002 or bool(_OTURUM_YOK.search(str(e))))
+
+
 # Bağlı uygulamalarla sözleşmenin sürümü (sdk/BELGE.md). Eski uygulamaları bozacak bir değişiklikte artar;
 # yeni alan ve işlem eklemek bozmaz.
 DIS_PROTOKOL = 1
@@ -7371,6 +7585,39 @@ class AdbKanali:
         self._ws, self.port = None, None
 
 
+class Hat(ServerConnection):
+    """Uygulamayla bağlantı. websockets'in kendi canlılık yoklaması yanıtı 60 sn bekler; yavaş hatta yanıt büyük bir
+    ekin ya da sohbetin arkasında kalınca çalışan bağlantıyı keserdi. Burada iki yönden birinde veri ilerliyorsa hat
+    canlıdır; 80 sn hiçbir şey ilerlemezse kapatılır."""
+
+    ARALIK, YOKLAMA, OLU = 5, 20, 80
+
+    def data_received(self, data):
+        self.alinan = getattr(self, "alinan", 0) + len(data)
+        super().data_received(data)
+
+    async def keepalive(self):
+        alinan, tampon = getattr(self, "alinan", 0), 0
+        canli = yoklandi = time.monotonic()
+        while True:
+            await asyncio.sleep(self.ARALIK)
+            simdiki, onceki_tampon = time.monotonic(), tampon
+            tampon, fark = self.transport.get_write_buffer_size(), getattr(self, "alinan", 0) - alinan
+            alinan += fark
+            if fark or tampon < onceki_tampon:
+                canli = simdiki
+            elif simdiki - canli > self.OLU:
+                self.transport.abort()
+                return
+            # Büyük bir ek gelirken sık yoklanır: gönderen uygulama hattın çalıştığını buradan görür.
+            if not tampon and (fark > 16384 or simdiki - yoklandi >= self.YOKLAMA):
+                yoklandi = simdiki
+                try:
+                    (await self.ping()).add_done_callback(lambda f: f.cancelled() or f.exception())
+                except ConnectionClosed:
+                    return
+
+
 class Tunel:
     """Bir sunucudaki köprüye tünel (ssh -N -L): kapanırsa yeniden açılır, kapat() denene dek."""
 
@@ -7415,6 +7662,22 @@ class Tunel:
         if self.surec.returncode is None:
             self.surec.kill()
         raise await ssh_hatasi(self.s, err, _t("tünel açılamadı"))
+
+    async def saglam(self) -> bool:
+        """Yerel port, telefon ağ değiştirince (Wi-Fi'dan mobile) ölen tünelde de açık görünür: karşıdaki köprüye
+        gerçekten sorulur."""
+        async def sor():
+            r, w = await asyncio.open_connection("127.0.0.1", self.yerel_port)
+            try:
+                w.write(b"GET /saglik HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+                await w.drain()
+                return bool(await r.read(1))
+            finally:
+                w.close()
+        try:
+            return await asyncio.wait_for(sor(), 6)
+        except (OSError, asyncio.TimeoutError):
+            return False
 
     async def _izle(self):
         bekle = 2
@@ -7573,6 +7836,14 @@ def tekil(is_):
     return sarili
 
 
+_TARAMA_SIRALARI: dict[str, threading.Lock] = {}
+
+
+def tarama_sirasi(cwd: Path | str) -> threading.Lock:
+    """Aynı projedeki tur taramaları (git ve klasör) sırayla: aynı anda başlayan sohbetler diski birlikte taramasın."""
+    return _TARAMA_SIRALARI.setdefault(os.path.realpath(cwd), threading.Lock())
+
+
 class Oturum:
     """Bir sohbet: bir ajan, bir çalışma klasörü, CLI'ın kendi oturum kimliği."""
 
@@ -7587,6 +7858,7 @@ class Oturum:
             self._catal = True
         if veri.get("kaynak_sid"):
             self.kaynak_sid = veri["kaynak_sid"]
+        self.onceki_sid: str | None = veri.get("onceki_sid")  # ajanın bulamadığı önceki konuşma
         self.mod: str = veri.get("mod", "otomatik")
         self.model: str | None = veri.get("model")
         self.effort: str | None = veri.get("effort")
@@ -7625,6 +7897,7 @@ class Oturum:
         self._inc_once: asyncio.Future | None = None  # tur başındaki çalışma ağacı (git)
         self._inc_durdu = False
         self._inc_istek = ""  # kullanıcının son isteği (inceleyene bağlam)
+        self._inc_iz: str | None = None  # sonucu alınmış son incelemenin farkı
         self._inc_son: dict | None = None  # son turun farkı ("İncelet" düğmesi için)
         self._inc_bekleyen: dict | None = None  # düzeltmesi istenen inceleme (döngü kapanışı için)
         # Yazan ajan incelemeyi kendisi istediyse ("incelet" aracı): beklenen rapor ve bu turdaki son sonuç.
@@ -7646,6 +7919,12 @@ class Oturum:
         # Ajanın son yanıtının başı: oturum listesinde "ne yapıldı" özeti olarak görünür.
         self.son_metin: str = veri.get("son_metin") or ""
         self.durum = "bos"  # bos | calisiyor
+        self._tur_hazir: tuple | None = None  # tur_hazirla'nın taraması
+        self._bitiyor: asyncio.Event | None = None  # tur kapanırken (bkz. tur_bitir)
+        self.son_tur: dict | None = None  # son turun sonucu: {hata, iptal, zaman}; tur sürerken None
+        self._durdur_istendi = False
+        self._gonderim_kilidi = asyncio.Lock()
+        self._gonderimler: dict[str, asyncio.Future] = {}  # uygulamanın verdiği mesaj kimliği → gönderimi
         self.surec: asyncio.subprocess.Process | None = None
         self.onaylar: dict[str, dict] = {}  # bekleyen onaylar: rid → olay
         self.hep_izin: set[str] = set()
@@ -7676,6 +7955,7 @@ class Oturum:
             # bilgisayardaki bir Claude sohbetinden alındı ve ilk turu henüz çatal olarak açılmadı (--fork-session)
             **({"catal": True} if getattr(self, "_catal", False) else {}),
             **({"kaynak_sid": self.kaynak_sid} if getattr(self, "kaynak_sid", None) else {}),
+            **({"onceki_sid": self.onceki_sid} if self.onceki_sid else {}),
         }
 
     def ozet(self) -> dict:
@@ -7725,6 +8005,8 @@ class Oturum:
             if olay.get("ev") == "metin" and (olay.get("metin") or "").strip():
                 self.son_metin = kisa(" ".join(olay["metin"].split()), 240)
                 self.son_cevap = kisa(olay["metin"].strip(), 6000)
+        if olay.get("ev") == "bitti":
+            self.son_tur = {"hata": olay.get("hata"), "iptal": self._durdur_istendi, "zaman": simdi()}
         self.k.yayinla({**olay, "kayit_sonu": yeri} if yeri and not self.istemci else olay)
 
     def durum_ver(self, durum: str):
@@ -7755,22 +8037,45 @@ class Oturum:
     def _turlari_yaz(self, liste: list[dict]):
         saglam_yaz(self._turlar_yolu(), json.dumps(liste, ensure_ascii=False))
 
-    def tur_basi(self):
-        self._tur_once = None
+    def _tur_basi_tara(self) -> tuple:
+        """Turdan önceki hâl: (git görüntüsü, dosyalar, derleme çıktıları). Büyük projede saniyeyi bulabilir."""
+        once = None
         if self.tur_kaydi_acik():
             ust = git_kok(self.cwd)
             if ust:  # ajan dosyaya dokunmadan önce: mesaj bundan sonra gider
-                self._tur_once = (ust, anlik_goruntu(ust, f"Atölye: {self.baslik} turundan önce"))
+                once = (ust, anlik_goruntu(ust, f"Atölye: {self.baslik} turundan önce"))
+        return (once, None, None) if self.sunucu else (once, tara(self.cwd), cikti_tara(self.cwd))
+
+    async def tur_hazirla(self):
+        """tur_basi'nin taramasını mesaj gitmeden önce arka planda yapar: köprünün öteki işleri (uzak masaüstü,
+        başka sohbetler) beklemesin."""
+        if self.durum == "calisiyor":
+            return
+
+        def sirayla():
+            with tarama_sirasi(self.cwd):
+                return self._tur_basi_tara()
+        self._tur_hazir = await asyncio.to_thread(sirayla)
+        self._inc_hazir = None
+        if self.inceleme_acik():
+            # İncelemenin "önce"si ajan başlamadan alınır: ilk değişiklikleri farkta eksik kalmasın.
+            self._inc_hazir = asyncio.ensure_future(git_agaci(self.cwd))
+            await asyncio.wait({self._inc_hazir}, timeout=20)
+
+    def tur_basi(self):
+        hazir, self._tur_hazir = self._tur_hazir, None
+        self._tur_once, goruntu, ciktilar = hazir or self._tur_basi_tara()
+        self.son_tur, self._durdur_istendi = None, False
         self._tur_bas = time.time()  # turda yapılan commit'ler incelemeye girsin
         self._inc_arac_son = None
         self._inc_durdu = False
         self.son_plan = None
-        self._inc_once = asyncio.ensure_future(git_agaci(self.cwd)) if self.inceleme_acik() else None
+        inc, self._inc_hazir = getattr(self, "_inc_hazir", None), None
+        self._inc_once = (inc or asyncio.ensure_future(git_agaci(self.cwd))) if self.inceleme_acik() else None
         if self.sunucu:  # uzak klasör buradan taranamaz
             self.goruntu = None
             return
-        self.goruntu = tara(self.cwd)
-        self.ciktilar = cikti_tara(self.cwd)
+        self.goruntu, self.ciktilar = goruntu, ciktilar
         self.bildirilen = set()
 
     def dosya(self, yol: str | None, eylem: str = "degisti"):
@@ -7803,16 +8108,43 @@ class Oturum:
             except OSError as e:
                 self.yay({"ev": "uyari", "metin": _t("Derleme çıktısı alınamadı ({name}): {e}", name=Path(yol).name, e=e)})
 
-    def tur_sonu(self):
+    def _tur_sonu_tara(self) -> tuple:
+        with tarama_sirasi(self.cwd):
+            try:
+                kayit = self._turu_kaydet()
+            except Exception as e:  # kayıt tutulamadı (disk dolu): tur yine de bitsin
+                print("tur kaydı:", e, file=sys.stderr)
+                kayit = None
+            return (kayit, None, None) if self.goruntu is None else (kayit, tara(self.cwd), cikti_tara(self.cwd))
+
+    async def tur_bitir(self):
+        """tur_sonu; taraması arka planda. Bu sırada gelen mesaj turun bitmesini bekler (bkz. Kopru._mesaj_ver)."""
+        self._bitiyor = bitiyor = asyncio.Event()
+        try:
+            is_ = asyncio.ensure_future(asyncio.to_thread(self._tur_sonu_tara))
+            while not is_.done():
+                try:
+                    await asyncio.shield(is_)
+                except asyncio.CancelledError:
+                    if is_.cancelled():
+                        break  # köprü kapanıyor
+                    # kullanıcı bir daha durdurdu: tur zaten bitiyor, sonu yine de yazılsın
+            self.tur_sonu(is_.result() if not is_.cancelled() else (None, None, None))
+        finally:
+            self._bitiyor = None
+            bitiyor.set()
+
+    def tur_sonu(self, taranan: tuple | None = None):
         """Bash ya da Python ile üretilen dosyalar araç olaylarında görünmez: farkı bul."""
-        self._turu_kaydet()
-        if self.goruntu is None:
+        kayit, sonra, c_sonra = taranan or self._tur_sonu_tara()
+        if kayit:
+            self.yay(kayit)
+        once, self.goruntu = self.goruntu, None
+        if once is None or sonra is None:
             return
-        once, sonra = self.goruntu, tara(self.cwd)
-        self.goruntu = None
         c_once, self.ciktilar = getattr(self, "ciktilar", None), None
         if c_once is not None:
-            yeni = [(y, b) for y, (mt, b) in cikti_tara(self.cwd).items() if c_once.get(y, (None,))[0] != mt]
+            yeni = [(y, b) for y, (mt, b) in c_sonra.items() if c_once.get(y, (None,))[0] != mt]
             if yeni:
                 asyncio.ensure_future(self.ciktilari_gonder(sorted(yeni)[:5]))
         fark = [(yol, "degisti") for yol, mt in sonra.items() if yol in once and once[yol] != mt]
@@ -7844,18 +8176,18 @@ class Oturum:
         for yol, eylem in fark:
             self.dosya(yol, eylem)
 
-    def _turu_kaydet(self):
-        """Turun sonrasının görüntüsü; turda dosya değiştiyse kayıt ve "geri al" için olay."""
+    def _turu_kaydet(self) -> dict | None:
+        """Turun sonrasının görüntüsü; turda dosya değiştiyse kayıt; "geri al" için olayı döner."""
         once, self._tur_once = getattr(self, "_tur_once", None), None
         if not once or not once[1]:
-            return
+            return None
         ust, bas = once
         son = anlik_goruntu(ust, f"Atölye: {self.baslik} turundan sonra")
         if not son:
-            return
+            return None
         dosyalar = tur_dosyalari(ust, bas, son)
         if not dosyalar:
-            return
+            return None
         liste = self.turlar()
         no = (liste[-1]["no"] + 1) if liste else 1
         for ek, c in (("once", bas), ("sonra", son)):
@@ -7866,8 +8198,8 @@ class Oturum:
             for ek in ("once", "sonra"):
                 _git(eski["ust"], "update-ref", "-d", f"refs/atolye/tur/{self.id}/{eski['no']}-{ek}")
         self._turlari_yaz(liste[-TUR_SINIRI:])
-        self.yay({"ev": "tur_kaydi", "tur_no": no, "sayi": len(dosyalar),
-                  "dosyalar": [goreli(os.path.join(ust, f), self.cwd) for f in dosyalar[:30]]})
+        return {"ev": "tur_kaydi", "tur_no": no, "sayi": len(dosyalar),
+                "dosyalar": [goreli(os.path.join(ust, f), self.cwd) for f in dosyalar[:30]]}
 
     async def tur_geri_al(self, no: int, ileri: bool = False) -> dict:
         """[no]. turun değiştirdiği dosyaları turun öncesine döndürür; [ileri] ise geri almayı geri alır."""
@@ -7954,7 +8286,7 @@ class Oturum:
         if self.surec is surec:
             self.surec = None
             if self.durum == "calisiyor":
-                self.tur_sonu()
+                await self.tur_bitir()
                 self.yay({"ev": "bitti", "hata": _t("süreç kapandı (çıkış {returncode})", returncode=surec.returncode)})
                 self.durum_ver("bos")
             for rid in list(self.onaylar):
@@ -7988,6 +8320,53 @@ class Oturum:
             return
         self.surec.stdin.write((json.dumps(nesne, ensure_ascii=False) + "\n").encode())
         await self.surec.stdin.drain()
+
+    async def _surdur(self, cagri, yok_mu=None):
+        """Ajanın önceki konuşmasını açar. Konuşma ajanda gerçekten yoksa None döner (yenisi açılır, kısa bir devir
+        notuyla). Geçici hatada kimlik saklanır ve mesaj iletilmemiş sayılır: bağlam sessizce kaybolmasın. Neden
+        anlaşılmıyorsa ve ikinci denemede de açılmazsa yenisi açılır, sohbet kilitlenmesin."""
+        for son_deneme in (False, True):
+            try:
+                r = await cagri()
+                self._surdurulemedi = 0
+                return r
+            except RuntimeError as e:
+                hata = e
+                if ajan_oturumu_yok(e) or (yok_mu is not None and isinstance(e, RpcHatasi) and await yok_mu()):
+                    break
+            if self.surec is None:
+                son_deneme = True  # süreç kapandı: aynı süreçte ikinci deneme olmaz
+            if son_deneme:
+                self._surdurulemedi = getattr(self, "_surdurulemedi", 0) + 1
+                if self._surdurulemedi < 2 or self.surec is None:
+                    raise RuntimeError(_t("Önceki konuşma şu an açılamadı (kaybolmadı): {e}. Mesajı yeniden gönder.",
+                                          e=kisa(str(hata), 300)))
+                break
+            await asyncio.sleep(1)
+        self._surdurulemedi, self.onceki_sid, self.sid = 0, self.sid, None
+        self._devir = await asyncio.to_thread(self._devir_notu)
+        self.yay({"ev": "uyari", "metin": _t(
+            "{ajan} önceki konuşmayı bulamadı; son mesajların özetiyle yeni konuşma açıldı: {e}",
+            ajan=ajanin_adi(self.ajan), e=kisa(str(hata), 300))})
+        return None
+
+    def _devir_notu(self) -> str:
+        """Yeni açılan konuşmaya: son mesajlar ve değişen dosyalar, sohbetin kendi kaydından."""
+        try:
+            son = self.k.sohbet_oku(self, son=12)
+            yollar = sorted(gecmisten_degisiklik(self)[0])
+        except Exception as e:  # not çıkarılamadı diye yeni konuşma açılmadan kalmasın
+            print(f"devir notu yazılamadı: {e}", file=sys.stderr, flush=True)
+            return ""
+        if yollar:
+            son += "\n\n" + _t("Bu sohbette değişen dosyalar:") + "\n" + "\n".join(f"- {y}" for y in yollar[-40:])
+        return _t("Bu sohbetin önceki konuşması ajanda açılamadı. Son mesajlar ve değişen dosyalar aşağıda; işi buradan "
+                  "sürdür, emin olmadığın yerde dosyaların kendisine bak.") + "\n\n" + son
+
+    def _devir_ekle(self, metin: str) -> str:
+        devir, self._devir = getattr(self, "_devir", ""), ""
+        return _t("[Atölye'nin notu, kullanıcı görmez]\n{not_}\n\n[Kullanıcının mesajı]\n{metin}", not_=devir,
+                  metin=metin) if devir else metin
 
     async def kapat(self, tam: bool = True):
         """Ajanı kapatır. tam=True (oturum silinince, köprü kapanırken): ajanın başlattığı her şey
@@ -8095,6 +8474,9 @@ class Oturum:
             self.k.proje_izni_guncelle(anahtar, ekle=(self.ajan, ad))
 
     # alt sınıflar
+    def gonderilebilir(self, sesle: bool = False):
+        """Mesaj şu an kabul edilemeyecekse nedenini fırlatır: sohbete yazılmadan önce sorulur."""
+
     async def gonder(self, metin: str, ekler: list[str]): ...
     async def durdur(self): ...
     async def onayla(self, rid: str, karar: str): ...
@@ -8475,7 +8857,7 @@ class ClaudeOturum(Oturum):
                 self._altlari_yay()
             self._acik.clear()
             self._dusAcik.clear()
-            self.tur_sonu()
+            await self.tur_bitir()
             hata = (ev.get("result") or ev.get("subtype") or "hata") if ev.get("is_error") else None
             u = ev.get("usage") or {}
             jeton = sum(int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens",
@@ -8865,6 +9247,7 @@ class Yardimci:
         self.ana = ana
         self._son = ""
         self._bekle: asyncio.Future | None = None
+        self._soru_izi = ""
         self.dogrudan = False  # yazılı mesaj doğrudan işçiye: metinleri sohbette görünsün
         self._son_not = 0.0
 
@@ -8934,12 +9317,21 @@ class Yardimci:
         super().yay(olay, kaydet)
 
     async def sor(self, soru: str) -> str:
+        iz = " ".join(soru.split()).casefold()
         if self._bekle and not self._bekle.done():
-            raise RuntimeError(_t("{ad} önceki işi yapıyor", ad=self.ad))
-        self._son = ""
-        self._bekle = asyncio.get_running_loop().create_future()
-        await self.gonder(soru, [])
-        hata, metin = await self._bekle
+            if iz != self._soru_izi:
+                raise RuntimeError(_t("{ad} önceki işi yapıyor", ad=self.ad))
+            # Bağlantı yenilenince aynı iş yeniden istendi: ikinci kez başlatılmaz, süren işin sonucu beklenir.
+            hata, metin = await asyncio.shield(self._bekle)
+        else:
+            self._son, self._soru_izi = "", iz
+            self._bekle = asyncio.get_running_loop().create_future()
+            try:
+                await self.gonder(soru, [])
+            except BaseException:
+                self._bekle.cancel()  # iş başlamadı: sonraki istek onu beklemesin
+                raise
+            hata, metin = await self._bekle
         if hata and not metin.strip():
             raise RuntimeError(hata)
         return metin.strip() or _t("{ad} bir cevap yazmadı.", ad=self.ad)
@@ -9003,8 +9395,11 @@ class CodexOturum(Oturum):
         self._ayri_toplam: dict | None = None  # thread'in toplamı, parça parça (tokenUsage.total)
         self._ayri_bas: dict | None = None
         self._tur_bas_zaman = 0.0
+        self._ses_bas = 0.0
 
     def yay(self, olay: dict, kaydet: bool = True):
+        if olay.get("ev") == "ses" and olay.get("tur") in ("kapandi", "hata"):
+            self._ses_bitti()
         super().yay(olay, kaydet)
         if olay.get("ev") == "onay":
             self.onayi_sese(olay, "Codex")
@@ -9042,6 +9437,10 @@ class CodexOturum(Oturum):
             _t("[Atölye: kullanıcının sesli kararı uygulandı, {ad}. Bunu kısaca doğrula", ad=ad)
             + (_t("; {kalan} onay daha bekliyor.", kalan=kalan) if kalan else ".") + _t(" İşi Codex'e devretme.]")))
 
+    # Codex'in bu istekleri işi başlatır ve hemen yanıtlar; işin kendisi olaylarla gelir. Uzun sürebilenler:
+    # konuşmayı açmak (geçmişi okur, MCP'leri başlatır).
+    SURELER = {"thread/start": 120, "thread/resume": 180, "turn/start": 60, "thread/realtime/start": 45}
+
     async def _rpc(self, yontem, params=None, bildirim=False):
         m = {"jsonrpc": "2.0", "method": yontem}
         if params is not None:
@@ -9054,9 +9453,13 @@ class CodexOturum(Oturum):
         no = self._rid
         f = asyncio.get_running_loop().create_future()
         self._bekleyen[no] = f
+        sure = self.SURELER.get(yontem, 30)
         try:
             await self.yaz(m)
-            return await f
+            return await asyncio.wait_for(f, sure)
+        except asyncio.TimeoutError:
+            raise RpcYanitsiz(_t("{ajan} {n} saniyede yanıt vermedi ({ne})", ajan=ajanin_adi(self.ajan), n=sure,
+                                 ne=yontem)) from None
         finally:
             self._bekleyen.pop(no, None)  # iptal ya da hata: bekleyen kayıt kalmasın
 
@@ -9102,6 +9505,13 @@ class CodexOturum(Oturum):
         except asyncio.TimeoutError:
             await self.kapat()
             raise RuntimeError(_t("{ajan} 45 saniyede açılmadı; yeniden dene.", ajan=ajanin_adi(self.ajan)))
+        try:
+            await self._konusmayi_ac()
+        except BaseException:
+            await Oturum.kapat(self, False)  # yarım açılan süreç "hazır" sayılmasın
+            raise
+
+    async def _konusmayi_ac(self):
         await self._rpc("initialized", bildirim=True)
         onay, sandbox = self._politika()
         prm = {"cwd": self.uzak_klasor if self.sunucu else str(self.cwd), "approvalPolicy": onay, "sandbox": sandbox}
@@ -9127,10 +9537,7 @@ class CodexOturum(Oturum):
             prm["developerInstructions"] = (prm.get("developerInstructions", "") + "\n\n" + alt_notu).strip()
         sonuc = None
         if self.sid:
-            try:
-                sonuc = await self._rpc("thread/resume", dict(prm, threadId=self.sid))
-            except RuntimeError as e:
-                self.yay({"ev": "uyari", "metin": _t("oturum sürdürülemedi, yeni başlıyor: {e}", e=e)})
+            sonuc = await self._surdur(lambda: self._rpc("thread/resume", dict(prm, threadId=self.sid)))
         if sonuc is None:
             if self.yanki:
                 prm["dynamicTools"] = [_t_aciklama(CLAUDE_SOR_ARACI)]
@@ -9160,12 +9567,33 @@ class CodexOturum(Oturum):
             self.yay({"ev": "bitti", "hata": str(e)})
             self.durum_ver("bos")
 
+    def gonderilebilir(self, sesle: bool = False):
+        if self.yanki and (self.isci if sesle else self.yazili) != "codex" and self.durum == "calisiyor":
+            raise RuntimeError(_t("çalışan bir iş var; bitmesini bekle ya da durdur"))
+
+    async def _tura_ekle(self, girdi: list[dict]) -> bool:
+        """Çalışan tura mesaj ekler. False: tur gerçekten bitmiş, yeni tur açılır. Başka hatada yeni tur açılmaz
+        (süren işi yarıda keserdi); mesaj iletilmemiş sayılır."""
+        for _ in range(2):
+            try:
+                await self._rpc("turn/steer", {"threadId": self.sid, "expectedTurnId": self.tur, "input": girdi})
+                return True
+            except RpcHatasi as e:
+                if "no active turn" in str(e).lower():
+                    return False
+                # "expected active turn id `x` but found `y`": tur değişmiş, yenisine eklenir
+                yeni = re.search(r"but found [`'\"]?([\w-]+)", str(e))
+                if not yeni or yeni.group(1) == self.tur:
+                    raise RuntimeError(_t("Codex şu an mesaj almıyor ({e}); bu adım bitince yeniden gönder.",
+                                          e=kisa(str(e), 200))) from None
+                self.tur = yeni.group(1)
+        raise RuntimeError(_t("Codex şu an mesaj almıyor ({e}); bu adım bitince yeniden gönder.", e="turn/steer"))
+
     async def gonder(self, metin, ekler, sesle: bool = False):
         """sesle: işi Gemini sesi verdi; yazılı mesajları yanıtlayana değil, doğrudan işi yapana gider."""
+        self.gonderilebilir(sesle)
         hedef = self.isci if sesle else self.yazili
         if self.yanki and hedef != "codex":
-            if self.durum == "calisiyor":
-                raise RuntimeError(_t("çalışan bir iş var; bitmesini bekle ya da durdur"))
             self._isci_hazir(hedef)
             self.tur_basi()
             self.durum_ver("calisiyor")
@@ -9177,18 +9605,15 @@ class CodexOturum(Oturum):
             metin = (_t("[Atölye notu: işi yapan değişti. ") + (
                 isciye_gore(_t("Bundan sonra işleri claude_sor ile Claude'a ver."), self) if self.isci != "codex"
                 else _t("Bundan sonra işi sen yapıyorsun; claude_sor kapalı, Claude çalışmıyor.")) + "]\n\n" + metin)
+        metin = self._devir_ekle(metin)
         girdi = [{"type": "text", "text": metin}]
         for e in ekler:
             if Path(e).suffix.lower() in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
                 girdi.append({"type": "localImage", "path": e})
             else:
                 girdi[0]["text"] += f"\n\nEk: {e}"
-        if self.durum == "calisiyor" and self.tur:
-            try:
-                await self._rpc("turn/steer", {"threadId": self.sid, "expectedTurnId": self.tur, "input": girdi})
-                return
-            except RuntimeError:
-                pass  # tur bu arada bitti: yeni tur aç
+        if self.durum == "calisiyor" and self.tur and await self._tura_ekle(girdi):
+            return
         self.tur_basi()
         self.durum_ver("calisiyor")
         onay, sandbox = self._politika()
@@ -9209,9 +9634,17 @@ class CodexOturum(Oturum):
                 prm["effort"] = self.yazili_effort
             self._geri_al = True
         prm["summary"] = "auto"  # düşünme özetleri akışta görünsün
+        self.tur = None
         try:
             sonuc = await self._rpc("turn/start", prm)
             self.tur = sonuc["turn"]["id"]
+        except RpcYanitsiz as e:
+            if self.tur:  # yanıtı gecikti ama tur başlamış
+                return
+            await Oturum.kapat(self, False)  # takılan süreç bırakılır; konuşma bir sonraki mesajda sürer
+            await self.tur_bitir()
+            self.yay({"ev": "bitti", "hata": str(e)})
+            self.durum_ver("bos")
         except RuntimeError as e:
             self.yay({"ev": "bitti", "hata": str(e)})
             self.durum_ver("bos")
@@ -9245,6 +9678,7 @@ class CodexOturum(Oturum):
         if model:
             prm["model"] = model  # yalnız bu konuşma için realtime modeli
         self.ses = True
+        self._ses_bas = self._ses_bas or simdi()
         self._ses_prm = prm
         try:
             await self._rpc("thread/realtime/start", prm)
@@ -9264,7 +9698,15 @@ class CodexOturum(Oturum):
         if self.ses and metin:
             await self._rpc("thread/realtime/appendText", {"threadId": self.sid, "text": metin})
 
+    def _ses_bitti(self):
+        """Sesli konuşmanın süresi kullanıma yazılır; Codex sesin jetonunu bildirmez, bilinmiyor görünür."""
+        bas, self._ses_bas = self._ses_bas, 0.0
+        if bas and simdi() - bas > 1:
+            self.k.kayda_yaz(self.id, {"oturum": self.id, "zaman": simdi(), "ev": "kullanim", "kaynak": "codex",
+                                       "rol": "ses", "sure": int((simdi() - bas) * 1000)})
+
     async def ses_bitir(self):
+        self._ses_bitti()
         if not self.ses:
             return
         self.ses = False
@@ -9394,8 +9836,8 @@ class CodexOturum(Oturum):
         finally:
             if y:
                 y.dogrudan = False
-        self.tur_sonu()
-        self.yay({"ev": "bitti", "hata": hata})
+        await self.tur_bitir()
+        self.yay({"ev": "bitti", "hata": hata, "dogrudan": True})  # harcaması işçinin "kullanim" satırında
         self.guncelleme = simdi()
         self.durum_ver("bos")
 
@@ -9483,7 +9925,7 @@ class CodexOturum(Oturum):
             f = self._bekleyen.pop(rid, None)
             if f and not f.done():
                 if j.get("error"):
-                    f.set_exception(RuntimeError(j["error"].get("message", str(j["error"]))))
+                    f.set_exception(RpcHatasi(j["error"]))
                 else:
                     f.set_result(j.get("result") or {})
             return
@@ -9735,7 +10177,7 @@ class CodexOturum(Oturum):
                 self._geri_al = False
                 geri = {"threadId": self.sid, "model": self.model, "effort": self.effort}
                 asyncio.create_task(self._ayar_geri(geri))
-            self.tur_sonu()
+            await self.tur_bitir()
             jeton = (self._jeton_toplam - self._jeton_bas
                      if self._jeton_toplam is not None and self._jeton_bas is not None else None)
             self._jeton_bas = self._jeton_toplam
@@ -9931,6 +10373,9 @@ class AcpOturum(Oturum):
         self._gorulen: set[str] = set()
         self._tur_gorevi: asyncio.Task | None = None
 
+    # session/prompt turun kendisidir, süresi yoktur: süreç kapanınca (_oku) sonuçlanır.
+    SURELER = {"initialize": 60, "session/load": 180, "session/new": 120, "session/prompt": None}
+
     async def _rpc(self, yontem, params=None, bildirim=False):
         m = {"jsonrpc": "2.0", "method": yontem, "params": params or {}}
         if bildirim:
@@ -9941,9 +10386,13 @@ class AcpOturum(Oturum):
         no = self._rid
         f = asyncio.get_running_loop().create_future()
         self._bekleyen[no] = f
+        sure = self.SURELER.get(yontem, 30)
         try:
             await self.yaz(m)
-            return await f
+            return await asyncio.wait_for(f, sure)
+        except asyncio.TimeoutError:
+            raise RpcYanitsiz(_t("{ajan} {n} saniyede yanıt vermedi ({ne})", ajan=ajanin_adi(self.ajan), n=sure,
+                                 ne=yontem)) from None
         finally:
             self._bekleyen.pop(no, None)  # iptal ya da hata: bekleyen kayıt kalmasın
 
@@ -9973,6 +10422,23 @@ class AcpOturum(Oturum):
                 raise RuntimeError(kisa(err.strip(), 300) or _t("uzak klasör bulunamadı"))
             cwd = out.strip().splitlines()[-1]
         await self._baslat(self._acp_komut())
+        try:
+            await self._konusmayi_ac(cwd)
+        except BaseException:
+            await Oturum.kapat(self, False)  # yarım açılan süreç "hazır" sayılmasın
+            raise
+
+    async def _acpde_yok(self, cwd: str) -> bool:
+        """session/load nedenini söylemeden düştü (OpenCode): ajanın kendi listesinde bu konuşma var mı."""
+        try:
+            r = await self._rpc("session/list", {"cwd": cwd})
+        except RuntimeError:
+            return False
+        liste = (r or {}).get("sessions")
+        return isinstance(liste, list) and not (r or {}).get("nextCursor") and not any(
+            isinstance(x, dict) and x.get("sessionId") == self.sid for x in liste)
+
+    async def _konusmayi_ac(self, cwd: str):
         await self._rpc("initialize", {"protocolVersion": 1, "clientInfo": {"name": "atolye", "version": SURUM},
                                        "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False},
                                                               "terminal": False}})
@@ -9981,17 +10447,17 @@ class AcpOturum(Oturum):
         if self.sid:
             self._yukleniyor = True  # eski konuşma yeniden oynatılır: sohbette zaten var
             try:
-                self._acp_sonuc = await self._rpc("session/load", dict(prm, sessionId=self.sid)) or {}
-            except RuntimeError as e:
-                self.yay({"ev": "uyari", "metin": _t("oturum sürdürülemedi, yeni başlıyor: {e}", e=e)})
-                self.sid = None
+                self._acp_sonuc = await self._surdur(
+                    lambda: self._rpc("session/load", dict(prm, sessionId=self.sid)), lambda: self._acpde_yok(cwd)) or {}
             finally:
                 self._yukleniyor = False
         if not self.sid:
             r = await self._rpc("session/new", prm)
             self._acp_sonuc = r or {}
             self.sid = r.get("sessionId")
-            self._ilk_not = atolye_notu(self)  # ACP'de sistem istemi yok: ilk mesajın başına eklenir
+            # ACP'de sistem istemi yok: ilk mesajın başına eklenir
+            self._ilk_not = "\n\n".join(x for x in (atolye_notu(self), getattr(self, "_devir", "")) if x)
+            self._devir = ""
             self.k.oturumlari_kaydet()
         await self._oturum_ayarla()
 
@@ -10005,11 +10471,23 @@ class AcpOturum(Oturum):
     def _girdi(self, args: dict, konumlar: list, tur: str = "") -> dict:
         return agy_girdi(args, konumlar)
 
+    def _ayar_uyarisi(self, ne: str, metin: str):
+        """Seçilen ayar geçmediyse söylenir; aynı uyarı her açılışta yinelenmez."""
+        uyarilan = self.__dict__.setdefault("_uyarilan_ayarlar", set())
+        if ne not in uyarilan:
+            uyarilan.add(ne)
+            self.yay({"ev": "uyari", "metin": metin})
+
     async def _oturum_ayarla(self):
+        istenen = AGY_MOD.get(self.mod, "default")
         try:
-            await self._rpc("session/set_mode", {"sessionId": self.sid, "modeId": AGY_MOD.get(self.mod, "default")})
-        except RuntimeError:
-            pass
+            await self._rpc("session/set_mode", {"sessionId": self.sid, "modeId": istenen})
+        except RuntimeError as e:
+            etkin = ((getattr(self, "_acp_sonuc", None) or {}).get("modes") or {}).get("currentModeId") or "?"
+            if etkin != istenen:
+                self._ayar_uyarisi(f"mod {istenen}", _t(
+                    "Çalışma kipi ajana geçirilemedi: istenen {istenen}, şu an {etkin} ({e})", istenen=istenen,
+                    etkin=etkin, e=kisa(str(e), 200)))
         if self.model:
             model = f"{self.model}-{self.effort}" if self.effort and not self.model.endswith(f"-{self.effort}") else self.model
             try:
@@ -10017,9 +10495,12 @@ class AcpOturum(Oturum):
             except RuntimeError as e:
                 self.yay({"ev": "uyari", "metin": _t("model seçilemedi ({model}): {e}", model=model, e=e)})
 
-    async def gonder(self, metin, ekler):
+    def gonderilebilir(self, sesle: bool = False):
         if self.durum == "calisiyor":
             raise RuntimeError(_t("çalışan bir iş var; bitmesini bekle ya da durdur"))
+
+    async def gonder(self, metin, ekler):
+        self.gonderilebilir()
         if ekler:
             metin += "\n\nEkler (okuyabilirsin):\n" + "\n".join(f"- {e}" for e in ekler)
         self.tur_basi()
@@ -10042,12 +10523,9 @@ class AcpOturum(Oturum):
         self._metni_kapat()
         for rid in list(self.onaylar):
             self.onay_kapandi(rid)
-        self.tur_sonu()
+        await self.tur_bitir()
         jeton = kullanim.get("totalTokens") or (kullanim.get("inputTokens", 0) + kullanim.get("outputTokens", 0))
-        ayri = jetonlar(giris=(kullanim["inputTokens"] - (kullanim.get("cachedReadTokens") or 0)
-                               if kullanim.get("inputTokens") is not None else None),
-                        cikis=kullanim.get("outputTokens"), onbellek_okuma=kullanim.get("cachedReadTokens"),
-                        onbellek_yazma=kullanim.get("cachedWriteTokens"), akil=kullanim.get("thoughtTokens"))
+        ayri = acp_jetonlari(kullanim, self.ajan)
         # sure öteki ajanlar gibi milisaniye (önceden saniyeydi; kullanım ekranı ms toplar)
         self.yay({"ev": "bitti", "hata": hata, "jeton": jeton or None, "jetonlar": ayri,
                   "sure": int((simdi() - bas) * 1000)})
@@ -10154,7 +10632,7 @@ class AcpOturum(Oturum):
             f = self._bekleyen.pop(j["id"], None)
             if f and not f.done():
                 if j.get("error"):
-                    f.set_exception(RuntimeError(j["error"].get("message") or str(j["error"])))
+                    f.set_exception(RpcHatasi(j["error"]))
                 else:
                     f.set_result(j.get("result") or {})
             return
@@ -10487,11 +10965,26 @@ class OpencodeOturum(AcpOturum):
             if not deger:
                 continue
             try:  # sürdürülen oturum kendi kayıtlı seçimiyle açılır: seçim her açılışta yeniden verilir
-                await self._rpc("session/set_config_option",
-                                {"sessionId": self.sid, "configId": secenek, "value": deger})
+                r = await self._rpc("session/set_config_option",
+                                    {"sessionId": self.sid, "configId": secenek, "value": deger})
+                if isinstance(r, dict) and r.get("configOptions"):
+                    self._acp_sonuc = {**self._acp_sonuc, "configOptions": r["configOptions"]}
+                etkin = acp_secenek(r, secenek)
+                hata = "" if etkin in (None, deger) else _t("şu an {etkin}", etkin=etkin)
             except RuntimeError as e:
-                if secenek == "model":
-                    self.yay({"ev": "uyari", "metin": _t("model seçilemedi ({deger}): {e}", deger=deger, e=e)})
+                hata = kisa(str(e), 200)
+            if not hata:
+                continue
+            if secenek == "model":
+                self._ayar_uyarisi(f"model {deger}", _t("model seçilemedi ({deger}): {e}", deger=deger, e=hata))
+            elif secenek == "mode":
+                if acp_secenek(self._acp_sonuc, "mode") != deger:
+                    self._ayar_uyarisi(f"mod {deger}", _t(
+                        "Çalışma kipi ajana geçirilemedi: istenen {istenen}, şu an {etkin} ({e})", istenen=deger,
+                        etkin=acp_secenek(self._acp_sonuc, "mode") or "?", e=hata))
+            elif acp_secenek(self._acp_sonuc, "effort") is not None:  # güç ayarı olmayan modelde söylenecek bir şey yok
+                self._ayar_uyarisi(f"guc {self.model} {deger}", _t(
+                    "Güç ayarı geçmedi ({deger}): {e}", deger=deger, e=hata))
 
 
 # --- Gemini API ajanı: araya başka bir CLI girmeden, kullanıcının kendi anahtarıyla (Ayarlar > Kimlikler,
@@ -10501,8 +10994,10 @@ class OpencodeOturum(AcpOturum):
 GEMINI_API = (os.environ.get("ATOLYE_GEMINI_API") or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
 # Seçilmemişse Google'ın "en yeni Flash" takma adı.
 GEMINI_ISCI_MODELI = os.environ.get("ATOLYE_GEMINI_ISCI_MODELI") or "gemini-flash-latest"
+GEMINI_BOSUNA = 12  # art arda bu kadar çağrı yeni bir şey getirmezse tur durur
 GEMINI_CIKTI = 30000  # bir aracın modele dönen çıktısı (karakter)
 GEMINI_BAGLAM_ESIGI = 200_000  # her adımda bütün geçmiş yeniden sayılır: bundan uzunu özetlenir
+GEMINI_KORUNAN = 6  # yer açılırken dokunulmayan son iletiler (üzerinde çalışılan adım)
 GEMINI_MCP_SINIRI = 60  # doğrudan tanıtılan MCP aracı; fazlası mcp_search ile bulunur
 GEMINI_RESIM = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 _GEMINI_BOZUK = ("MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "MALFORMED_RESPONSE", "TOO_MANY_TOOL_CALLS")
@@ -10790,6 +11285,21 @@ class McpIstemcisi:
             await grubu_kapat(p, 2)
 
 
+def gemini_tahmin(parcalar: list[dict]) -> int:
+    """Sayılmamış parçaların yaklaşık jetonu. Resim boyutuyla değil sabit sayılır; aracın döndürdüğü resim de."""
+    n = 0
+    for p in parcalar:
+        if "inlineData" in p:
+            n += 1100
+            continue
+        r = p.get("functionResponse")
+        if r and r.get("parts"):
+            n += gemini_tahmin(r["parts"])
+            p = {"functionResponse": {k: v for k, v in r.items() if k != "parts"}}
+        n += len(json.dumps({k: v for k, v in p.items() if k != "thoughtSignature"}, ensure_ascii=False)) // 4
+    return n
+
+
 def _orta_kirp(s: str, n: int = GEMINI_CIKTI) -> str:
     """Uzun çıktının başı ve sonu kalır (hata çoğu zaman sondadır)."""
     if len(s) <= n:
@@ -10911,7 +11421,13 @@ class GeminiOturum(Oturum):
         self._dusunmesiz: set[str] = set()  # düşünme ayarını kabul etmeyen modeller
         self._sayac: dict[str, int] = {}
         self._girdi_jetonu = 0
+        self._ozet_esigi = 0  # özet çıkarılamadıysa bu jetona dek yeniden istenmez
+        self._arac_onbellegi: tuple | None = None
         self._son_kayit = 0.0
+        self._kayit_kilidi, self._kayit_no, self._yazilan_no = threading.Lock(), 0, 0
+        self._izler: dict[str, int] = {}  # bu turda görülen çağrı + sonuç → kaç kez
+        self._yineledi = False  # son adım önceki bir adımın aynısıydı
+        self._bosuna = 0.0  # yeni bir şey getirmeyen art arda çağrılar
 
     # --- geçmiş
 
@@ -10926,6 +11442,8 @@ class GeminiOturum(Oturum):
             try:
                 self.icerik = json.loads(self._gecmis_yolu().read_text(encoding="utf-8"))
                 self._onar()
+                # Son sayım bellekte yaşıyordu: ilk istekten önce özet gerekip gerekmediği bilinsin.
+                self._girdi_jetonu = sum(gemini_tahmin(c.get("parts") or []) for c in self.icerik)
                 return
             except (OSError, ValueError):
                 self.yay({"ev": "uyari", "metin": _t("Önceki konuşma okunamadı; Gemini baştan başlıyor.")})
@@ -10936,7 +11454,15 @@ class GeminiOturum(Oturum):
     async def _kaydet(self, hemen: bool = False):
         if self._yuklendi and (hemen or simdi() - self._son_kayit > 20):
             self._son_kayit = simdi()
-            await asyncio.to_thread(saglam_yaz, self._gecmis_yolu(), json.dumps(self.icerik, ensure_ascii=False), 0o600)
+            self._kayit_no += 1
+            await asyncio.to_thread(self._yaz, self._gecmis_yolu(), list(self.icerik), self._kayit_no)
+
+    def _yaz(self, yol: Path, icerik: list[dict], no: int):
+        """Kodlama da arka planda (resimli konuşma onlarca MB olabilir); geç kalan eski kayıt yenisini ezmez."""
+        with self._kayit_kilidi:
+            if no > self._yazilan_no:
+                saglam_yaz(yol, json.dumps(icerik, ensure_ascii=False), 0o600)
+                self._yazilan_no = no
 
     def _onar(self):
         """Yarıda kesilen araç çağrıları: API her çağrının yanıtını ister."""
@@ -11002,7 +11528,15 @@ class GeminiOturum(Oturum):
         return sorulmayan_mcp(ad) or ad in ("ekran", "telefon", self.dis_mcp)
 
     def _bildirimler(self) -> tuple[list[dict], dict[str, tuple[McpIstemcisi, str]], str]:
-        """(tanıtılan işlevler, işlev adı → MCP aracı, dolaylı araçların listesi)"""
+        """(tanıtılan işlevler, işlev adı → MCP aracı, dolaylı araçların listesi). Her istekte ve her araçta sorulur:
+        araç listesi, kip ya da dolaylı araçlar değişmedikçe bir kez kurulur."""
+        anahtar = (self.kisitli, self.dis_mcp, frozenset(self._mcp_dolayli),
+                   tuple((m.ad, id(m), bool(m.hazir), id(m.araclar), len(m.araclar)) for m in self._mcpler.values()))
+        if self._arac_onbellegi is None or self._arac_onbellegi[0] != anahtar:
+            self._arac_onbellegi = (anahtar, self._bildirimleri_kur())
+        return self._arac_onbellegi[1]
+
+    def _bildirimleri_kur(self) -> tuple[list[dict], dict[str, tuple[McpIstemcisi, str]], str]:
         temel = GEMINI_ARACLARI
         if self.kisitli:
             temel = [a for a in GEMINI_ARACLARI if a["name"] in ("WebSearch", "WebFetch")]
@@ -11028,11 +11562,14 @@ class GeminiOturum(Oturum):
 
     # --- tur
 
-    async def gonder(self, metin, ekler):
+    def gonderilebilir(self, sesle: bool = False):
         if self.durum == "calisiyor":
             raise RuntimeError(_t("çalışan bir iş var; bitmesini bekle ya da durdur"))
         if not gemini_anahtari():
             raise RuntimeError(_t("Gemini API anahtarı yok: Ayarlar > Kimlikler'e GEMINI_API_KEY ekle"))
+
+    async def gonder(self, metin, ekler):
+        self.gonderilebilir()
         self.tur_basi()
         self.durum_ver("calisiyor")
         self._tur_gorevi = asyncio.create_task(self._tur(metin, ekler))
@@ -11054,10 +11591,12 @@ class GeminiOturum(Oturum):
         except (OSError, asyncio.CancelledError) as e:
             hata = hata or str(e) or None
         s = self._sayac
-        self.tur_sonu()
+        ayrinti = {k: s[k] for k in ("ozet", "yineleme") if s.get(k)}
+        await self.tur_bitir()
         self.yay({"ev": "bitti", "hata": hata, "jeton": s.get("toplam") or None,
                   "jetonlar": jetonlar(giris=s.get("giris"), cikis=s.get("cikis"), onbellek_okuma=s.get("onbellek"),
                                        akil=s.get("akil")),
+                  **({"ayrinti": ayrinti} if ayrinti else {}),
                   "sure": int((simdi() - bas) * 1000)})
         self.durum_ver("bos")
 
@@ -11074,11 +11613,13 @@ class GeminiOturum(Oturum):
         return [{"text": metin}, *parcalar]
 
     async def _dongu(self, mesaj: list[dict]):
-        if self._girdi_jetonu > self._baglam_esigi():
-            await self._ozetle()
+        yeni = gemini_tahmin(mesaj)
+        await self._yer_ac(yeni)
         uzunluk = len(self.icerik)
         self.icerik.append({"role": "user", "parts": mesaj})
+        self._girdi_jetonu += yeni
         bos = bozuk = 0
+        self._izler, self._bosuna, self._yineledi = {}, 0.0, False
         while True:
             try:
                 parcalar, bitis, ileti = await self._iste()
@@ -11093,11 +11634,16 @@ class GeminiOturum(Oturum):
             if cagrilar:
                 self._yanitlar = []
                 for c in cagrilar:
-                    self._yanitlar.append(await self._cagir(c))
+                    bas = time.monotonic()
+                    self._yanitlar.append(self._tekrar_say(c, await self._cagir(c), time.monotonic() - bas))
                 self._onar()
+                # Araçların getirdikleri henüz sayılmadı: bir sonraki istek sınırı aşmadan bilinsin.
+                self._girdi_jetonu += gemini_tahmin(self.icerik[-1]["parts"])
                 await self._kaydet()
-                if self._girdi_jetonu > self._baglam_esigi():
-                    await self._ozetle(suren=True)
+                if self._bosuna >= GEMINI_BOSUNA:
+                    raise GeminiHatasi(_t("Gemini aynı adımı aynı sonuçla yineleyip duruyordu; jeton boşa gitmesin diye "
+                                          "durduruldu. Yön vererek ya da \"devam et\" yazarak sürdürebilirsin."))
+                await self._yer_ac(suren=True)
                 continue
             if bitis in _GEMINI_BOZUK and bozuk < 3:
                 bozuk += 1
@@ -11116,6 +11662,22 @@ class GeminiOturum(Oturum):
             bos += 1
             if bos > 2:
                 raise GeminiHatasi(_t("Gemini boş yanıt verdi; yeniden dene."))
+
+    def _tekrar_say(self, c: dict, yanit: dict, sure: float) -> dict:
+        """Aynı çağrı aynı sonucu veriyorsa iş ilerlemiyordur: üçüncüde modele söylenir, sürerse tur durur. Yeni
+        bir sonuç sayacı sıfırlar. Bekleyen çağrı (derlemenin bitmesi gibi) süresiyle sayılır: yarım saat kadar."""
+        r = yanit["functionResponse"]
+        iz = hashlib.sha1(json.dumps([c.get("name"), c.get("args"), r.get("response"), r.get("parts")],
+                                     sort_keys=True, ensure_ascii=False).encode("utf-8", "replace")).hexdigest()
+        n = self._izler[iz] = self._izler.get(iz, 0) + 1
+        self._yineledi = n > 1
+        self._bosuna = 0.0 if n == 1 else self._bosuna + (1 if sure < 2 else min(1.0, max(.1, sure / 150)))
+        if n >= 3:
+            ad = next(iter(r["response"]))
+            r["response"][ad] = str(r["response"][ad]) + (
+                f"\n\n[Atölye] You made this exact call {n} times in this turn and got the same result each time. Use "
+                "what you already have, take a different step, or tell the user what is blocking you.")
+        return yanit
 
     def _baglam_esigi(self) -> int:
         return min(GEMINI_BAGLAM_ESIGI, int((self._model_bilgisi().get("sinir") or 1_000_000) * .8))
@@ -11238,13 +11800,17 @@ class GeminiOturum(Oturum):
         elif p and p != {"text": ""}:
             parcalar.append(p)
 
-    def _say(self, u: dict):
+    def _say(self, u: dict, ozet: bool = False):
         girdi = (u.get("promptTokenCount") or 0) + (u.get("toolUsePromptTokenCount") or 0)
         onbellek, akil = u.get("cachedContentTokenCount") or 0, u.get("thoughtsTokenCount") or 0
         cikis = (u.get("candidatesTokenCount") or 0) + akil
         for ad, n in (("giris", max(0, girdi - onbellek)), ("onbellek", onbellek), ("cikis", cikis), ("akil", akil),
                       ("toplam", u.get("totalTokenCount") or girdi + cikis)):
             self._sayac[ad] = self._sayac.get(ad, 0) + n
+            if ozet and ad == "toplam":
+                self._sayac["ozet"] = self._sayac.get("ozet", 0) + n
+        if self._yineledi and not ozet:
+            self._sayac["yineleme"] = self._sayac.get("yineleme", 0) + max(0, girdi - onbellek) + cikis
         if u.get("promptTokenCount"):
             self._girdi_jetonu = u["promptTokenCount"] + cikis
             ust = self._baglam_esigi()
@@ -11260,6 +11826,50 @@ class GeminiOturum(Oturum):
         self._metin = self._dusunce = ""
         self._metin_anahtar = self._dusunce_anahtar = None
 
+    async def _yer_ac(self, gelen: int = 0, suren: bool = False):
+        """Konuşma eşiği aşacaksa önce eski büyük çıktı ve resimler bırakılır (istek harcamaz); yetmezse özetlenir.
+        Özet çıkmazsa iş durmaz, konuşma biraz daha uzayana dek yeniden istenmez."""
+        esik = self._baglam_esigi()
+        if self._girdi_jetonu + gelen <= max(esik, self._ozet_esigi):
+            return
+        self._hafiflet()
+        if self._girdi_jetonu + gelen <= esik * .6:  # az yer açmak yetmez: iki adım sonra yine dolar
+            await self._kaydet(hemen=True)
+            return
+        try:
+            await self._ozetle(suren)
+        except (GeminiHatasi, OSError, ValueError) as e:
+            self._ozet_esigi = self._girdi_jetonu + gelen + esik // 8
+            self.yay({"ev": "uyari", "bilgi": True, "metin": _t(
+                "Konuşma özetlenemedi, olduğu gibi sürüyor: {e}", e=kisa(str(e), 200))}, kaydet=False)
+
+    def _hafiflet(self):
+        """Eski büyük araç çıktılarının ve resimlerin yerine kısa birer not. Çağrılar, imzaları ve sıraları aynen
+        kalır; son iletilere dokunulmaz."""
+        cagrilar: dict[int, list[dict]] = {}
+        for i, c in enumerate(self.icerik[:-GEMINI_KORUNAN]):
+            parcalar = c.get("parts") or []
+            if c.get("role") == "model":
+                cagrilar[i + 1] = [p["functionCall"] for p in parcalar if p.get("functionCall")]
+                continue
+            yeni, sira = [], 0
+            for p in parcalar:
+                if "inlineData" in p:
+                    p = {"text": "[An earlier image was dropped to save space; Read its file again if it is needed.]"}
+                elif r := p.get("functionResponse"):
+                    c_ = (cagrilar.get(i) or [])[sira:sira + 1]
+                    sira += 1
+                    ad, cikti = next(iter((r.get("response") or {}).items()), ("output", ""))
+                    if r.get("parts") or len(str(cikti)) > 2000:
+                        ne = kisa(json.dumps((c_[0].get("args") if c_ else None) or {}, ensure_ascii=False), 300)
+                        p = {"functionResponse": {**{k: v for k, v in r.items() if k != "parts"}, "response": {
+                            ad: f"{str(cikti)[:600]}\n… [older output dropped to save space, {len(str(cikti))} characters; "
+                                f"call {r.get('name')} {ne} again if it is needed]"}}}
+                yeni.append(p)
+            onceki = gemini_tahmin(parcalar)
+            self.icerik[i] = {**c, "parts": yeni}
+            self._girdi_jetonu = max(0, self._girdi_jetonu - max(0, onceki - gemini_tahmin(yeni)))
+
     async def _ozetle(self, suren: bool = False):
         """Uzayan konuşma özetlenir: her adımda bütün geçmiş yeniden gönderilir."""
         self.yay({"ev": "uyari", "bilgi": True, "metin": _t("Konuşma uzadı; Gemini önceki kısmı özetliyor.")})
@@ -11269,18 +11879,21 @@ class GeminiOturum(Oturum):
                                                "and preferences in their own words, decisions, files read and changed with "
                                                "paths, commands and results that matter, what is done and the exact next "
                                                "step. Plain text only, call no tools."}]}]}
+        jeton = self._girdi_jetonu
         d = await asyncio.to_thread(gemini_json, f"models/{gemini_model_adi(self.model)}:generateContent",
                                     gemini_anahtari() or "", govde, 300)
-        self._say(d.get("usageMetadata") or {})
-        ozet = "".join(p.get("text") or "" for a in (d.get("candidates") or [])[:1]
-                       for p in (a.get("content") or {}).get("parts") or [] if not p.get("thought")).strip()
-        if not ozet:
-            return
+        self._say(d.get("usageMetadata") or {}, ozet=True)
+        self._girdi_jetonu = jeton  # sayılan özet isteğiydi, konuşma değil
+        aday = next(iter(d.get("candidates") or []), {})
+        ozet = "".join(p.get("text") or "" for p in (aday.get("content") or {}).get("parts") or []
+                       if not p.get("thought")).strip()
+        if not ozet or aday.get("finishReason") not in (None, "STOP"):  # yarım özet konuşmanın yerini tutmaz
+            raise GeminiHatasi(_t("Gemini özeti tamamlamadı ({neden})", neden=aday.get("finishReason") or _t("boş yanıt")))
         self.icerik = [{"role": "user", "parts": [{"text": f"[Atölye] Summary of our conversation so far:\n\n{ozet}"
                                                            + ("\n\nGo on with the work from the next step." if suren else "")}]}]
         if not suren:
             self.icerik.append({"role": "model", "parts": [{"text": "OK."}]})
-        self._girdi_jetonu = 0
+        self._girdi_jetonu, self._ozet_esigi = sum(gemini_tahmin(c["parts"]) for c in self.icerik), 0
         await self._kaydet(hemen=True)
 
     # --- araçlar
@@ -11322,7 +11935,8 @@ class GeminiOturum(Oturum):
         except Exception as e:
             metin, hata = str(e) or type(e).__name__, True
         self.yay({"ev": "arac_sonuc", "aid": aid, "hata": hata, "cikti": kisa(metin)})
-        return self._yanit(c, _orta_kirp(metin, max(GEMINI_CIKTI, 60000) if ad == "Read" else GEMINI_CIKTI), medya, hata)
+        # Read kendi sınırını satır satır uygular: ortası kesilmiş dosyada satır numaraları kaybolurdu.
+        return self._yanit(c, metin if ad == "Read" and not mcp else _orta_kirp(metin), medya, hata)
 
     async def _izin(self, ad: str, args: dict, mcp) -> bool:
         """Kipin izin verdikleri sorulmaz; ötekiler onay kartıyla sorulur (OpenCode'la aynı kurallar)."""
@@ -11406,8 +12020,15 @@ class GeminiOturum(Oturum):
             raise RuntimeError("This is a binary file; use Bash to inspect it.")
         satirlar = veri.decode(errors="replace").splitlines()
         bas = max(1, int(a.get("offset") or 1))
-        secilen = satirlar[bas - 1:bas - 1 + max(1, int(a.get("limit") or 2000))]
-        metin = "\n".join(f"{bas + i}\t{kisa(s, 2000)}" for i, s in enumerate(secilen))
+        sinir = GEMINI_CIKTI * 2 if a.get("limit") else GEMINI_CIKTI  # aralık istediyse bile isteye okuyor
+        secilen, boy = [], 0
+        for i, s in enumerate(satirlar[bas - 1:bas - 1 + max(1, int(a.get("limit") or 2000))]):
+            satir = f"{bas + i}\t{kisa(s, 2000)}"
+            boy += len(satir) + 1
+            if secilen and boy > sinir:
+                break
+            secilen.append(satir)
+        metin = "\n".join(secilen)
         son = bas - 1 + len(secilen)
         return (metin or "(empty)") + (f"\n… {len(satirlar) - son} more lines, from {son + 1}" if son < len(satirlar) else "")
 
@@ -12396,7 +13017,7 @@ CLAUDE_EFFORTLARI = ["low", "medium", "high", "xhigh", "max"]
 # ---------------------------------------------------------------- köprü
 
 
-AKIS_SINIRI = 4 * 1024 * 1024
+AKIS_SINIRI = 64 * 1024
 
 
 class _Isci(Yardimci):
@@ -12474,17 +13095,41 @@ class _BosTasima:
         return lambda *a, **k: None
 
 
-async def dosya_akit(tr, p: Path, boyut: int, basliklar: Headers):
-    """Büyük dosyayı HTTP yanıtı olarak parça parça yazar (akış denetimiyle); bitince bağlantıyı düzgün kapatır
-    (close: tampon boşalınca FIN, abort gibi veri atmaz)."""
+def http_aralik(baslik: str | None, boyut: int) -> tuple[int, int] | None:
+    """Tek parçalı "bytes=a-b" isteği → (ilk, son); tanınmayan biçimde None (dosya bütün verilir). Dosyanın
+    ötesini isteyen ValueError alır (416)."""
+    m = re.fullmatch(r"bytes=(\d*)-(\d*)", (baslik or "").strip())
+    if not m or not (m[1] or m[2]):
+        return None
+    if not m[1]:  # son n bayt
+        bas, son = max(0, boyut - int(m[2])), boyut - 1
+    else:
+        bas, son = int(m[1]), min(int(m[2]) if m[2] else boyut - 1, boyut - 1)
+        if m[2] and int(m[2]) < int(m[1]):
+            return None
+    if bas >= boyut or son < bas:
+        raise ValueError("aralik")
+    return bas, son
+
+
+async def dosya_akit(tr, p: Path, boyut: int, basliklar: Headers, aralik: tuple[int, int] | None = None):
+    """Dosyayı (aralik verilirse yalnız o parçasını) HTTP yanıtı olarak parça parça yazar (akış denetimiyle);
+    bitince bağlantıyı düzgün kapatır (close: tampon boşalınca FIN, abort gibi veri atmaz)."""
     try:
-        bas = "HTTP/1.1 200 OK\r\n" + "".join(f"{k}: {v}\r\n" for k, v in basliklar.raw_items())
-        tr.write((bas + f"Content-Length: {boyut}\r\nConnection: close\r\n\r\n").encode())
+        bas, son = aralik or (0, boyut - 1)
+        kalan = son - bas + 1
+        satir = "HTTP/1.1 206 Partial Content\r\n" if aralik else "HTTP/1.1 200 OK\r\n"
+        if aralik:
+            satir += f"Content-Range: bytes {bas}-{son}/{boyut}\r\n"
+        satir += "".join(f"{k}: {v}\r\n" for k, v in basliklar.raw_items())
+        tr.write((satir + f"Content-Length: {kalan}\r\nConnection: close\r\n\r\n").encode())
         with open(p, "rb") as f:
-            while (parca := await asyncio.to_thread(f.read, 1 << 20)):
+            f.seek(bas)
+            while kalan > 0 and (parca := await asyncio.to_thread(f.read, min(1 << 20, kalan))):
                 if tr.is_closing():
                     return
                 tr.write(parca)
+                kalan -= len(parca)
                 while tr.get_write_buffer_size() > (4 << 20) and not tr.is_closing():
                     await asyncio.sleep(0.05)
         tr.close()
@@ -12502,6 +13147,10 @@ class Kopru:
         self.istemciler: set = set()
         # Atölye'nin izniyle bağlanan başka uygulamaların bağlantıları: ws → paket adı.
         self.dis: dict = {}
+        self._harcama_onbellegi: dict[Path, tuple] = {}
+        self._harcama_kilidi = threading.Lock()
+        self._arama_no: dict = {}  # istemci → son aramasının numarası
+        self._kuyruk_baslayan: set[str] = set()  # şu an başlatılan görevler
         self._mcp_no = 0
         self._mcp_bekleyen: dict[int, tuple[str, asyncio.Future]] = {}  # no → (oturum, cevap)
         self._tek_turlar: dict[tuple[int, object], asyncio.subprocess.Process] = {}  # (id(ws), no) → süreç
@@ -12512,6 +13161,10 @@ class Kopru:
         self.sira = 0
         self.tampon: deque[tuple[int, str]] = deque()
         self._tampon_boy = 0
+        self._canli_girdi: dict = {}  # uzak masaüstünü yöneten uygulama → son paketi ve basılı tuttuğu düğmeler
+        self._girdi_kilidi = asyncio.Lock()
+        self._genel_akislar: dict[str, GenelAkis] = {}
+        self._yazicilar: dict = {}  # istemci → gönderilmeyi bekleyen olaylar
         self._kilitler: dict = {}  # istemci → gönderim kilidi (sıra bozulmasın)
         self._cihaz_bekleyen: dict[str, asyncio.Future] = {}  # telefon kontrolü: rid → uygulamanın yanıtı
         EKRAN.durdur_cb = self.ekran_durdur
@@ -12741,17 +13394,37 @@ class Kopru:
         return None
 
     async def kuyruk_dongusu(self):
-        d = self.kuyruk()
-        for g in d["gorevler"]:  # köprü yeniden başladı: yarıda kalanlar
-            if g.get("durum") == "calisiyor":
-                g["durum"], g["sonuc"] = "hata", _t("köprü yeniden başladı; görev yarıda kaldı")
-        self.kuyruk_kaydet(d, yay=False)
+        while True:
+            try:
+                await self._kuyruk_uzlastir()
+                break
+            except OSError as e:  # disk dolu: kuyruk ölmesin
+                self._yazilamadi(e)
+            except Exception as e:
+                print("kuyruk:", e, file=sys.stderr)
+            await asyncio.sleep(30)
         while True:
             await asyncio.sleep(5)
             try:
                 await self._kuyruk_adim()
+            except OSError as e:
+                self._yazilamadi(e)
             except Exception as e:
                 print("kuyruk:", e, file=sys.stderr)
+
+    async def _kuyruk_uzlastir(self):
+        """Köprü yeniden başladı: süren görev yarıda kaldı. Başlatılırken kapandıysa kayda bakılır: mesajı
+        sohbete düşmemişse iş hiç başlamadı, sırasına döner; düşmüşse ikinci kez başlatılmaz."""
+        d = self.kuyruk()
+        for g in d["gorevler"]:
+            if g.get("durum") != "calisiyor":
+                continue
+            if g.pop("baslatiliyor", None) and not (g.get("oturum") and await asyncio.to_thread(
+                    lambda oid=g["oturum"]: any(e.get("ev") == "kullanici" for e in self.gecmis(oid, 200)))):
+                g["durum"] = "bekliyor"
+            else:
+                g["durum"], g["sonuc"] = "hata", _t("köprü yeniden başladı; görev yarıda kaldı")
+        self.kuyruk_kaydet(d, yay=False)
 
     async def _kuyruk_adim(self):
         d = self.kuyruk()
@@ -12759,14 +13432,17 @@ class Kopru:
             return
         degisti = False
         for g in d["gorevler"]:  # çalışanlar: oturum bitti mi
-            if g.get("durum") != "calisiyor":
+            if g.get("durum") != "calisiyor" or g["id"] in self._kuyruk_baslayan:
                 continue
             o = self.oturumlar.get(g.get("oturum") or "")
             if o is None:
                 g["durum"], g["sonuc"], degisti = "hata", _t("oturum silindi"), True
-            elif o.durum != "calisiyor" and simdi() - g.get("baslama", 0) > 5:
-                g["durum"] = "bitti"
-                g["sonuc"] = kisa((o.son_cevap or o.son_metin or "").strip(), 400)
+            elif o.durum != "calisiyor" and ((t := getattr(o, "son_tur", None)) or simdi() - g.get("baslama", 0) > 5):
+                # Boşa çıkmış sohbet başarı demek değil: turun kendi sonucuna bakılır.
+                neden = (_t("görev sonucunu bildirmeden durdu") if not t else _t("durduruldu") if t["iptal"]
+                         else str(t["hata"]) if t["hata"] else None)
+                g["durum"] = "hata" if neden else "bitti"
+                g["sonuc"] = kisa((neden or o.son_cevap or o.son_metin or "").strip(), 400)
                 g["bitis"] = simdi()
                 degisti = True
         calisan = sum(1 for g in d["gorevler"] if g.get("durum") == "calisiyor")
@@ -12810,21 +13486,31 @@ class Kopru:
                     g["bekleme"] = dolu
                     self.kuyruk_kaydet(d)
                 continue
-            oid = None
+            # Başlamadan önce yazılır: köprü tam bu sırada kapanırsa görev ikinci kez başlatılmasın.
+            oid = g.get("oturum") if g.get("oturum") in self.oturumlar else None
+            g.update({"durum": "calisiyor", "baslatiliyor": True, "baslama": simdi(), "calisan_ajan": ajan, "not": None})
+            self.kuyruk_kaydet(d)
+            self._kuyruk_baslayan.add(gid)
             try:
-                r = await self.istek(None, {"op": "oturum_ac", "ajan": ajan, "cwd": g.get("cwd"),
-                                            "sunucu": g.get("sunucu"), "uzak_klasor": g.get("uzak_klasor"),
-                                            "mod": g.get("mod") or "otomatik",
-                                            "model": g.get("model") if ajan == g["ajan"] else None,
-                                            "effort": g.get("effort") if ajan == g["ajan"] else None,
-                                            "baslik": f"☰ {kisa(g.get('baslik') or g['metin'].splitlines()[0], 50)}"})
+                r = {"oturum": self.oturumlar[oid].ozet()} if oid else await self.istek(None, {
+                    "op": "oturum_ac", "ajan": ajan, "cwd": g.get("cwd"), "sunucu": g.get("sunucu"),
+                    "uzak_klasor": g.get("uzak_klasor"), "mod": g.get("mod") or "otomatik",
+                    "model": g.get("model") if ajan == g["ajan"] else None,
+                    "effort": g.get("effort") if ajan == g["ajan"] else None,
+                    "baslik": f"☰ {kisa(g.get('baslik') or g['metin'].splitlines()[0], 50)}"})
                 oid = r["oturum"]["id"]
                 self.yayinla({"ev": "oturum", "oturum": oid, "ozet": r["oturum"], "yeni": True})
-                await self.istek(None, {"op": "gonder", "oturum": oid, "metin": g["metin"]})
-                sonuc = {"durum": "calisiyor", "oturum": oid, "baslama": simdi(), "calisan_ajan": ajan, "not": None}
+                d = self.kuyruk()
+                if (x := next((x for x in d["gorevler"] if x["id"] == gid), None)) is not None:
+                    x["oturum"] = oid
+                    self.kuyruk_kaydet(d, yay=False)
+                    await self.istek(None, {"op": "gonder", "oturum": oid, "metin": g["metin"]})
+                sonuc = {"durum": "calisiyor", "oturum": oid}
                 calisan += 1
             except Exception as e:
                 sonuc = {"durum": "hata", "sonuc": kisa(str(e), 300)}
+            finally:
+                self._kuyruk_baslayan.discard(gid)
             ekler = {k: g[k] for k in ("devredildi", "hasat_firsat") if k in g}
             d = self.kuyruk()
             g = next((x for x in d["gorevler"] if x["id"] == gid), None)
@@ -12835,6 +13521,7 @@ class Kopru:
                         await o.durdur()
                 continue
             g.update({**ekler, **sonuc})
+            g.pop("baslatiliyor", None)
             self.kuyruk_kaydet(d)
 
     def hasat_firsati(self, ajan: str) -> dict | None:
@@ -13100,43 +13787,131 @@ class Kopru:
             self._yazilamadi(e)
             return None
 
-    def kullanim(self, gun: int = 30) -> dict:
-        """Son [gun] günün kullanımı: gün ve ajan başına tur, süre, jeton, maliyet
-        (oturum kayıtlarındaki "bitti" olaylarından) ve kota geçmişi."""
+    _HARCAMA_ALANLARI = ("ev", "zaman", "hata", "jeton", "jetonlar", "maliyet", "sure", "rol", "kaynak", "ayrinti",
+                         "dogrudan")
+
+    def _harcama_satirlari(self, yol: Path) -> list[dict]:
+        """Kayıttaki "bitti" ve "kullanim" olayları. Kayıt yalnız uzar: bir kez okunan yer yeniden okunmaz."""
+        with self._harcama_kilidi:
+            try:
+                b = yol.stat()
+                kimlik, konum, liste = self._harcama_onbellegi.get(yol, (None, 0, []))
+                if kimlik != b.st_ino or konum > b.st_size:
+                    konum, liste = 0, []
+                if konum < b.st_size:
+                    with open(yol, "rb") as f:
+                        f.seek(konum)
+                        for satir in f:
+                            if not satir.endswith(b"\n"):
+                                break  # şu an yazılıyor
+                            konum += len(satir)
+                            if b'"bitti"' not in satir and b'"kullanim"' not in satir:
+                                continue
+                            try:
+                                e = json.loads(satir)
+                            except ValueError:
+                                continue
+                            if e.get("ev") in ("bitti", "kullanim"):
+                                liste.append({k: e[k] for k in self._HARCAMA_ALANLARI if e.get(k) is not None})
+                self._harcama_onbellegi[yol] = (b.st_ino, konum, liste)
+                return list(liste)
+            except OSError:
+                self._harcama_onbellegi.pop(yol, None)
+                return []
+
+    @staticmethod
+    def _harcama_rolu(o: "Oturum") -> str:
+        return "inceleme" if o.incelenen else "yan" if o.ana_oturum else "ana"
+
+    def _harcamayi_aktar(self, o: "Oturum", hedef: "Oturum | None" = None):
+        """Kalkan bir oturumun harcaması toplamlardan düşmez: ait olduğu sohbete, sohbet silindiyse yalnız sayılar
+        olarak ayrı bir dosyaya geçer."""
+        satirlar = [{**{k: v for k, v in e.items() if k in ("zaman", "jeton", "jetonlar", "maliyet", "sure", "ayrinti")},
+                     "ev": "kullanim", "kaynak": e.get("kaynak") or o.ajan, "rol": e.get("rol") or self._harcama_rolu(o)}
+                    for e in self._harcama_satirlari(EV / "kayit" / f"{o.id}.jsonl")
+                    if not e.get("dogrudan") and (e.get("zaman") or 0) > time.time() - 90 * 86400]
+        if hedef is not None:
+            for e in satirlar:
+                self.kayda_yaz(hedef.id, {"oturum": hedef.id, **e})
+        elif satirlar:
+            try:
+                with open(EV / "harcama_silinen.jsonl", "a", encoding="utf-8") as f:
+                    f.writelines(json.dumps(e, ensure_ascii=False) + "\n" for e in satirlar)
+            except OSError as e:
+                self._yazilamadi(e)
+
+    def kullanim(self, gun: int = 30, oturumlar: list["Oturum"] | None = None) -> dict:
+        """Son [gun] günün kullanımı: gün ve ajan başına tur, süre, jeton, maliyet (oturum kayıtlarından), en çok
+        harcayan işler (inceleme, yan oturum, ses… ait oldukları sohbette toplanır) ve kota geçmişi. Jetonu
+        bildirilmeyen turlar sıfır sayılmaz: "bilinmeyen"."""
         sinir = time.time() - gun * 86400
         gunler: dict[str, dict] = {}
-        for o in self.oturumlar.values():
+        isler: dict[str, dict] = {}
+        liste = list(self.oturumlar.values()) if oturumlar is None else oturumlar
+        kimlikler = {o.id: o for o in liste}
+
+        def kok(o: "Oturum") -> "Oturum":
+            for _ in range(10):
+                ust = kimlikler.get(o.incelenen or o.ana_oturum or "")
+                if ust is None:
+                    break
+                o = ust
+            return o
+
+        def ekle(e: dict, ajan: str, rol: str, is_: dict, tur: str):
+            j, m = int(e.get("jeton") or 0), float(e.get("maliyet") or 0)
+            g = time.strftime("%Y-%m-%d", time.localtime(e["zaman"]))
+            a = gunler.setdefault(g, {}).setdefault(ajan, {"tur": 0, "maliyet": 0.0, "jeton": 0, "sure": 0})
+            a["tur"] += 1
+            a["maliyet"] += m
+            a["jeton"] += j
+            a["sure"] += int(e.get("sure") or 0)
+            if not j:
+                a["bilinmeyen"] = a.get("bilinmeyen", 0) + 1
+            parca = {k: int(v or 0) for k, v in jetonlari_duzelt(e.get("jetonlar") or {}, e.get("jeton")).items()
+                     if k in JETON_ALANLARI}
+            for k, v in parca.items():
+                a[k] = a.get(k, 0) + v
+            roller = a.setdefault("roller", {})
+            roller[rol] = roller.get(rol, 0) + j
+            ek = e.get("ayrinti") or {}
+            ozet = min(j, int(ek.get("ozet") or 0))
+            t = is_["turler"].setdefault(tur, {"tur": 0, "jeton": 0})
+            t["tur"] += 1
+            t["jeton"] += j - ozet
+            if not j:
+                t["bilinmeyen"] = t.get("bilinmeyen", 0) + 1
+            if ozet:
+                is_["turler"].setdefault("ozet", {"tur": 0, "jeton": 0})["jeton"] += ozet
+            is_["jeton"] += j
+            is_["yeni"] += parca.get("giris", 0) + parca.get("cikis", 0) + parca.get("onbellek_yazma", 0)
+            is_["yineleme"] += int(ek.get("yineleme") or 0)
+            is_["bilinmeyen"] += 0 if j else 1
+            if m:
+                is_["maliyet"] = (is_["maliyet"] or 0) + m
+            if ajan not in is_["ajanlar"]:
+                is_["ajanlar"].append(ajan)
+
+        def is_ver(kimlik: str, baslik: str) -> dict:
+            return isler.setdefault(kimlik, {"id": kimlik, "baslik": baslik, "ajanlar": [], "jeton": 0, "yeni": 0,
+                                             "yineleme": 0, "bilinmeyen": 0, "maliyet": None, "turler": {}})
+        for o in liste:
             if o.guncelleme < sinir:
                 continue
-            try:
-                satirlar = (EV / "kayit" / f"{o.id}.jsonl").read_text(encoding="utf-8").splitlines()
-            except OSError:
-                continue
-            # Rol: ana iş, çapraz inceleme, yan oturum ya da Yankı'nın Claude'u (ayrı "kullanim" satırı).
-            rol_o = "inceleme" if o.incelenen else "yan" if o.ana_oturum else "ana"
-            for satir in satirlar:
-                if '"bitti"' not in satir and '"kullanim"' not in satir:
+            rol_o, k_, hatali = self._harcama_rolu(o), kok(o), False
+            for e in self._harcama_satirlari(EV / "kayit" / f"{o.id}.jsonl"):
+                yeniden = hatali and e["ev"] == "bitti"
+                if e["ev"] == "bitti":
+                    hatali = bool(e.get("hata")) and e["hata"] not in ("durduruldu", _t("durduruldu"))
+                if (e.get("zaman") or 0) < sinir or e.get("dogrudan"):
                     continue
-                try:
-                    e = json.loads(satir)
-                except ValueError:
-                    continue
-                z = e.get("zaman") or 0
-                if e.get("ev") not in ("bitti", "kullanim") or z < sinir:
-                    continue
-                ajan = e.get("kaynak") or o.ajan
-                g = time.strftime("%Y-%m-%d", time.localtime(z))
-                a = gunler.setdefault(g, {}).setdefault(ajan, {"tur": 0, "maliyet": 0.0, "jeton": 0, "sure": 0})
-                a["tur"] += 1
-                a["maliyet"] += float(e.get("maliyet") or 0)
-                a["jeton"] += int(e.get("jeton") or 0)
-                a["sure"] += int(e.get("sure") or 0)
-                for k, v in (e.get("jetonlar") or {}).items():
-                    if k in JETON_ALANLARI:
-                        a[k] = a.get(k, 0) + int(v or 0)
                 rol = e.get("rol") or rol_o
-                roller = a.setdefault("roller", {})
-                roller[rol] = roller.get(rol, 0) + int(e.get("jeton") or 0)
+                ekle(e, e.get("kaynak") or o.ajan, rol, is_ver(k_.id, k_.baslik),
+                     "yeniden" if yeniden and rol in ("ana", "yan") else rol)
+        for e in self._harcama_satirlari(EV / "harcama_silinen.jsonl"):
+            if (e.get("zaman") or 0) >= sinir:
+                rol = e.get("rol") or "ana"
+                ekle(e, e.get("kaynak") or "?", rol, is_ver("", ""), rol)
         kota = []
         try:
             for satir in (EV / "kota_gecmisi.jsonl").read_text(encoding="utf-8").splitlines()[-3000:]:
@@ -13149,24 +13924,22 @@ class Kopru:
         except OSError:
             pass
         return {"gunler": [{"gun": g, **v} for g, v in sorted(gunler.items())], "kota": kota,
+                "isler": sorted(isler.values(), key=lambda x: (-x["jeton"], -x["bilinmeyen"]))[:20],
                 "kotalar": self.kotalar}
 
-    def ara(self, sorgu: str, en_cok: int = 60) -> list[dict]:
-        """Bütün oturumların kayıtlarında (kullanıcı mesajları ve ajan yanıtları)
-        metin arar; en yeni oturumlar önce, oturum başına en çok 3 sonuç."""
+    def ara(self, sorgu: str, en_cok: int = 60, oturumlar: list["Oturum"] | None = None,
+            surer=lambda: True) -> list[dict]:
+        """Bütün oturumların kayıtlarında (kullanıcı mesajları ve ajan yanıtları) metin arar; en yeni oturumlar
+        önce, oturum başına en çok 3 sonuç. Arka planda çalışır; surer() False dönünce (yeni arama) bırakır."""
         q = _ara_norm(sorgu).strip()
         if len(q) < 2:
             return []
         out = []
-        for o in sorted(self.oturumlar.values(), key=lambda x: -x.guncelleme):
-            try:
-                satirlar = (EV / "kayit" / f"{o.id}.jsonl").read_text(encoding="utf-8").splitlines()
-            except OSError:
-                continue
+        for o in sorted(self.oturumlar.values() if oturumlar is None else oturumlar, key=lambda x: -x.guncelleme):
+            if not surer():
+                return []
             bulunan = 0
-            for satir in reversed(satirlar):
-                if q not in _ara_norm(satir):  # hızlı ön eleme
-                    continue
+            for satir in self._ara_satirlari(o.id):
                 try:
                     olay = json.loads(satir)
                 except ValueError:
@@ -13188,6 +13961,16 @@ class Kopru:
             if len(out) >= en_cok:
                 break
         return out
+
+    @staticmethod
+    def _ara_satirlari(oid: str):
+        """Aranacak satırlar, sondan başa: araç çıktıları (kaydın çoğu) hiç çözülmeden elenir."""
+        try:
+            for _, satir in kayit_geri(EV / "kayit" / f"{oid}.jsonl"):
+                if b'"kullanici"' in satir or b'"metin", ' in satir or b'"ev": "metin"' in satir:
+                    yield satir
+        except OSError:
+            return
 
     def gecmis(self, oid: str, son: int = 2000) -> list[dict]:
         out = []
@@ -13216,6 +13999,7 @@ class Kopru:
             sonra = None  # kayıt değişmiş: baştan
         kok = str(o.cwd).rstrip("/\\") + ("\\" if WINDOWS else "/")
         geri: list[dict] = []
+        turlar: list[tuple[int, int]] = []  # (geri'deki sırası, kayıttaki yeri): uygulama sakladığını buradan böler
         dolu = araclar = 0
         bas = boy if once is None else once
         devam = sonra is not None
@@ -13239,10 +14023,13 @@ class Kopru:
                 araclar += 1
             # En sondaki adımlar tam gider: süren iş kartında içeriği görünür.
             dolu += gecmise_ekle(geri, e, yer, kok, tam=once is None and araclar <= 4)
+            if e.get("ev") == "kullanici":
+                turlar.append((len(geri), yer))
         for e in geri:
             if e.get("ev") == "dosyalar":
                 e["liste"].reverse()
-        return {"olaylar": geri[::-1], "bas": bas, "son": boy, "eski": bas > 0, "devam": devam}
+        return {"olaylar": geri[::-1], "bas": bas, "son": boy, "eski": bas > 0, "devam": devam,
+                "turlar": [[len(geri) - n, yer] for n, yer in reversed(turlar)]}
 
     def gecmis_tam(self, oid: str, yerler: list) -> dict:
         """Kısaltılmış olayların tamamı: yer → olay."""
@@ -13323,7 +14110,7 @@ class Kopru:
             veri = json.dumps(olay, ensure_ascii=False)
             for ws, ad in list(self.dis.items()):
                 if ad == sahip:
-                    asyncio.create_task(self._gonder(ws, veri))
+                    self._sirala(ws, ev, veri)
             return
         if ev == "onay" and olay.get("rid"):
             self.acik_onaylar[(oid, olay["rid"])] = olay
@@ -13353,18 +14140,44 @@ class Kopru:
         for ws in list(self.istemciler):
             # Başka uygulamalara yalnız kota olayı gider (gizli bilgi yok): kendi sayaçlarını gösterirler.
             if ws not in self.dis or ev == "kota":
-                asyncio.create_task(self._gonder(ws, veri))
+                self._sirala(ws, ev, veri)
 
-    async def _gonder(self, ws, veri):
-        kilit = self._kilitler.get(ws)
+    YAZICI_SINIRI = 8_000_000  # yavaş bir istemciyi bekleyen olaylar (bayt)
+
+    def _sirala(self, ws, ev: str | None, veri: str):
+        """Olayı istemcinin sırasına koyar; istemci başına tek yazıcı vardır, istek yanıtları aralarına girebilir.
+        Sınır aşılırsa önce yazılan metnin ara parçaları düşer (tamamı sonunda yeniden gelir). O da yetmezse hat
+        yenilenir: uygulama kaldığı yerden ya da baştan alır, köprünün belleği dolmaz."""
+        y = self._yazicilar.get(ws)
+        if y is None:
+            y = self._yazicilar[ws] = {"sira": deque(), "boy": 0, "gorev": None}
+        y["sira"].append((ev, veri))
+        y["boy"] += len(veri)
+        if y["boy"] > self.YAZICI_SINIRI:
+            y["sira"] = deque(x for x in y["sira"] if x[0] not in ("parca", "dusunce_parca"))
+            y["boy"] = sum(len(v) for _, v in y["sira"])
+            if y["boy"] > self.YAZICI_SINIRI:
+                self.istemciler.discard(ws)
+                y["sira"].clear()
+                y["boy"] = 0
+                asyncio.create_task(ws.close(1013, "yavas"))
+                return
+        if y["gorev"] is None or y["gorev"].done():
+            y["gorev"] = asyncio.create_task(self._yazici(ws, y))
+
+    async def _yazici(self, ws, y: dict):
+        kilit = self._kilitler.get(ws) or contextlib.nullcontext()
         try:
-            if kilit is None:
-                await ws.send(veri)
-            else:
+            while y["sira"]:
                 async with kilit:
+                    if not y["sira"]:
+                        break
+                    _, veri = y["sira"].popleft()
+                    y["boy"] -= len(veri)
                     await ws.send(veri)
         except ConnectionClosed:
             self.istemciler.discard(ws)
+            self._yazicilar.pop(ws, None)
 
     def kacanlar(self, kimlik, son) -> list[str] | None:
         """İstemcinin kaçırdığı olaylar; tamamı tamponda değilse None (baştan yüklesin)."""
@@ -13752,7 +14565,8 @@ class Kopru:
             self._ts_sunucu, self._ts_ip = None, None
         if istenen and ip and self._ts_sunucu is None:
             self._ts_sunucu = await serve(self.baglanti, ip, self.port, process_request=self.http,
-                                          max_size=64 * 1024 * 1024, ping_interval=20, ping_timeout=60)
+                                          create_connection=Hat, max_size=64 * 1024 * 1024, ping_interval=20,
+                                          ping_timeout=60)
             self._ts_ip = ip
         return await self.ts_dinle_durumu()
 
@@ -14355,6 +15169,8 @@ class Kopru:
         telefonun şeridinden: yalnız telefonu kullanan ajanlar durur, bilgisayarın ekranına dokunulmaz."""
         if not telefon and time.monotonic() - getattr(self, "_genel_son", -1e9) < 10:
             self._genel_durduruldu = True  # uzaktan izleyen, açıkça yeniden bağlanana dek göremez
+            for akis in self._genel_akislar.values():
+                akis.dur()
         self._dur_no = getattr(self, "_dur_no", 0) + 1  # süren toplu adımlar bir sonraki adımda kesilir
         if telefon:
             for o in list(self.oturumlar.values()):
@@ -15286,6 +16102,15 @@ class Kopru:
     # sorulmaz; LifeOS'ta bilgisayar kontrolü açık olmalı.
     async def canli_masaustu(self, op: str, m: dict, ws=None) -> dict:
         kisa_ad = op.removeprefix("canli_masaustu_")
+        if kisa_ad == "girdi" and ws is not None:
+            async with self._girdi_kilidi:  # paketler geldikleri sırayla işlenir
+                if not self._girdi_yeni(ws, m):
+                    return {"sira": m["sira"]}  # bu paket işlenmişti, yalnız yanıtı ulaşmadı
+                await self._canli_is(kisa_ad, m, ws)
+                return {"sira": m["sira"]} if isinstance(m.get("sira"), int) else {}
+        return await self._canli_is(kisa_ad, m, ws)
+
+    async def _canli_is(self, kisa_ad: str, m: dict, ws) -> dict:
         exe = await asyncio.to_thread(lifeos_ekrani) if LIFEOS_CANLI.p is None else shutil.which(
             os.environ.get("ATOLYE_LIFEOS") or "lifeos")
         if exe is None:
@@ -15295,6 +16120,54 @@ class Kopru:
         if kisa_ad == "pano_al" and y.get("dosyalar"):
             y["dosyalar"] = await asyncio.to_thread(self.panodaki_dosyalar, y["dosyalar"])
         return y
+
+    GIRDI_SESSIZ = 15.0  # sn: düğme basılıyken bu kadar ses çıkmazsa telefon gitmiş demektir (uygulama 4 sn'de bir "tut" der)
+
+    def _girdi_yeni(self, ws, m: dict) -> bool:
+        """Paket ilk kez mi geliyor? Yeni uygulama paketlerini numaralar ve yanıtını alamadığını yeniden gönderir:
+        ikincisi yeniden tıklamaz, hat değişmiş olsa bile. Basılı düğmeler de burada izlenir."""
+        akis, sira = m.get("akis"), m.get("sira")
+        d = self._canli_girdi.pop(akis or ws, None) or {"sira": 0, "basili": set(), "bekci": None}
+        self._canli_girdi[akis or ws] = d  # en son kullanılan sonda
+        d["ws"], d["an"] = ws, time.monotonic()
+        for eski in [k for k, x in self._canli_girdi.items() if x["ws"] is None][:-20]:
+            del self._canli_girdi[eski]
+        if isinstance(sira, int):
+            if sira <= d["sira"]:
+                return False
+            d["sira"] = sira
+        for o in m.get("olaylar") if isinstance(m.get("olaylar"), list) else []:
+            if isinstance(o, list) and len(o) > 1 and o[0] in ("bas", "birak"):
+                (d["basili"].add if o[0] == "bas" else d["basili"].discard)(str(o[1]))
+        if d["basili"] and (d["bekci"] is None or d["bekci"].done()):
+            d["bekci"] = asyncio.create_task(self._girdi_bekcisi(d))
+        return True
+
+    async def _girdi_bekcisi(self, d: dict):
+        while d["basili"]:
+            kalan = self.GIRDI_SESSIZ - (time.monotonic() - d["an"])
+            if kalan <= 0:
+                return await self._dugmeleri_birak(d)
+            await asyncio.sleep(kalan)
+
+    async def _canli_birak(self, ws):
+        """Uygulama gitti: parmağını kaldırdığını söyleyemedi, fare düğmesi basılı kalmasın. Paket sırası durur:
+        uygulama yeni hattan sürerse aynı paket iki kez işlenmez."""
+        for x in [self._canli_girdi.pop(ws, None), *self._canli_girdi.values()]:
+            if x and x["ws"] is ws:
+                x["ws"] = None
+                await self._dugmeleri_birak(x)
+
+    async def _dugmeleri_birak(self, d: dict):
+        if not d["basili"]:
+            return
+        olaylar = [["birak", x] for x in sorted(d["basili"])]
+        d["basili"].clear()
+        try:
+            async with self._girdi_kilidi:
+                await self._canli_is("girdi", {"olaylar": olaylar}, None)
+        except Exception as e:
+            print(f"uzak masaüstü düğmeleri bırakılamadı: {e}", file=sys.stderr, flush=True)
 
     async def canli_lifeos(self, exe: str, kisa_ad: str, m: dict, ws) -> dict:
         if kisa_ad == "ac":
@@ -15349,8 +16222,27 @@ class Kopru:
             return {"acik": True}
         if not ekran_ayari().get("acik"):
             raise AyrintiliHata(_t("Bu makinede bilgisayar kontrolü kapalı."), {"lifeos_kapali": True})
-        if kisa_ad in ("kare", "girdi"):
+        if kisa_ad in ("kare", "girdi", "akis_baslat", "akis_al"):
             self._genel_son = time.monotonic()
+        kimlik = str(m.get("id") or "")
+        if kisa_ad == "akis_baslat":
+            if not kimlik:
+                raise ValueError(_t("bilinmeyen işlem: {op}", op=kisa_ad))
+            self._genel_akislar = {k: a for k, a in self._genel_akislar.items() if not a.bitti}
+            for eski in list(self._genel_akislar)[:-2]:  # en çok üç izleyen
+                self._genel_akislar.pop(eski).dur()
+            self._genel_akislar[kimlik] = GenelAkis(m, lambda x: EKRAN.iste({"op": "canli_kare", **x}))
+            return {"tamam": True}
+        if kisa_ad == "akis_al":
+            for _ in range(60):  # istekler başlatmanın yanıtını beklemeden gelir, onu geçebilirler
+                if akis := self._genel_akislar.get(kimlik):
+                    return await akis.al(m)
+                await asyncio.sleep(.05)
+            return {"tur": "bitti"}
+        if kisa_ad == "akis_dur":
+            if akis := self._genel_akislar.pop(kimlik, None):
+                akis.dur()
+            return {}
         if kisa_ad == "kare":
             if m.get("parca") is not True:
                 raise RuntimeError(_t("Uzak masaüstü için telefondaki Atölye'yi güncelle."))
@@ -15363,6 +16255,8 @@ class Kopru:
                 await asyncio.sleep(0.06)
         if kisa_ad == "girdi":
             await EKRAN.iste({"op": "canli_girdi", "olaylar": m.get("olaylar")})
+            for akis in self._genel_akislar.values():
+                akis.girdi()
             return {}
         if kisa_ad == "durum":
             return {"ekranlar": [], "kilitli": False, "video": False}
@@ -15527,7 +16421,17 @@ class Kopru:
         o._genel_verildi, o.genel_gorulen = True, izler
         if bastan:
             return hafiza_ajana(metin, GENEL_NOT_SINIRI)
-        yeni = [re.sub(r"\s*<!--.*?-->", "", x) for x, iz in zip(maddeler, izler) if iz not in gorulen]
+        yeni, boy, kalan = [], 0, set()
+        for x, iz in zip(maddeler, izler):
+            if iz in gorulen:
+                continue
+            x = re.sub(r"\s*<!--.*?-->", "", x)
+            if yeni and boy + len(x) > GENEL_NOT_SINIRI:  # sığmayan sonraki mesajla gider
+                kalan.add(iz)
+                continue
+            yeni.append(x)
+            boy += len(x) + 1
+        o.genel_gorulen = [iz for iz in izler if iz not in kalan]
         return kisa("\n".join(yeni), GENEL_NOT_SINIRI)
 
     def hafiza_notu(self, o: "Oturum") -> str:
@@ -15564,7 +16468,8 @@ class Kopru:
         yeni = [x for x in hafiza_bolum_maddeleri(metin) if x not in gorulen]
         if not yeni:
             return ""
-        temiz = "\n".join(re.sub(r"\s*<!--.*?-->", "", x) for x in yeni[-10:])
+        o._hafiza_gorulen -= set(yeni[10:])  # fazlası sonraki mesajla gider
+        temiz = "\n".join(re.sub(r"\s*<!--.*?-->", "", x) for x in yeni[:10])
         return _t("[Atölye'nin notu, kullanıcı görmez: bu sohbet sürerken başka bir ajan proje hafızasına "
                   "ekledi]\n{satirlar}\n[Not sonu]\n\n", satirlar=temiz)
 
@@ -16665,9 +17570,17 @@ class Kopru:
             self.oturumlari_kaydet()
             return {"oturum": o.ozet()}
         if op == "kullanim":
-            return self.kullanim(int(m.get("gun") or 30))
+            return await asyncio.to_thread(self.kullanim, int(m.get("gun") or 30), list(self.oturumlar.values()))
         if op == "ara":
-            return {"sonuclar": self.ara(m.get("sorgu") or "")}
+            # Yazdıkça yeni arama gelir: aynı uygulamanın önceki araması bırakılır.
+            no = self._arama_no[ws] = self._arama_no.get(ws, 0) + 1
+            try:
+                return {"sonuclar": await asyncio.to_thread(
+                    self.ara, m.get("sorgu") or "", 60, list(self.oturumlar.values()),
+                    lambda: self._arama_no.get(ws) == no)}
+            finally:
+                if self._arama_no.get(ws) == no:
+                    del self._arama_no[ws]
         if op == "zaman_liste":
             return {"isler": self.zamanlanmislar()}
         if op == "zaman_kaydet":
@@ -16698,8 +17611,11 @@ class Kopru:
             return {}
         if op == "oturum_sil":
             o = self.oturumlar.pop(m.get("oturum"), None)
+            if o:
+                await asyncio.to_thread(self._harcamayi_aktar, o)
             if o and o.inceleyen and (r := self.oturumlar.pop(o.inceleyen, None)):
                 await r.kapat()
+                await asyncio.to_thread(self._harcamayi_aktar, r)
                 try:
                     (EV / "kayit" / f"{r.id}.jsonl").unlink()
                 except OSError:
@@ -16748,35 +17664,7 @@ class Kopru:
             return {"oturum": o.ozet(), "olaylar": olaylar,
                     "bekleyen": [r for r in bekleyen if any(e.get("rid") == r for e in olaylar)]}
         if op == "gonder":
-            o = self._oturum(m)
-            metin = (m.get("metin") or "").strip()
-            ekler = [str(guvenli_yol(e)) for e in m.get("ekler") or []]
-            if not metin and not ekler:
-                raise ValueError(_t("boş mesaj"))
-            if ws is not None:
-                o.zincir = 0  # kullanıcı yazdı: sohbetler arası gidiş geliş sayacı baştan
-            if o.baslik == o.cwd.name and metin and not self.gecmis(o.id, 1):
-                self.baslik_ver(o, metin)
-            elif getattr(o, "asistan", False) and o.baslik == "Asistan" and metin:
-                self.baslik_ver(o, metin)
-            if ws is None and m.get("_inceleme"):
-                o.yay({"ev": "kullanici", "metin": metin, "ekler": ekler, "inceleme": m["_inceleme"]})
-            else:
-                o.yay({"ev": "kullanici", "metin": metin, "ekler": ekler})
-                if ws is not None or not m.get("_ic"):
-                    o._inc_sayac, o._inc_istek, o._inc_bekleyen = 0, metin, None
-            try:
-                hafiza = self.hafiza_notu(o)
-            except Exception:
-                hafiza = ""
-            ajana = hafiza + self.telefon_adb_notu(o) + metin  # sohbette görünmez, yalnız ajana gider
-            if o.inceleme_acik() and not m.get("_ic"):
-                ajana = inceleme_notu(o) + ajana
-            if m.get("sesle") and isinstance(o, CodexOturum):
-                await o.gonder(ajana, ekler, sesle=True)
-            else:
-                await o.gonder(ajana, ekler)
-            return {}
+            return await self.gonder(self._oturum(m), m, ws)
         if op in ("ekran_goruntusu", "ekran_eylem", "ekran_ogeleri", "ekran_toplu"):
             return await self.ekran_istegi(op, m)
         if op == "ekran_durdur":
@@ -16820,7 +17708,7 @@ class Kopru:
             return {}
         if op == "durdur":
             o = self._oturum(m)
-            o._inc_durdu = True
+            o._inc_durdu = o._durdur_istendi = True
             o.ekran_izinli = False  # bilgisayar kontrolü yeniden onay ister
             o.kopru_onaylarini_reddet()
             await o.durdur()
@@ -16879,6 +17767,15 @@ class Kopru:
                 jeton = await asyncio.to_thread(gemini_jetonu_al, anahtar, kurulum)
                 return {"jeton": jeton, "adres": GEMINI_SES_ADRESI, "model": model}
             return await self.gemini_ses_jetonu(o, anahtar, model, ses, m)
+        if op == "ses_kullanim":  # Gemini sesi telefonda konuşur: harcaması oradan bildirilir
+            o = self._oturum(m)
+            sayi = lambda d_, a: max(0, int(d_.get(a) or 0))
+            j = m.get("jetonlar") if isinstance(m.get("jetonlar"), dict) else {}
+            self.kayda_yaz(o.id, {"oturum": o.id, "zaman": simdi(), "ev": "kullanim", "kaynak": "gemini", "rol": "ses",
+                                  "jeton": sayi(m, "jeton") or None, "sure": sayi(m, "sure"),
+                                  "jetonlar": jetonlar(**{a: sayi(j, a) for a in JETON_ALANLARI if a in j})})
+            o.guncelleme = simdi()
+            return {}
         if op == "ses_hazirla":
             asyncio.create_task(self.ses_hazirla(self._oturum(m)))
             return {}
@@ -16926,13 +17823,15 @@ class Kopru:
             ayni = (t and all(t.s.get(k) == s.get(k) for k in ("host", "port", "kullanici", "uzerinden",
                                                                  "tailscale", "tailscale_ip", "tailscale_port"))
                     and t.yol_ts == bool(etkin(s).get("_ts")))
-            if ayni and t.uzak_port == uzak and not t._kapali and await port_acik(t.yerel_port):
+            if ayni and t.uzak_port == uzak and not t._kapali and await t.saglam():
                 return {"port": t.yerel_port}
             if t:
                 await t.kapat()
             if not KOPRU_ANAHTAR.exists():
                 raise RuntimeError(_t("tünel anahtarı yok: önce bu sunucu için köprü profilini oluştur"))
-            t = Tunel(s, uzak)
+            eski, t = t, Tunel(s, uzak)
+            if ayni and eski.uzak_port == uzak:  # aynı port: uygulama kaldığı yerden sürer, açık sohbet sıfırlanmaz
+                t.yerel_port = eski.yerel_port
             await t.ac()
             self.tuneller[ad] = t
             return {"port": t.yerel_port}
@@ -17533,6 +18432,96 @@ class Kopru:
             return {"yol": str(hedef)}
         raise ValueError(_t("bilinmeyen işlem: {op}", op=op))
 
+    async def gonder(self, o: Oturum, m: dict, ws=None) -> dict:
+        """Mesajı sohbete ve ajana verir. Uygulama her mesaja bir kimlik verir ("mesaj"): yanıtı yolda kaybolan
+        mesaj aynı kimlikle yeniden gelirse ikinci kez yazılmaz, ajan işi ikinci kez yapmaz."""
+        kimlik = str(m.get("mesaj") or "")[:64]
+        if not kimlik:
+            return await self._mesaj_ver(o, m, ws, uuid.uuid4().hex[:16])
+        g = o._gonderimler.get(kimlik)
+        tekrar = g is not None
+        if g is None:
+            onceki = await asyncio.to_thread(self._mesaj_bul, o.id, kimlik) if m.get("yeniden") else None
+            if onceki == "gitti":
+                return {"tekrar": True}
+            if (g := o._gonderimler.get(kimlik)) is None:
+                g = o._gonderimler[kimlik] = asyncio.ensure_future(
+                    self._mesaj_ver(o, m, ws, kimlik, yaz=onceki != "yazildi"))
+                g.add_done_callback(lambda f: (f.cancelled() or f.exception()) and o._gonderimler.pop(kimlik, None))
+                for eski in list(o._gonderimler)[:-50]:
+                    if o._gonderimler[eski].done():
+                        del o._gonderimler[eski]
+        return {**await asyncio.shield(g), **({"tekrar": True} if tekrar else {})}
+
+    @staticmethod
+    def _mesaj_bul(oid: str, kimlik: str) -> str | None:
+        """Köprü yeniden başlamış olabilir, kayda bakılır: "gitti" (ajan aldı), "yazildi" (sohbete yazıldı ama
+        ajana ulaşmadan köprü kapandı) ya da None (hiç kabul edilmedi)."""
+        aranan, sonrasi = json.dumps(kimlik).encode(), False
+        with contextlib.suppress(OSError):
+            for n, (_, satir) in enumerate(kayit_geri(EV / "kayit" / f"{oid}.jsonl")):
+                if n > 5000:
+                    break
+                if aranan in satir and b'"mesaj"' in satir:
+                    with contextlib.suppress(ValueError):
+                        e = json.loads(satir)
+                        if e.get("mesaj") == kimlik:
+                            return None if e.get("ev") == "gonderilemedi" else "gitti" if sonrasi else "yazildi"
+                sonrasi = True
+        return None
+
+    async def _mesaj_ver(self, o: Oturum, m: dict, ws, kimlik: str, yaz: bool = True) -> dict:
+        async with o._gonderim_kilidi:  # aynı sohbete gelen mesajlar sırayla
+            while o._bitiyor is not None:  # tur şu an kapanıyor: yeni mesaj onun parçası sanılmasın
+                await o._bitiyor.wait()
+            metin = (m.get("metin") or "").strip()
+            ekler = [str(guvenli_yol(e)) for e in m.get("ekler") or []]
+            if not metin and not ekler:
+                raise ValueError(_t("boş mesaj"))
+            sesle = bool(m.get("sesle")) and isinstance(o, CodexOturum)
+            o.gonderilebilir(*([True] if sesle else []))
+            onceki = {k: getattr(o, k) for k in (
+                "zincir", "_inc_sayac", "_inc_istek", "_inc_bekleyen", "genel_gorulen", "_genel_verildi",
+                "_hafiza_gorulen", "_adb_bildirilen") if hasattr(o, k)}
+            if ws is not None:
+                o.zincir = 0  # kullanıcı yazdı: sohbetler arası gidiş geliş sayacı baştan
+            if o.baslik == o.cwd.name and metin and not self.gecmis(o.id, 1):
+                self.baslik_ver(o, metin)
+            elif getattr(o, "asistan", False) and o.baslik == "Asistan" and metin:
+                self.baslik_ver(o, metin)
+            inceleme = m.get("_inceleme") if ws is None else None
+            if yaz:
+                o.yay({"ev": "kullanici", "metin": metin, "ekler": ekler, "mesaj": kimlik,
+                       **({"rapor": True} if ws is None and m.get("_rapor") else {}),
+                       **({"inceleme": inceleme} if inceleme else {})})
+            if ws is None and m.get("_rapor"):
+                # Yan oturumun raporu ya da beklenen cevap: iş aynı iş. Kullanıcının isteği ve inceleme sınırı sürer.
+                o._inc_istek = o._inc_istek or next((e["metin"] for e in reversed(await asyncio.to_thread(
+                    self._iletiler, o.id)) if e["ev"] == "kullanici" and not e.get("rapor")), "")
+            elif not inceleme and (ws is not None or not m.get("_ic")):
+                o._inc_sayac, o._inc_istek, o._inc_bekleyen = 0, metin, None
+            try:
+                try:
+                    hafiza = self.hafiza_notu(o)
+                except Exception:
+                    hafiza = ""
+                ajana = hafiza + self.telefon_adb_notu(o) + metin  # sohbette görünmez, yalnız ajana gider
+                if o.inceleme_acik() and not m.get("_ic"):
+                    ajana = inceleme_notu(o) + ajana
+                await o.tur_hazirla()
+                await o.gonder(ajana, ekler, **({"sesle": True} if sesle else {}))
+            except BaseException:
+                # Ajan almadı: mesaj sohbette kalmasın, notlar bir sonraki mesajla yeniden gitsin.
+                o._tur_hazir = None
+                for k in ("_genel_verildi", "_hafiza_gorulen", "_adb_bildirilen"):
+                    if k not in onceki and hasattr(o, k):
+                        delattr(o, k)
+                for k, v in onceki.items():
+                    setattr(o, k, v)
+                o.yay({"ev": "gonderilemedi", "mesaj": kimlik})
+                raise
+            return {}
+
     def _oturum(self, m) -> Oturum:
         o = self.oturumlar.get(m.get("oturum"))
         if not o:
@@ -17621,7 +18610,7 @@ class Kopru:
             try:
                 await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {
                     "surum": SURUM, "kimlik": self.kimlik, "sira": self.sira,
-                    "devam": kacan is not None, "onizleme": self.onizleme, "kok": str(KOK.resolve()),
+                    "devam": kacan is not None, "mesaj_kimligi": True, "onizleme": self.onizleme, "kok": str(KOK.resolve()),
                     "onaylar": [v for k, v in self.acik_onaylar.items()
                                 if not getattr(self.oturumlar.get(k[0]), "istemci", None)],
                 }}, ensure_ascii=False))
@@ -17646,7 +18635,9 @@ class Kopru:
             pass
         finally:
             self.istemciler.discard(ws)
+            self._yazicilar.pop(ws, None)
             self._kilitler.pop(ws, None)
+            await self._canli_birak(ws)
             ANDROID_EKRAN.pop(ws, None)
             ANDROID_DENETIM.discard(ws)
 
@@ -17707,7 +18698,7 @@ class Kopru:
                     if o.onaylar:
                         durum += _t(" (onay bekleyen adımı var)")
                     ana.raporlar.append(
-                        _t("[Yan oturum raporu] «{baslik}» ({ajan}, kimlik {id}) {durum}.\n\nSon yanıtı:\n{son_cevap}", baslik=o.baslik, ajan=o.ajan, id=o.id, durum=durum, son_cevap=o.son_cevap or _t('(yanıt yok)')))
+                        _t("[Yan oturum raporu] «{baslik}» ({ajan}, kimlik {id}) {durum}.\n\nSon yanıtı:\n{son_cevap}", baslik=o.baslik, ajan=o.ajan, id=o.id, durum=durum, son_cevap=self.kisa_rapor(o)))
                     self.oturumlari_kaydet()
                     await self.raporlari_ilet(ana)
             await self.sohbetlere_cevapla(o, olay)
@@ -17715,6 +18706,20 @@ class Kopru:
                 await self.raporlari_ilet(o)
         except Exception as e:
             print(f"rapor iletilemedi: {e}", file=sys.stderr, flush=True)
+
+    @staticmethod
+    def kisa_rapor(o: "Oturum", sinir: int = 4000) -> str:
+        """Yan oturumun son yanıtı ve değiştirdiği dosyalar; uzunsa kısası (tamamı ana ajanın her adımında yeniden
+        sayılırdı)."""
+        metin = (o.son_cevap or "").strip() or _t("(yanıt yok)")
+        if len(metin) > sinir:
+            metin = _orta_kirp(metin, sinir) + "\n\n" + _t(
+                "(Kısaltıldı; tamamı gerekirse yan oturumun durumunu iste: kimlik {id}.)", id=o.id)
+        if o.bildirilen:
+            yollar = sorted(goreli(y, o.cwd) for y in o.bildirilen)
+            metin += "\n\n" + _t("Değişen dosyalar: {liste}", liste=", ".join(yollar[:30])
+                                 + (f" … (+{len(yollar) - 30})" if len(yollar) > 30 else ""))
+        return metin
 
     async def raporlari_ilet(self, ana: "Oturum"):
         await asyncio.sleep(0.5)  # turun kendi bitişi tamamlansın
@@ -17734,7 +18739,9 @@ class Kopru:
                 ana.zincir = max([ana.zincir, *(int(x.get("zincir") or 0) for x in mesajlar)])
                 ana.son_cevap = ""  # tur yanıtsız biterse eski yanıt cevap sanılmasın
             metin = "\n\n---\n\n".join(x["metin"] if isinstance(x, dict) else x for x in giden)
-            await self.istek(None, {"op": "gonder", "oturum": ana.id, "metin": metin})
+            # Başka bir sohbetin verdiği iş yenidir; rapor ve cevaplar kullanıcının başlattığı işin parçasıdır.
+            await self.istek(None, {"op": "gonder", "oturum": ana.id, "metin": metin,
+                                    "_rapor": not any(x.get("cevap") for x in mesajlar)})
             ana.raporlar = ana.raporlar[len(giden):]
         except BaseException:
             ana.cevap_bekleyen, ana.zincir, ana.son_cevap = onceki
@@ -18026,7 +19033,14 @@ class Kopru:
         if o._inc_sayac >= ust:
             kapat("sinir")
             return
+        if fark.strip() and o._inc_iz == self.fark_izi(fark):
+            kapat("itiraz")  # bu fark zaten incelendi: aynı değişiklik ikinci kez jeton harcamaz
+            return
         await self.inceleme_baslat(o, o._inc_son, dict(o.inceleme or {}))
+
+    @staticmethod
+    def fark_izi(fark: str) -> str:
+        return hashlib.sha1(fark.encode("utf-8", "replace")).hexdigest()
 
     async def inceleme_baslat(self, o: "Oturum", son: dict, ayar: dict, elle: bool = False):
         ajan = ayar.get("ajan") if ayar.get("ajan") in SURUCULER else ("codex" if o.ajan == "claude" else "claude")
@@ -18037,6 +19051,7 @@ class Kopru:
                 return
             await r.kapat()
             self.oturumlar.pop(r.id, None)
+            await asyncio.to_thread(self._harcamayi_aktar, r, o)
             r = None
         if r is None:
             r = SURUCULER[ajan](self, {"id": uuid.uuid4().hex[:12], "ajan": ajan, "cwd": str(o.cwd),
@@ -18056,6 +19071,7 @@ class Kopru:
                "ust": ust, "elle": elle, "dosyalar": [str(d) for d in (son.get("dosyalar") or [])[:60]],
                **({"plan": True} if son.get("plan") else {}),
                **({"degerlendirme": kisa(son["degerlendirme"], 4000)} if son.get("degerlendirme") else {})})
+        r._inc_ayar["iz"] = self.fark_izi(son["fark"]) if (son.get("fark") or "").strip() else None
         r._inc_ayar["plan"] = bool(son.get("plan"))  # kod incelemesi, ayarda plan açık olsa da plan sayılmaz
         if son.get("plan"):
             parcalar = [
@@ -18142,6 +19158,7 @@ class Kopru:
                 f": {kisa(r.son_cevap.strip(), 300)}" if (r.son_cevap or "").strip() else _t(" (boş yanıt)"))
             await self.inceleme_bitti(r, {"hata": neden})
             return
+        o._inc_iz = ayar.get("iz") or o._inc_iz
         kimlik = uuid.uuid4().hex[:12]
         o.yay({**temel, "durum": "rapor", "rapor": kimlik, **rapor, "metin": kisa(r.son_cevap, 8000)})
         onemli = [b for b in rapor["bulgular"] if b["onem"] == "onemli"]
@@ -18213,6 +19230,10 @@ class Kopru:
                 fark, dosyalar = dis_fark, dis_dosyalar
         if not fark.strip() and not dosyalar:
             return {"karar": "degisiklik_yok", "metin": _t("Bu turda incelenecek değişiklik bulunamadı.")}
+        if fark.strip() and not degerlendirme.strip() and o._inc_iz == self.fark_izi(fark):
+            return {"karar": "degisiklik_yok", "metin": _t(
+                "Son incelemeden beri değişiklik yok; o inceleme geçerli. Bir bulguya katılmıyorsan nedenini "
+                "değerlendirmede yazarak yeniden iste.")}
         son = {"fark": fark, "dosyalar": dosyalar, "istek": o._inc_istek,
                "yanit": ozet or o.son_cevap, "degerlendirme": degerlendirme.strip()}
         o._inc_son = son
@@ -18803,18 +19824,32 @@ class Kopru:
                 raise PermissionError(_t("bu dosya sunulmaz"))
             if p.is_dir():
                 p = p / "index.html"
-            boyut = p.stat().st_size
+            st = p.stat()
+            boyut = st.st_size
             govde = p.read_bytes() if boyut <= AKIS_SINIRI else b""
         except (OSError, PermissionError) as e:
             return Response(404, "Not Found", basliklar, str(e).encode())
         basliklar["Content-Type"] = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-        if boyut > AKIS_SINIRI:
+        # İndirme kaldığı yerden sürer (Range) ve değişmemiş dosya yeniden inmez (If-None-Match).
+        etiket = f'"{st.st_mtime_ns:x}-{boyut:x}"'
+        basliklar["ETag"], basliklar["Accept-Ranges"] = etiket, "bytes"
+        if istek.headers.get("If-None-Match") == etiket:
+            return Response(304, "Not Modified", basliklar, b"")
+        aralik = None
+        if istek.headers.get("If-Range", etiket) == etiket:
+            try:
+                aralik = http_aralik(istek.headers.get("Range"), boyut)
+            except ValueError:
+                basliklar["Content-Range"] = f"bytes */{boyut}"
+                basliklar["Content-Length"] = "0"
+                return Response(416, "Range Not Satisfiable", basliklar, b"")
+        if boyut > AKIS_SINIRI or aralik:
             # websockets el sıkışmayı reddedince yanıtı yazar ve bağlantıyı hemen abort eder: tamponda bekleyen
             # baytlar atılır. Yerelde fark edilmez; tünel ya da internet üzerinden büyük dosya yarım iner. Büyük
             # dosyayı bağlantıyı devralıp kendimiz akıtırız; websockets'in yazdıkları ve abort'u boşa düşer.
             gercek = baglanti.transport
             baglanti.transport = _BosTasima()
-            asyncio.get_running_loop().create_task(dosya_akit(gercek, p, boyut, basliklar))
+            asyncio.get_running_loop().create_task(dosya_akit(gercek, p, boyut, basliklar, aralik))
             return Response(200, "OK", Headers(), b"")
         # Boyut bilinsin: istemci yarım kalan indirmeyi (ör. tünel koptu) bozuk dosya diye ayırt eder.
         basliklar["Content-Length"] = str(len(govde))
@@ -18903,7 +19938,7 @@ async def ana(port: int, token: str):
             except OSError:
                 await asyncio.sleep(0.25)
     async with serve(k.baglanti, "127.0.0.1", port, process_request=k.http, max_size=64 * 1024 * 1024,
-                     ping_interval=20, ping_timeout=60):
+                     create_connection=Hat, ping_interval=20, ping_timeout=60):
         print(f"atolye köprüsü {SURUM} — ws://127.0.0.1:{port}  kök: {KOK}", flush=True)
         # Bu klasörün köprüsü hangi portta: masaüstü uygulaması ikinci bir köprü açmak yerine buna bağlanır.
         (EV / "kopru.port").write_text(str(port))
@@ -20717,7 +21752,6 @@ EN = {
         "accurately.",
     " Bu sohbette claude_sor kapalı: işleri kendin yap.":
         " claude_sor is disabled in this chat: do the work yourself.",
-    "oturum sürdürülemedi, yeni başlıyor: {e}": "couldn't resume the session, starting a new one: {e}",
     "çalışan bir iş var; bitmesini bekle ya da durdur": "a task is running; wait for it to finish or stop it",
     "Claude Code kurulu değil": "Claude Code is not installed",
     "[Atölye notu: işi yapan değişti. ": "[Atölye note: the worker has changed. ",
@@ -20802,11 +21836,31 @@ EN = {
     "{ad} araçları açılamadı: {e}": "The {ad} tools could not be opened: {e}",
     "Gemini'nin yanıtı uzunluk sınırında kesildi; \"devam et\" yazabilirsin.":
         "Gemini's answer was cut off at the length limit; you can write \"continue\".",
+    "görev sonucunu bildirmeden durdu": "the task stopped without reporting a result",
+    "durduruldu": "stopped",
+    "Gemini aynı adımı aynı sonuçla yineleyip duruyordu; jeton boşa gitmesin diye durduruldu. Yön vererek ya da "
+    "\"devam et\" yazarak sürdürebilirsin.": "Gemini kept repeating the same step with the same result, so it was "
+    "stopped to avoid wasting tokens. Give it a hint or type \"continue\" to go on.",
     "Gemini yanıtı kesti: {neden}": "Gemini stopped its answer: {neden}",
     "Gemini boş yanıt verdi; yeniden dene.": "Gemini gave an empty answer; try again.",
     "Gemini yanıt vermedi, {n} sn sonra yeniden denenecek: {e}": "Gemini did not answer, trying again in {n} s: {e}",
     "Durduruldu.": "Stopped.",
     "Gemini isteği kabul etmedi: {neden}": "Gemini did not accept the request: {neden}",
+    "boş yanıt": "empty reply",
+    "(Kısaltıldı; tamamı gerekirse yan oturumun durumunu iste: kimlik {id}.)": "(Shortened; ask for the side session's status if you need all of it: id {id}.)",
+    "Değişen dosyalar: {liste}": "Changed files: {liste}",
+    "Son incelemeden beri değişiklik yok; o inceleme geçerli. Bir bulguya katılmıyorsan nedenini değerlendirmede yazarak yeniden iste.": "Nothing changed since the last review; that review stands. If you disagree with a finding, ask again with your reason in the assessment.",
+    "Önceki konuşma şu an açılamadı (kaybolmadı): {e}. Mesajı yeniden gönder.": "The earlier conversation could not be opened right now (it is not lost): {e}. Send the message again.",
+    "{ajan} önceki konuşmayı bulamadı; son mesajların özetiyle yeni konuşma açıldı: {e}": "{ajan} could not find the earlier conversation; a new one was started with the latest messages: {e}",
+    "Bu sohbette değişen dosyalar:": "Files changed in this chat:",
+    "Bu sohbetin önceki konuşması ajanda açılamadı. Son mesajlar ve değişen dosyalar aşağıda; işi buradan sürdür, emin olmadığın yerde dosyaların kendisine bak.": "The earlier conversation of this chat could not be opened in the agent. The latest messages and changed files are below; carry on from here, and look at the files themselves where you are unsure.",
+    "{ajan} {n} saniyede yanıt vermedi ({ne})": "{ajan} did not answer within {n} seconds ({ne})",
+    "Codex şu an mesaj almıyor ({e}); bu adım bitince yeniden gönder.": "Codex is not accepting messages right now ({e}); send it again when this step ends.",
+    "Çalışma kipi ajana geçirilemedi: istenen {istenen}, şu an {etkin} ({e})": "The working mode could not be set in the agent: wanted {istenen}, currently {etkin} ({e})",
+    "şu an {etkin}": "currently {etkin}",
+    "Güç ayarı geçmedi ({deger}): {e}": "The effort setting did not take effect ({deger}): {e}",
+    "Konuşma özetlenemedi, olduğu gibi sürüyor: {e}": "The conversation could not be summarized; carrying on as it is: {e}",
+    "Gemini özeti tamamlamadı ({neden})": "Gemini did not finish the summary ({neden})",
     "Konuşma uzadı; Gemini önceki kısmı özetliyor.":
         "The conversation got long; Gemini is summarising the earlier part.",
     "en yeni": "latest",

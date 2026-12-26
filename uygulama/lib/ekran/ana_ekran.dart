@@ -359,8 +359,8 @@ AppBar _ustCubukIci(
           tooltip: tx('Diğer'),
           icon: const Icon(Icons.more_horiz),
           onSelected: (v) async {
-            if (v == 'yeni') c.baslangica();
-            if (v == 'yazi') await yaziBoyutuAc(context, c);
+            if (v == 'yeni') return c.baslangica();
+            if (v == 'yazi') return yaziBoyutuAc(context, c);
             if (v == 'terminal') {
               Navigator.of(context).push(
                 MaterialPageRoute(
@@ -395,6 +395,7 @@ AppBar _ustCubukIci(
                   );
                 }
               }
+              return;
             }
             if (v == 'sil') {
               final evet = await showDialog<bool>(

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:crypto/crypto.dart';
@@ -13,8 +14,11 @@ import '../model/yol.dart';
 enum BaglantiDurumu { kapali, baglaniyor, bagli, yetkisiz }
 
 class KopruHatasi implements Exception {
-  KopruHatasi(this.mesaj, {this.ayrinti});
+  KopruHatasi(this.mesaj, {this.ayrinti, this.ulasmadi = false});
   final String mesaj;
+
+  /// Köprü "olmaz" demedi; yanıtı gelmedi (bağlantı koptu).
+  final bool ulasmadi;
 
   /// Köprünün verdiği yapılandırılmış ayrıntı (ör. SSH hatasının türü).
   final Map<String, dynamic>? ayrinti;
@@ -222,6 +226,7 @@ class KopruIstemci {
     _kopruKimlik = kimlik;
     onizlemeAnahtari = s['onizleme'] as String?;
     _kok = s['kok'] as String?;
+    _mesajKimligi = s['mesaj_kimligi'] == true;
     // Devam edilmiyorsa sıra köprünün şimdiki numarasından başlar.
     if (!devam) _sira = s['sira'] as int?;
     final o = s['onaylar'];
@@ -235,7 +240,9 @@ class KopruIstemci {
     _abone = null;
     _kanal = null;
     for (final c in _bekleyen.values) {
-      if (!c.isCompleted) c.completeError(KopruHatasi(tx('bağlantı koptu')));
+      if (!c.isCompleted) {
+        c.completeError(KopruHatasi(tx('bağlantı koptu'), ulasmadi: true));
+      }
     }
     _bekleyen.clear();
     if (durum.value != BaglantiDurumu.yetkisiz) {
@@ -279,7 +286,9 @@ class KopruIstemci {
     bool selam = false,
   }) {
     final kanal = _kanal;
-    if (kanal == null) return Future.error(KopruHatasi(tx('bağlı değil')));
+    if (kanal == null) {
+      return Future.error(KopruHatasi(tx('bağlı değil'), ulasmadi: true));
+    }
     final no = ++_no;
     if (selam) _selamNo = no;
     final c = Completer<Map<String, dynamic>>();
@@ -291,7 +300,7 @@ class KopruIstemci {
           : const Duration(seconds: 60),
       onTimeout: () {
         _bekleyen.remove(no);
-        throw KopruHatasi(tx('köprü yanıt vermedi'));
+        throw KopruHatasi(tx('köprü yanıt vermedi'), ulasmadi: true);
       },
     );
   }
@@ -349,6 +358,69 @@ class KopruIstemci {
     }
   }
 
+  /// Köprü aynı mesajı kimliğinden tanır, ikinci kez işlemez (köprü 0.69+).
+  bool _mesajKimligi = false;
+
+  /// Yanıtı gelmeyen mesajlar (sohbet → içeriği ve kimliği). Yazma kutusuna
+  /// dönen aynı metin yeniden gönderilirse aynı kimlikle gider: ilki aslında
+  /// ulaştıysa iş iki kez yapılmaz.
+  static final _ulasmayan = <String, (String, String)>{};
+  static final _rastgele = Random.secure();
+
+  /// Sohbete mesaj gönderir. Bağlantı o sırada koptuysa yeniden kurulmasını
+  /// bekler ve kendiliğinden bir daha dener.
+  Future<void> mesajGonder(Map<String, dynamic> m) async {
+    final oturum = '${m['oturum']}';
+    final icerik = jsonEncode(m);
+    final eski = _ulasmayan[oturum];
+    var yeniden = eski != null && eski.$1 == icerik;
+    final kimlik = yeniden
+        ? eski.$2
+        : [
+            for (var i = 0; i < 4; i++)
+              _rastgele.nextInt(1 << 32).toRadixString(16).padLeft(8, '0'),
+          ].join();
+    for (var deneme = 1; ; deneme++) {
+      try {
+        await iste('gonder', {
+          ...m,
+          'mesaj': kimlik,
+          if (yeniden) 'yeniden': true,
+        });
+        _ulasmayan.remove(oturum);
+        return;
+      } on KopruHatasi catch (e) {
+        if (!e.ulasmadi) {
+          _ulasmayan.remove(oturum);
+          rethrow;
+        }
+        _ulasmayan[oturum] = (icerik, kimlik);
+        if (deneme >= 3 || !_mesajKimligi || !await _bagliOlunca()) rethrow;
+        yeniden = true;
+      }
+    }
+  }
+
+  Future<bool> _bagliOlunca() async {
+    final c = Completer<bool>();
+    void bak() {
+      if (c.isCompleted) return;
+      if (durum.value == BaglantiDurumu.bagli) c.complete(true);
+      if (_kapatildi) c.complete(false);
+    }
+
+    durum.addListener(bak);
+    bak();
+    try {
+      return await c.future.timeout(
+        const Duration(seconds: 45),
+        onTimeout: () => false,
+      );
+    } finally {
+      durum.removeListener(bak);
+    }
+  }
+
   /// Uygulama öne geldi: telefon uyurken kopmuş bağlantı hemen anlaşılsın
   /// (yoklamayı beklemeden). Yanıt gelmezse yeniden bağlanılır.
   Future<void> yokla() async {
@@ -361,8 +433,19 @@ class KopruIstemci {
       return;
     }
     try {
-      await _istek({'op': 'dil', 'dil': Dil.kod})
-          .timeout(const Duration(seconds: 5));
+      final yanit = _istek({'op': 'dil', 'dil': Dil.kod});
+      while (true) {
+        final bas = DateTime.now();
+        try {
+          await yanit.timeout(const Duration(seconds: 5));
+          break;
+        } on TimeoutException {
+          // Yanıt, inmekte olan büyük bir verinin arkasında bekliyor
+          // olabilir: veri geliyorsa bağlantı sağlamdır.
+          if (!identical(kanal, _kanal)) return;
+          if (sonHareket(kanal)?.isAfter(bas) != true) rethrow;
+        }
+      }
     } on TimeoutException {
       if (!identical(kanal, _kanal)) return;
       unawaited(kanal.sink.close());

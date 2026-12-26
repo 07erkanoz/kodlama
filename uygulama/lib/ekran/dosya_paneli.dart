@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../model/calisma.dart';
 import '../arayuz/ssh_hatasi.dart';
 import '../model/sohbet.dart';
+import '../servis/indirme.dart';
 import '../servis/dosya_disari.dart';
 import 'git_paneli.dart';
 import 'onizleme.dart';
@@ -207,7 +208,8 @@ class _DosyaPaneliState extends State<DosyaPaneli>
   Widget _ciktiSatiri(ThemeData t, DosyaOge d) {
     final ad = d.yol.yolAdi;
     final uzanti = ad.contains('.') ? ad.split('.').last.toLowerCase() : '';
-    final adres = widget.calisma.istemci.dosyaAdresi(d.yol);
+    final adres = widget.calisma.dosyaAdresi(d.yol);
+    final anahtar = widget.calisma.dosyaAnahtari(d.yol);
     Future<void> dene(Future<void> Function() is_) async {
       final m = ScaffoldMessenger.of(context);
       try {
@@ -223,12 +225,11 @@ class _DosyaPaneliState extends State<DosyaPaneli>
       leading: _resimler.contains(uzanti)
           ? ClipRRect(
               borderRadius: BorderRadius.circular(6),
-              child: Image.network(
-                adres.toString(),
+              child: Image(
+                image: ResizeImage(kopruResmi(anahtar, adres), width: 132),
                 width: 44,
                 height: 44,
                 fit: BoxFit.cover,
-                cacheWidth: 132,
                 errorBuilder: (_, _, _) => Icon(dosyaSimgesi(d.yol)),
               ),
             )
@@ -245,7 +246,9 @@ class _DosyaPaneliState extends State<DosyaPaneli>
         tooltip: tx('Aç, paylaş ya da kaydet'),
         icon: const Icon(Icons.download_rounded),
         onSelected: (s) => dene(
-          () => s == 'ac' ? baskaUygulamadaAc(adres, ad) : paylas(adres, ad),
+          () => s == 'ac'
+              ? baskaUygulamadaAc(adres, ad, anahtar: anahtar)
+              : paylas(adres, ad, anahtar: anahtar),
         ),
         itemBuilder: (_) => [
           PopupMenuItem(value: 'ac', child: Text(tx('Başka uygulamada aç'))),

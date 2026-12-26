@@ -75,6 +75,32 @@ void main() {
     },
   );
 
+  test('işleme sürerken kapanınca bekleyen bilet kalmaz', () async {
+    final pc = _Bilgisayar(), kapi = Completer<void>();
+    var biten = 0;
+    final akis = UzakAkis(
+      iste: (op, a) => pc.iste(op, a).whenComplete(() {
+        if (op.endsWith('_al')) biten++;
+      }),
+      isle: (_) => kapi.future,
+      en: () => 1600,
+      video: () => true,
+      bilet: 3,
+    );
+    final son = akis.calis(kalite: 'oto');
+    await pumpEventQueue();
+    pc
+      ..ver({'tur': 'parca'})
+      ..ver({'tur': 'parca'});
+    await pumpEventQueue();
+    akis.dur();
+    expect(await son, isTrue);
+    kapi.complete();
+    await pumpEventQueue();
+    expect(biten, 3);
+    expect(pc.kac('akis_al'), 3, reason: 'kapandıktan sonra istek yok');
+  });
+
   test('akışı bilmeyen bilgisayar ve düşen hat', () async {
     UzakAkis yeni(UzakIstek iste) => UzakAkis(
       iste: iste,
@@ -204,26 +230,196 @@ void main() {
     expect(pc.girdiler.length, greaterThan(4));
     expect(pc.girdiler.length, lessThanOrEqualTo(8));
 
-    // Çözücü düşerse: akış videosuz yeniden açılır
-    final once = pc.kac('akis_baslat');
-    await haberci.handlePlatformMessage(
-      'atolye/uzakmedya',
-      const StandardMethodCodec().encodeMethodCall(
-        const MethodCall('videoHatasi', 'bozuk'),
-      ),
-      (_) {},
-    );
-    await gec();
-    expect(pc.kac('akis_baslat'), once + 1);
-    expect(
-      pc.cagrilar.lastWhere((c) => c.$1.endsWith('akis_baslat')).$2['video'],
-      false,
-    );
+    // Çözücü düşerse akış yeniden açılır; videodan ancak üçüncüde vazgeçilir
+    for (var i = 1; i <= 3; i++) {
+      final once = pc.kac('akis_baslat');
+      await haberci.handlePlatformMessage(
+        'atolye/uzakmedya',
+        const StandardMethodCodec().encodeMethodCall(
+          const MethodCall('videoHatasi', 'bozuk'),
+        ),
+        (_) {},
+      );
+      await gec();
+      expect(pc.kac('akis_baslat'), once + 1);
+      expect(
+        pc.cagrilar.lastWhere((c) => c.$1.endsWith('akis_baslat')).$2['video'],
+        i < 3,
+      );
+    }
     for (final g in pc.girdiler) {
       if (!g.isCompleted) g.complete({});
     }
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 3));
     expect(pc.biletler, isEmpty, reason: 'sayfa kapanınca akış durur');
+  });
+
+  test(
+    'aradaki yanıt kaybolursa akış biter, boş yanıt kayıp sayılmaz',
+    () async {
+      final pc = _Bilgisayar(), islenen = <int>[];
+      final akis = UzakAkis(
+        iste: pc.iste,
+        isle: (l) async => islenen.addAll([for (final r in l) r['s'] as int]),
+        en: () => 1600,
+        video: () => true,
+        bilet: 4,
+        eksikSure: const Duration(milliseconds: 60),
+      );
+      var bitti = false;
+      final son = akis.calis(kalite: 'oto').whenComplete(() => bitti = true);
+      await pumpEventQueue();
+      pc.ver({'tur': 'parca'}, no: 1);
+      pc.biletler.removeAt(0).$2.complete({'tur': 'bos'});
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(bitti, isFalse, reason: 'duran ekran');
+      pc.ver({'tur': 'parca'}, no: 3); // 2 geç kaldı ama geldi
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      pc.ver({'tur': 'parca'}, no: 2);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect((bitti, islenen.join()), (false, '123'));
+      pc.ver({'tur': 'parca'}, no: 5); // 4 hiç gelmiyor
+      expect(await son.timeout(const Duration(seconds: 1)), isTrue);
+      expect(islenen, [1, 2, 3]);
+    },
+  );
+
+  testWidgets('çözücü yetişmezse bilet beklenir, takılırsa akış yenilenir', (
+    t,
+  ) async {
+    const kanal = MethodChannel('atolye/uzakmedya');
+    final haberci =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var bekleyen = 20;
+    haberci.setMockMethodCallHandler(
+      kanal,
+      (c) async => switch (c.method) {
+        'videoAc' => 5,
+        'videoKare' || 'videoBekleyen' => bekleyen,
+        _ => null,
+      },
+    );
+    addTearDown(() => haberci.setMockMethodCallHandler(kanal, null));
+    final pc = _Bilgisayar();
+    await t.pumpWidget(
+      MaterialApp(
+        home: CanliMasaustu(baslik: 'ofis', iste: pc.iste),
+      ),
+    );
+    Future<void> gec(int ms) async {
+      for (var i = 0; i < ms ~/ 20; i++) {
+        await t.pump(const Duration(milliseconds: 20));
+      }
+    }
+
+    Map<String, dynamic> video() => {
+      'tur': 'video',
+      'v': 1,
+      'genislik': 88,
+      'yukseklik': 50,
+      'kareler': [
+        [
+          true,
+          base64Encode([0, 0, 0, 1, 0x65]),
+        ],
+      ],
+    };
+    await gec(100);
+    pc.ver(video());
+    await gec(200);
+    expect(pc.biletler, hasLength(11), reason: 'çözücü dolu: bilet dönmez');
+    bekleyen = 2;
+    await gec(100);
+    expect(pc.biletler, hasLength(12));
+    expect(pc.kac('akis_baslat'), 1);
+    bekleyen = 20;
+    pc.ver(video());
+    // Süreyi gerçek saat ölçer
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 2600)),
+    );
+    await gec(100);
+    expect(pc.kac('akis_baslat'), 2);
+    expect(
+      pc.cagrilar.lastWhere((c) => c.$1.endsWith('akis_baslat')).$2['video'],
+      true,
+    );
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 3));
+  });
+
+  testWidgets('hat koparsa yazılanlar aynı numarayla yeniden gider', (t) async {
+    // Köprü gibi: numarası görülen paket yeniden işlenmez
+    final islenen = <String>[], numaralar = <int>[];
+    var hat = 'acik', son = 0;
+    final pc = _Bilgisayar();
+    await t.pumpWidget(
+      MaterialApp(
+        home: CanliMasaustu(
+          baslik: 'ofis',
+          iste: (op, a) async {
+            if (op != 'canli_masaustu_girdi') return pc.iste(op, a);
+            final n = a['sira'] as int;
+            if (hat == 'kapali') {
+              throw KopruHatasi('bağlı değil', ulasmadi: true);
+            }
+            numaralar.add(n);
+            if (n > son) {
+              son = n;
+              for (final o in (a['olaylar'] as List).cast<List<dynamic>>()) {
+                if (o.first == 'yaz') islenen.add(o[1] as String);
+              }
+            }
+            if (hat == 'yanitsiz') {
+              throw KopruHatasi('bağlantı koptu', ulasmadi: true);
+            }
+            return {'sira': n};
+          },
+        ),
+      ),
+    );
+    Future<void> gec(int ms) async {
+      for (var i = 0; i < ms ~/ 20; i++) {
+        await t.pump(const Duration(milliseconds: 20));
+      }
+    }
+
+    await gec(100);
+    await t.tap(find.byIcon(Icons.keyboard_outlined).first);
+    await gec(400);
+    final alan = find.byType(TextField).first;
+    String metin() => t.widget<TextField>(alan).controller!.text;
+    Future<void> yaz(String h) async {
+      await t.enterText(alan, metin() + h);
+      await t.pump();
+    }
+
+    await yaz('a');
+    await gec(60);
+    hat = 'yanitsiz'; // köprü aldı, yanıtı yolda kayboldu
+    await yaz('b');
+    hat = 'kapali';
+    await yaz('c');
+    await yaz('d');
+    await gec(800);
+    hat = 'acik';
+    await gec(800);
+    expect(islenen.join(), 'abcd', reason: 'ne eksik ne iki kez');
+    expect(numaralar.toSet().length, lessThan(numaralar.length));
+
+    // Kopma uzun sürdüyse geç kalan girdi işlenmez
+    hat = 'kapali';
+    await yaz('e');
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5100)),
+    );
+    await gec(800);
+    hat = 'acik';
+    await yaz('f');
+    await gec(800);
+    expect(islenen.join(), 'abcdf');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 3));
   });
 }
