@@ -193,7 +193,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.70.0';
+  static const gerekenKopruSurumu = '0.71.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -274,7 +274,7 @@ class Calisma extends ChangeNotifier {
   static const _acikEnCok = 8;
 
   /// Son bölümler cihazda da durur; köprü aynı makinedeyse gerekmez.
-  SohbetOnbellegi? get _onbellek {
+  SohbetOnbellegi? get onbellek {
     final id = profil?['id'] as String?;
     if (id == null && !Platform.isAndroid) return null;
     final ad = id ?? 'yerel';
@@ -1198,7 +1198,7 @@ class Calisma extends ChangeNotifier {
     secili?.arkayaGec();
     final id = ozet['id'] as String;
     final acik = _acikSohbetler.remove(id);
-    final s = acik ?? Sohbet(istemci, ozet, onbellek: _onbellek);
+    final s = acik ?? Sohbet(istemci, ozet, onbellek: onbellek);
     _acikSohbetler[id] = s;
     secili = s;
     onizlenen = null;
@@ -1215,7 +1215,7 @@ class Calisma extends ChangeNotifier {
   /// En son kullanılan sohbetlerin son bölümü, dokunulmadan önce cihaza alınır
   /// (sohbet başına ~20 KB): açılınca beklenmez.
   Future<void> _onceHazirla() async {
-    final onbellek = _onbellek;
+    final onbellek = this.onbellek;
     final simdi = DateTime.now();
     if (onbellek == null ||
         !yetenek('gecmis_parca') ||
@@ -1738,7 +1738,7 @@ class Calisma extends ChangeNotifier {
     oturumlar.removeWhere((o) => o['id'] == id);
     if (secili?.id == id) secili = null;
     _acikSohbetler.remove(id)?.dispose();
-    unawaited(_onbellek?.sil(id));
+    unawaited(onbellek?.sil(id));
     notifyListeners();
   }
 

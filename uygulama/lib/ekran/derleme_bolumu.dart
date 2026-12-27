@@ -133,8 +133,11 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
       final s = await c.istemci.iste('derleme_indir', {
         'cwd': widget.cwd,
         'calisma': r['databaseId'],
+        // Telefon GitHub'dan kendisi indirir; köprünün makinesine inmez.
+        if (Termux.destekleniyor) 'dogrudan': true,
       });
-      final apk = ((s['apkler'] as List).first as Map)['yol'] as String;
+      final dosya = (s['apkler'] as List).first as Map;
+      final apk = dosya['yol'] as String;
       if (!Termux.destekleniyor) {
         _bildir(tx('APK indirildi: {apk}', {'apk': apk}));
         return;
@@ -146,7 +149,14 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
         await Termux.kurulumIzniAc();
         return;
       }
-      final inen = Indirmeler.al(c.dosyaAnahtari(apk), apk.yolAdi);
+      final inen = Indirmeler.al(
+        dosya['anahtar'] as String? ?? c.dosyaAnahtari(apk),
+        dosya['ad'] as String? ?? apk.yolAdi,
+        boyut: dosya['github'] == true
+            ? (dosya['boyut'] as num?)?.toInt()
+            : null,
+        zip: dosya['zip'] as String?,
+      );
       void dinle() {
         if (mounted) setState(() => _ilerleme = inen.oran);
       }

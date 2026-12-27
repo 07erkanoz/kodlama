@@ -50,6 +50,7 @@ dependencies:
   open_filex: ^5.0.0
   path_provider: ^2.1.6
   crypto: ^3.0.8
+  archive: ^4.7.1
   flutter_webrtc: ^1.6.3
   # Gemini Live sesi: mikrofon (16 kHz PCM), hoparlör (24 kHz PCM akışı) ve Silero (konuşma var mı)
   flutter_recorder: ^2.0.5

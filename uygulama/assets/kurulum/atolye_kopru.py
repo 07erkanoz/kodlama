@@ -64,7 +64,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.70.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.71.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu"]
@@ -2134,7 +2134,8 @@ def teslim_temizle():
     with contextlib.suppress(OSError):
         for eski in (EV / "teslim").iterdir():
             with contextlib.suppress(OSError):
-                if eski.is_file() and time.time() - eski.stat().st_mtime > 7 * 86400:
+                gun = 90 if eski.name.endswith(GITHUB_KUNYE) else 7  # künye birkaç yüz bayt; dosya GitHub'da
+                if eski.is_file() and time.time() - eski.stat().st_mtime > gun * 86400:
                     eski.unlink()
 
 
@@ -5825,7 +5826,16 @@ async def derleme_baslat(cwd: Path) -> dict:
     return {"cikti": (out + err).strip()}
 
 
-async def derleme_indir(cwd: Path, calisma: int) -> dict:
+async def derleme_indir(cwd: Path, calisma: int, dogrudan: bool = False) -> dict:
+    if dogrudan:  # telefon GitHub'dan kendisi indirir; olmazsa eski yol: önce bu makineye
+        try:
+            depo = await depo_adi(cwd)
+            g = await github_bul(f"https://github.com/{depo}/actions/runs/{int(calisma)}", "apk")
+            if not g["apk"]:
+                raise ValueError(g["ad"])
+            return {"apkler": [{**g, "yol": str(github_kaydi(g))}]}
+        except (ValueError, RuntimeError, OSError) as e:
+            print("GitHub'dan doğrudan verilemedi:", e, file=sys.stderr)
     hedef = EV / "derlemeler" / str(int(calisma))
     if hedef.exists():
         shutil.rmtree(hedef)
@@ -5835,6 +5845,251 @@ async def derleme_indir(cwd: Path, calisma: int) -> dict:
     if not apkler:
         raise RuntimeError(_t("yapıtta APK yok"))
     return {"apkler": [{"yol": a, "boyut": Path(a).stat().st_size} for a in apkler]}
+
+
+# --- GitHub'daki dosyayı telefona doğrudan vermek
+#
+# GitHub'da derlenen dosya bu makineye uğramaz: teslim klasörüne yalnız künyesi yazılır. Telefon dosyayı köprüden
+# ister, köprü o anda GitHub'dan kısa ömürlü bir indirme adresi alıp telefonu oraya yönlendirir; gh anahtarı
+# telefona gitmez, özel depolar da çalışır. Actions yapıtları zip'tir: yeni Atölye içinden dosyayı kendisi çıkarır
+# (?zip=1), eskisi için dosyayı köprü indirip çıkarır.
+
+GITHUB_API = "https://api.github.com"
+GITHUB_KUNYE = ".atolye-github"
+
+
+class GithubHatasi(RuntimeError):
+    def __init__(self, kod: int, metin: str):
+        super().__init__(metin)
+        self.kod = kod
+
+
+_github_jetonu: tuple[float, str] = (0.0, "")
+
+
+async def github_jetonu() -> str:
+    """gh'nin girişi (yoksa boş: herkese açık sürümler girişsiz de iner). Yalnız GITHUB_API'ye gönderilir."""
+    global _github_jetonu
+    if time.time() - _github_jetonu[0] > (300 if _github_jetonu[1] else 10):
+        kod, out, _ = await calistir(["gh", "auth", "token"], sure=10)
+        _github_jetonu = (time.time(), out.strip() if kod == 0 else "")
+    return _github_jetonu[1]
+
+
+def _github_iste(yol: str, jeton: str, kabul: str, sure: float) -> tuple[int, str, bytes]:
+    """(durum, yönlendirdiği adres, gövde). Yönlendirmeyi izlemez: anahtar depolama sunucusuna gitmesin."""
+    import urllib.error
+    import urllib.request
+
+    class Izleme(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+
+    basliklar = {"Accept": kabul, "User-Agent": "Atolye", "X-GitHub-Api-Version": "2022-11-28"}
+    if jeton:
+        basliklar["Authorization"] = "Bearer " + jeton
+    istek = urllib.request.Request(GITHUB_API + yol, headers=basliklar)
+    try:
+        with urllib.request.build_opener(Izleme).open(istek, timeout=sure) as y:
+            # Dosyanın kendisi (yönlendirme yoksa) okunmaz.
+            return y.status, "", y.read() if "json" in kabul else b""
+    except urllib.error.HTTPError as e:
+        with e:
+            return e.code, e.headers.get("Location") or "", b""
+
+
+async def _github(yol: str, kabul: str = "application/vnd.github+json", sure: float = 20) -> tuple[str, bytes]:
+    global _github_jetonu
+    if not yol.startswith("/"):  # sunucu adının devamı olmasın: anahtar yalnız GitHub'a gider
+        raise GithubHatasi(502, _t("GitHub indirme adresi vermedi"))
+    jeton = await github_jetonu()
+    try:
+        kod, yer, govde = await asyncio.to_thread(_github_iste, yol, jeton, kabul, sure)
+        if jeton and kod in (401, 403, 404):  # anahtar geçersiz ya da bu depoya kapalı: herkese açık olabilir
+            kod2, yer2, govde2 = await asyncio.to_thread(_github_iste, yol, "", kabul, sure)
+            if kod2 < 400:
+                kod, yer, govde = kod2, yer2, govde2
+    except OSError as e:
+        raise GithubHatasi(502, _t("GitHub'a ulaşılamadı: {e}", e=e)) from None
+    if kod in (401, 404):
+        _github_jetonu = (0.0, "")  # gh'ye yeniden girilmiş olabilir
+    if kod == 404 and not jeton:  # özel depo olabilir: dosya yok sayılmasın, yeniden denenebilsin
+        raise GithubHatasi(502, _t("GitHub'da bulunamadı; depo özelse bu makinede gh auth login gerekli"))
+    if kod in (404, 410):
+        raise GithubHatasi(410, _t("GitHub'da bulunamadı ya da süresi geçmiş"))
+    if kod == 401 or (kod == 403 and not jeton):
+        raise GithubHatasi(502, _t("GitHub bunun için giriş istiyor: bu makinede gh auth login gerekli"))
+    if kod >= 400:
+        raise GithubHatasi(502, _t("GitHub {kod} döndü", kod=kod))
+    return yer, govde
+
+
+async def github_adresi(api: str, sure: float = 20) -> str:
+    """Dosyanın birkaç dakika geçerli indirme adresi."""
+    if not re.fullmatch(r"/repos/[\w.-]+/[\w.-]+/(releases/assets/\d+|actions/artifacts/\d+/zip)", str(api)):
+        raise GithubHatasi(502, _t("GitHub indirme adresi vermedi"))
+    yer, _ = await _github(api, "application/octet-stream" if "/releases/" in api else "application/vnd.github+json",
+                           sure)
+    if not yer.startswith(("https://", GITHUB_API + "/")):
+        raise GithubHatasi(502, _t("GitHub indirme adresi vermedi"))
+    return yer
+
+
+class UzakDosya(io.RawIOBase):
+    """Parça parça okunan uzak dosya: zip'in dizini, zip'in kendisi inmeden okunur (dizin sondadır)."""
+    PARCA = 256 * 1024
+
+    def __init__(self, adres: str):
+        self.adres, self.yer = adres, 0
+        self.parcalar: dict[int, bytes] = {}
+        self._al(0)
+
+    def _al(self, no: int) -> bytes:
+        import urllib.request
+        if no not in self.parcalar:
+            bas = no * self.PARCA
+            istek = urllib.request.Request(self.adres, headers={
+                "User-Agent": "Atolye", "Range": f"bytes={bas}-{bas + self.PARCA - 1}"})
+            with urllib.request.urlopen(istek, timeout=30) as y:
+                m = re.match(r"bytes (\d+)-\d+/(\d+)", y.headers.get("Content-Range") or "")
+                if y.status != 206 or not m or int(m[1]) != bas:
+                    raise OSError(_t("GitHub dosyanın bir bölümünü vermedi"))
+                self.boyut = int(m[2])
+                self.parcalar[no] = y.read()
+        return self.parcalar[no]
+
+    def seekable(self):
+        return True
+
+    def readable(self):
+        return True
+
+    def tell(self):
+        return self.yer
+
+    def seek(self, n, nereden=0):
+        self.yer = max(0, n + (0, self.yer, self.boyut)[nereden])
+        return self.yer
+
+    def read(self, n=-1):
+        son = self.boyut if n is None or n < 0 else min(self.boyut, self.yer + n)
+        out = b""
+        while self.yer < son:
+            no, kay = divmod(self.yer, self.PARCA)
+            parca = self._al(no)[kay:kay + son - self.yer]
+            if not parca:
+                raise OSError(_t("GitHub dosyanın bir bölümünü vermedi"))
+            out += parca
+            self.yer += len(parca)
+        return out
+
+
+def _zip_ici(adres: str) -> tuple[int, list[tuple[str, int]] | None]:
+    """(dosyanın boyutu, zip'in içindekiler); zip değilse içindekiler None."""
+    d = UzakDosya(adres)
+    try:
+        with zipfile.ZipFile(d) as z:
+            return d.boyut, [(i.filename, i.file_size) for i in z.infolist() if not i.is_dir()]
+    except zipfile.BadZipFile:
+        return d.boyut, None
+
+
+def github_adresi_mi(yol: str) -> bool:
+    return bool(re.match(r"https?://(www\.)?github\.com/", yol.strip(), re.I))
+
+
+async def github_bul(adres: str, dosya: str = "") -> dict:
+    """GitHub sürüm ya da Actions bağlantısındaki dosya: {"api", "ad", "boyut", "zip", "github", "anahtar", "apk"}.
+    zip: yapıtın içindeki yolu (sürüm dosyalarında yoktur). Birden çok dosya varsa [dosya] seçer, yoksa tek APK."""
+    parca = [urllib.parse.unquote(x) for x in urllib.parse.urlsplit(adres.strip()).path.split("/") if x]
+    if len(parca) < 5 or not all(re.fullmatch(r"[\w.-]+", x) for x in parca[:2]):
+        raise ValueError(_t("bu GitHub bağlantısı bir sürüm ya da Actions çalışması değil: {adres}", adres=adres))
+    depo, tur = f"/repos/{parca[0]}/{parca[1]}", parca[2:4]
+    adaylar: list[dict] = []
+    if tur[0] == "releases" and tur[1] in ("download", "tag"):
+        indir = tur[1] == "download"
+        if indir and len(parca) < 6:
+            raise ValueError(_t("bu GitHub bağlantısı bir sürüm ya da Actions çalışması değil: {adres}", adres=adres))
+        etiket = "/".join(parca[4:-1] if indir else parca[4:])
+        dosya = parca[-1] if indir else dosya
+        _, govde = await _github(f"{depo}/releases/tags/{urllib.parse.quote(etiket, safe='')}")
+        for v in json.loads(govde).get("assets") or []:
+            if v.get("state") == "uploaded":
+                adaylar.append({"api": f"{depo}/releases/assets/{int(v['id'])}", "ad": v["name"], "boyut": v["size"],
+                                "kap": v["name"]})
+    elif tur == ["actions", "runs"] and parca[4].isdigit():
+        if len(parca) >= 7 and parca[5] == "artifacts" and parca[6].isdigit():
+            _, govde = await _github(f"{depo}/actions/artifacts/{parca[6]}")
+            yapitlar = [json.loads(govde)]
+        else:
+            yapitlar = []
+            for sayfa in range(1, 11):
+                _, govde = await _github(f"{depo}/actions/runs/{parca[4]}/artifacts?per_page=100&page={sayfa}")
+                yapitlar += (gelen := json.loads(govde).get("artifacts") or [])
+                if len(gelen) < 100:
+                    break
+        yapitlar = [y for y in yapitlar if not y.get("expired")]
+        if any(y["name"].lower() == dosya.lower() for y in yapitlar):
+            yapitlar = [y for y in yapitlar if y["name"].lower() == dosya.lower()]
+
+        sira = asyncio.Semaphore(8)
+
+        async def ac(y: dict) -> list[dict]:
+            api = f"{depo}/actions/artifacts/{int(y['id'])}/zip"
+            try:
+                async with sira:
+                    boyut, ici = await asyncio.to_thread(_zip_ici, await github_adresi(api))
+            except GithubHatasi:
+                raise
+            except OSError as e:
+                raise GithubHatasi(502, _t("GitHub'a ulaşılamadı: {e}", e=e)) from None
+            if ici is None:
+                return [{"api": api, "ad": y["name"], "boyut": boyut, "kap": y["name"]}]
+            return [{"api": api, "ad": n.rsplit("/", 1)[-1], "boyut": b, "zip": n, "kap": y["name"]} for n, b in ici]
+
+        for x in await asyncio.gather(*(ac(y) for y in yapitlar)):
+            adaylar += x
+    else:
+        raise ValueError(_t("bu GitHub bağlantısı bir sürüm ya da Actions çalışması değil: {adres}", adres=adres))
+    if not adaylar:
+        raise ValueError(_t("orada indirilecek dosya yok (derleme bitmemiş, dosya yüklememiş ya da süresi geçmiş olabilir)"))
+    if dosya:
+        secilen = [a for a in adaylar if dosya.lower() in (a["ad"].lower(), a["kap"].lower(), a.get("zip", "").lower())]
+    else:
+        secilen = adaylar
+    if len(secilen) > 1:
+        secilen = [a for a in secilen if a["ad"].lower().endswith(".apk")] or secilen
+    if len(secilen) != 1:
+        raise ValueError(_t("hangisi? dosya alanına birini yaz: {adlar}",
+                            adlar=", ".join(a.get("zip") or a["ad"] for a in (secilen or adaylar)[:30])))
+    a = secilen[0]
+    a.pop("kap")
+    return {**a, "github": True, "anahtar": "github" + a["api"] + "#" + a.get("zip", ""),
+            "apk": a["ad"].lower().endswith(".apk")}
+
+
+def github_kaydi(g: dict) -> Path:
+    """Künyeyi teslim klasörüne yazar; dosya yolu yerine bu verilir."""
+    klasor = EV / "teslim"
+    klasor.mkdir(parents=True, exist_ok=True)
+    teslim_temizle()
+    iz = hashlib.sha1(g["anahtar"].encode()).hexdigest()[:16]
+    p = klasor / f"{iz}-{re.sub(r'[^A-Za-z0-9_.-]', '_', g['ad'])[-80:]}{GITHUB_KUNYE}"
+    saglam_yaz(p, json.dumps(g, ensure_ascii=False))
+    return p
+
+
+def github_indir(g: dict, adres: str, hedef: Path):
+    """Zip'i kendisi açamayan (eski) Atölye için: dosya bu makineye iner, içinden istenen çıkarılır."""
+    import urllib.request
+    with tempfile.TemporaryDirectory(dir=hedef.parent, prefix=".gh-") as gecici:
+        ham, cikan = Path(gecici) / "ham", Path(gecici) / "cikan"
+        with urllib.request.urlopen(urllib.request.Request(adres, headers={"User-Agent": "Atolye"}), timeout=60) as y, \
+                open(ham, "wb") as f:
+            shutil.copyfileobj(y, f, 1024 * 1024)
+        with zipfile.ZipFile(ham) as z, z.open(g["zip"]) as y, open(cikan, "wb") as f:
+            shutil.copyfileobj(y, f, 1024 * 1024)
+        os.replace(cikan, hedef)
 
 
 SSH_ANAHTAR = Path.home() / ".ssh" / "id_ed25519"
@@ -8089,7 +8344,9 @@ class Oturum:
         # uygulamaya taşınır (--istemci-mcp).
         self.dis_mcp: str | None = veri.get("dis_mcp")
         # Başka bir oturumun ajanının başlattığı alt oturum: ana oturumun kimliği. Bitince ana oturuma rapor gider.
+        # Öteki makineden açılmışsa "oturum@köprünün kimliği"; üst başlığı burada bilinmediğinden ana_ad'da durur.
         self.ana_oturum: str | None = veri.get("ana_oturum")
+        self.ana_ad: str | None = veri.get("ana_ad")
         # Çapraz inceleme: {"ajan", "model", "effort", "bicim": "oto"|"rapor", "tur"}; yoksa kapalı.
         self.inceleme: dict | None = veri.get("inceleme")
         self.inceleyen: str | None = veri.get("inceleyen")  # bu oturumu inceleyen gizli oturum
@@ -8146,7 +8403,7 @@ class Oturum:
             "yazili": self.yazili, "yazili_model": self.yazili_model, "yazili_effort": self.yazili_effort,
             "durum_notu": self.durum_notu,
             "cihaz": self.cihaz, "cihaz_mcp": self.cihaz_mcp, "son_metin": self.son_metin,
-            "istemci": self.istemci, "dis_mcp": self.dis_mcp, "ana_oturum": self.ana_oturum, "son_cevap": self.son_cevap,
+            "istemci": self.istemci, "dis_mcp": self.dis_mcp, "ana_oturum": self.ana_oturum, "ana_ad": self.ana_ad, "son_cevap": self.son_cevap,
             "raporlar": self.raporlar,
             **({"cevap_bekleyen": self.cevap_bekleyen} if self.cevap_bekleyen else {}),
             **({"zincir": self.zincir} if self.zincir else {}),
@@ -8173,7 +8430,7 @@ class Oturum:
             d["alt_ajanlar"] = [dict(v, aid=k) for k, v in altlar.items()]
         if self.ana_oturum:
             ana = self.k.oturumlar.get(self.ana_oturum)
-            d["ana_baslik"] = ana.baslik if ana else None
+            d["ana_baslik"] = ana.baslik if ana else self.ana_ad
         if self.asistan:
             d["goreli"] = f"Asistan · {self.cihaz}" if self.cihaz else "Asistan"
         elif self.sunucu:
@@ -9235,14 +9492,19 @@ OTURUMLAR_NOTU = (
     "effort verme: kullanıcının Ayarlar'da o ajan için seçtiği görev modeli kullanılır. Belirli bir model "
     "söylerse ajan_modelleri ile o ajanın modellerine bak, tam kimliğini model alanına yaz; emin değilsen "
     "kullanıcıya sor. Yan oturum aynı klasörde çalışır: beklerken onun dosyalarına dokunma; rapor gelince "
-    "sonucu kendin doğrula.\n\n"
+    "sonucu kendin doğrula.\n"
+    "Kullanıcı işi başka bir makinesinde isterse (ör. \"bunu evdeki bilgisayarda Codex'e yaptır\") oturum_baslat'a "
+    "makine ver: oturum orada açılır, oradaki dosyalarda çalışır, raporu buraya gelir. Oradaki dosyaları bu "
+    "makineden okuyamazsın; görevde yolları o makineye göre yaz.\n\n"
     "sudo, parola, giriş ya da etkileşim isteyen bir komut gerekirse (ör. sudo pacman -S paket) kullanıcıdan "
     "kopyalayıp çalıştırmasını isteme: oturumlar aracının kullaniciya_calistir işleviyle komutu kullanıcının "
     "Atölye terminaline hazırla. Kullanıcı Enter'a basıp parolasını girer, çıkış kodu ve çıktı sana döner; "
     "sonra işine devam et. Kullanıcı bir komutu kendisinin çalıştırması gerektiğini söylerse de bunu kullan.\n\n"
     "Kullanıcıya bir dosya vermen gerekirse (derlediğin APK, rapor, çıktı) oturumlar aracının kullaniciya_gonder "
     "işlevini kullan: dosya kullanıcının Atölye'sine (telefonda APK kurulumu) ya da söylediği kayıtlı makineye "
-    "gider. Kullanıcıdan yeniden derlemesini ya da dosyayı kendisinin çekmesini isteme.\n\n"
+    "gider. Kullanıcıdan yeniden derlemesini ya da dosyayı kendisinin çekmesini isteme. "
+    "GitHub'da derlenen dosyayı (Actions yapıtı, sürüm dosyası) bu makineye indirme: yol alanına çalışmanın ya da "
+    "sürümün GitHub bağlantısını yaz, kullanıcının telefonu doğrudan GitHub'dan indirir.\n\n"
     "Kullanıcının Atölye'deki öteki sohbetlerini de, öteki makinelerindekiler dahil, kullanabilirsin (ör. \"Folio sohbeti bunu nasıl çözmüştü?\"): "
     "sohbet_ara bulur, sohbet_oku konuşmayı okur; ikisi de o sohbetin ajanını çalıştırmaz. Cevap orada yoksa ya da "
     "kullanıcı isterse sohbete_yaz ile o ajana yaz; onu çalıştırır ve kota harcar. Cevabı "
@@ -13422,6 +13684,8 @@ class Komsular:
         self._tasinan: dict[str, asyncio.Future] = {}
         self._suren: dict[str, asyncio.Future] = {}
         self._giden: set[str] = set()
+        self.duran: dict[str, None] = {}  # öteki makinenin durdurduğu işler: isteği sonra varırsa başlamasın
+        self._ulasan: set[str] = set()  # gidenlerden karşıya yazılmış olanlar
         self._dustu: dict[str, float] = {}  # doğrudan yolun son kapalı olduğu an
         self._yok: dict[str, float] = {}
         self._uyan = asyncio.Event()
@@ -13616,6 +13880,8 @@ class Komsular:
                         self.komsular[kimlik]["token"] = None
                         self._kaydet()
                     raise KomsuYok
+                if istek.get("no"):
+                    self._ulasan.add(istek["no"])
                 await w.send(json.dumps({"no": 2, "op": "komsu_istek", "istek": istek}, ensure_ascii=False))
                 y = json.loads(await asyncio.wait_for(w.recv(), sure))
         except (OSError, asyncio.TimeoutError, WebSocketException, ValueError):
@@ -13625,6 +13891,8 @@ class Komsular:
 
     @staticmethod
     def _cevap(y: dict) -> dict:
+        if y.get("hata") in ("bilinmeyen istek", "unknown request"):
+            raise RuntimeError(_t("o makinedeki köprü eski, bu işi bilmiyor; kullanıcı Atölye'den güncellemeli"))
         if y.get("hata"):
             raise RuntimeError(str(y["hata"]))
         return y["sonuc"] if isinstance(y.get("sonuc"), dict) else {}
@@ -13635,6 +13903,8 @@ class Komsular:
             rid = uuid.uuid4().hex[:12]
             f = self._tasinan[rid] = asyncio.get_running_loop().create_future()
             try:
+                if istek.get("no"):
+                    self._ulasan.add(istek["no"])
                 async with self.k._kilitler.get(ws) or asyncio.Lock():
                     await ws.send(json.dumps({"ev": "komsu_tasi", "rid": rid, "hedef": kimlik, "istek": istek},
                                              ensure_ascii=False))
@@ -13678,14 +13948,21 @@ class Komsular:
         try:
             r = await self.iste(x["hedef"], x["istek"], sure)
         except KomsuYok:
+            if no in self._ulasan:  # cevabı gelmedi ama karşıya varmış olabilir
+                x["ulasti"] = True
+                self._kutu_yaz()
             raise
         except Exception:
             self._kutudan_sil(x)
             raise
         finally:
             self._giden.discard(no)
+            self._ulasan.discard(no)
         self._kutudan_sil(x)
         return r
+
+    def _kutuda(self, x: dict) -> bool:
+        return any(x is y for y in self.kutu)
 
     def _kutudan_sil(self, x: dict):
         self.kutu = [y for y in self.kutu if y is not x]
@@ -13695,15 +13972,19 @@ class Komsular:
         """Bekleyenleri sırayla dener; biri gittiyse True."""
         yok, gitti = set(), False
         for x in list(self.kutu) if self.acik else []:
+            if not self._kutuda(x):
+                continue  # öncekiler giderken vazgeçildi
             if x["hedef"] in yok or x["istek"].get("no") in self._giden:
                 yok.add(x["hedef"])  # sıra bozulmasın
                 continue
+            if x["istek"].get("op") == "yan_yaz":
+                x["istek"]["sirada"] = True  # yazan artık beklemiyor: oturum çalışıyorsa turu bitince verilir
             try:
                 await self._kutudan(x, 60)
                 gitti = True
             except KomsuYok as e:
                 yok.add(x["hedef"])
-                if simdi() - (x.get("zaman") or 0) > self.KUTU_SURE:
+                if self._kutuda(x) and simdi() - (x.get("zaman") or 0) > self.KUTU_SURE:
                     self._kutudan_sil(x)
                     await self._olmadi(x, str(e))
             except Exception as e:
@@ -13714,9 +13995,13 @@ class Komsular:
         """Bekleyen mesaj sonunda iletilemedi: cevap bekleyen ajan, beklemeyende kullanıcı öğrenir."""
         i = x["istek"]
         o = self.k.oturumlar.get((i.get("yazan") or {}).get("id") or "")
-        if o is None:
+        if o is None or x.get("vazgecildi"):
             return
-        metin = _t("[Sohbet cevabı] {makine} makinesindeki sohbete yazdığın mesaj iletilemedi: {neden}",
+        metin = _t("[Yan oturum raporu] {makine} makinesindeki yan oturuma yazdığın mesaj iletilemedi: {neden}"
+                   if i.get("op") == "yan_yaz" else
+                   "[Yan oturum raporu] {makine} makinesinde istediğin iş başlatılamadı: {neden}"
+                   if i.get("is") == "yan" else
+                   "[Sohbet cevabı] {makine} makinesindeki sohbete yazdığın mesaj iletilemedi: {neden}",
                    makine=self.ad(x["hedef"]), neden=neden)
         if not i.get("cevap"):
             o.yay({"ev": "uyari", "metin": metin})
@@ -13746,25 +14031,29 @@ class Komsular:
 
     # --- ajanın araçları
 
-    async def ara(self, sorgu: str) -> tuple[list[dict], list[str]]:
-        """Öteki makinelerdeki uyan sohbetler ve ulaşılamayan makineler."""
+    async def _hepsinden(self, istek: dict, alan: str, en_cok: int) -> tuple[list[dict], list[str]]:
+        """Öteki makinelerin [alan] listeleri, kimlikleri makineli; bir de ulaşılamayan makineler."""
         async def biri(kimlik: str):
             if time.monotonic() - self._yok.get(kimlik, -1e9) < 60:
                 return None  # az önce de yoktu: her aramada beklenmesin
             try:
-                r = await asyncio.wait_for(self.iste(kimlik, {"is": "ara", "sorgu": sorgu}, 8), 12)
+                r = await asyncio.wait_for(self.iste(kimlik, istek, 8), 12)
             except (KomsuYok, asyncio.TimeoutError):
                 self._yok[kimlik] = time.monotonic()
                 return None
             except Exception:
                 return []  # orada kapalı ya da bu makine oradan kaldırılmış
             return [{**x, "id": f"{x['id']}@{kimlik[:8]}", "makine": self.ad(kimlik)}
-                    for x in (r.get("sohbetler") or [])[:6] if isinstance(x, dict) and x.get("id")]
+                    for x in (r.get(alan) or [])[:en_cok] if isinstance(x, dict) and x.get("id")]
         if not self.acik:
             return [], []
         hepsi = self.bilinen()
         out = await asyncio.gather(*(biri(a) for a in hepsi))
         return [x for l in out for x in l or []], [self.ad(a) for a, l in zip(hepsi, out) if l is None]
+
+    async def ara(self, sorgu: str) -> tuple[list[dict], list[str]]:
+        """Öteki makinelerdeki uyan sohbetler ve ulaşılamayan makineler."""
+        return await self._hepsinden({"is": "ara", "sorgu": sorgu}, "sohbetler", 6)
 
     async def oku(self, kimlik: str, sorgu: str, son: int) -> str:
         oid, m = self.coz(kimlik)
@@ -13783,6 +14072,99 @@ class Komsular:
             return _t("{makine} makinesine şu an ulaşılamıyor; mesaj sırada, bağlantı kurulunca kendiliğinden gidecek.",
                       makine=self.ad(m))
         return f"{self.ad(m)}: {r.get('metin') or _t('iletildi.')}"
+
+    # --- öteki makinede yan oturum: orada açılır, orada çalışır; raporu buraya döner
+
+    def hangi(self, ad: str) -> str | None:
+        """Ajanın adını verdiği makinenin köprüsü; bu makineyse ya da ad boşsa None."""
+        n = _ara_norm(ad).strip()
+        if not n or n == _ara_norm(cihaz_adi()):
+            return None
+        if not self.acik:
+            raise ValueError(_t("bu makinede öteki makinelerin ajanlarıyla yazışma kapalı"))
+        adlar = {a: _ara_norm(self.ad(a)).strip() for a in self.bilinen()}
+        uyan = [a for a, x in adlar.items() if x == n] or [a for a, x in adlar.items() if n in x]
+        if len(uyan) == 1:
+            return uyan[0]
+        raise ValueError(_t("«{ad}» tek bir makineye uymuyor. Bu makine: {bu}. İş verilebilen öteki makineler: {liste}",
+                            ad=ad, bu=cihaz_adi(), liste=", ".join(map(self.ad, adlar)) or _t(
+                                "yok (Atölye iki makineye de bağlanınca kendiliğinden tanışırlar)")))
+
+    def _siradaki_yan(self, kimlik: str, oid: str, ana: str) -> list[dict]:
+        return [x for x in self.kutu if x["hedef"] == kimlik and x["istek"].get("is") == "yan"
+                and x["istek"].get("oturum") == oid and x["istek"].get("ana") == ana]
+
+    async def yan(self, ana: "Oturum", kimlik: str, m: dict) -> dict:
+        """Yan oturum aracının öteki makineye giden çağrısı."""
+        op, oid, makine = m["op"], str(m.get("oturum") or "").partition("@")[0], self.ad(kimlik)
+        if not self.acik:
+            raise ValueError(_t("bu makinede öteki makinelerin ajanlarıyla yazışma kapalı"))
+        istek = {"is": "yan", "op": op, "ana": ana.id, "oturum": oid, "ajan": m.get("ajan") or ana.ajan}
+        if op == "yan_ac":
+            if not (m.get("gorev") or "").strip():
+                raise ValueError(_t("görev boş"))
+            # Kimliği burada verilir: cevabı kaybolan istek yeniden gidince ikinci oturum açılmaz.
+            oid = istek["oturum"] = uuid.uuid4().hex[:12]
+            istek |= {**{a: m.get(a) for a in ("gorev", "proje", "model", "effort", "baslik")},
+                      "mod": m.get("mod") if m.get("mod") in CLAUDE_MOD else ana.mod, "ana_ad": ana.baslik,
+                      "klasor": f"{ana.uzak_klasor or ''}" if ana.sunucu else goreli(str(ana.cwd), KOK.resolve())}
+        bekleyen = self._siradaki_yan(kimlik, oid, ana.id)
+        if op == "yan_durum" and any(x["istek"]["op"] == "yan_ac" for x in bekleyen):
+            return {"id": m["oturum"], "makine": makine, "durum": _t("makineye ulaşılmasını bekliyor")}
+        if op == "yan_durdur" and bekleyen:
+            for x in bekleyen:
+                x["vazgecildi"] = True
+            istek["vazgecilen"] = [x["istek"].get("no") for x in bekleyen]
+            self.kutu = [x for x in self.kutu if not x.get("vazgecildi")]
+            self._kutu_yaz()
+        if op == "yan_durdur":
+            # Hiç gönderilmemiş iş sıradan çıkınca biter. Gönderilmiş ya da şu an giden, orada başlamış olabilir:
+            # durdurma sıraya girer; işin önüne geçse de karşısı onu hatırlar (duran).
+            hic = any(x["istek"]["op"] == "yan_ac" and not x.get("ulasti")
+                      and x["istek"].get("no") not in self._giden for x in bekleyen)
+            try:
+                await self.iste(kimlik, istek, 20)
+            except KomsuYok:
+                if not hic:
+                    self.birak(kimlik, istek)
+                    return {"durum": _t("{makine} makinesine şu an ulaşılamıyor; durdurma sırada, bağlantı kurulunca "
+                                        "gidecek.", makine=makine)}
+            except Exception:
+                if not bekleyen:
+                    raise
+            return {}
+        if op not in ("yan_ac", "yan_yaz"):
+            return {**await self.iste(kimlik, istek, 40), "makine": makine,
+                    **({"id": m["oturum"]} if op == "yan_durum" else {})}
+        istek |= {"cevap": True, "yazan": {"id": ana.id}, "metin": m.get("metin") or ""}
+        if bekleyen:  # oturumun kendisi de sırada: yeni mesaj önüne geçmesin
+            r = self.birak(kimlik, istek)
+        else:
+            r = await self.yolla(kimlik, istek)
+        if r is None:
+            r = {"durum": _t("{makine} makinesine şu an ulaşılamıyor; iş sırada, bağlantı kurulunca kendiliğinden "
+                             "başlayacak ve raporu gelecek. Vazgeçilirse oturumu_durdur sıradan çıkarır.", makine=makine)}
+        return {**r, "id": f"{oid}@{kimlik[:8]}", "makine": makine}
+
+    async def yanlar(self, ana: str) -> dict:
+        """Oturumun öteki makinelerdeki yan oturumları ve iş verilebilen makineler."""
+        if not self.acik or not self.bilinen():
+            return {}
+        liste, yok = await self._hepsinden({"is": "yan", "op": "yan_liste", "ana": ana}, "oturumlar", 40)
+        var_ = {x["id"] for x in liste}
+        for x in self.kutu:
+            i, kimlik = x["istek"], f"{x['istek'].get('oturum')}@{x['hedef'][:8]}"
+            if i.get("is") == "yan" and i.get("op") == "yan_ac" and i.get("ana") == ana and kimlik not in var_:
+                liste.append({"id": kimlik, "makine": self.ad(x["hedef"]), "ajan": i.get("ajan"),
+                              "baslik": i.get("baslik") or kisa(str(i.get("gorev")), 60),
+                              "durum": _t("makineye ulaşılmasını bekliyor")})
+        return {"oturumlar": liste, "makineler": [self.ad(a) for a in self.bilinen()],
+                **({"ulasilamayan_makineler": yok} if yok else {})}
+
+    async def _yan_yapildi(self, sahip: str, ad: str, istek: dict) -> dict:
+        r = await self.k.yan_yap(sahip, {**istek, "ana_ad": f"{str(istek.get('ana_ad') or '?')[:200]} · {ad}"})
+        self.alindi(istek.get("no"))
+        return r
 
     # --- gelen istek
 
@@ -13817,6 +14199,14 @@ class Komsular:
             return await self._bir_kez(istek, self._yazildi(kimden, ad, oid, istek))
         if i == "cevap":
             return await self._bir_kez(istek, self._cevaplandi(oid, istek))
+        if i == "yan" and istek.get("op") == "yan_durdur":
+            self.duran[f"{istek.get('ana')}@{kimden}/{oid}"] = None
+            self.duran = dict.fromkeys(list(self.duran)[-500:])
+            for no in (istek.get("vazgecilen") or [])[:50]:  # hâlâ yoldaki mesajı, durandan sonra çalıştırmasın
+                self.alindi(str(no or ""))
+        if i == "yan" and istek.get("op") in ("yan_ac", "yan_modeller", "yan_liste", "yan_durum", "yan_yaz", "yan_durdur"):
+            is_ = self._yan_yapildi(f"{istek.get('ana')}@{kimden}", ad, istek)
+            return await (self._bir_kez(istek, is_) if istek["op"] in ("yan_ac", "yan_yaz") else is_)
         raise ValueError(_t("bilinmeyen istek"))
 
     async def _bir_kez(self, istek: dict, is_) -> dict:
@@ -17389,10 +17779,25 @@ class Kopru:
         return {"metin": _t("Diyagram güncellendi ({n} kutu); kullanıcının açık önizlemesinde yeni hâline dönüşerek geçer (yeni kutular doğar, silinenler dağılır).",
                             n=n)}
 
-    async def kullaniciya_gonder(self, o: "Oturum", yol: str, aciklama: str, makine: str) -> dict:
+    async def github_gonder(self, o: "Oturum", adres: str, aciklama: str, dosya: str) -> dict:
+        """GitHub'da derlenen dosya: kart düşer, telefon dosyayı GitHub'dan kendisi indirir."""
+        g = await github_bul(adres, dosya)
+        o.yay({"ev": "teslim", "id": uuid.uuid4().hex[:10], "aciklama": aciklama, "yol": str(github_kaydi(g)),
+               **{a: g[a] for a in ("ad", "boyut", "apk", "github", "anahtar", "zip") if a in g}})
+        return {"metin": (_t("{name} ({boyut} bayt) kartı kullanıcının sohbetinde; dosyayı doğrudan GitHub'dan indirir",
+                             name=g["ad"], boyut=g["boyut"])
+                          + (_t(" ve \"Kur\" ile kurar.") if g["apk"] else ".")
+                          + _t(" Bu makineye indirmene gerek yok."))}
+
+    async def kullaniciya_gonder(self, o: "Oturum", yol: str, aciklama: str, makine: str, dosya: str = "") -> dict:
         """Ajanın "kullaniciya_gonder" aracı: oturumun ürettiği bir dosyayı (APK, rapor, arşiv) kullanıcıya verir.
         Makine yoksa dosya köprünün teslim klasörüne kopyalanır, sohbete kart düşer: Android'de APK kurulur,
         başka dosya açılır ya da paylaşılır. Makine verilirse dosya o makinenin ~/Atolye-gelen klasörüne gider."""
+        if github_adresi_mi(str(yol or "")):
+            if (makine or "").strip():
+                raise ValueError(_t("GitHub bağlantısı yalnız kullanıcının Atölye'sine gider; makine için dosyayı o "
+                                    "makinede gh ile indir"))
+            return await self.github_gonder(o, yol, aciklama, dosya)
         kaynak = Path(os.path.expanduser(str(yol or "").strip()))
         if not str(kaynak) or str(kaynak) == ".":
             raise ValueError(_t("gönderilecek dosyanın yolunu ver"))
@@ -17427,12 +17832,7 @@ class Kopru:
             return {"metin": _t("{name} ({boyut} bayt) {makine} makinesine gönderildi: {hedef}", name=kaynak.name, boyut=boyut, makine=makine, hedef=hedef)}
         klasor = EV / "teslim"
         klasor.mkdir(parents=True, exist_ok=True)
-        for eski in klasor.iterdir():  # bir haftadan eskiler silinir
-            try:
-                if eski.is_file() and time.time() - eski.stat().st_mtime > 7 * 86400:
-                    eski.unlink()
-            except OSError:
-                pass
+        teslim_temizle()
         tid = uuid.uuid4().hex[:10]
         hedef = klasor / f"{tid}-{re.sub(r'[^A-Za-z0-9_.-]', '_', kaynak.name)}"
         await asyncio.to_thread(shutil.copyfile, kaynak, hedef)
@@ -18149,7 +18549,7 @@ class Kopru:
             if not ana:
                 raise ValueError(_t("ana oturum bulunamadı"))
             return await self.kullaniciya_gonder(ana, str(m.get("yol") or ""), str(m.get("aciklama") or ""),
-                                                 str(m.get("makine") or ""))
+                                                 str(m.get("makine") or ""), str(m.get("dosya") or "").strip())
         if op == "yan_onizleme":
             ana = self.oturumlar.get(m.get("ana") or "")
             if not ana:
@@ -18785,7 +19185,7 @@ class Kopru:
             if op == "derleme_baslat":
                 return await derleme_baslat(cwd)
             if op == "derleme_indir":
-                return await derleme_indir(cwd, int(m["calisma"]))
+                return await derleme_indir(cwd, int(m["calisma"]), m.get("dogrudan") is True)
 
         # --- git (uzak oturumda komutlar SSH ile o sunucuda çalışır)
         if op.startswith("git_") and m.get("sunucu") and op != "git_klonla":
@@ -19465,15 +19865,22 @@ class Kopru:
             elif o.inceleme_acik() or o._inc_once is not None:
                 await self.tur_incele(o, olay)
             if o.ana_oturum:
-                ana = self.oturumlar.get(o.ana_oturum)
-                if ana is not None:
+                ana_id, _, makine = o.ana_oturum.partition("@")
+                ana = None if makine else self.oturumlar.get(ana_id)
+                if ana is not None or makine:
                     durum = _t("hata verdi: ") + str(olay["hata"]) if olay.get("hata") else _t("bitti")
                     if o.onaylar:
                         durum += _t(" (onay bekleyen adımı var)")
-                    ana.raporlar.append(
-                        _t("[Yan oturum raporu] «{baslik}» ({ajan}, kimlik {id}) {durum}.\n\nSon yanıtı:\n{son_cevap}", baslik=o.baslik, ajan=o.ajan, id=o.id, durum=durum, son_cevap=self.kisa_rapor(o)))
-                    self.oturumlari_kaydet()
-                    await self.raporlari_ilet(ana)
+                    kimlik = f"{o.id}@{self.komsu.kimlik[:8]}" if makine else o.id
+                    rapor = _t("[Yan oturum raporu] «{baslik}» ({ajan}, kimlik {id}) {durum}.\n\nSon yanıtı:\n{son_cevap}",
+                               baslik=o.baslik, ajan=f"{o.ajan}, {cihaz_adi()}:{o.cwd}" if makine else o.ajan, id=kimlik,
+                               durum=durum, son_cevap=self.kisa_rapor(o, kimlik=kimlik))
+                    if makine:  # giden kutusundan: ana oturumun makinesi kapalıysa açılınca gider
+                        self.komsu.birak(makine, {"is": "cevap", "oturum": ana_id, "zincir": 0, "metin": rapor})
+                    else:
+                        ana.raporlar.append(rapor)
+                        self.oturumlari_kaydet()
+                        await self.raporlari_ilet(ana)
             await self.sohbetlere_cevapla(o, olay)
             if o.raporlar:
                 await self.raporlari_ilet(o)
@@ -19481,13 +19888,13 @@ class Kopru:
             print(f"rapor iletilemedi: {e}", file=sys.stderr, flush=True)
 
     @staticmethod
-    def kisa_rapor(o: "Oturum", sinir: int = 4000) -> str:
+    def kisa_rapor(o: "Oturum", sinir: int = 4000, kimlik: str = "") -> str:
         """Yan oturumun son yanıtı ve değiştirdiği dosyalar; uzunsa kısası (tamamı ana ajanın her adımında yeniden
         sayılırdı)."""
         metin = (o.son_cevap or "").strip() or _t("(yanıt yok)")
         if len(metin) > sinir:
             metin = _orta_kirp(metin, sinir) + "\n\n" + _t(
-                "(Kısaltıldı; tamamı gerekirse yan oturumun durumunu iste: kimlik {id}.)", id=o.id)
+                "(Kısaltıldı; tamamı gerekirse yan oturumun durumunu iste: kimlik {id}.)", id=kimlik or o.id)
         if o.bildirilen:
             yollar = sorted(goreli(y, o.cwd) for y in o.bildirilen)
             metin += "\n\n" + _t("Değişen dosyalar: {liste}", liste=", ".join(yollar[:30])
@@ -19516,8 +19923,9 @@ class Kopru:
             no = mesajlar[0].get("no") if len(giden) == len(mesajlar) == 1 else None
             # Başka bir sohbetin verdiği iş yenidir; rapor ve cevaplar kullanıcının başlattığı işin parçasıdır.
             await self.istek(None, {"op": "gonder", "oturum": ana.id, "metin": metin,
-                                    **({"mesaj": no} if no else {}), "_rapor": not any(x.get("cevap") for x in mesajlar)})
-            ana.raporlar = ana.raporlar[len(giden):]
+                                    **({"mesaj": no} if no else {}), "_rapor": not any(
+                                        x.get("cevap") or x.get("duzeltme") for x in mesajlar)})
+            ana.raporlar = [x for x in ana.raporlar if not any(x is y for y in giden)]
         except BaseException:
             ana.cevap_bekleyen, ana.zincir, ana.son_cevap = onceki
             raise
@@ -19656,6 +20064,14 @@ class Kopru:
                       else _t("Cevap beklemiyor."))
         ileti = {"metin": f"{bas}\n\n{metin}", "kimden": kimden, "cevap": cevap, "zincir": zincir,
                  **({"no": no} if no else {})}
+        await self._siraya_koy(hedef, ileti)
+        if any(x is ileti for x in hedef.raporlar):
+            return _t("«{baslik}» şu an çalışıyor; mesaj sırada, turu bitince iletilecek.", baslik=hedef.baslik)
+        return _t("«{baslik}» sohbetine iletildi.", baslik=hedef.baslik)
+
+    async def _siraya_koy(self, hedef: "Oturum", ileti: dict):
+        """Boştaysa hemen, çalışıyorsa turu bitince verilir; köprü yeniden başlasa da durur."""
+        no = ileti.get("no")
         hedef.raporlar.append(ileti)
         self.oturumlari_kaydet()
         self.komsu.alindi(no)
@@ -19666,9 +20082,6 @@ class Kopru:
             self.oturumlari_kaydet()
             self.komsu.alindi(no, False)
             raise
-        if any(x is ileti for x in hedef.raporlar):
-            return _t("«{baslik}» şu an çalışıyor; mesaj sırada, turu bitince iletilecek.", baslik=hedef.baslik)
-        return _t("«{baslik}» sohbetine iletildi.", baslik=hedef.baslik)
 
     async def sohbetlere_cevapla(self, o: "Oturum", olay: dict):
         """Turu biten sohbetin son yanıtını, ona yazıp cevap bekleyen sohbetlere iletir."""
@@ -20158,36 +20571,89 @@ class Kopru:
         return o
 
     async def yan_istek(self, m: dict):
-        op, ana_id = m.get("op"), m.get("ana") or ""
-        ana = self.oturumlar.get(ana_id)
+        op, ana, oid = m.get("op"), self.oturumlar.get(m.get("ana") or ""), str(m.get("oturum") or "")
         if not ana:
             raise ValueError(_t("ana oturum bulunamadı"))
+        if op in ("yan_ac", "yan_modeller"):
+            makine = self.komsu.hangi(str(m.get("makine") or ""))
+        else:
+            makine = self.komsu.coz(oid)[1] if "@" in oid else None
+        if makine:
+            return await self.komsu.yan(ana, makine, m)
+        if op == "yan_liste":
+            burada, uzakta = await asyncio.gather(self.yan_yap(ana.id, m, ana), self.komsu.yanlar(ana.id))
+            return {**uzakta, "oturumlar": burada["oturumlar"] + uzakta.get("oturumlar", [])}
+        return await self.yan_yap(ana.id, m, ana)
+
+    def _proje_klasoru(self, proje: str, klasor: str) -> Path:
+        """Öteki makineden gelen işin buradaki klasörü: adı ya da yolu verilen proje; verilmediyse işi verenin
+        klasörüyle aynı adlı olan."""
+        yollar = [Path(y) for y in dict.fromkeys(
+            [*(str(o.cwd) for o in self._sohbetler("") if not (o.sunucu or o.asistan or o.yanki)),
+             *(p["yol"] for p in self.projeler())]) if os.path.isdir(y)]
+        aranan = [proje] if proje else [klasor, klasor.replace("\\", "/").rstrip("/").rpartition("/")[2]]
+        for a in filter(None, (x.replace("\\", "/").rstrip("/") for x in aranan)):
+            with contextlib.suppress(PermissionError, OSError, ValueError):
+                if (p := guvenli_yol(KOK / a)).is_dir():
+                    return p
+            n = _ara_norm(a)
+            for p in yollar:
+                if (x := _ara_norm(p.as_posix())) == n or x.endswith("/" + n):
+                    return p
+        adlar = list(dict.fromkeys(goreli(str(p), KOK.resolve()) for p in yollar))[:30]
+        raise ValueError(_t("{makine} makinesinde «{proje}» adlı proje klasörü yok. Oradaki projeler: {liste}",
+                            makine=cihaz_adi(), proje=proje or klasor or "?", liste=", ".join(adlar) or "-"))
+
+    async def yan_yap(self, sahip: str, m: dict, ana: "Oturum | None" = None) -> dict:
+        """[sahip]'in yan oturum işi. [ana] yoksa istek öteki makineden: sahip "oturum@köprü", ana oturumun
+        ajanı, kipi, klasörü ve adı istektedir."""
+        op = m.get("op")
         if op == "yan_ac":
-            ajan = m.get("ajan") or ana.ajan
+            ajan = m.get("ajan") or (ana.ajan if ana else "")
             if ajan not in SURUCULER:
                 raise ValueError(_t("ajan claude, codex, agy, opencode ya da gemini olmalı"))
             gorev = (m.get("gorev") or "").strip()
             if not gorev:
                 raise ValueError(_t("görev boş"))
-            cwd = guvenli_yol(KOK / m["proje"]) if m.get("proje") else ana.cwd
+            if ana is None:
+                cwd = await asyncio.to_thread(self._proje_klasoru, str(m.get("proje") or "").strip(),
+                                              str(m.get("klasor") or "").strip())
+            else:
+                cwd = guvenli_yol(KOK / m["proje"]) if m.get("proje") else ana.cwd
             if not cwd.is_dir():
                 raise ValueError(_t("klasör yok: {proje}", proje=m.get('proje')))
-            mod = m.get("mod") if m.get("mod") in CLAUDE_MOD else ana.mod
+            mod = m.get("mod") if m.get("mod") in CLAUDE_MOD else ana.mod if ana else "otomatik"
             # Model söylenmediyse kullanıcının Ayarlar'da bu ajan için seçtiği görev modeli ve effort'u
             v = self.gorev_varsayilanlari().get(ajan) or {}
             model = (m.get("model") or "").strip() or v.get("model") or None
             effort = (m.get("effort") or "").strip() or (
                 v.get("effort") if not m.get("model") or m.get("model") == v.get("model") else None) or None
-            o = SURUCULER[ajan](self, {"id": uuid.uuid4().hex[:12], "ajan": ajan, "cwd": str(cwd), "mod": mod,
-                                        "model": model, "effort": effort,
-                                        "baslik": kisa(m.get("baslik") or gorev.splitlines()[0], 60),
-                                        "ana_oturum": ana.id})
-            self.oturumlar[o.id] = o
-            self.oturumlari_kaydet()
-            self.yayinla({"ev": "oturum", "oturum": o.id, "ozet": o.ozet()})
-            await self.istek(None, {"op": "gonder", "oturum": o.id,
-                                    "metin": gorev + _t("\n\n(Bu görevi Atölye'de «{baslik}» oturumu verdi; bitince son mesajın ona rapor olarak gider: sonucu "
-                                                        "kısa ve eksiksiz yaz.)", baslik=ana.baslik)})
+            oid = uuid.uuid4().hex[:12] if ana else str(m.get("oturum") or "")
+            if not re.fullmatch(r"[0-9a-f]{12}", oid):
+                raise ValueError(_t("bilinmeyen istek"))
+            if f"{sahip}/{oid}" in self.komsu.duran:
+                raise ValueError(_t("başlamadan durduruldu"))
+            yeni = (o := self.oturumlar.get(oid)) is None
+            if yeni:
+                o = SURUCULER[ajan](self, {"id": oid, "ajan": ajan, "cwd": str(cwd), "mod": mod,
+                                           "model": model, "effort": effort,
+                                           "baslik": kisa(m.get("baslik") or gorev.splitlines()[0], 60),
+                                           "ana_oturum": sahip, "ana_ad": None if ana else m.get("ana_ad")})
+                self.oturumlar[o.id] = o
+                self.oturumlari_kaydet()
+                self.yayinla({"ev": "oturum", "oturum": o.id, "ozet": o.ozet()})
+            elif o.ana_oturum != sahip:  # aynı istek yeniden geldiyse oturum zaten açıktır
+                raise ValueError(_t("bilinmeyen istek"))
+            try:
+                await self.istek(None, {"op": "gonder", "oturum": o.id, **({"mesaj": m["no"]} if ana is None else {}),
+                                        "metin": gorev + _t("\n\n(Bu görevi Atölye'de «{baslik}» oturumu verdi; bitince son mesajın ona rapor olarak gider: sonucu "
+                                                            "kısa ve eksiksiz yaz.)", baslik=ana.baslik if ana else o.ana_ad)})
+            except Exception:
+                if yeni and ana is None:  # başlamadı, neden isteyene gider: burada boş sohbet kalmasın
+                    await self.istek(None, {"op": "oturum_sil", "oturum": o.id})
+                raise
+            if f"{sahip}/{oid}" in self.komsu.duran:  # açılırken durduruldu
+                await o.durdur()
             return {"id": o.id, "baslik": o.baslik, "ajan": ajan, "klasor": str(cwd), "model": model or _t("varsayılan"),
                     "effort": effort}
         if op == "yan_modeller":
@@ -20196,24 +20662,32 @@ class Kopru:
                 raise ValueError(_t("ajan claude, codex, agy, opencode ya da gemini olmalı"))
             liste = await self.modeller(ajan)
             return {"ajan": ajan, "gorev_varsayilani": self.gorev_varsayilanlari().get(ajan),
+                    **({} if ana else {"projeler": [p["ad"] for p in self.projeler()[:40]]}),
                     "modeller": [{k: x.get(k) for k in ("id", "ad", "aciklama", "effortlar", "varsayilan")
                                   if x.get(k) not in (None, [], False)} for x in liste[:80]]}
         if op == "yan_liste":
             return {"oturumlar": [{"id": o.id, "baslik": o.baslik, "ajan": o.ajan, "durum": o.durum,
                                    "onay_bekliyor": bool(o.onaylar), "son": o.son_metin}
-                                  for o in self.oturumlar.values() if o.ana_oturum == ana.id]}
+                                  for o in self.oturumlar.values() if o.ana_oturum == sahip]}
         if op == "yan_durum":
-            o = self._yan(ana.id, m.get("oturum"))
+            o = self._yan(sahip, m.get("oturum"))
             return {"id": o.id, "baslik": o.baslik, "ajan": o.ajan, "durum": o.durum,
                     "onaylar": [{"arac": v.get("arac")} for v in o.onaylar.values()], "son_yanit": o.son_cevap}
         if op == "yan_yaz":
-            o = self._yan(ana.id, m.get("oturum"))
+            o = self._yan(sahip, m.get("oturum"))
+            if ana is None and m.get("sirada") and (o.durum == "calisiyor" or o.raporlar):
+                await self._siraya_koy(o, {"metin": str(m.get("metin") or ""), "duzeltme": True, "no": m["no"]})
+                return {}
             if o.durum == "calisiyor":
                 raise RuntimeError(_t("yan oturum şu an çalışıyor; bitince yaz ya da önce durdur"))
-            await self.istek(None, {"op": "gonder", "oturum": o.id, "metin": m.get("metin") or ""})
+            await self.istek(None, {"op": "gonder", "oturum": o.id, "metin": m.get("metin") or "",
+                                    # Yerel çağrının "no"su yalnız bağlantı içindir (hep 2): kimlik sayılmaz.
+                                    **({"mesaj": m["no"]} if ana is None else {})})
             return {}
         if op == "yan_durdur":
-            await self._yan(ana.id, m.get("oturum")).durdur()
+            o = self._yan(sahip, m.get("oturum"))
+            o.raporlar = [x for x in o.raporlar if not (isinstance(x, dict) and x.get("duzeltme"))]
+            await o.durdur()
             return {}
         raise ValueError(_t("bilinmeyen işlem: {op}", op=op))
 
@@ -20546,6 +21020,8 @@ class Kopru:
         except ConnectionClosed:
             pass
 
+    _github_inen: dict = {}  # eski Atölye için bu makineye inen GitHub dosyaları
+
     def http(self, baglanti, istek):
         """WebSocket olmayan istekler: dosya sunumu."""
         uzak = (baglanti.remote_address or ("",))[0]
@@ -20624,8 +21100,44 @@ class Kopru:
             p = teslim_yolu(yol) or guvenli_yol(yol)
             if gizli_yol(p) and not teslim_yolu(p):
                 raise PermissionError(_t("bu dosya sunulmaz"))
+            if p.name.endswith(GITHUB_KUNYE) and teslim_yolu(p):
+                return self._github_dosyasi(baglanti, istek, p, q.get("zip", [""])[0] == "1", basliklar)
             if p.is_dir():
                 p = p / "index.html"
+        except (OSError, PermissionError) as e:
+            return Response(404, "Not Found", basliklar, str(e).encode())
+        return self._dosya_yaniti(baglanti, istek, p, basliklar)
+
+    async def _github_dosyasi(self, baglanti, istek, kunye: Path, zip_acar: bool, basliklar: Headers) -> Response:
+        """GitHub'daki dosya: telefon oraya yönlendirilir. Yanıt 10 sn'yi aşamaz (el sıkışma sınırı); yetişmezse
+        503, uygulama yeniden dener."""
+        try:
+            g = json.loads(kunye.read_text())
+            if not isinstance(g, dict):
+                raise ValueError(kunye.name)
+            if not g.get("zip") or zip_acar:
+                adres = await asyncio.wait_for(github_adresi(g["api"], 7), 8)
+                basliklar["Location"], basliklar["Content-Length"] = adres, "0"
+                return Response(302, "Found", basliklar, b"")
+            hedef = kunye.with_name(kunye.name.removesuffix(GITHUB_KUNYE))
+            if not hedef.is_file():
+                is_ = self._github_inen.get(hedef)
+                if not is_:
+                    async def indir():
+                        await asyncio.to_thread(github_indir, g, await github_adresi(g["api"]), hedef)
+                    is_ = self._github_inen[hedef] = asyncio.create_task(indir())
+                    is_.add_done_callback(lambda i: (self._github_inen.pop(hedef, None), i.cancelled() or i.exception()))
+                await asyncio.wait_for(asyncio.shield(is_), 8)
+            return self._dosya_yaniti(baglanti, istek, hedef, basliklar)
+        except asyncio.TimeoutError:
+            return Response(503, "Service Unavailable", basliklar, _t("GitHub'dan alınıyor").encode())
+        except GithubHatasi as e:
+            return Response(e.kod, "Gone" if e.kod == 410 else "Bad Gateway", basliklar, str(e).encode())
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
+            return Response(502, "Bad Gateway", basliklar, str(e).encode())
+
+    def _dosya_yaniti(self, baglanti, istek, p: Path, basliklar: Headers) -> Response:
+        try:
             st = p.stat()
             boyut = st.st_size
             govde = p.read_bytes() if boyut <= AKIS_SINIRI else b""
@@ -21516,6 +22028,10 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
                                       "(ücretsiz ve başka sağlayıcıların modelleri). Kurulu olmayan ajan seçilirse "
                                       "yan oturum hata verir."))},
              "proje": {"type": "string", "description": _t("~/projeler altındaki klasör (varsayılan: bu oturumun klasörü).")},
+             "makine": {"type": "string", "description": _t(
+                 "Yalnız kullanıcı işin başka bir makinesinde yapılmasını isterse o makinenin adı (oturumlar "
+                 "listeler). Oturum orada, oradaki proje klasöründe çalışır; proje verilmezse bu oturumunkiyle aynı "
+                 "adlı klasör aranır. Boşsa bu makine.")},
              "baslik": {"type": "string", "description": _t("Listede görünecek kısa başlık.")},
              "mod": {"type": "string", "enum": ["sor", "otomatik", "duzenle", "plan"],
                      "description": _t("İzin kipi (varsayılan: bu oturumunki).")}},
@@ -21525,8 +22041,12 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
                          "için seçtiği görev varsayılanı. Kullanıcı belirli bir model adı söylediğinde tam kimliği "
                          "bulmak için kullan.")),
          "inputSchema": {"type": "object", "properties": {
-             "ajan": {"type": "string", "enum": ["claude", "codex", "agy", "opencode", "gemini"]}}, "required": ["ajan"]}},
-        {"name": "oturumlar", "description": _t("Bu oturumun açtığı yan oturumlar: başlık, ajan, durum, son yanıtın başı."),
+             "ajan": {"type": "string", "enum": ["claude", "codex", "agy", "opencode", "gemini"]},
+             "makine": {"type": "string", "description": _t("Başka bir makinedeki modeller ve projeler için o makinenin "
+                                                          "adı. Boşsa bu makine.")}}, "required": ["ajan"]}},
+        {"name": "oturumlar", "description": _t(
+            "Bu oturumun açtığı yan oturumlar: başlık, ajan, durum, son yanıtın başı."
+            " Öteki makinelerde açtıkların ve iş verilebilen makineler de buradadır."),
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "oturum_durumu", "description": _t("Bir yan oturumun durumu, bekleyen onayları ve son yanıtının tamamı."),
          "inputSchema": {"type": "object", "properties": {"oturum": kimlik}, "required": ["oturum"]}},
@@ -21550,10 +22070,16 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
                          "telefonda APK \"Kur\" ile kurulur, başka dosya açılır ya da paylaşılır. makine verirsen "
                          "(Atölye'de kayıtlı bir makine adı) dosya o makinenin ~/Atolye-gelen klasörüne kopyalanır. "
                          "Derlediğin APK'yı kullanıcıya vermek için bunu kullan; kullanıcıdan yeniden derlemesini, "
-                         "dosyayı kendisinin çekmesini isteme.")),
+                         "dosyayı kendisinin çekmesini isteme. Dosya GitHub'da derlendiyse (Actions yapıtı, sürüm dosyası) "
+                         "bu makineye indirme: yol'a GitHub bağlantısını yaz, telefon doğrudan GitHub'dan indirir.")),
          "inputSchema": {"type": "object", "properties": {
              "yol": {"type": "string", "description": _t("Dosyanın yolu (oturum klasörüne göre ya da mutlak), ör. "
-                                                      "build/app/outputs/flutter-apk/app-release.apk")},
+                                                      "build/app/outputs/flutter-apk/app-release.apk; ya da GitHub "
+                                                      "bağlantısı: https://github.com/<depo>/actions/runs/<no>, "
+                                                      "…/releases/tag/<etiket>, …/releases/download/<etiket>/<dosya>. Aynı dosya "
+                                                      "sürümde de varsa sürümü ver: çok daha hızlı iner.")},
+             "dosya": {"type": "string", "description": _t("Yalnız GitHub bağlantısında birden çok dosya varsa: "
+                                                        "istenen dosyanın ya da yapıtın adı.")},
              "aciklama": {"type": "string", "description": _t("Kullanıcıya bir cümle: bu dosya ne.")},
              "makine": {"type": "string", "description": _t("İsteğe bağlı: dosyanın gideceği kayıtlı makine adı.")}},
              "required": ["yol"]}},
@@ -22390,7 +22916,7 @@ EN = {
     "kurabilirsin.":
         "{ajan} is not installed on the {sunucu} server. You can install it under Settings › Servers › "
         "{sunucu}.",
-    "Atölye'de yan oturum açabilirsin: oturumlar MCP aracının oturum_baslat işleviyle bir işi (ör. ayrı bir modülün testleri, bir inceleme, başka bir projedeki değişiklik) Claude ya da Codex'e ayrı bir oturumda verirsin; o oturum Atölye'nin listesinde görünür, kullanıcı da içine yazabilir. Görevi tek başına anlaşılacak kadar eksiksiz yaz (dosyalar, amaç, bitti sayılacak durum). Yan oturum bitince sonucu sana \"[Yan oturum raporu]\" diye yeni bir mesaj olarak gelir; beklemek için araç çağırma, kendi işine devam et ya da turunu bitir. oturumlar (liste), oturum_durumu, oturuma_yaz ve oturumu_durdur ile yönetirsin. Yalnız gerçekten ayrı ve paralel yürüyebilecek işler için aç; küçük işleri kendin yap.\nBaşka bir ajana (Claude, Codex, Antigravity = agy, OpenCode = opencode, Gemini API = gemini) işi yalnız kullanıcı isterse ver (ör. \"bunu agy'ye yaptır\", \"OpenCode'da deepseek ile yap\"). Kullanıcı yalnız ajanı söylerse model ve effort verme: kullanıcının Ayarlar'da o ajan için seçtiği görev modeli kullanılır. Belirli bir model söylerse ajan_modelleri ile o ajanın modellerine bak, tam kimliğini model alanına yaz; emin değilsen kullanıcıya sor. Yan oturum aynı klasörde çalışır: beklerken onun dosyalarına dokunma; rapor gelince sonucu kendin doğrula.\n\nsudo, parola, giriş ya da etkileşim isteyen bir komut gerekirse (ör. sudo pacman -S paket) kullanıcıdan kopyalayıp çalıştırmasını isteme: oturumlar aracının kullaniciya_calistir işleviyle komutu kullanıcının Atölye terminaline hazırla. Kullanıcı Enter'a basıp parolasını girer, çıkış kodu ve çıktı sana döner; sonra işine devam et. Kullanıcı bir komutu kendisinin çalıştırması gerektiğini söylerse de bunu kullan.\n\nKullanıcıya bir dosya vermen gerekirse (derlediğin APK, rapor, çıktı) oturumlar aracının kullaniciya_gonder işlevini kullan: dosya kullanıcının Atölye'sine (telefonda APK kurulumu) ya da söylediği kayıtlı makineye gider. Kullanıcıdan yeniden derlemesini ya da dosyayı kendisinin çekmesini isteme.\n\nKullanıcının Atölye'deki öteki sohbetlerini de, öteki makinelerindekiler dahil, kullanabilirsin (ör. \"Folio sohbeti bunu nasıl çözmüştü?\"): sohbet_ara bulur, sohbet_oku konuşmayı okur; ikisi de o sohbetin ajanını çalıştırmaz. Cevap orada yoksa ya da kullanıcı isterse sohbete_yaz ile o ajana yaz; onu çalıştırır ve kota harcar. Cevabı \"[Sohbet cevabı]\" diye yeni bir mesaj olarak gelir: bekleme, turunu bitir.": "You can open side sessions in Atölye: with the oturum_baslat function of the oturumlar MCP tool you hand a task (e.g. tests for a separate module, a review, a change in another project) to Claude or Codex in a separate session; that session appears in Atölye's list and the user can write into it too. Write the task completely enough to be understood on its own (files, goal, what counts as done). When the side session finishes, its result comes to you as a new message labeled \"[Yan oturum raporu]\" (side session report); don't call a tool to wait, continue your own work or end your turn. You manage them with oturumlar (list), oturum_durumu, oturuma_yaz and oturumu_durdur. Open one only for work that is truly separate and can run in parallel; do small tasks yourself.\nHand work to another agent (Claude, Codex, Antigravity = agy, OpenCode = opencode) only if the user asks (e.g. \"have agy do this\", \"do it in OpenCode with deepseek\"). If the user names only the agent, don't pass a model or effort: the task model the user picked for that agent in Settings is used. If they name a specific model, look up that agent's models with ajan_modelleri and put its full ID in the model field; if unsure, ask the user. The side session works in the same folder: don't touch its files while waiting; when the report arrives, verify the result yourself.\n\nIf you need a command that asks for sudo, a password, a login or interaction (e.g. sudo pacman -S package), don't ask the user to copy and run it: prepare the command in the user's Atölye terminal with the kullaniciya_calistir function of the oturumlar tool. The user presses Enter and types their password; the exit code and output come back to you; then continue your work. Also use this when the user says they need to run a command themselves.\n\nIf you need to give the user a file (an APK you built, a report, an output), use the kullaniciya_gonder function of the oturumlar tool: the file goes to the user's Atölye (APK install on the phone) or to the registered machine they name. Don't ask the user to rebuild or fetch the file themselves.\n\nYou can also use the user's other chats in Atölye (e.g. \"how did the Folio chat solve this?\"): sohbet_ara finds them, sohbet_oku reads the conversation; neither runs that chat's agent. If the answer isn't there, or the user asks for it, write to that agent with sohbete_yaz; that runs it and spends quota. Its answer comes to you as a new message labeled \"[Sohbet cevabı]\" (chat reply): don't wait, end your turn.",
+    "Atölye'de yan oturum açabilirsin: oturumlar MCP aracının oturum_baslat işleviyle bir işi (ör. ayrı bir modülün testleri, bir inceleme, başka bir projedeki değişiklik) Claude ya da Codex'e ayrı bir oturumda verirsin; o oturum Atölye'nin listesinde görünür, kullanıcı da içine yazabilir. Görevi tek başına anlaşılacak kadar eksiksiz yaz (dosyalar, amaç, bitti sayılacak durum). Yan oturum bitince sonucu sana \"[Yan oturum raporu]\" diye yeni bir mesaj olarak gelir; beklemek için araç çağırma, kendi işine devam et ya da turunu bitir. oturumlar (liste), oturum_durumu, oturuma_yaz ve oturumu_durdur ile yönetirsin. Yalnız gerçekten ayrı ve paralel yürüyebilecek işler için aç; küçük işleri kendin yap.\nBaşka bir ajana (Claude, Codex, Antigravity = agy, OpenCode = opencode, Gemini API = gemini) işi yalnız kullanıcı isterse ver (ör. \"bunu agy'ye yaptır\", \"OpenCode'da deepseek ile yap\"). Kullanıcı yalnız ajanı söylerse model ve effort verme: kullanıcının Ayarlar'da o ajan için seçtiği görev modeli kullanılır. Belirli bir model söylerse ajan_modelleri ile o ajanın modellerine bak, tam kimliğini model alanına yaz; emin değilsen kullanıcıya sor. Yan oturum aynı klasörde çalışır: beklerken onun dosyalarına dokunma; rapor gelince sonucu kendin doğrula.\nKullanıcı işi başka bir makinesinde isterse (ör. \"bunu evdeki bilgisayarda Codex'e yaptır\") oturum_baslat'a makine ver: oturum orada açılır, oradaki dosyalarda çalışır, raporu buraya gelir. Oradaki dosyaları bu makineden okuyamazsın; görevde yolları o makineye göre yaz.\n\nsudo, parola, giriş ya da etkileşim isteyen bir komut gerekirse (ör. sudo pacman -S paket) kullanıcıdan kopyalayıp çalıştırmasını isteme: oturumlar aracının kullaniciya_calistir işleviyle komutu kullanıcının Atölye terminaline hazırla. Kullanıcı Enter'a basıp parolasını girer, çıkış kodu ve çıktı sana döner; sonra işine devam et. Kullanıcı bir komutu kendisinin çalıştırması gerektiğini söylerse de bunu kullan.\n\nKullanıcıya bir dosya vermen gerekirse (derlediğin APK, rapor, çıktı) oturumlar aracının kullaniciya_gonder işlevini kullan: dosya kullanıcının Atölye'sine (telefonda APK kurulumu) ya da söylediği kayıtlı makineye gider. Kullanıcıdan yeniden derlemesini ya da dosyayı kendisinin çekmesini isteme. GitHub'da derlenen dosyayı (Actions yapıtı, sürüm dosyası) bu makineye indirme: yol alanına çalışmanın ya da sürümün GitHub bağlantısını yaz, kullanıcının telefonu doğrudan GitHub'dan indirir.\n\nKullanıcının Atölye'deki öteki sohbetlerini de, öteki makinelerindekiler dahil, kullanabilirsin (ör. \"Folio sohbeti bunu nasıl çözmüştü?\"): sohbet_ara bulur, sohbet_oku konuşmayı okur; ikisi de o sohbetin ajanını çalıştırmaz. Cevap orada yoksa ya da kullanıcı isterse sohbete_yaz ile o ajana yaz; onu çalıştırır ve kota harcar. Cevabı \"[Sohbet cevabı]\" diye yeni bir mesaj olarak gelir: bekleme, turunu bitir.": "You can open side sessions in Atölye: with the oturum_baslat function of the oturumlar MCP tool you hand a task (e.g. tests for a separate module, a review, a change in another project) to Claude or Codex in a separate session; that session appears in Atölye's list and the user can write into it too. Write the task completely enough to be understood on its own (files, goal, what counts as done). When the side session finishes, its result comes to you as a new message labeled \"[Yan oturum raporu]\" (side session report); don't call a tool to wait, continue your own work or end your turn. You manage them with oturumlar (list), oturum_durumu, oturuma_yaz and oturumu_durdur. Open one only for work that is truly separate and can run in parallel; do small tasks yourself.\nHand work to another agent (Claude, Codex, Antigravity = agy, OpenCode = opencode) only if the user asks (e.g. \"have agy do this\", \"do it in OpenCode with deepseek\"). If the user names only the agent, don't pass a model or effort: the task model the user picked for that agent in Settings is used. If they name a specific model, look up that agent's models with ajan_modelleri and put its full ID in the model field; if unsure, ask the user. The side session works in the same folder: don't touch its files while waiting; when the report arrives, verify the result yourself.\nIf the user wants the work done on another of their machines (e.g. \"have Codex do this on my home computer\"), pass makine to oturum_baslat: the session opens there, works on the files there, and its report comes here. You can't read the files there from this machine; write the paths in the task as they are on that machine.\n\nIf you need a command that asks for sudo, a password, a login or interaction (e.g. sudo pacman -S package), don't ask the user to copy and run it: prepare the command in the user's Atölye terminal with the kullaniciya_calistir function of the oturumlar tool. The user presses Enter and types their password; the exit code and output come back to you; then continue your work. Also use this when the user says they need to run a command themselves.\n\nIf you need to give the user a file (an APK you built, a report, an output), use the kullaniciya_gonder function of the oturumlar tool: the file goes to the user's Atölye (APK install on the phone) or to the registered machine they name. Don't ask the user to rebuild or fetch the file themselves. Don't download a file built on GitHub (an Actions artifact, a release asset) to this machine: put the GitHub link of the run or release in yol, and the user's phone downloads it straight from GitHub.\n\nYou can also use the user's other chats in Atölye (e.g. \"how did the Folio chat solve this?\"): sohbet_ara finds them, sohbet_oku reads the conversation; neither runs that chat's agent. If the answer isn't there, or the user asks for it, write to that agent with sohbete_yaz; that runs it and spends quota. Its answer comes to you as a new message labeled \"[Sohbet cevabı]\" (chat reply): don't wait, end your turn.",
     "\n\nEkler (Read aracıyla bakabilirsin):\n": "\n\nAttachments (you can view them with the Read tool):\n",
     "Kullanıcı reddetti.": "The user denied it.",
     "{_ana_model} şu an meşgul; bu tur yedek modelle ({model}) sürüyor.":
@@ -23144,8 +23670,32 @@ EN = {
     "kullan.":
         "An agent's selectable models (ID, name, effort levels) and the task default the user chose for "
         "that agent. Use it to find the full ID when the user names a specific model.",
-    "Bu oturumun açtığı yan oturumlar: başlık, ajan, durum, son yanıtın başı.":
-        "Side sessions opened by this session: title, agent, status, start of the last reply.",
+    "Bu oturumun açtığı yan oturumlar: başlık, ajan, durum, son yanıtın başı. Öteki makinelerde açtıkların ve iş verilebilen makineler de buradadır.":
+        "Side sessions opened by this session: title, agent, status, start of the last reply. The ones you opened on "
+        "other machines and the machines that can take work are here too.",
+    "Yalnız kullanıcı işin başka bir makinesinde yapılmasını isterse o makinenin adı (oturumlar "
+    "listeler). Oturum orada, oradaki proje klasöründe çalışır; proje verilmezse bu oturumunkiyle aynı "
+    "adlı klasör aranır. Boşsa bu makine.":
+        "Only if the user wants the work done on another of their machines: that machine's name (listed by "
+        "oturumlar). The session runs there, in the project folder there; if no project is given, a folder with the "
+        "same name as this session's is looked for. If empty, this machine.",
+    "Başka bir makinedeki modeller ve projeler için o makinenin adı. Boşsa bu makine.":
+        "The name of another machine, to get its models and projects. If empty, this machine.",
+    "«{ad}» tek bir makineye uymuyor. Bu makine: {bu}. İş verilebilen öteki makineler: {liste}":
+        "“{ad}” doesn't match exactly one machine. This machine: {bu}. Other machines that can take work: {liste}",
+    "yok (Atölye iki makineye de bağlanınca kendiliğinden tanışırlar)":
+        "none (they get to know each other once Atölye is connected to both)",
+    "makineye ulaşılmasını bekliyor": "waiting for the machine to be reachable",
+    "{makine} makinesine şu an ulaşılamıyor; iş sırada, bağlantı kurulunca kendiliğinden "
+    "başlayacak ve raporu gelecek. Vazgeçilirse oturumu_durdur sıradan çıkarır.":
+        "{makine} can't be reached right now; the task is queued, it will start by itself once connected and its "
+        "report will come. If it's no longer wanted, oturumu_durdur removes it from the queue.",
+    "{makine} makinesinde «{proje}» adlı proje klasörü yok. Oradaki projeler: {liste}":
+        "{makine} has no project folder named “{proje}”. Projects there: {liste}",
+    "[Yan oturum raporu] {makine} makinesinde istediğin iş başlatılamadı: {neden}":
+        "[Yan oturum raporu] (side session report) The task you asked for on {makine} couldn't be started: {neden}",
+    "o makinedeki köprü eski, bu işi bilmiyor; kullanıcı Atölye'den güncellemeli":
+        "the bridge on that machine is old and doesn't know this task; the user should update it from Atölye",
     "Bir yan oturumun durumu, bekleyen onayları ve son yanıtının tamamı.":
         "A side session's status, pending approvals and its full last reply.",
     "Boştaki bir yan oturuma yeni mesaj (ek talimat ya da düzeltme) gönderir.":
@@ -23168,17 +23718,51 @@ EN = {
     "\"Kur\" ile kurulur, başka dosya açılır ya da paylaşılır. makine verirsen (Atölye'de kayıtlı bir "
     "makine adı) dosya o makinenin ~/Atolye-gelen klasörüne kopyalanır. Derlediğin APK'yı "
     "kullanıcıya vermek için bunu kullan; kullanıcıdan yeniden derlemesini, dosyayı kendisinin "
-    "çekmesini isteme.":
+    "çekmesini isteme. Dosya GitHub'da derlendiyse (Actions yapıtı, sürüm dosyası) bu makineye indirme: "
+    "yol'a GitHub bağlantısını yaz, telefon doğrudan GitHub'dan indirir.":
         "Delivers a file you produced (an APK you built, a report, an archive, an image) to the user. "
         "Without a machine, the file goes to the user's Atölye app: a card appears in the chat, an APK "
         "is installed on the phone with \"Install\", other files can be opened or shared. With makine (a "
         "machine name registered in Atölye), the file is copied to that machine's ~/Atolye-gelen folder. "
         "Use this to give the user an APK you built; don't ask the user to rebuild or fetch the file "
-        "themselves.",
+        "themselves. If the file was built on GitHub (an Actions artifact, a release asset), don't download it "
+        "to this machine: put the GitHub link in yol and the phone downloads it straight from GitHub.",
     "Dosyanın yolu (oturum klasörüne göre ya da mutlak), ör. "
-    "build/app/outputs/flutter-apk/app-release.apk":
+    "build/app/outputs/flutter-apk/app-release.apk; ya da GitHub bağlantısı: "
+    "https://github.com/<depo>/actions/runs/<no>, …/releases/tag/<etiket>, …/releases/download/<etiket>/<dosya>. "
+    "Aynı dosya sürümde de varsa sürümü ver: çok daha hızlı iner.":
         "Path of the file (relative to the session folder or absolute), e.g. "
-        "build/app/outputs/flutter-apk/app-release.apk",
+        "build/app/outputs/flutter-apk/app-release.apk; or a GitHub link: "
+        "https://github.com/<repo>/actions/runs/<id>, …/releases/tag/<tag>, …/releases/download/<tag>/<file>. "
+        "If the same file is also in a release, give the release: it downloads much faster.",
+    "Yalnız GitHub bağlantısında birden çok dosya varsa: istenen dosyanın ya da yapıtın adı.":
+        "Only if the GitHub link has more than one file: the name of the file or artifact you want.",
+    "GitHub'a ulaşılamadı: {e}": "couldn't reach GitHub: {e}",
+    "GitHub'da bulunamadı ya da süresi geçmiş": "not found on GitHub, or expired",
+    "başlamadan durduruldu": "stopped before it started",
+    "[Yan oturum raporu] {makine} makinesindeki yan oturuma yazdığın mesaj iletilemedi: {neden}":
+        "[Yan oturum raporu] your message to the side session on {makine} couldn't be delivered: {neden}",
+    "GitHub'da bulunamadı; depo özelse bu makinede gh auth login gerekli":
+        "not found on GitHub; if the repository is private, run gh auth login on this machine",
+    "{makine} makinesine şu an ulaşılamıyor; durdurma sırada, bağlantı kurulunca gidecek.":
+        "{makine} can't be reached right now; the stop request is queued and will be sent once it connects.",
+    "GitHub bunun için giriş istiyor: bu makinede gh auth login gerekli":
+        "GitHub requires a login for this: gh auth login is needed on this machine",
+    "GitHub {kod} döndü": "GitHub returned {kod}",
+    "GitHub indirme adresi vermedi": "GitHub didn't give a download address",
+    "GitHub dosyanın bir bölümünü vermedi": "GitHub didn't serve part of the file",
+    "bu GitHub bağlantısı bir sürüm ya da Actions çalışması değil: {adres}":
+        "this GitHub link is not a release or an Actions run: {adres}",
+    "orada indirilecek dosya yok (derleme bitmemiş, dosya yüklememiş ya da süresi geçmiş olabilir)":
+        "there is no file to download there (the build may be unfinished, may not have uploaded a file, or it has expired)",
+    "hangisi? dosya alanına birini yaz: {adlar}": "which one? put one in the dosya field: {adlar}",
+    "{name} ({boyut} bayt) kartı kullanıcının sohbetinde; dosyayı doğrudan GitHub'dan indirir":
+        "The card for {name} ({boyut} bytes) is in the user's chat; they download it straight from GitHub",
+    " ve \"Kur\" ile kurar.": " and install it with \"Install\".",
+    " Bu makineye indirmene gerek yok.": " You don't need to download it to this machine.",
+    "GitHub bağlantısı yalnız kullanıcının Atölye'sine gider; makine için dosyayı o makinede gh ile indir":
+        "a GitHub link only goes to the user's Atölye; for a machine, download the file there with gh",
+    "GitHub'dan alınıyor": "being fetched from GitHub",
     "Kullanıcıya bir cümle: bu dosya ne.": "One sentence for the user: what this file is.",
     "İsteğe bağlı: dosyanın gideceği kayıtlı makine adı.":
         "Optional: registered machine name the file should go to.",

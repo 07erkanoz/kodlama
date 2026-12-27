@@ -143,6 +143,7 @@ const Map<String, String> enCekirdek = {
   'indirme tamamlanamadı ({mb} MB alındı): {e}':
       'the download could not finish ({mb} MB received): {e}',
   'dosya alınamadı ({kod})': 'couldn\'t fetch the file ({kod})',
+  'inen zip açılamadı: {e}': 'couldn\'t open the downloaded zip: {e}',
   'açacak uygulama bulunamadı': 'no app found to open it',
   'APK yalnızca Android\'de kurulabilir':
       'APKs can only be installed on Android',

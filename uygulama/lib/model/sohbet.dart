@@ -131,7 +131,10 @@ class TeslimOge extends Oge {
     this.zaman,
     this.cikis,
     this.goreli,
-  });
+    this.github = false,
+    this.zip,
+    String? anahtar,
+  }) : anahtar = anahtar ?? id;
   final String id;
   final String ad;
   final int boyut;
@@ -145,6 +148,14 @@ class TeslimOge extends Oge {
   /// 'derleme': köprü turun sonunda build klasöründe buldu; [goreli] oradaki yolu.
   final String? cikis;
   final String? goreli;
+
+  /// Dosya GitHub'da: köprü oraya yönlendirir, makineye hiç inmez. Actions
+  /// yapıtıysa inen zip'tir, dosya onun içindeki [zip] yolundadır.
+  final bool github;
+  final String? zip;
+
+  /// İnmiş kopyanın anahtarı: aynı GitHub dosyası iki kartta bir kez iner.
+  final String anahtar;
 }
 
 /// Ajan tasarımlarını (HTML mockup'lar, görseller) önizlemeye koydu
@@ -975,12 +986,18 @@ class Sohbet extends ChangeNotifier {
         // sonunda derleme çıktısı olarak da yakalanır (eski köprüler).
         final ad = e['ad'] as String? ?? 'dosya';
         final boyut = (e['boyut'] as num?)?.toInt() ?? 0;
+        final anahtar = e['anahtar'] as String?;
         if (e['makine'] == null &&
             ogeler.reversed
                 .takeWhile((x) => x is! KullaniciOge)
                 .whereType<TeslimOge>()
                 .any(
-                  (x) => x.makine == null && x.ad == ad && x.boyut == boyut,
+                  (x) =>
+                      x.makine == null &&
+                      x.ad == ad &&
+                      x.boyut == boyut &&
+                      // GitHub'daki iki ayrı derleme aynı ad ve boyda olabilir.
+                      (anahtar == null || x.anahtar == anahtar),
                 )) {
           break;
         }
@@ -997,6 +1014,9 @@ class Sohbet extends ChangeNotifier {
             zaman: (e['zaman'] as num?)?.toDouble(),
             cikis: e['cikis'] as String?,
             goreli: e['goreli'] as String?,
+            github: e['github'] == true,
+            zip: e['zip'] as String?,
+            anahtar: anahtar,
           ),
         );
       case 'onizleme':

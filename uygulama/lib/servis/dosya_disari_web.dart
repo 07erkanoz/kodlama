@@ -6,6 +6,7 @@ Future<void> baskaUygulamadaAc(
   String ad, {
   required String anahtar,
   int? boyut,
+  String? zip,
 }) => launchUrl(adres(), mode: LaunchMode.externalApplication);
 
 Future<void> paylas(
@@ -13,6 +14,7 @@ Future<void> paylas(
   String ad, {
   required String anahtar,
   int? boyut,
+  String? zip,
 }) => launchUrl(adres(), mode: LaunchMode.externalApplication);
 
 /// Web'de gömülü önizleme yok; sayfa dosyayı kendisi indirir.

@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -37,9 +39,15 @@ class Indirmeler {
     _temizlik = null;
   }
 
-  static Indirme al(String anahtar, String ad, {int? boyut}) =>
+  static Indirme al(String anahtar, String ad, {int? boyut, String? zip}) =>
       _hepsi.putIfAbsent(anahtar, () {
-        final i = Indirme(anahtar, ad, (boyut ?? 0) > 0 ? boyut : null);
+        final i = Indirme(
+          anahtar,
+          ad,
+          // Zip'in içindekinin boyutu kesindir: boş dosya da olabilir.
+          zip != null || (boyut ?? 0) > 0 ? boyut : null,
+          zip: zip,
+        );
         unawaited(_diskeBak(i).catchError((_) {}));
         return i;
       });
@@ -60,7 +68,7 @@ class Indirmeler {
     if (await y.tam(i, k)) return i.bildir(IndirmeHali.indi, 1);
     final yarim = await y.yarimBoyu();
     if (i.suren != null || yarim == 0 || k.etiket == null) return;
-    final toplam = i.boyut ?? k.toplam;
+    final toplam = i.zip == null ? i.boyut ?? k.toplam : k.toplam;
     i.bildir(
       IndirmeHali.yarim,
       toplam == null || toplam <= 0 ? null : math.min(1, yarim / toplam),
@@ -114,10 +122,10 @@ class Indirmeler {
     if (!tam) i.bildir(IndirmeHali.suruyor, i.oran);
     try {
       await surdurerekIndir(
-        adres,
+        i.zip == null ? adres : () => _zipAdresi(adres()),
         y.yarim,
         deneme: tam ? 1 : deneme,
-        beklenen: i.boyut,
+        beklenen: i.zip == null ? i.boyut : null,
         etiket: k.etiket,
         inmis: tam,
         iptal: iptal,
@@ -139,8 +147,40 @@ class Indirmeler {
       if (tam && !iptal.iptal && await y.dosya.exists()) return y.dosya.path;
       rethrow;
     }
-    await y.yarim.rename(y.dosya.path);
+    if (i.zip case final ic?) {
+      await _ziptenCikar(y, ic, i.boyut);
+      // Açılırken durduruldu: dosya durur (yeniden inmez) ama kurulum açılmaz.
+      if (iptal.iptal) throw IndirmeIptal();
+    } else {
+      await y.yarim.rename(y.dosya.path);
+    }
     return y.dosya.path;
+  }
+
+  /// Köprüye "zip'i kendim açarım" der; demezse dosyayı kendi indirip çıkarır.
+  static Uri _zipAdresi(Uri u) =>
+      u.replace(queryParameters: {...u.queryParameters, 'zip': '1'});
+
+  /// Ayrı iş parçacığında: büyük APK açılırken ekran donmasın.
+  static Future<void> _ziptenCikar(_Yer y, String ic, int? boyut) async {
+    final zip = y.yarim.path, cikan = '${y.klasor.path}/.cikan';
+    try {
+      await Isolate.run(() => _zipDosyasi(zip, ic, cikan));
+      if (boyut != null && await File(cikan).length() != boyut) {
+        throw const FormatException('zip');
+      }
+      await File(cikan).rename(y.dosya.path);
+    } catch (e) {
+      try {
+        await File(cikan).delete();
+      } catch (_) {}
+      throw Exception(tx('inen zip açılamadı: {e}', {'e': e}));
+    } finally {
+      // Bozuksa da silinir: sonraki deneme baştan indirsin.
+      try {
+        await y.yarim.delete();
+      } catch (_) {}
+    }
   }
 
   static Future<String> _kullanildi(_Yer y) async {
@@ -351,6 +391,22 @@ class _Kunye {
 }
 
 class _Degismemis implements Exception {}
+
+void _zipDosyasi(String zip, String ic, String cikan) {
+  final giris = InputFileStream(zip);
+  try {
+    final f = ZipDecoder().decodeStream(giris).find(ic);
+    if (f == null) throw const FormatException('zip');
+    final cikis = OutputFileStream(cikan);
+    try {
+      f.writeContent(cikis);
+    } finally {
+      cikis.closeSync();
+    }
+  } finally {
+    giris.closeSync();
+  }
+}
 
 /// Dosya adı olarak kullanılabilir; harfleri korunur (açan uygulama gösterir).
 String guvenliAd(String ad) {

@@ -62,7 +62,8 @@ class _TeslimKartiState extends State<TeslimKarti> {
   }
 
   void _bagla() {
-    _inen = Indirmeler.al(o.id, o.ad, boyut: o.boyut)..addListener(_degisti);
+    _inen = Indirmeler.al(o.anahtar, o.ad, boyut: o.boyut, zip: o.zip)
+      ..addListener(_degisti);
   }
 
   void _degisti() {
@@ -192,6 +193,10 @@ class _TeslimKartiState extends State<TeslimKarti> {
                               'yol': o.goreli ?? o.ad,
                               'boyut': _boyut(o.boyut),
                             })
+                          : o.github
+                          ? tx('GitHub\'dan iner · {boyut}', {
+                              'boyut': _boyut(o.boyut),
+                            })
                           : tx('{ajan} sana gönderdi · {boyut}', {
                               'ajan': ajanKisaAdi(widget.ajan),
                               'boyut': _boyut(o.boyut),
@@ -248,8 +253,9 @@ class _TeslimKartiState extends State<TeslimKarti> {
                             () => paylas(
                               adres,
                               o.ad,
-                              anahtar: o.id,
+                              anahtar: o.anahtar,
                               boyut: o.boyut,
+                              zip: o.zip,
                             ),
                           ),
                     icon: const Icon(Icons.share_outlined, size: 16),
@@ -277,8 +283,9 @@ class _TeslimKartiState extends State<TeslimKarti> {
                               () => baskaUygulamadaAc(
                                 adres,
                                 o.ad,
-                                anahtar: o.id,
+                                anahtar: o.anahtar,
                                 boyut: o.boyut,
+                                zip: o.zip,
                               ),
                             ),
                       icon: Icon(

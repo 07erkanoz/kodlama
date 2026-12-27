@@ -36,7 +36,8 @@ class LauncherYoneticisi {
 
   bool _dinleniyor = false;
   Timer? _zaman, _akisZamani, _sesZamani;
-  late final _akis = WidgetAkisi(c, _akisDegisti);
+  late final _akis = WidgetAkisi(c, _akisDegisti, sayfa: true);
+  String _akisAsamasi = '';
   SesliKonusma? _ses;
   Sohbet? _sesSohbeti;
   String? _sesHatasi;
@@ -75,6 +76,7 @@ class LauncherYoneticisi {
       _sesZamani?.cancel();
       _zaman = _akisZamani = _sesZamani = null;
       _akis.kapat();
+      _akisAsamasi = '';
       _sesiIzle(null);
       return;
     }
@@ -105,8 +107,8 @@ class LauncherYoneticisi {
     _zaman = null;
     if (!_dinleniyor) return;
     final d = durum(c, bildirim.onaylar);
+    _ver('durum', d); // akıştan önce: sayfa hangi sohbeti beklediğini bilsin
     _akis.izle({?d['secili'] as String?});
-    _ver('durum', d);
     _akisDegisti();
     unawaited(_anahtariSor());
     _ver('secenek', secenek(c, geminiAnahtari: _geminiAnahtari));
@@ -115,11 +117,21 @@ class LauncherYoneticisi {
 
   void _akisDegisti() {
     if (!_dinleniyor) return;
+    // Başka sohbete geçildi ya da içeriği geldi: hemen.
+    final asama = _akis.asama;
+    if (asama != _akisAsamasi) {
+      _akisAsamasi = asama;
+      _akisiGonder();
+      return;
+    }
     // Yazı akarken olaylar çok sık gelir: saniyede en çok bir.
-    _akisZamani ??= Timer(const Duration(seconds: 1), () {
-      _akisZamani = null;
-      _ver('akis', _akisJson());
-    });
+    _akisZamani ??= Timer(const Duration(seconds: 1), _akisiGonder);
+  }
+
+  void _akisiGonder() {
+    _akisZamani?.cancel();
+    _akisZamani = null;
+    _ver('akis', _akisJson());
   }
 
   Map<String, dynamic> _akisJson() {

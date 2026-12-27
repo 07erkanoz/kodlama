@@ -7,7 +7,7 @@ enum IndirmeHali { yok, yarim, suruyor, indi }
 /// Bir dosyanın indirilmesi. Kartın değil uygulamanın malıdır: kart ekrandan
 /// çıkıp geri gelince aynı indirmeyi, aynı ilerlemeyle bulur.
 class Indirme extends ChangeNotifier {
-  Indirme(this.anahtar, this.ad, this.boyut);
+  Indirme(this.anahtar, this.ad, this.boyut, {this.zip});
 
   final String anahtar;
   final String ad;
@@ -15,6 +15,10 @@ class Indirme extends ChangeNotifier {
   /// Biliniyorsa dosyanın boyutu: içeriği değişmeyen dosyalarda verilir, inmiş
   /// olan köprüye hiç sorulmadan açılır.
   final int? boyut;
+
+  /// Doluysa inen bir zip'tir (GitHub Actions yapıtı); dosya onun içindeki bu
+  /// yoldan çıkarılır, [boyut] çıkanın boyutudur.
+  final String? zip;
 
   IndirmeHali _hal = IndirmeHali.yok;
   double? _oran;

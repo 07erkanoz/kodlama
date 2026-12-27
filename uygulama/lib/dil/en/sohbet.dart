@@ -48,6 +48,7 @@ const Map<String, String> enSohbet = {
   'APK · telefona indirilip kurulur':
       'APK · downloaded and installed on the phone',
   'Derlendi · {yol} · {boyut}': 'Built · {yol} · {boyut}',
+  'GitHub\'dan iner · {boyut}': 'Downloads from GitHub · {boyut}',
   '{ajan} sana gönderdi · {boyut}': 'Sent by {ajan} · {boyut}',
   'Kaydet / paylaş': 'Save / share',
   'Paylaş': 'Share',

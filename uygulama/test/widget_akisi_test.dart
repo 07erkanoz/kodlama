@@ -44,6 +44,91 @@ void main() {
     ]);
   });
 
+  test('komut satırında klasöre geçiş değil asıl komut görünür', () {
+    for (final (i, k) in [
+      'cd /home/u/uzun/yol && flutter test',
+      'cd "/home/u/a b" ; cd x && git status',
+      'cd /home/u',
+    ].indexed) {
+      s.isle({'ev': 'arac', 'aid': '$i', 'ad': 'Bash', 'ozet': k});
+    }
+    expect(
+      [for (final x in WidgetAkisi.satirlar(s)) x['m']],
+      ['flutter test', 'git status', 'cd /home/u'],
+    );
+  });
+
+  test('Launcher sayfasında yazı kesilmez, paragraflarıyla gider', () {
+    final uzun = 'Uzun bir cümle daha. ' * 200;
+    s.isle({'ev': 'kullanici', 'metin': 'Birinci satır\nikinci satır'});
+    s.isle({
+      'ev': 'metin',
+      'metin':
+          '## Bitti\n\n$uzun\n\n- **Atölye:** [rapor](http://x)\n'
+          '- `kod`\n\n| Ad | Süre |\n|---|---|\n| a | 3 |\n\n'
+          '```dart\n# yorum\n- x\n```\n\n---\nSon.',
+    });
+    final l = WidgetAkisi.satirlar(s, tam: true);
+    expect(l.first['m'], 'Birinci satır\nikinci satır');
+    expect(
+      l.last['m'],
+      '**Bitti**\n\n${uzun.trim()}\n\n• **Atölye:** rapor\n• `kod`\n\n'
+      'Ad · Süre\na · 3\n\n# yorum\n- x\n\nSon.',
+    );
+    // Widget'ta kısa kalır.
+    expect((WidgetAkisi.satirlar(s).last['m'] as String).length, 401);
+  });
+
+  test('Launcher sayfasına giden yazının toplamı sınırlı, en yenisi tam', () {
+    for (var i = 0; i < 40; i++) {
+      s.isle({'ev': 'kullanici', 'metin': '$i ${'x' * 5000}'});
+    }
+    final l = WidgetAkisi.satirlar(s, tam: true);
+    final toplam = l.fold(0, (n, x) => n + (x['m'] as String).length);
+    expect(toplam, lessThanOrEqualTo(60000));
+    expect(l.last['m'], '39 ${'x' * 5000}');
+    expect(l.length, greaterThan(10));
+  });
+
+  test('Launcher sayfasında çok uzun yanıtın sonu görünür', () {
+    s.isle({
+      'ev': 'metin',
+      'metin':
+          '${'Eski satır.\n' * 3000}```\n${'kod # x\n' * 1500}```\n\n'
+          '## Sonuç\n- bitti 🎉',
+    });
+    final m = WidgetAkisi.satirlar(s, tam: true).single['m'] as String;
+    expect(m.length, inInclusiveRange(15000, 20000));
+    expect(m, startsWith('…\n'));
+    expect(m, endsWith('kod # x\n\n**Sonuç**\n• bitti 🎉'));
+    // Kesilen yer kodun içinde: gerisi yine kod sayılır, sonrası yazı.
+    s.isle({'ev': 'metin', 'metin': '```\n${'# kod\n' * 5000}```\n# Son'});
+    final k = WidgetAkisi.satirlar(s, tam: true).last['m'] as String;
+    expect(k, startsWith('…\n# kod\n'));
+    expect(k, endsWith('# kod\n**Son**'));
+    // Tek uzun satır, tam kod işaretinin yanından kesilse de kaybolmaz.
+    for (var i = 0; i < 6; i++) {
+      s.isle({'ev': 'metin', 'metin': 'a${'~~~ x' * 5000}${'b' * i}'});
+      final t = WidgetAkisi.satirlar(s, tam: true).last['m'] as String;
+      expect(t.length, greaterThan(19000));
+      expect(t, startsWith('…'));
+    }
+    // Emoji ortadan bölünmez.
+    s.isle({'ev': 'metin', 'metin': 'a${'🎉' * 15000}'});
+    final e = WidgetAkisi.satirlar(s, tam: true).last['m'] as String;
+    expect(e.substring(1).runes.toSet(), {'🎉'.runes.single});
+  });
+
+  test('kapanmamış ayraçlarla dolu uzun yazı bekletmez', () {
+    for (final x in ['[' * 60000, '[a](' * 15000, '{"a":[1,{"b":"c"' * 4000]) {
+      s.isle({'ev': 'metin', 'metin': x});
+    }
+    final sure = Stopwatch()..start();
+    WidgetAkisi.satirlar(s, tam: true);
+    WidgetAkisi.satirlar(s);
+    expect(sure.elapsedMilliseconds, lessThan(600));
+  });
+
   test('uzun sohbette yalnız son satırlar gider', () {
     for (var i = 0; i < 60; i++) {
       s.isle({'ev': 'kullanici', 'metin': 'ileti $i'});

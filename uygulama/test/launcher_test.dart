@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:atolye/model/bildirim_yoneticisi.dart';
 import 'package:atolye/model/calisma.dart';
@@ -166,6 +167,116 @@ void main() {
     await t.pump(const Duration(minutes: 1));
   });
 
+  test('sohbet geçişi: hemen gider, geri dönünce yeniden yüklenmez', () async {
+    final b_ = TestWidgetsFlutterBinding.ensureInitialized();
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final d = await Directory.systemTemp.createTemp('atolye-launcher');
+    b_.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => d.path,
+    );
+    final c = await calisma();
+    c.ayarlar
+      ..kopruProfilleri = [
+        {'id': 'p1', 'ad': 'ofis', 'adres': 'x', 'port': 1},
+      ]
+      ..etkinProfil = 'p1';
+    final k = _Kopru()..parcali = true;
+    c.istemci = k;
+    k.durum.value = BaglantiDurumu.bagli;
+    c.oturumlar = [
+      for (final id in ['a', 'b', 'c', 'd', 'e', 'f', 'g'])
+        {'id': id, 'ajan': 'claude', 'baslik': id, 'durum': 'bos'},
+    ];
+    Map? akis;
+    b_.defaultBinaryMessenger.setMockMethodCallHandler(kanal, (m) async {
+      if (m.method == 'ver' && (m.arguments as Map)['ad'] == 'akis') {
+        akis = jsonDecode((m.arguments as Map)['json'] as String) as Map;
+      }
+      return m.method == 'hazir' ? false : null;
+    });
+    Future<void> android(String ad, Object? veri) =>
+        b_.defaultBinaryMessenger.handlePlatformMessage(
+          kanal.name,
+          const StandardMethodCodec().encodeMethodCall(MethodCall(ad, veri)),
+          (_) {},
+        );
+    Future<void> bekle(int ms) => Future.delayed(Duration(milliseconds: ms));
+    Future<void> sec(String id) async {
+      akis = null;
+      await android('komut', jsonEncode({'ad': 'sec', 'oturum': id}));
+      // Saniyelik gönderim beklenmez.
+      for (var i = 0; i < 60; i++) {
+        if ((akis?['satirlar'] as List?)?.isNotEmpty == true) break;
+        await bekle(10);
+      }
+      expect(akis?['oturum'], id);
+    }
+
+    Object? son() => (akis!['satirlar'] as List).last['m'];
+    final b = BildirimYoneticisi(c);
+    LauncherYoneticisi(
+      c,
+      b,
+      WidgetYoneticisi(c, b, GlobalKey<NavigatorState>()),
+    );
+    await bekle(50);
+    await android('dinle', true);
+    await sec('a');
+    await sec('b');
+    expect(son(), 'geçmiş b');
+    expect(k.gecmisler.map((p) => p['oturum']), ['a', 'b']);
+
+    // Bakılmayan sohbete gelen yazı gönderilmez, geri dönünce hazırdır.
+    akis = null;
+    k.olay.add({
+      'ev': 'kullanici',
+      'metin': 'yeni a',
+      'oturum': 'a',
+      'kayit_sonu': 20,
+    });
+    await bekle(20);
+    expect(akis, isNull);
+    await sec('a');
+    expect(son(), 'yeni a');
+    expect(k.gecmisler, hasLength(2));
+
+    // Son dördü bellekte kalır; daha eskisi cihazdaki kayıttan açılır.
+    k.kisa = true;
+    for (final id in ['c', 'd', 'e', 'f', 'g']) {
+      await sec(id);
+    }
+    k.kisa = false;
+    // Geçmişte kısaltılmış gelen mesajın tamamı bir kez istenir ve gösterilir.
+    await bekle(1100);
+    expect(son(), 'mesajın tamamı');
+    expect(k.tamlar, 5);
+    await bekle(100);
+    k.gecmisler.clear();
+    await sec('d');
+    expect(k.gecmisler, isEmpty);
+    await sec('b');
+    await bekle(100);
+    expect(k.gecmisler.single, containsPair('sonra', 10));
+
+    // Kopunca hepsi eskir: arada kaçanlar geri dönünce istenir.
+    k.durum.value = BaglantiDurumu.kapali;
+    c.ayarDegisti();
+    await bekle(350);
+    k.durum.value = BaglantiDurumu.bagli;
+    c.ayarDegisti();
+    await bekle(400);
+    k.gecmisler.clear();
+    await sec('d');
+    await bekle(100);
+    expect(k.gecmisler.single['oturum'], 'd');
+
+    await android('dinle', false);
+    debugDefaultTargetPlatformOverride = null;
+    await bekle(400);
+    await d.delete(recursive: true);
+  });
+
   group('Yankı seçimleri', () {
     List<Object?> isciler(Map<String, dynamic> s) => [
       for (final x in s['isciler'] as List) x['id'],
@@ -251,6 +362,14 @@ class _Kopru extends KopruIstemci {
   final olay = StreamController<Map<String, dynamic>>.broadcast(sync: true);
   final gelen = <(String, Map<String, dynamic>)>[];
 
+  /// Geçmişi yerleriyle verir (köprü 0.68+).
+  bool parcali = false;
+
+  /// Kullanıcı mesajları kısaltılmış gelir; tamamı ayrıca istenir.
+  bool kisa = false;
+  var tamlar = 0;
+  final gecmisler = <Map<String, dynamic>>[];
+
   @override
   Stream<Map<String, dynamic>> get olaylar => olay.stream;
 
@@ -261,11 +380,27 @@ class _Kopru extends KopruIstemci {
   ]) async {
     if (const {'gonder', 'durdur', 'onay'}.contains(op)) gelen.add((op, p));
     if (op == 'gecmis') {
+      gecmisler.add(p);
+      final devam = p['sonra'] != null;
       return {
         'oturum': {'id': p['oturum'], 'ajan': 'claude', 'durum': 'bos'},
         'olaylar': [
-          {'ev': 'kullanici', 'metin': 'geçmiş ${p['oturum']}'},
+          if (!devam)
+            {
+              'ev': 'kullanici',
+              'metin': 'geçmiş ${p['oturum']}',
+              if (kisa) 'kisa': 7,
+            },
         ],
+        if (parcali) ...{'bas': 0, 'son': p['sonra'] ?? 10, 'devam': devam},
+      };
+    }
+    if (op == 'gecmis_tam') {
+      tamlar++;
+      return {
+        'olaylar': {
+          '7': {'ev': 'kullanici', 'metin': 'mesajın tamamı'},
+        },
       };
     }
     if (op == 'kimlik_durum') return {'gemini': false, 'anahtarlar': []};

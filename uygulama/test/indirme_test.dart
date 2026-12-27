@@ -2,8 +2,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:atolye/ekran/ayarlar_ekrani.dart';
 import 'package:atolye/servis/indirme_io.dart';
+import 'package:atolye/servis/indirme_iptali.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -252,6 +254,102 @@ void main() {
       expect(i.hal, IndirmeHali.yok);
       expect(k.istekler.length, 1);
     });
+
+    test('GitHub yapıtı: zip iner, içindeki dosya çıkar', () async {
+      final apk = List<int>.generate(900000, (i) => (i * i + i ~/ 7) % 256);
+      final ar = Archive()
+        ..addFile(ArchiveFile.bytes('cikti/app.apk', apk))
+        ..addFile(ArchiveFile.string('oku.txt', 'x'));
+      k.veri = ZipEncoder().encode(ar);
+      Indirme al() => Indirmeler.al(
+        'github1',
+        'app.apk',
+        boyut: apk.length,
+        zip: 'cikti/app.apk',
+      );
+      k.kes = k.veri.length ~/ 2; // yolda kopar: kaldığı yerden sürer
+      final yol = await Indirmeler.indir(al(), k.adres);
+      expect(await oku(yol), apk);
+      expect(yol, endsWith('/app.apk'));
+      expect(k.istekler.length, 2);
+      expect(k.istekler.last, startsWith('bytes='));
+      expect(k.sorgular, everyElement('1'), reason: 'zip açabildiğini söyler');
+      expect(
+        Directory(File(yol).parent.path)
+            .listSync()
+            .map((f) => f.uri.pathSegments.last)
+            .toSet(),
+        {'app.apk', '.kunye'},
+        reason: 'zip yer kaplamaz',
+      );
+      // Uygulama yeniden açılınca inmiş görünür, yeniden inmez.
+      Indirmeler.unut();
+      final j = al();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(j.hal, IndirmeHali.indi);
+      expect(await Indirmeler.indir(j, k.adres), yol);
+      expect(k.istekler.length, 2);
+    });
+
+    test(
+      'zip açılırken durdurulan: kurulum açılmaz, dosya yeniden inmez',
+      () async {
+        final apk = List<int>.generate(9000000, (i) => (i * i + i ~/ 7) % 256);
+        k.veri = ZipEncoder().encode(
+          Archive()..addFile(ArchiveFile.bytes('app.apk', apk)),
+        );
+        Indirme al() => Indirmeler.al(
+          'github3',
+          'app.apk',
+          boyut: apk.length,
+          zip: 'app.apk',
+        );
+        final i = al();
+        final is_ = Indirmeler.indir(i, k.adres);
+        final beklenen = expectLater(is_, throwsA(isA<IndirmeIptal>()));
+        File? cikan;
+        while (cikan == null) {
+          await Future<void>.delayed(Duration.zero);
+          for (final d in await Indirmeler.liste()) {
+            final f = File('${d.yol}/.cikan');
+            if (f.existsSync()) cikan = f;
+          }
+        }
+        i.durdur();
+        await beklenen;
+        expect(await oku(await Indirmeler.indir(al(), k.adres)), apk);
+        expect(k.istekler, hasLength(1));
+      },
+    );
+
+    test('zip içindeki boş dosya bir kez iner', () async {
+      k.veri = ZipEncoder().encode(
+        Archive()..addFile(ArchiveFile.bytes('bos.txt', const [])),
+      );
+      Indirme al() =>
+          Indirmeler.al('github4', 'bos.txt', boyut: 0, zip: 'bos.txt');
+      await Indirmeler.indir(al(), k.adres);
+      Indirmeler.unut();
+      await Indirmeler.indir(al(), k.adres);
+      expect(k.istekler, hasLength(1));
+    });
+
+    test('bozuk zip: hata verir, sonraki deneme baştan iner', () async {
+      final apk = List<int>.generate(5000, (i) => i % 256);
+      final i = Indirmeler.al(
+        'github2',
+        'app.apk',
+        boyut: apk.length,
+        zip: 'app.apk',
+      );
+      await expectLater(Indirmeler.indir(i, k.adres), throwsException);
+      expect(i.hal, IndirmeHali.yok);
+      k.veri = ZipEncoder().encode(
+        Archive()..addFile(ArchiveFile.bytes('app.apk', apk)),
+      );
+      expect(await oku(await Indirmeler.indir(i, k.adres)), apk);
+      expect(k.istekler, ['-', '-']);
+    });
   });
 
   testWidgets('ayarlarda inenler görünür ve silinir', (t) async {
@@ -352,6 +450,7 @@ class _Kopru {
   bool yavas = false, yok = false;
   int? kes;
   final istekler = <String>[];
+  final sorgular = <String?>[];
   late HttpServer s;
 
   Uri adres() => Uri.parse('http://127.0.0.1:${s.port}/dosya');
@@ -367,6 +466,7 @@ class _Kopru {
 
   Future<void> _ver(HttpRequest r) async {
     final y = r.response;
+    sorgular.add(r.uri.queryParameters['zip']);
     if (yok) {
       istekler.add('404');
       y.statusCode = 404;

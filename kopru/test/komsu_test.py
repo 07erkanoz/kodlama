@@ -26,9 +26,9 @@ for x in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_API_KEY"):
     os.environ.pop(x, None)
 (G / "bin").mkdir()
 
-# "ARA x" arar, "OKU id" okur, "YAZ id metin" yazar; başka sohbetten geleni sayıp cevaplar.
+# "ARAC ad json" oturumlar aracını çağırır, "ARA x" arar, "OKU id" okur, "YAZ id metin" yazar; başka sohbetten geleni sayıp cevaplar.
 SAHTE = r'''#!%s
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 if "--help" in sys.argv or "--version" in sys.argv:
     print("2.1.358 (Claude Code)"); sys.exit()
 A = sys.argv
@@ -49,7 +49,14 @@ for satir in sys.stdin:
     yaz({"type": "system", "subtype": "init", "session_id": "s", "model": "x", "tools": []})
     c = m["message"]["content"]
     son = c.split("\n")[-1]
-    if "[Sohbet cevab" in c: metin = "OGRENDIM " + c
+    if "(Bu g\u00f6revi" in c and "durdurulana kadar" in c:
+        while '"interrupt"' not in sys.stdin.readline(): pass
+    elif "(Bu g\u00f6revi" in c and "yavas" in c: time.sleep(4)
+    if "[Sohbet cevab" in c or "[Yan oturum raporu]" in c: metin = "OGRENDIM " + c
+    elif "(Bu g\u00f6revi" in c: metin = "YAPILDI<" + c.split("\n\n(Bu g")[0].split("\n\n")[-1].split("\n")[0] + "> " + os.getcwd() + " " + (A[A.index("--model") + 1] if "--model" in A else "-")
+    elif son.startswith("ARAC "):
+        _, ad, p = son.split(" ", 2)
+        metin = "SONUC" + p[-9:-1] + " " + arac(ad, **json.loads(p))
     elif "kullan\u0131c\u0131 yazmad\u0131" in c: metin = "CEVAP<" + son + ">"
     elif son.startswith("ARA "): metin = "ARANDI " + arac("sohbet_ara", sorgu=son[4:])
     elif son.startswith("OKU "): metin = "OKUNDU " + arac("sohbet_oku", oturum=son[4:])
@@ -150,12 +157,14 @@ class Hat:
     """A ile B arasındaki hat: "kes" iken isteğin B'ye ulaşmasına izin verir, cevabını yutup bağlantıyı koparır."""
 
     def __init__(self, hedef: int):
-        self.hedef, self.port, self.kes, self.kesilen = hedef, port_bul(), 0, 0
+        self.hedef, self.port, self.kes, self.kesilen, self.kapali = hedef, port_bul(), 0, 0, False
 
     async def ac(self):
         self.s = await asyncio.start_server(self._bagla, "127.0.0.1", self.port)
 
     async def _bagla(self, r, w):
+        if self.kapali:
+            return w.close()
         try:
             r2, w2 = await asyncio.open_connection("127.0.0.1", self.hedef)
         except OSError:

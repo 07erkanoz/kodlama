@@ -5331,7 +5331,7 @@ class _CihazlarBolumuState extends State<_CihazlarBolumu> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               secondary: const Icon(Icons.forum_outlined),
-              title: Text(tx('Ajanlar makineler arasında yazışsın')),
+              title: Text(tx('Ajanlar makineler arasında çalışsın')),
               subtitle: Text(_komsuAciklama(k)),
               value: k['acik'] == true,
               onChanged: _komsuAyarla,
@@ -5365,17 +5365,21 @@ String _komsuAciklama(Map<String, dynamic> k) {
   ].join(', ');
   final n = (k['bekleyen'] as num?)?.toInt() ?? 0;
   if (k['acik'] != true) {
-    return tx('Kapalı: bu makinenin sohbetleri öteki makinelere görünmez.');
+    return tx(
+      'Kapalı: öteki makineler bu makinenin sohbetlerini görmez, iş veremez.',
+    );
   }
   return [
     adlar.isEmpty
         ? tx(
-            'Bir ajan öteki makinelerindeki sohbetleri arayıp o ajana sorabilir. '
+            'Bir ajan öteki makinelerindeki sohbetlere sorabilir ya da istersen işi '
+            'orada başka bir ajana yaptırabilir. '
             'Uygulama iki makineye de bağlanınca kendiliğinden tanışırlar.',
           )
-        : tx('Buradaki ajanlar şu makinelerdeki sohbetlere ulaşır: {l}.', {
-            'l': adlar,
-          }),
+        : tx(
+            'Buradaki ajanlar şu makinelerde de soru sorup iş yaptırabilir: {l}.',
+            {'l': adlar},
+          ),
     if (n > 0) tx('{n} mesaj sırada bekliyor.', {'n': n}),
   ].join(' ');
 }

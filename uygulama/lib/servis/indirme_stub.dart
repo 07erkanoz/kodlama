@@ -7,8 +7,8 @@ export 'indirme_durumu.dart';
 
 /// Web: dosyaları tarayıcı indirir.
 class Indirmeler {
-  static Indirme al(String anahtar, String ad, {int? boyut}) =>
-      Indirme(anahtar, ad, boyut);
+  static Indirme al(String anahtar, String ad, {int? boyut, String? zip}) =>
+      Indirme(anahtar, ad, boyut, zip: zip);
 
   static Future<String> indir(
     Indirme i,

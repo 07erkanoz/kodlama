@@ -16,8 +16,12 @@ Future<File> _indir(
   String ad,
   String anahtar,
   int? boyut,
+  String? zip,
 ) async => File(
-  await Indirmeler.indir(Indirmeler.al(anahtar, ad, boyut: boyut), adres),
+  await Indirmeler.indir(
+    Indirmeler.al(anahtar, ad, boyut: boyut, zip: zip),
+    adres,
+  ),
 );
 
 Future<void> baskaUygulamadaAc(
@@ -25,8 +29,9 @@ Future<void> baskaUygulamadaAc(
   String ad, {
   required String anahtar,
   int? boyut,
+  String? zip,
 }) async {
-  final f = await _indir(adres, ad, anahtar, boyut);
+  final f = await _indir(adres, ad, anahtar, boyut, zip);
   if (Platform.isWindows) {
     // open_filex'in Windows karşılığı yok: dosya varsayılan uygulamasıyla açılır
     if (!await launchUrl(Uri.file(f.path))) {
@@ -47,8 +52,9 @@ Future<void> paylas(
   String ad, {
   required String anahtar,
   int? boyut,
+  String? zip,
 }) async {
-  final f = await _indir(adres, ad, anahtar, boyut);
+  final f = await _indir(adres, ad, anahtar, boyut, zip);
   await SharePlus.instance.share(ShareParams(files: [XFile(f.path)]));
 }
 
