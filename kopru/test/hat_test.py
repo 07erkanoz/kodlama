@@ -74,11 +74,22 @@ async def ana():
         w.close()
     t = k.Tunel({}, 1)
     asil, sureli = asyncio.wait_for, []
-    k.asyncio.wait_for = lambda c, s: asil(c, .5 if s == 6 else s)
+    k.asyncio.wait_for = lambda c, s: asil(c, .5 if s in (6, 20) else s)
     for islev, beklenen in ((sus, False), (yanit, True)):
         ss = await asyncio.start_server(islev, "127.0.0.1", 0)
         t.yerel_port = ss.sockets[0].getsockname()[1]
         assert await t.saglam() is beklenen, islev
+        ss.close()
+    # Yanıt gelmiyor ama tünelden veri akıyor (büyük dosya iniyor): sağlamdır. Akmıyorsa ölüdür.
+    if sys.platform == "linux":
+        ss = await asyncio.start_server(sus, "127.0.0.1", 0)
+        t.yerel_port = ss.sockets[0].getsockname()[1]
+        for komut, beklenen in (("dd if=/dev/zero of=/dev/null bs=64k", True), ("sleep 30", False)):
+            t.surec = await asyncio.create_subprocess_exec("sh", "-c", "exec " + komut)
+            await asyncio.sleep(.1)
+            assert await t.saglam() is beklenen, komut
+            t.surec.kill()
+            await t.surec.wait()
         ss.close()
     k.asyncio.wait_for = asil
     t.yerel_port = k.bos_port()

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException, rootBundle;
 
 import '../servis/ayarlar.dart';
+import '../servis/indirme_durumu.dart' show DosyaAdresi;
 import '../servis/kopru_istemci.dart';
 import '../servis/masaustu_kopru.dart';
 import 'yanki_secimi.dart';
@@ -193,7 +194,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.71.0';
+  static const gerekenKopruSurumu = '0.72.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -473,8 +474,9 @@ class Calisma extends ChangeNotifier {
   /// açıksa önce o denenir (sağlık yoklaması, 4 sn); ulaşılamazsa ve profilin
   /// SSH sunucusu varsa tünele dönülür.
   Future<({String host, int port, String token})> _profilYolu(
-    Map<String, dynamic> p,
-  ) async {
+    Map<String, dynamic> p, {
+    bool buyuk = false,
+  }) async {
     final token = p['token'] as String;
     final ts = p['ts_adres'] as String?;
     if (ts != null) {
@@ -492,17 +494,30 @@ class Calisma extends ChangeNotifier {
         );
       }
     }
+    final port = await _tunelAc(p, buyuk: buyuk);
+    return (host: '127.0.0.1', port: port, token: token);
+  }
+
+  /// [buyuk]: çok veri taşıyan işlerin (dosya, telefonun adb'si) ayrı tüneli.
+  Future<int> _tunelAc(Map<String, dynamic> p, {bool buyuk = false}) async {
     final r = await _yerelde(
-      (y) => y.iste('tunel_ac', {'sunucu': p['sunucu'], 'port': p['port']}),
+      (y) => y.iste('tunel_ac', {
+        'sunucu': p['sunucu'],
+        'port': p['port'],
+        if (buyuk) 'buyuk': true,
+      }),
     );
-    return (host: '127.0.0.1', port: (r['port'] as num).toInt(), token: token);
+    return (r['port'] as num).toInt();
   }
 
   /// Bir makinenin köprüsüne bu cihazdan giden yol ([id]: köprü profili).
-  Future<({String host, int port, String token})> makineYolu(String id) {
+  Future<({String host, int port, String token})> makineYolu(
+    String id, {
+    bool buyuk = false,
+  }) async {
     final p = ayarlar.kopruProfilleri.where((x) => x['id'] == id).firstOrNull;
     if (p == null) throw KopruHatasi(tx('Makine bulunamadı'));
-    return _profilYolu(p);
+    return _profilYolu(p, buyuk: buyuk);
   }
 
   /// Telefonun adb bağlantısı (yalnız Android): Atölye açık kaldıkça kendisi toparlar.
@@ -1758,16 +1773,49 @@ class Calisma extends ChangeNotifier {
   /// sürerken bağlantı yenilenirse (tünelin portu, anahtar değişir) kaldığı
   /// yerden süren istek yeni adrese gider. Başka makineye geçilse de dosya
   /// kendi makinesinden istenir.
-  Uri Function() dosyaAdresi(String yol) {
-    final makine = etkinMakine;
+  ///
+  /// Büyük dosya ([boyut]undan, bilinmiyorsa türünden) sohbetin tünelinden değil, ayrı
+  /// bir SSH bağlantısından iner: aynı bağlantıda sohbet dosyanın arkasında
+  /// bekliyordu.
+  DosyaAdresi dosyaAdresi(String yol, {int? boyut, String? makineId}) {
+    final makine = makineId ?? etkinMakine;
     var ist = istemci;
-    return () {
+    Uri simdiki() {
       ist = makine == etkinMakine
           ? istemci
           : arkaMakineler[makine]?.istemci ?? ist;
       return ist.dosyaAdresi(yol);
+    }
+
+    // Künyesi olan dosya köprüden değil, doğrudan GitHub'dan iner.
+    if (yol.endsWith('.atolye-github') ||
+        !(boyut == null ? _buyukTur.hasMatch(yol) : boyut >= _buyukDosya)) {
+      return simdiki;
+    }
+    return () async {
+      final p = ayarlar.kopruProfilleri
+          .where((x) => x['id'] == makine)
+          .firstOrNull;
+      final u = simdiki();
+      if (p?['sunucu'] == null || u.host != '127.0.0.1') return u;
+      try {
+        final port = await _tunelAc(
+          p!,
+          buyuk: true,
+        ).timeout(const Duration(seconds: 40));
+        return simdiki().replace(port: port);
+      } catch (_) {
+        return simdiki(); // ikinci bağlantı açılamadı: sohbetinkinden iner
+      }
     };
   }
+
+  static const _buyukDosya = 4 * 1048576;
+  static final _buyukTur = RegExp(
+    r'\.(apks?|aab|ipa|zip|7z|rar|tar|t?gz|t?xz|zst|bz2|iso|img|exe|msi|dmg|'
+    r'deb|rpm|appimage|pck|mp4|mkv|mov|webm|avi|flac|wav|gguf|safetensors)$',
+    caseSensitive: false,
+  );
 
   /// O dosyanın bu cihazdaki kopyasının anahtarı.
   String dosyaAnahtari(String yol) => '$etkinMakine|$yol';

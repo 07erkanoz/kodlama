@@ -78,11 +78,7 @@ class Indirmeler {
   /// İnmiş dosyanın yolu; inmediyse indirir (yarımsa kaldığı yerden). Aynı
   /// dosya için ikinci çağrı süren indirmeye katılır. [adres] her denemede
   /// yeniden sorulur: bağlantı koptuysa köprünün adresi değişmiş olabilir.
-  static Future<String> indir(
-    Indirme i,
-    Uri Function() adres, {
-    int deneme = 8,
-  }) {
+  static Future<String> indir(Indirme i, DosyaAdresi adres, {int deneme = 8}) {
     if (i.suren case final s?) return s;
     final iptal = i.iptal = IndirmeIptali();
     final is_ = _indir(i, adres, iptal, deneme);
@@ -109,7 +105,7 @@ class Indirmeler {
 
   static Future<String> _indir(
     Indirme i,
-    Uri Function() adres,
+    DosyaAdresi adres,
     IndirmeIptali iptal,
     int deneme,
   ) async {
@@ -122,7 +118,7 @@ class Indirmeler {
     if (!tam) i.bildir(IndirmeHali.suruyor, i.oran);
     try {
       await surdurerekIndir(
-        i.zip == null ? adres : () => _zipAdresi(adres()),
+        i.zip == null ? adres : () async => _zipAdresi(await adres()),
         y.yarim,
         deneme: tam ? 1 : deneme,
         beklenen: i.zip == null ? i.boyut : null,
@@ -426,7 +422,7 @@ String guvenliAd(String ad) {
 /// Yönlendirmeler (GitHub → depolama) elle izlenir: Range başlığı son adrese
 /// de gitsin.
 Future<void> surdurerekIndir(
-  Uri Function() adres,
+  DosyaAdresi adres,
   File hedef, {
   void Function(double? oran)? ilerleme,
   Future<void> Function(String? etiket, int? toplam)? basladi,
@@ -457,7 +453,7 @@ Future<void> surdurerekIndir(
     iptal?.kapat = () => h.close(force: true);
     IOSink? yazici;
     try {
-      var u = adres();
+      var u = await adres();
       late HttpClientResponse yanit;
       for (var y = 0; ; y++) {
         final istek = await h.getUrl(u);
@@ -569,14 +565,14 @@ Future<void> surdurerekIndir(
 
 /// Köprüdeki resim: bir kez iner, sonra diskten açılır. Sohbeti kaydırınca ya
 /// da resme dokununca yeniden inmez; köprüdeki dosya değiştiyse yenisi iner.
-ImageProvider kopruResmi(String anahtar, Uri Function() adres) =>
+ImageProvider kopruResmi(String anahtar, DosyaAdresi adres) =>
     _KopruResmi(anahtar, adres);
 
 @immutable
 class _KopruResmi extends ImageProvider<_KopruResmi> {
   const _KopruResmi(this.anahtar, this.adres);
   final String anahtar;
-  final Uri Function() adres;
+  final DosyaAdresi adres;
 
   @override
   Future<_KopruResmi> obtainKey(ImageConfiguration configuration) =>

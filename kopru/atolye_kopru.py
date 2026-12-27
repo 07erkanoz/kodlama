@@ -64,7 +64,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.71.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.72.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu"]
@@ -7925,6 +7925,25 @@ def adbd_dinleme_portlari(metinler: list[str], haric: set[int] = frozenset(), ui
     return out
 
 
+async def adbd_mi(port: int, sure: float = 1.5) -> bool:
+    """Bu portta kablosuz hata ayıklama mı dinliyor: adb'nin selamına (CNXN) adbd "STLS" (şifrelemeye geç) der.
+    Başka uygulamaların portlarında `adb connect` 15 sn boşuna beklerdi."""
+    veri, komut = b"host::\0", 0x4E584E43
+    selam = struct.pack("<6I", komut, 0x01000001, 1 << 20, len(veri), sum(veri), komut ^ 0xFFFFFFFF) + veri
+
+    async def sor():
+        r, w = await asyncio.open_connection("127.0.0.1", port)
+        try:
+            w.write(selam)
+            return await r.readexactly(4) == b"STLS"
+        finally:
+            w.close()
+    try:
+        return await asyncio.wait_for(sor(), sure)
+    except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError):
+        return False
+
+
 async def acik_yerel_portlar(aralik: range, esz: int = 400, sure: float = 0.4) -> list[int]:
     """127.0.0.1'de bağlantı kabul eden portlar (yedek yol: /proc/net okunamazsa)."""
     sinir = asyncio.Semaphore(esz)
@@ -7940,6 +7959,17 @@ async def acik_yerel_portlar(aralik: range, esz: int = 400, sure: float = 0.4) -
                 pass
     await asyncio.gather(*(dene(p) for p in aralik))
     return sorted(bulunan)
+
+
+def adb_yasak(ilk: bytes) -> bytes | None:
+    """Telefonun adb'sini kapatan istekler telefona geçmez; istemciye verilecek yanıt döner. Godot ve Android Studio
+    gibi araçlar işleri bitince kendiliğinden `adb kill-server` der: süren kurulum yarıda kalır, bağlantı dakikalarca
+    kopardı."""
+    if ilk[4:] == b"host:kill":
+        return b"OKAY"
+    if ilk[4:].startswith(b"host:disconnect:"):
+        return b"OKAY0000"
+    return None
 
 
 class AdbKanali:
@@ -7964,7 +7994,7 @@ class AdbKanali:
     async def _baglan(self):
         from websockets.asyncio.client import connect
         ws = await connect(f"ws://{self.host}:{self.hport}", max_size=64 * 1024 * 1024, open_timeout=10,
-                           ping_interval=20, ping_timeout=60)
+                           ping_interval=20, ping_timeout=60, create_connection=istemci_hatti())
         await ws.send(json.dumps({"no": 1, "op": "hello", "token": self.token, "abone": False,
                                   "adb_kanal": {"cihaz": self.cihaz}}))
         y = json.loads(await asyncio.wait_for(ws.recv(), 15))
@@ -7993,6 +8023,7 @@ class AdbKanali:
 
     async def _tasi(self, ws):
         akislar: dict[int, asyncio.StreamWriter] = {}
+        yeniler: dict[int, bytes] = {}  # ilk isteği daha tamamlanmamış akışlar
 
         async def pompala(no: int, okuyucu: asyncio.StreamReader):
             try:
@@ -8013,13 +8044,26 @@ class AdbKanali:
                     await ws.send(json.dumps({"kapat": no}))
                 return
             akislar[no] = yazici
+            yeniler[no] = b""
             asyncio.create_task(pompala(no, okuyucu))
 
         try:
             async for m in ws:
                 if isinstance(m, bytes):
-                    if len(m) >= 4 and (w := akislar.get(struct.unpack(">I", m[:4])[0])):
-                        w.write(m[4:])
+                    no = struct.unpack(">I", m[:4])[0] if len(m) >= 4 else 0
+                    if w := akislar.get(no):
+                        veri = m[4:]
+                        if no in yeniler:  # makinedeki köprü eskiyse kapatma isteğini o süzmez
+                            veri = yeniler[no] = yeniler[no] + veri
+                            with contextlib.suppress(ValueError):
+                                if len(veri) < 4 or len(veri) < 4 + int(veri[:4], 16):
+                                    continue  # istek parça parça geldi
+                            del yeniler[no]
+                            if yanit := adb_yasak(veri):
+                                await ws.send(m[:4] + yanit)
+                                w.close()
+                                continue
+                        w.write(veri)
                         await w.drain()
                     continue
                 j = json.loads(m)
@@ -8041,7 +8085,7 @@ class AdbKanali:
         self._ws, self.port = None, None
 
 
-class Hat(ServerConnection):
+class _Canlilik:
     """Uygulamayla bağlantı. websockets'in kendi canlılık yoklaması yanıtı 60 sn bekler; yavaş hatta yanıt büyük bir
     ekin ya da sohbetin arkasında kalınca çalışan bağlantıyı keserdi. Burada iki yönden birinde veri ilerliyorsa hat
     canlıdır; 80 sn hiçbir şey ilerlemezse kapatılır."""
@@ -8074,11 +8118,23 @@ class Hat(ServerConnection):
                     return
 
 
+class Hat(_Canlilik, ServerConnection):
+    """Köprünün kabul ettiği bağlantı."""
+
+
+@functools.cache
+def istemci_hatti() -> type:
+    """Köprünün kendisinin açtığı uzun ömürlü bağlantı (telefonun adb kanalı): aynı canlılık ölçüsü."""
+    from websockets.asyncio.client import ClientConnection
+    return type("IstemciHat", (_Canlilik, ClientConnection), {})
+
+
 class Tunel:
     """Bir sunucudaki köprüye tünel (ssh -N -L): kapanırsa yeniden açılır, kapat() denene dek."""
 
-    def __init__(self, s: dict, uzak_port: int):
+    def __init__(self, s: dict, uzak_port: int, kimlik: bool = True):
         self.s = s
+        self.kimlik = kimlik  # kimlik kanalını sohbetin tüneli taşır, ikincisi onun soketini almasın
         self.uzak_port = uzak_port
         self.yerel_port = bos_port()
         self.surec: asyncio.subprocess.Process | None = None
@@ -8093,7 +8149,7 @@ class Tunel:
         # Kimlik kanalı: sunucudaki köprünün ajanları git/gh ve (girişleri yoksa) Claude anahtarını bu köprüden
         # alır. Sunucu soket iletimine izin vermezse tünel yine açılır (ExitOnForwardFailure=no; -L'yi ac()
         # bağlantıyla doğrular).
-        ilet = kimlik_iletimi(s)
+        ilet = kimlik_iletimi(s) if self.kimlik else None
         kimlik = ["-R", f"{ilet[1]}:{ilet[0]}"] if ilet else []
         return ["ssh", "-N", *_atlama_secenegi(s), "-i", str(KOPRU_ANAHTAR), "-o", "IdentitiesOnly=yes",
                 "-o", "BatchMode=yes", "-o", f"ExitOnForwardFailure={'no' if kimlik else 'yes'}", *kimlik,
@@ -8121,7 +8177,8 @@ class Tunel:
 
     async def saglam(self) -> bool:
         """Yerel port, telefon ağ değiştirince (Wi-Fi'dan mobile) ölen tünelde de açık görünür: karşıdaki köprüye
-        gerçekten sorulur."""
+        gerçekten sorulur. Büyük bir dosya inerken yanıt dosyanın arkasında kalır, saniyelerce gelmez: o sırada tünelden
+        veri akıyorsa tünel çalışıyordur, kapatılmaz (kapatılınca dosya da sohbet de kopuyordu)."""
         async def sor():
             r, w = await asyncio.open_connection("127.0.0.1", self.yerel_port)
             try:
@@ -8130,10 +8187,27 @@ class Tunel:
                 return bool(await r.read(1))
             finally:
                 w.close()
+        once = self._okunan()
         try:
             return await asyncio.wait_for(sor(), 6)
-        except (OSError, asyncio.TimeoutError):
+        except asyncio.TimeoutError:
+            sonra = self._okunan()
+            if once is None or sonra is None:  # ölçülemiyor: yavaş hatta biraz daha beklenir
+                try:
+                    return await asyncio.wait_for(sor(), 20)
+                except (OSError, asyncio.TimeoutError):
+                    return False
+            return sonra - once > 2048  # canlılık paketleri bunun çok altında
+        except OSError:
             return False
+
+    def _okunan(self) -> int | None:
+        """ssh sürecinin şimdiye kadar okuduğu bayt (Linux ve Android)."""
+        try:
+            m = re.search(r"^rchar: (\d+)", Path(f"/proc/{self.surec.pid}/io").read_text(), re.M)
+            return int(m[1]) if m else None
+        except (OSError, AttributeError):
+            return None
 
     async def _izle(self):
         bekle = 2
@@ -15632,13 +15706,50 @@ class Kopru:
             self.sunuculari_yaz(hepsi)
         await self.ts_yol_tazele(s)
 
+    async def _tunel_ac(self, s: dict, anahtar: str, uzak: int, buyuk: bool) -> dict:
+        t = self.tuneller.get(anahtar)
+        # Sunucunun adresi ya da yolu (Tailscale/internet) değiştiyse eski tünel kullanılmaz.
+        ayni = (t and all(t.s.get(k) == s.get(k) for k in ("host", "port", "kullanici", "uzerinden",
+                                                             "tailscale", "tailscale_ip", "tailscale_port"))
+                and t.yol_ts == bool(etkin(s).get("_ts")))
+        if ayni and t.uzak_port == uzak and not t._kapali and await t.saglam():
+            t.istendi = time.monotonic()
+            return {"port": t.yerel_port}
+        if t:
+            await t.kapat()
+        if not KOPRU_ANAHTAR.exists():
+            raise RuntimeError(_t("tünel anahtarı yok: önce bu sunucu için köprü profilini oluştur"))
+        eski, t = t, Tunel(s, uzak, kimlik=not buyuk)
+        if ayni and eski.uzak_port == uzak:  # aynı port: uygulama kaldığı yerden sürer, açık sohbet sıfırlanmaz
+            t.yerel_port = eski.yerel_port
+        await t.ac()
+        self.tuneller[anahtar] = t
+        if buyuk:
+            asyncio.create_task(self._bos_tunel(anahtar, t))
+        return {"port": t.yerel_port}
+
+    async def _bos_tunel(self, anahtar: str, t: Tunel, ara: float = 60, bos: float = 300):
+        """Büyük dosyaların tüneli beş dakika kullanılmazsa kapanır: boşta duran SSH pili yemesin."""
+        okunan, t.istendi = t._okunan(), time.monotonic()
+        while self.tuneller.get(anahtar) is t and not t._kapali:
+            await asyncio.sleep(ara)
+            simdiki = t._okunan()
+            olculur = simdiki is not None and okunan is not None
+            if (olculur and simdiki - okunan > 8192) or \
+                    (self.adb_kanali and self.adb_kanali.hport == t.yerel_port):
+                t.istendi = time.monotonic()
+            okunan = simdiki
+            if time.monotonic() - t.istendi > (bos if olculur else 6 * bos) and self.tuneller.get(anahtar) is t:
+                del self.tuneller[anahtar]
+                await t.kapat()
+
     async def ts_yol_tazele(self, s: dict):
         """Bir sunucunun yolunu yoklar; değiştiyse açık tüneli yeni yolla yeniden açtırır."""
         eski = TS_YOL.get(s["ad"])
         yeni = await ts_yokla(s)
-        t = self.tuneller.get(s["ad"])
-        if t and not t._kapali and t.yol_ts != yeni and t.surec and t.surec.returncode is None:
-            t.surec.terminate()  # _izle yeniden açar; _args yolu yeniden seçer
+        for t in (self.tuneller.get(s["ad"]), self.tuneller.get(f"{s['ad']}\0buyuk")):
+            if t and not t._kapali and t.yol_ts != yeni and t.surec and t.surec.returncode is None:
+                t.surec.terminate()  # _izle yeniden açar; _args yolu yeniden seçer
         if eski != yeni:
             self.yayinla({"ev": "sunucu_yol", "sunucu": s["ad"], "yol": "tailscale" if yeni else "internet"})
 
@@ -17037,6 +17148,9 @@ class Kopru:
         if not adaylar:
             # /proc/net okunamadı: Android'in geçici port aralığında açık olanlar
             adaylar = [p for p in await acik_yerel_portlar(range(30000, 61000)) if p != ADB_SUNUCU_PORTU]
+        if not eslesme and len(adaylar) > 1:
+            adbd = await asyncio.gather(*(adbd_mi(p) for p in adaylar[:200]))
+            adaylar = [p for p, o in zip(adaylar, adbd) if o] or adaylar
         return adaylar[:12]
 
     async def _adb_kendine_baglan(self) -> None:
@@ -17142,10 +17256,20 @@ class Kopru:
             no = next(sayac)
             akislar[no] = yazici
             try:
+                # adb istemcisi hep önce ne istediğini yazar: 4 haneli onaltılık boy + istek.
+                ilk = await okuyucu.readexactly(4)
+                with contextlib.suppress(ValueError):
+                    ilk += await okuyucu.readexactly(int(ilk, 16))
+                if yanit := adb_yasak(ilk):
+                    del akislar[no]
+                    yazici.write(yanit)
+                    await yazici.drain()
+                    return
                 await ws.send(json.dumps({"ac": no}))
+                await ws.send(struct.pack(">I", no) + ilk)
                 while veri := await okuyucu.read(ADB_PARCA):
                     await ws.send(struct.pack(">I", no) + veri)
-            except (ConnectionClosed, OSError):
+            except (ConnectionClosed, OSError, asyncio.IncompleteReadError):
                 pass
             finally:
                 if akislar.pop(no, None) is not None:
@@ -17693,7 +17817,8 @@ class Kopru:
                       "Telefon gereken her işte (flutter run, adb install, logcat, ekran görüntüsü, uygulamayı açma) "
                       "komutu ADB_SERVER_SOCKET={adres} ile çalıştır; bu makinenin kendi adb'si ve mobile MCP telefonu "
                       "bu değişken olmadan görmez. Adres değişirse {dosya} dosyasının ilk satırında. adb kill-server ya "
-                      "da adb disconnect çalıştırma. Kullanıcı istemedikçe bundan söz etme.]\n\n",
+                      "da adb disconnect çalıştırma. 50 MB'tan büyük APK'yı adb install ile değil kullaniciya_gonder ile "
+                      "ver: bağlantı kopsa da kaldığı yerden iner, kullanıcı karttan kurar. Kullanıcı istemedikçe bundan söz etme.]\n\n",
                       adres=adres, dosya=str(EV / "telefon_adb"))
         return _t("[Atölye'nin notu, kullanıcı görmez: kullanıcının telefonunun adb bağlantısı kapandı; telefonu adb ile "
                   "kullanma.]\n\n")
@@ -18964,23 +19089,12 @@ class Kopru:
             uzak = int(m.get("port") or 8765)
             if ts_hedef(s):
                 await ts_yokla(s)
-            t = self.tuneller.get(ad)
-            # Sunucunun adresi ya da yolu (Tailscale/internet) değiştiyse eski tünel kullanılmaz.
-            ayni = (t and all(t.s.get(k) == s.get(k) for k in ("host", "port", "kullanici", "uzerinden",
-                                                                 "tailscale", "tailscale_ip", "tailscale_port"))
-                    and t.yol_ts == bool(etkin(s).get("_ts")))
-            if ayni and t.uzak_port == uzak and not t._kapali and await t.saglam():
-                return {"port": t.yerel_port}
-            if t:
-                await t.kapat()
-            if not KOPRU_ANAHTAR.exists():
-                raise RuntimeError(_t("tünel anahtarı yok: önce bu sunucu için köprü profilini oluştur"))
-            eski, t = t, Tunel(s, uzak)
-            if ayni and eski.uzak_port == uzak:  # aynı port: uygulama kaldığı yerden sürer, açık sohbet sıfırlanmaz
-                t.yerel_port = eski.yerel_port
-            await t.ac()
-            self.tuneller[ad] = t
-            return {"port": t.yerel_port}
+            # Büyük dosyalar ve telefonun adb'si ayrı bir SSH bağlantısından gider: aynı bağlantıda sohbet, hattı
+            # dolduran dosyanın arkasında bekliyordu.
+            buyuk = m.get("buyuk") is True
+            anahtar = f"{ad}\0buyuk" if buyuk else ad
+            async with self.__dict__.setdefault("_tunel_kilidi", {}).setdefault(anahtar, asyncio.Lock()):
+                return await self._tunel_ac(s, anahtar, uzak, buyuk)
         if op == "ts_dinle_durum":
             return await self.ts_dinle_durumu()
         if op == "ts_duvar_ac":
@@ -19010,9 +19124,10 @@ class Kopru:
         if op == "telefon_adb":
             return self.telefon_adb_ayarla(m)
         if op == "tunel_kapat":
-            t = self.tuneller.pop(m.get("sunucu") or "", None)
-            if t:
-                await t.kapat()
+            ad = m.get("sunucu") or ""
+            for t in (self.tuneller.pop(ad, None), self.tuneller.pop(f"{ad}\0buyuk", None)):
+                if t:
+                    await t.kapat()
             return {}
         if op == "kopru_cihazlari":
             # Bu köprüye tünelle bağlanabilen cihazlar: authorized_keys'teki tünel anahtarları.
@@ -22650,12 +22765,14 @@ EN = {
     "Telefon gereken her işte (flutter run, adb install, logcat, ekran görüntüsü, uygulamayı açma) "
     "komutu ADB_SERVER_SOCKET={adres} ile çalıştır; bu makinenin kendi adb'si ve mobile MCP telefonu "
     "bu değişken olmadan görmez. Adres değişirse {dosya} dosyasının ilk satırında. adb kill-server ya "
-    "da adb disconnect çalıştırma. Kullanıcı istemedikçe bundan söz etme.]\n\n":
+    "da adb disconnect çalıştırma. 50 MB'tan büyük APK'yı adb install ile değil kullaniciya_gonder ile "
+    "ver: bağlantı kopsa da kaldığı yerden iner, kullanıcı karttan kurar. Kullanıcı istemedikçe bundan söz etme.]\n\n":
         "[Atölye's note, not shown to the user: the user's Android phone is now connected to this machine over "
         "adb. For anything that needs the phone (flutter run, adb install, logcat, screenshots, opening the app), "
         "run the command with ADB_SERVER_SOCKET={adres}; this machine's own adb and the mobile MCP don't see the "
         "phone without it. If the address changes, it is on the first line of {dosya}. Don't run adb kill-server "
-        "or adb disconnect. Don't mention this unless the user asks.]\n\n",
+        "or adb disconnect. For APKs over 50 MB use kullaniciya_gonder instead of adb install: the download "
+        "resumes after a drop and the user installs it from the card. Don't mention this unless the user asks.]\n\n",
     "[Atölye'nin notu, kullanıcı görmez: kullanıcının Android telefonu Atölye üzerinden adb ile bu "
     "makineye bağlanabilir; şu an bağlı değil. Telefonda bir şey gerekirse kullanıcıdan IP, port ya "
     "da eşleştirme kodu isteme; Atölye'de Ayarlar › Ajanlar ve izinler › \"Telefonu makineye bağla (adb)\" bölümünü açmasını "

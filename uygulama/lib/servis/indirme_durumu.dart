@@ -1,6 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'indirme_iptali.dart';
+
+/// Dosyanın o anki adresi; her denemede yeniden sorulur.
+typedef DosyaAdresi = FutureOr<Uri> Function();
 
 enum IndirmeHali { yok, yarim, suruyor, indi }
 

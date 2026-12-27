@@ -90,7 +90,8 @@ Future<void> uzakMasaustunuAc(BuildContext context, Calisma c) async {
         baslik: secilen.$2,
         ayarlar: c.ayarlar,
         iste: (op, arg) => istemci().iste(op, arg),
-        dosyaAdresi: (yol) => istemci().dosyaAdresi(yol),
+        dosyaAdresi: (yol, boyut) =>
+            c.dosyaAdresi(yol, boyut: boyut, makineId: secilen.$1),
       ),
     ),
   );
@@ -158,7 +159,7 @@ class CanliMasaustu extends StatefulWidget {
   final UzakIstek iste;
 
   /// Köprünün teslim klasöründeki bir dosyanın indirme adresi.
-  final Uri Function(String yol)? dosyaAdresi;
+  final DosyaAdresi Function(String yol, int? boyut)? dosyaAdresi;
 
   @override
   State<CanliMasaustu> createState() => CanliMasaustuState();
@@ -946,14 +947,14 @@ class CanliMasaustuState extends State<CanliMasaustu>
         try {
           if (!Paylasim.destekleniyor) {
             await baskaUygulamadaAc(
-              () => adres(yol),
+              adres(yol, dosya.boyut),
               ad,
               anahtar: dosya.anahtar,
               boyut: dosya.boyut,
             );
             continue;
           }
-          inen = await Indirmeler.indir(dosya, () => adres(yol));
+          inen = await Indirmeler.indir(dosya, adres(yol, dosya.boyut));
         } finally {
           dosya.removeListener(dinle);
         }

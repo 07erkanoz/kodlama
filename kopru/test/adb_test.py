@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -18,6 +19,7 @@ os.environ.update(ATOLYE_EV=str(GECICI / "ev"), ATOLYE_KOK=str(GECICI / "kok"))
 spec = importlib.util.spec_from_file_location("atolye_kopru", Path(__file__).resolve().parent.parent / "atolye_kopru.py")
 k = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(k)
+ASIL_KANAL = k.AdbKanali
 
 # Gerçek telefondan (Android 17): adbd her adreste 42001'i dinliyor; ötekiler başka uygulamalar.
 PROC = """  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
@@ -52,6 +54,75 @@ class SahteAdb:
                 return 0, "Successfully paired", ""
             return 1, "", "error: protocol fault"
         return 0, "", ""
+
+
+async def kapatma_gecmez():
+    """Godot gibi araçların `adb kill-server`i telefonun adb'sine ulaşmaz; öteki istekler olduğu gibi gider."""
+    istekler, kopru = [], k.Kopru.__new__(k.Kopru)
+    kopru._adb_sunulan = None
+
+    async def adb_sunucu(r, w):
+        boy = await r.readexactly(4)
+        istekler.append(await r.readexactly(int(boy, 16)))
+        w.write(b"OKAY" + await r.read(100000))
+        await w.drain()
+        w.close()
+    ev = Path(tempfile.mkdtemp(prefix="atolye-adbk-"))
+    asil_ev, asil_soket, k.EV, k.ADB_SOKETI = k.EV, k.ADB_SOKETI, ev, ev / "adb.sock"
+    ss = await asyncio.start_unix_server(adb_sunucu, str(k.ADB_SOKETI))
+
+    async def karsila(ws):
+        await kopru.adb_kanali_sun(ws, json.loads(await ws.recv()))
+    async with k.serve(karsila, "127.0.0.1", 0, create_connection=k.Hat) as s:
+        kanal = ASIL_KANAL("127.0.0.1", s.sockets[0].getsockname()[1], "t", "Telefon")
+        await kanal.ac()
+
+        async def sor(istek: bytes, ek: bytes = b""):
+            r, w = await asyncio.open_connection("127.0.0.1", kanal.port)
+            w.write(b"%04x" % len(istek) + istek + ek)
+            y = await asyncio.wait_for(r.read(4), 5)
+            w.close()
+            return y
+        for _ in range(3):
+            assert await sor(b"host:kill") == b"OKAY"
+        assert await sor(b"host:disconnect:127.0.0.1:5555") == b"OKAY"
+        assert not istekler, istekler
+        assert await sor(b"host:devices", b"x") == b"OKAY" and istekler == [b"host:devices"]
+        # makinedeki köprü eskiyse (süzmüyorsa) telefon süzer
+        asil, k.adb_yasak = k.adb_yasak, lambda b: None
+        assert await sor(b"host:version", b"x") == b"OKAY" and len(istekler) == 2
+        k.adb_yasak = asil
+        await kanal.kapat()
+
+    # eski köprü isteği iki parçada iletse de telefon tanır
+    async def eski_kopru(ws):
+        await ws.recv()
+        await ws.send('{"sonuc": {"port": 1}}')
+        await ws.send('{"ac": 7}')
+        for p in (b"0009", b"host:", b"kill"):
+            await ws.send(b"\0\0\0\7" + p)
+        yanit.set_result(await ws.recv())
+        await ws.wait_closed()
+    yanit = asyncio.get_running_loop().create_future()
+    async with k.serve(eski_kopru, "127.0.0.1", 0) as s:
+        kanal = ASIL_KANAL("127.0.0.1", s.sockets[0].getsockname()[1], "t", "Telefon")
+        await kanal.ac()
+        assert await asyncio.wait_for(yanit, 5) == b"\0\0\0\7OKAY" and len(istekler) == 2
+        await kanal.kapat()
+    ss.close()
+
+    # hangi port adbd: selama STLS diyen
+    async def adbd(r, w):
+        await r.readexactly(24)
+        w.write(b"STLS" + b"\0" * 20)
+
+    async def baska(r, w):
+        await r.read(1)
+        w.write(b"HTTP/1.1 400")
+    for islev, beklenen in ((adbd, True), (baska, False)):
+        async with await asyncio.start_server(islev, "127.0.0.1", 0) as s:
+            assert await k.adbd_mi(s.sockets[0].getsockname()[1]) is beklenen
+    k.EV, k.ADB_SOKETI = asil_ev, asil_soket
 
 
 async def ana():
@@ -127,6 +198,7 @@ async def ana():
     assert len(acilan) == 2 and not acilan[0].acik
     d = await kopru.adb_islem("adb_paylas", {"acik": False})
     assert d["paylasim"] is None and not acilan[1].acik
+    await kapatma_gecmez()
     print("tamam")
 
 

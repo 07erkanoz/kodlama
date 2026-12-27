@@ -12,7 +12,7 @@ import 'indirme.dart';
 /// uygulamanın önbelleğine iner (inmişse yeniden inmez), sonra sistemin
 /// "birlikte aç" ya da paylaş penceresiyle verilir.
 Future<File> _indir(
-  Uri Function() adres,
+  DosyaAdresi adres,
   String ad,
   String anahtar,
   int? boyut,
@@ -25,7 +25,7 @@ Future<File> _indir(
 );
 
 Future<void> baskaUygulamadaAc(
-  Uri Function() adres,
+  DosyaAdresi adres,
   String ad, {
   required String anahtar,
   int? boyut,
@@ -48,7 +48,7 @@ Future<void> baskaUygulamadaAc(
 }
 
 Future<void> paylas(
-  Uri Function() adres,
+  DosyaAdresi adres,
   String ad, {
   required String anahtar,
   int? boyut,

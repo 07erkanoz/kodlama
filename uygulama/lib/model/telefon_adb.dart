@@ -162,7 +162,7 @@ class TelefonAdb extends ChangeNotifier {
     final h = hedef;
     if (h == null) return;
     _adim('paylas');
-    final y = await c.makineYolu(h);
+    final y = await c.makineYolu(h, buyuk: true);
     durum = await c.yereldeIste('adb_paylas', {
       'acik': true,
       'hedef': {'host': y.host, 'port': y.port, 'token': y.token},

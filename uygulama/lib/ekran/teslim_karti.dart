@@ -102,7 +102,10 @@ class _TeslimKartiState extends State<TeslimKarti> {
     });
     try {
       await Termux.apkKur(
-        await Indirmeler.indir(_inen, widget.calisma.dosyaAdresi(o.yol!)),
+        await Indirmeler.indir(
+          _inen,
+          widget.calisma.dosyaAdresi(o.yol!, boyut: o.boyut),
+        ),
       );
     } on IndirmeIptal {
       // kullanıcı durdurdu: hata yazılmaz
@@ -141,7 +144,9 @@ class _TeslimKartiState extends State<TeslimKarti> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final r = t.colorScheme;
-    final adres = o.yol == null ? null : widget.calisma.dosyaAdresi(o.yol!);
+    final adres = o.yol == null
+        ? null
+        : widget.calisma.dosyaAdresi(o.yol!, boyut: o.boyut);
     final suruyor = _inen.hal == IndirmeHali.suruyor;
     final yarim = _inen.hal == IndirmeHali.yarim;
     final mesgul = _calisiyor || suruyor;

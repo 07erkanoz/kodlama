@@ -43,8 +43,10 @@ class SahteCalisma extends Calisma {
   final istekler = <String>[];
 
   @override
-  Future<({String host, int port, String token})> makineYolu(String id) async =>
-      (host: '127.0.0.1', port: 5000, token: 't');
+  Future<({String host, int port, String token})> makineYolu(
+    String id, {
+    bool buyuk = false,
+  }) async => (host: '127.0.0.1', port: 5000, token: 't');
 
   @override
   Future<Map<String, dynamic>> yereldeIste(
