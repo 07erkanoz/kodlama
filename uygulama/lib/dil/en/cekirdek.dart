@@ -33,8 +33,6 @@ const Map<String, String> enCekirdek = {
   'Önceki': 'Earlier',
   'Asistan': 'Assistant',
   'Ayarlar · GitHub · SSH': 'Settings · GitHub · SSH',
-  'Üs: bütün makinelerde çalışan ajanlar':
-      'Base: agents running on all machines',
   'Yenile': 'Refresh',
   'Oturum silinsin mi?': 'Delete session?',
   '"{baslik}" listeden ve Atölye kaydından silinir. Klasördeki dosyalara dokunulmaz.': '"{baslik}" is removed from the list and from Atölye\'s records. Files in the folder are left untouched.',

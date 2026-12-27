@@ -130,6 +130,10 @@ class Ayarlar {
   double get sohbetYazisi => _p.getDouble('sohbetYazisi') ?? 1;
   set sohbetYazisi(double v) => _p.setDouble('sohbetYazisi', v);
 
+  /// Çalışma alanının animasyonu: agac, fabrika, ebru, sehir ya da akis.
+  String get sahne => _p.getString('sahne') ?? 'agac';
+  set sahne(String v) => _p.setString('sahne', v);
+
   String get tema => _p.getString('tema') ?? 'sistem';
   set tema(String v) => _p.setString('tema', v);
 

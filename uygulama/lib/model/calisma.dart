@@ -1728,6 +1728,11 @@ class Calisma extends ChangeNotifier {
     notifyListeners();
   }
 
+  void sahneDegistir(String ad) {
+    ayarlar.sahne = ad;
+    notifyListeners();
+  }
+
   void temaDegistir(ThemeModeSecimi t) {
     ayarlar.tema = t.name;
     notifyListeners();
@@ -2122,6 +2127,18 @@ class Calisma extends ChangeNotifier {
         : arkaMakineler[mid]?.istemci ?? istemci;
     await hedef.iste('onay', {'oturum': oturum, 'rid': rid, 'karar': karar});
   }
+
+  KopruIstemci _isKoprusu(String makine) => makine == etkinMakine
+      ? istemci
+      : arkaMakineler[makine]?.istemci ?? istemci;
+
+  /// Sohbeti açmadan ona yazar (iş panosu).
+  Future<void> iseYaz(String makine, String oturum, String metin) => _isKoprusu(
+    makine,
+  ).mesajGonder({'oturum': oturum, 'metin': metin, 'ekler': const <String>[]});
+
+  Future<void> isiDurdur(String makine, String oturum) =>
+      _isKoprusu(makine).iste('durdur', {'oturum': oturum});
 
   /// Başka bir makinedeki sohbeti açar: o makine etkin olur.
   Future<void> makinedeAc(String makine, Map<String, dynamic> ozet) async {

@@ -121,7 +121,7 @@ void main() {
     inner *= 0.85 + 0.30 * lvl + 0.15 * (1.0 - idle);
     inner *= 0.8 + 0.2 * smoothstep(0.0, 1.0, 1.0 - idle);
 
-    float a = smoothstep(px, -px, sd);
+    float a = 1.0 - smoothstep(-px, px, sd);
     col = mix(col, inner, a);
     orbA = a;
   }

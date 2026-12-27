@@ -196,6 +196,7 @@ class WidgetAkisi {
               gosterilen: sayfa ? _tamamla : null,
             ),
             'etkinlik': s.etkinlik?.metin,
+            if (sayfa) 'simdi': simdi(s),
             'yukleniyor': s.yukleniyor && s.ogeler.isEmpty,
             if (s.yuklemeHatasi != null && s.ogeler.isEmpty) 'hata': true,
             if (onaylar[id]?.firstOrNull case final e?)
@@ -216,7 +217,8 @@ class WidgetAkisi {
 
   /// Sohbetin son adımları, eskiden yeniye: t (tür), m (metin), e (sağdaki
   /// kısa ek: değişen satır sayısı, "hata"). [tam]: yazılar paragraflarıyla,
-  /// kesilmeden (Launcher sayfası).
+  /// kesilmeden (Launcher sayfası); orada adımlar değil, yalnız mesajlar,
+  /// düşünceler, hatalar ve dosyalar gider.
   static List<Map<String, dynamic>> satirlar(
     Sohbet s, {
     bool tam = false,
@@ -254,10 +256,14 @@ class WidgetAkisi {
         case MetinOge(:final metin):
           // Akarken yeni yazılan görünsün diye son paragraf.
           ekle('metin', yazi(o.akiyor && !tam ? _sonParagraf(metin) : metin));
+        case DusunceOge(:final metin) when tam:
+          if (metin.trim().isNotEmpty) ekle('dusunce', yazi(metin));
         case DusunceOge(akiyor: true):
           ekle('dusunce', tx('Düşünüyor'));
+        case AracOge() || PlanOge() || IncelemeOge() when tam:
+          break; // ne yapıldığını `simdi` söyler
         case AracOge():
-          final (tur, metin) = _arac(o);
+          final (tur, metin) = aracOzeti(o);
           ekle(tur, metin, o.hata ? tx('hata') : _degisen(o));
         case TeslimOge(:final ad):
           ekle('dosya', ad);
@@ -280,7 +286,31 @@ class WidgetAkisi {
     return l.reversed.toList();
   }
 
-  static (String, String) _arac(AracOge o) {
+  /// O anda yapılan işin türü (Launcher'daki animasyon): oku, yaz, komut, ara,
+  /// web, plan, arac, metin (yanıt yazıyor), dusunce; çalışmıyorsa boş.
+  static String simdi(Sohbet s) {
+    if (!s.calisiyor) return '';
+    for (final o in s.ogeler.reversed) {
+      switch (o) {
+        case MetinOge():
+          return o.akiyor ? 'metin' : 'dusunce';
+        case AracOge():
+          final (tur, _) = aracOzeti(o);
+          return tur == 'ajan' ? 'arac' : tur;
+        case PlanOge():
+          return 'plan';
+        case IncelemeOge():
+          return 'arac';
+        case KullaniciOge() || DusunceOge():
+          return 'dusunce';
+        default:
+      }
+    }
+    return 'dusunce';
+  }
+
+  /// Araç adımının türü ve kısa metni (komut, oku, yaz, ara, web, plan…).
+  static (String, String) aracOzeti(AracOge o) {
     final ozet = _kisa(o.ozet.replaceFirst(_klasoreGec, ''), 160);
     final ad = o.ozet.trimRight().split(RegExp(r'[/\\]')).last;
     if (o.altAjan) return ('ajan', ozet.isEmpty ? tx('Alt ajan') : ozet);

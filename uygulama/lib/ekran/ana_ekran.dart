@@ -334,7 +334,7 @@ AppBar _ustCubukIci(
               builder: (_) => CalismaAlani(calisma: c, sohbet: s),
             ),
           ),
-          icon: const Icon(Icons.view_in_ar_rounded),
+          icon: const Icon(Icons.smart_toy_outlined),
         ),
       if (s != null && dosyalar == _DosyaDugmesi.cekmece)
         Builder(

@@ -94,8 +94,10 @@ flutter:
     - assets/kurulum/
     - assets/ikon/ikon.png
     - assets/ses/silero_vad.onnx
+    - assets/sahne/
   shaders:
     - shaders/yanki_kure.frag
+    - shaders/foto_sahne.frag
 
   # To add assets to your application, add an assets section, like this:
   # assets:

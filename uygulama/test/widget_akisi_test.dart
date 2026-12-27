@@ -79,6 +79,34 @@ void main() {
     expect((WidgetAkisi.satirlar(s).last['m'] as String).length, 401);
   });
 
+  test('Launcher sayfası: adımlar yok, düşünceler tam, o anki iş ayrı', () {
+    expect(WidgetAkisi.simdi(s), '');
+    s.isle({'ev': 'durum', 'durum': 'calisiyor'});
+    s.isle({'ev': 'kullanici', 'metin': 'Düzelt'});
+    expect(WidgetAkisi.simdi(s), 'dusunce');
+    s.isle({'ev': 'dusunce', 'metin': 'Önce **dosyaya** bakayım.\n\nSonra.'});
+    for (var i = 0; i < 80; i++) {
+      s.isle({
+        'ev': 'arac',
+        'aid': 'k$i',
+        'ad': i.isEven ? 'Read' : 'Bash',
+        'ozet': i.isEven ? '/p/a.dart' : 'make',
+        'girdi': '{}',
+      });
+      expect(WidgetAkisi.simdi(s), i.isEven ? 'oku' : 'komut');
+    }
+    s.isle({'ev': 'parca', 'metin': 'Oldu'});
+    expect(WidgetAkisi.simdi(s), 'metin');
+    s.isle({'ev': 'metin', 'metin': 'Oldu.'});
+    final l = WidgetAkisi.satirlar(s, tam: true);
+    expect([for (final x in l) x['t']], ['sen', 'dusunce', 'metin']);
+    expect(l[1]['m'], 'Önce **dosyaya** bakayım.\n\nSonra.');
+    // Ana ekran widget'ı adımları göstermeyi sürdürür.
+    expect(WidgetAkisi.satirlar(s).any((x) => x['t'] == 'komut'), isTrue);
+    s.isle({'ev': 'durum', 'durum': 'bosta'});
+    expect(WidgetAkisi.simdi(s), '');
+  });
+
   test('Launcher sayfasına giden yazının toplamı sınırlı, en yenisi tam', () {
     for (var i = 0; i < 40; i++) {
       s.isle({'ev': 'kullanici', 'metin': '$i ${'x' * 5000}'});

@@ -7,6 +7,7 @@ import '../model/calisma.dart';
 import '../model/kota.dart';
 import '../servis/kopru_istemci.dart';
 import 'calisma_alani.dart';
+import 'is_panosu.dart';
 import 'ayarlar_ekrani.dart';
 import 'kullanim_ekrani.dart';
 import 'oturum_arama.dart';
@@ -563,7 +564,19 @@ class _OturumListesiState extends State<OturumListesi> {
                         icon: const Icon(Icons.settings_outlined, size: 20),
                       ),
                       IconButton(
-                        tooltip: tx('Üs: bütün makinelerde çalışan ajanlar'),
+                        tooltip: tx('İş panosu'),
+                        onPressed: () {
+                          secildi?.call();
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => IsPanosu(calisma: c),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.view_list_rounded, size: 20),
+                      ),
+                      IconButton(
+                        tooltip: tx('Çalışma alanı: ajanları canlı izle'),
                         onPressed: () {
                           secildi?.call();
                           Navigator.of(context).push(
@@ -572,7 +585,7 @@ class _OturumListesiState extends State<OturumListesi> {
                             ),
                           );
                         },
-                        icon: const Icon(Icons.public_rounded, size: 20),
+                        icon: const Icon(Icons.smart_toy_outlined, size: 20),
                       ),
                       IconButton(
                         tooltip: tx('Yenile'),

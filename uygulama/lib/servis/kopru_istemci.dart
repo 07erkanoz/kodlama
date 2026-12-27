@@ -213,7 +213,25 @@ class KopruIstemci {
         if (son != null && s <= son) return; // zaten görüldü
         _sira = s;
       }
+      _onayTut(m);
       _olaylar.add(m);
+    }
+  }
+
+  /// [acikOnaylar] bağlantı boyunca güncel kalır: sonradan açılan bir ekran
+  /// bekleyen izinleri buradan doğru görür.
+  void _onayTut(Map<String, dynamic> m) {
+    final l = acikOnaylar;
+    if (l == null) return;
+    bool ayni(Map<String, dynamic> x) =>
+        x['rid'] == m['rid'] && x['oturum'] == m['oturum'];
+    switch (m['ev']) {
+      case 'onay' when m['rid'] != null:
+        if (!l.any(ayni)) l.add(m);
+      case 'onay_kapandi':
+        l.removeWhere(ayni);
+      case 'bitti':
+        l.removeWhere((x) => x['oturum'] == m['oturum']);
     }
   }
 

@@ -12,6 +12,7 @@ import '../arayuz/tam_ekran.dart';
 import '../arayuz/mesaj_kutusu.dart' show bicim;
 import '../arayuz/ortak.dart';
 import '../arayuz/pencere.dart';
+import '../arayuz/sahne/sahne_secimi.dart';
 import '../arayuz/ssh_hatasi.dart';
 import '../arayuz/yanki/yanki_paneli.dart';
 import '../model/calisma.dart';
@@ -868,6 +869,8 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
                           ),
                           const SizedBox(height: 16),
                           YaziBoyutuAyari(calisma: c),
+                          const SizedBox(height: 16),
+                          SahneAyari(calisma: c),
                           const SizedBox(height: 12),
                           ListenableBuilder(
                             listenable: c,
