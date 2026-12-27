@@ -2,7 +2,7 @@ package tr.com.lifeos.atolye
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
@@ -603,13 +603,15 @@ class EkranHizmeti : AccessibilityService() {
 }
 
 /** Dart'a "atolye/ekran" kanalı: köprünün telefon kontrolü istekleri buradan hizmete gider. */
-class EkranKanali(private val etkinlik: Activity, haberci: BinaryMessenger) {
+class EkranKanali(private val b: Context, haberci: BinaryMessenger, private val ac: (Intent) -> Unit) {
+    private val ana = Handler(Looper.getMainLooper())
+
     init {
         val kanal = MethodChannel(haberci, "atolye/ekran")
-        EkranHizmeti.durdurulunca = { etkinlik.runOnUiThread { kanal.invokeMethod("durdur", null) } }
+        EkranHizmeti.durdurulunca = { ana.post { kanal.invokeMethod("durdur", null) } }
         AdbEsleme.kanal = kanal
         kanal.setMethodCallHandler { call, result ->
-            fun bitir(deger: Any?, hata: String?) = etkinlik.runOnUiThread {
+            fun bitir(deger: Any?, hata: String?) = ana.post {
                 if (hata != null) result.error("ekran", hata, null) else result.success(deger)
             }
             if (call.method == "durum") {
@@ -617,39 +619,39 @@ class EkranKanali(private val etkinlik: Activity, haberci: BinaryMessenger) {
                 return@setMethodCallHandler
             }
             if (call.method == "ayarAc") {
-                etkinlik.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                ac(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 result.success(true)
                 return@setMethodCallHandler
             }
             when (call.method) {
                 "adbEslemeBasla" -> {
-                    val acildi = try { AdbEsleme.basla(etkinlik) } catch (_: Exception) { false }
+                    val acildi = try { AdbEsleme.basla(Motor.etkinlik ?: b) } catch (_: Exception) { false }
                     // Geliştirici seçenekleri kapalı: "Yapı numarası"nın olduğu sayfa açılır.
                     if (!acildi) try {
-                        etkinlik.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        ac(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     } catch (_: Exception) {}
                     result.success(acildi)
                     return@setMethodCallHandler
                 }
                 "adbEslemeSonuc" -> {
-                    AdbEsleme.sonuc(etkinlik.applicationContext, call.argument<Boolean>("tamam") == true,
+                    AdbEsleme.sonuc(b, call.argument<Boolean>("tamam") == true,
                         call.argument<String>("metin") ?: "")
                     result.success(true)
                     return@setMethodCallHandler
                 }
                 "adbEslemeVazgec" -> {
-                    AdbEsleme.vazgec(etkinlik.applicationContext)
+                    AdbEsleme.vazgec(b)
                     result.success(true)
                     return@setMethodCallHandler
                 }
                 "kablosuzHataAyiklama" -> {
-                    result.success(AdbEsleme.kablosuzAc(etkinlik.applicationContext, call.argument<Boolean>("ac") == true))
+                    result.success(AdbEsleme.kablosuzAc(b, call.argument<Boolean>("ac") == true))
                     return@setMethodCallHandler
                 }
             }
             val h = EkranHizmeti.etkin
             if (h == null) {
-                result.error("ekran", Dil.m(etkinlik, "Atölye'nin erişilebilirlik hizmeti kapalı: telefonda Ayarlar > " +
+                result.error("ekran", Dil.m(b, "Atölye'nin erişilebilirlik hizmeti kapalı: telefonda Ayarlar > " +
                     "Erişilebilirlik > Atölye telefon kontrolü'nü aç", "Atölye's accessibility service is off: on the " +
                     "phone, turn on Settings > Accessibility > Atölye phone control"), null)
                 return@setMethodCallHandler
@@ -660,7 +662,7 @@ class EkranKanali(private val etkinlik: Activity, haberci: BinaryMessenger) {
                 return@setMethodCallHandler
             }
             if (EkranHizmeti.durduruldu) {
-                result.error("ekran", EkranHizmeti.DURDU + Dil.m(etkinlik, "Kullanıcı telefon kontrolünü durdurdu", "The user stopped phone control"), null)
+                result.error("ekran", EkranHizmeti.DURDU + Dil.m(b, "Kullanıcı telefon kontrolünü durdurdu", "The user stopped phone control"), null)
                 return@setMethodCallHandler
             }
             h.seritGoster()

@@ -32,6 +32,10 @@ abstract final class Bildirim {
     }
   }
 
+  /// Atölye'nin ekranı açık mı; launcher sayfası motoru ekransız başlatır.
+  static Future<bool> ekranVar() async =>
+      await _cagir<bool>('ekranVar') ?? true;
+
   static Future<bool> izinVar() async => await _cagir<bool>('izinVar') ?? false;
 
   /// Android mikrofon izni (verildiyse sormaz); yalnız Android'de sorulur.

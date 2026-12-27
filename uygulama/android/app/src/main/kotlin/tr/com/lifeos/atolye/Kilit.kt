@@ -7,6 +7,7 @@ import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.SystemClock
 import android.view.WindowManager
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -28,7 +29,11 @@ object Kilit {
 
     fun kullanilabilir(b: Context): Boolean = b.getSystemService(KeyguardManager::class.java).isDeviceSecure
 
-    fun dogrula(e: Activity, neden: String, parmak: Boolean = parmakIzi(e), sonuc: (Boolean) -> Unit) {
+    fun dogrula(e: Activity, neden: String, parmak: Boolean = parmakIzi(e), bitti: (Boolean) -> Unit) {
+        val sonuc = { tamam: Boolean ->
+            if (tamam) sonDogrulama = SystemClock.elapsedRealtime()
+            bitti(tamam)
+        }
         // Ekran kilidini kaldırmak zaten PIN ister: kilitsiz telefonda kullanıcı uygulamanın dışında kalmasın.
         if (!kullanilabilir(e)) return sonuc(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -58,15 +63,28 @@ object Kilit {
         return true
     }
 
-    fun kanal(e: Activity, haberci: BinaryMessenger) =
+    /** Son doğrulamanın anı: launcher sayfasından verilen her izinde yeniden sorulmasın. */
+    private var sonDogrulama = 0L
+
+    /** Launcher sayfasından gelen iş için kilit sorulmalı mı; süre uygulamanınkiyle aynı. */
+    fun gerek(b: Context): Boolean {
+        if (!acik(b)) return false
+        val dakika = b.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE).getLong("flutter.kilitDakika", 5)
+        return sonDogrulama == 0L || SystemClock.elapsedRealtime() - sonDogrulama > dakika * 60_000
+    }
+
+    fun kanal(b: Context, haberci: BinaryMessenger) =
         MethodChannel(haberci, "atolye/kilit").setMethodCallHandler { c, r ->
             when (c.method) {
-                "kullanilabilir" -> r.success(kullanilabilir(e))
+                "kullanilabilir" -> r.success(kullanilabilir(b))
                 "parmakIziSecilir" -> r.success(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
-                "dogrula" -> dogrula(e, c.argument<String>("neden") ?: "", c.argument<Boolean>("parmakIzi") ?: parmakIzi(e)) { r.success(it) }
+                "dogrula" -> Motor.etkinlik?.let { e ->
+                    dogrula(e, c.argument<String>("neden") ?: "", c.argument<Boolean>("parmakIzi") ?: parmakIzi(e)) { r.success(it) }
+                } ?: r.success(false)
                 "uyanik" -> {
-                    if (c.argument<Boolean>("acik") == true) e.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    else e.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    val w = Motor.etkinlik?.window
+                    if (c.argument<Boolean>("acik") == true) w?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else w?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     r.success(true)
                 }
                 else -> r.notImplemented()

@@ -5202,6 +5202,24 @@ class _CihazlarBolumuState extends State<_CihazlarBolumu> {
   void initState() {
     super.initState();
     _yap('cihaz_listesi');
+    if (widget.calisma.yetenek('komsu')) _komsuOku();
+  }
+
+  /// Makineler arası ajan mesajları: köprünün bilgisi (`komsu_bilgi`).
+  Map<String, dynamic>? _komsu;
+
+  Future<void> _komsuOku() async {
+    try {
+      final k = await widget.calisma.istemci.iste('komsu_bilgi');
+      if (mounted) setState(() => _komsu = k);
+    } catch (_) {} // satır görünmez
+  }
+
+  Future<void> _komsuAyarla(bool acik) async {
+    if (await _yap('komsu_ayar', {'acik': acik})) {
+      await _komsuOku();
+      widget.calisma.komsulariTazele();
+    }
   }
 
   Future<bool> _yap(String op, [Map<String, dynamic> arg = const {}]) async {
@@ -5294,6 +5312,8 @@ class _CihazlarBolumuState extends State<_CihazlarBolumu> {
               subtitle: Text(
                 x['bu'] == true
                     ? tx('Bu cihaz')
+                    : x['tur'] == 'kopru'
+                    ? tx('Ajanları buradaki sohbetlere yazabilir')
                     : x['bagli'] == true
                     ? tx('Şu an bağlı')
                     : tx('Son görülme: {z}', {
@@ -5306,6 +5326,15 @@ class _CihazlarBolumuState extends State<_CihazlarBolumu> {
                       onPressed: () => _kaldir(x),
                       child: Text(tx('Kaldır')),
                     ),
+            ),
+          if (_komsu case final k?)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.forum_outlined),
+              title: Text(tx('Ajanlar makineler arasında yazışsın')),
+              subtitle: Text(_komsuAciklama(k)),
+              value: k['acik'] == true,
+              onChanged: _komsuAyarla,
             ),
           for (final x in l('engelli'))
             ListTile(
@@ -5328,6 +5357,27 @@ class _CihazlarBolumuState extends State<_CihazlarBolumu> {
       ),
     );
   }
+}
+
+String _komsuAciklama(Map<String, dynamic> k) {
+  final adlar = [
+    for (final x in (k['komsular'] as List?) ?? const []) '${(x as Map)['ad']}',
+  ].join(', ');
+  final n = (k['bekleyen'] as num?)?.toInt() ?? 0;
+  if (k['acik'] != true) {
+    return tx('Kapalı: bu makinenin sohbetleri öteki makinelere görünmez.');
+  }
+  return [
+    adlar.isEmpty
+        ? tx(
+            'Bir ajan öteki makinelerindeki sohbetleri arayıp o ajana sorabilir. '
+            'Uygulama iki makineye de bağlanınca kendiliğinden tanışırlar.',
+          )
+        : tx('Buradaki ajanlar şu makinelerdeki sohbetlere ulaşır: {l}.', {
+            'l': adlar,
+          }),
+    if (n > 0) tx('{n} mesaj sırada bekliyor.', {'n': n}),
+  ].join(' ');
 }
 
 /// Plan akışı: isteğe bağlı, varsayılanı kapalı. Kapalıyken plan kipi eskisi

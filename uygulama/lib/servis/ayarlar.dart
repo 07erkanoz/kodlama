@@ -29,6 +29,12 @@ class Ayarlar {
 
   set token(String v) => _p.setString('token', v);
 
+  /// Köprüden yanıtı gelmeyen son mesajların kimlikleri (KopruIstemci yazar).
+  String? get ulasmayanMesajlar => _p.getString('ulasmayanMesajlar');
+  set ulasmayanMesajlar(String? v) => v == null
+      ? _p.remove('ulasmayanMesajlar')
+      : _p.setString('ulasmayanMesajlar', v);
+
   /// Yazma kutusundaki "/" hazır istemleri.
   List<Istem> get istemler => istemleriCoz(_p.getString('istemler'));
   set istemler(List<Istem> v) => _p.setString('istemler', istemleriYaz(v));
@@ -168,7 +174,7 @@ class Ayarlar {
 
   bool get yanki => _p.getBool('yanki') ?? false;
   set yanki(bool v) => _p.setBool('yanki', v);
-  String get yankiIsci => _p.getString('yankiIsci') ?? 'claude';
+  String get yankiIsci => _p.getString('yankiIsci') ?? 'codex';
   set yankiIsci(String v) => _p.setString('yankiIsci', v);
   String? get yankiClaudeModel => _bos(_p.getString('yankiClaudeModel'));
   set yankiClaudeModel(String? v) => _p.setString('yankiClaudeModel', v ?? '');
@@ -291,6 +297,19 @@ class Ayarlar {
   set kilitParmakIzi(bool v) => _p.setBool('kilitParmakIzi', v);
 
   /// Arka planda kaç dakika kalınca kilitlensin (0: hemen).
+  /// LifeOS Launcher sayfasında seçilen sohbet.
+  String? get launcherOturum => _bos(_p.getString('launcherOturum'));
+  set launcherOturum(String? v) => _p.setString('launcherOturum', v ?? '');
+
+  /// İşi yapan her ajanın son seçilen modeli ve düşünme gücü.
+  (String?, String?) yankiSonModel(String ajan) {
+    final l = _p.getStringList('yankiSon_$ajan');
+    return l == null || l.length != 2 ? (null, null) : (_bos(l[0]), _bos(l[1]));
+  }
+
+  void yankiSonModelYaz(String ajan, String? model, String? effort) =>
+      _p.setStringList('yankiSon_$ajan', [model ?? '', effort ?? '']);
+
   int get kilitDakika => _p.getInt('kilitDakika') ?? 5;
   set kilitDakika(int v) => _p.setInt('kilitDakika', v);
 

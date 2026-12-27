@@ -2,9 +2,12 @@ package tr.com.lifeos.atolye
 
 import android.app.Activity
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.DragEvent
@@ -20,7 +23,8 @@ import java.io.File
  * paylaşan uygulamanın izniyle kısa süre okunabilir), Dart'a yolları verilir;
  * Dart onları seçilen oturuma ek olarak yükler.
  */
-class Paylasim(private val etkinlik: Activity, haberci: BinaryMessenger) {
+class Paylasim(private val b: Context, haberci: BinaryMessenger) {
+    private val ana = Handler(Looper.getMainLooper())
     private val kanal = MethodChannel(haberci, "atolye/paylas")
     private var hazir: Map<String, Any?>? = null
     private var isleniyor = false
@@ -54,7 +58,7 @@ class Paylasim(private val etkinlik: Activity, haberci: BinaryMessenger) {
                         } catch (e: Exception) {
                             e.message ?: e.javaClass.simpleName
                         }
-                        etkinlik.runOnUiThread {
+                        ana.post {
                             if (hata == null) result.success(null) else result.error("indirilenler", hata, null)
                         }
                     }.start()
@@ -69,7 +73,7 @@ class Paylasim(private val etkinlik: Activity, haberci: BinaryMessenger) {
         if (Build.VERSION.SDK_INT < 29) throw UnsupportedOperationException("Android 10+")
         val tur = MimeTypeMap.getSingleton()
             .getMimeTypeFromExtension(ad.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
-        val cozucu = etkinlik.contentResolver
+        val cozucu = b.contentResolver
         val adres = cozucu.insert(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
             ContentValues().apply {
@@ -89,14 +93,14 @@ class Paylasim(private val etkinlik: Activity, haberci: BinaryMessenger) {
     }
 
     /** Bölünmüş ekranda başka uygulamadan sürüklenip Atölye'nin üstüne bırakılan dosyalar. */
-    fun birakmayiDinle() {
+    fun birakmayiDinle(etkinlik: Activity) {
         etkinlik.findViewById<View>(android.R.id.content)?.setOnDragListener { _, e ->
-            if (e.action == DragEvent.ACTION_DROP) birakildi(e)
+            if (e.action == DragEvent.ACTION_DROP) birakildi(etkinlik, e)
             true
         }
     }
 
-    private fun birakildi(e: DragEvent) {
+    private fun birakildi(etkinlik: Activity, e: DragEvent) {
         val izin = etkinlik.requestDragAndDropPermissions(e)
         val pano = e.clipData ?: return
         val ogeler = (0 until pano.itemCount).map { pano.getItemAt(it) }
@@ -104,7 +108,7 @@ class Paylasim(private val etkinlik: Activity, haberci: BinaryMessenger) {
         val metin = if (adresler.isEmpty()) ogeler.mapNotNull { it.text?.toString() }.joinToString("\n") else ""
         Thread {
             val dosyalar = kopyala(adresler)
-            etkinlik.runOnUiThread {
+            ana.post {
                 izin?.release()
                 kanal.invokeMethod("birakildi", mapOf("metin" to metin, "dosyalar" to dosyalar))
             }
@@ -124,18 +128,18 @@ class Paylasim(private val etkinlik: Activity, haberci: BinaryMessenger) {
         Thread {
             val dosyalar = kopyala(adresler)
             val sonuc = mapOf("metin" to metin, "dosyalar" to dosyalar)
-            etkinlik.runOnUiThread { teslim(sonuc) }
+            ana.post { teslim(sonuc) }
         }.start()
         return true
     }
 
     private fun teslim(sonuc: Map<String, Any?>) {
         isleniyor = false
-        val b = bekleyen
+        val sorulan = bekleyen
         when {
-            b != null -> {
+            sorulan != null -> {
                 bekleyen = null
-                b.success(sonuc)
+                sorulan.success(sonuc)
             }
             dartHazir -> kanal.invokeMethod("paylasildi", sonuc)
             else -> hazir = sonuc
@@ -161,7 +165,7 @@ class Paylasim(private val etkinlik: Activity, haberci: BinaryMessenger) {
     }
 
     private fun kopyala(adresler: List<Uri>): List<Map<String, Any?>> {
-        val klasor = File(etkinlik.cacheDir, "paylasim/${System.currentTimeMillis()}")
+        val klasor = File(b.cacheDir, "paylasim/${System.currentTimeMillis()}")
         klasor.mkdirs()
         val cikti = mutableListOf<Map<String, Any?>>()
         for ((i, adres) in adresler.withIndex()) {
@@ -171,7 +175,7 @@ class Paylasim(private val etkinlik: Activity, haberci: BinaryMessenger) {
                     .let { it ?: asil }.replace(Regex("[^\\w.\\-]"), "_")
                 val hedef = File(klasor, ad)
                 var boyut = 0L
-                etkinlik.contentResolver.openInputStream(adres)?.use { girdi ->
+                b.contentResolver.openInputStream(adres)?.use { girdi ->
                     hedef.outputStream().use { boyut = girdi.copyTo(it) }
                 } ?: continue
                 cikti.add(mapOf("ad" to ad, "asilAd" to asil, "yol" to hedef.absolutePath, "boyut" to boyut))
@@ -185,7 +189,7 @@ class Paylasim(private val etkinlik: Activity, haberci: BinaryMessenger) {
     private fun adiBul(adres: Uri): String? {
         if (adres.scheme == "file") return adres.lastPathSegment
         return try {
-            etkinlik.contentResolver.query(adres, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            b.contentResolver.query(adres, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { if (it.moveToFirst()) it.getString(0) else null }
         } catch (_: Exception) {
             null

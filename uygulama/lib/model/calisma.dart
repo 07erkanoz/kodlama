@@ -15,6 +15,7 @@ import '../servis/sohbet_onbellegi.dart';
 import '../servis/termux.dart';
 import '../servis/yerel_dosya.dart';
 import 'kurulum.dart';
+import 'komsuluk.dart';
 import 'makine.dart';
 import '../arayuz/pencere.dart' show tepsiDiliniAyarla;
 import 'sesli_konusma.dart';
@@ -41,6 +42,7 @@ class Calisma extends ChangeNotifier {
       ) {
     istemci.durum.addListener(_durumDegisti);
     _olayAbone = istemci.olaylar.listen(_olay);
+    addListener(() => komsuluk?.bak());
     // Telefon kontrolü şeridinde "Durdur": ekranı kullanan ajanlar durur, izinler
     // geri alınır (istemci değişse de o anki istemciye gider).
     EkranHizmeti.durdurulunca(() async {
@@ -191,7 +193,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.69.0';
+  static const gerekenKopruSurumu = '0.70.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -991,6 +993,10 @@ class Calisma extends ChangeNotifier {
   void _olay(Map<String, dynamic> e) {
     if (e['ev'] == 'cihaz_istek') {
       unawaited(_cihazIstegi(e));
+      return;
+    }
+    if (e['ev'] == 'komsu_tasi') {
+      unawaited(komsuluk?.tasi(istemci, e));
       return;
     }
     _olayAkisi.add(e);
@@ -1958,6 +1964,7 @@ class Calisma extends ChangeNotifier {
   @override
   void dispose() {
     _bitti = true;
+    if (_ana == null) komsuluk?.kapat();
     _toparlama?.cancel();
     _olayAbone?.cancel();
     _acikSohbetleriKapat();
@@ -2065,12 +2072,35 @@ class Calisma extends ChangeNotifier {
       arkaMakineler[e.key] = m;
       m.addListener(notifyListeners);
       _arkaAbone[e.key] = m.olaylar.listen(
-        (ev) => _arkaAkisi.add({...ev, 'makine': m.id}),
+        (ev) => ev['ev'] == 'komsu_tasi' && m.istemci != null
+            ? unawaited(komsuluk?.tasi(m.istemci!, ev))
+            : _arkaAkisi.add({...ev, 'makine': m.id}),
       );
       unawaited(m.baslat());
     }
     notifyListeners();
   }
+
+  /// Makineler arası ajan mesajları; ayar için açılan ikinci çalışmada yoktur.
+  late final Komsuluk? komsuluk = _ana != null
+      ? null
+      : Komsuluk(
+          () => [
+            if (baglanti == BaglantiDurumu.bagli && yetenek('komsu'))
+              (id: etkinMakine, ad: _komsuAdi(etkinMakine), istemci: istemci),
+            for (final m in arkaMakineler.values)
+              if (m.baglanti == BaglantiDurumu.bagli &&
+                  m.yetenekler.contains('komsu') &&
+                  m.istemci != null)
+                (id: m.id, ad: _komsuAdi(m.id), istemci: m.istemci!),
+          ],
+        );
+
+  /// Bir makinede ayarı değişti: öteki köprüler hemen öğrensin.
+  void komsulariTazele() => (_ana ?? this).komsuluk?.tazele();
+
+  /// Kullanıcının makineye verdiği ad; bu cihazınkini köprüsü bilir.
+  String? _komsuAdi(String id) => id == 'yerel' ? null : makineAdi(id);
 
   /// Bir sohbetin hangi makinede olduğu (etkin makine ya da arka plandaki biri).
   String? oturumunMakinesi(String oturum) {

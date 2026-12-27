@@ -18,7 +18,12 @@ import '../dil/dil.dart';
 /// - Uygulama ekranda değilken ajan onay isterse ya da işi biterse bildirim
 ///   gelir; dokununca o oturum açılır.
 class BildirimYoneticisi {
-  BildirimYoneticisi(this.c) {
+  /// [ekranda]: Atölye'nin ekranı var mı; motor launcher sayfası için ekransız
+  /// da açılır, bildirimler o zaman da gelsin.
+  BildirimYoneticisi(this.c, {bool ekranda = true})
+    : _onde =
+          ekranda ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed {
     _yasam = AppLifecycleListener(onStateChange: _yasamDegisti);
     c.addListener(_servisiGuncelle);
     c.kurulum.addListener(_servisiGuncelle);
@@ -48,7 +53,7 @@ class BildirimYoneticisi {
   late final AppLifecycleListener _yasam;
   StreamSubscription? _abone;
   StreamSubscription? _arkaAbone;
-  bool _onde = true;
+  bool _onde;
   bool _arkada = false;
   String _sonServis = '';
   final _gosterilen = <int>{};
@@ -119,6 +124,13 @@ class BildirimYoneticisi {
 
   // --- kalıcı "çalışıyor" bildirimi ve ön plan servisi
 
+  /// Servis yazılanla aynı görünse de yeniden bildirilir (konuşma açılamadı:
+  /// mikrofonu bıraksın).
+  void servisiYenile() {
+    _sonServis = '';
+    unawaited(_servisiGuncelle());
+  }
+
   Future<void> _servisiGuncelle() async {
     final calisanlar = [
       for (final o in c.oturumlar)
@@ -174,7 +186,7 @@ class BildirimYoneticisi {
     if (anahtar == _sonServis) return;
     final ilkKez = calisiyor && !_sonServis.startsWith('true');
     _sonServis = anahtar;
-    if (ilkKez && !c.ayarlar.bildirimIzniSoruldu) {
+    if (ilkKez && _onde && !c.ayarlar.bildirimIzniSoruldu) {
       // İlk kez bir iş başladı (kullanıcı ekranda): bildirim iznini bir kez sor.
       c.ayarlar.bildirimIzniSoruldu = true;
       await Bildirim.izinIste();

@@ -54,6 +54,19 @@ const Map<String, String> enAyarlar = {
   '{ad} silinsin mi?': 'Delete {ad}?',
   '{ajan} ayarlarından kaldırılır. Sunucunun kendisi ve dosyaları silinmez; istersen yeniden ekleyebilirsin.': 'It will be removed from {ajan}\'s settings. The server itself and its files aren\'t deleted; you can add it again anytime.',
   'Vazgeç': 'Cancel',
+  'Ajanlar makineler arasında yazışsın':
+      'Let agents message each other across machines',
+  'Ajanları buradaki sohbetlere yazabilir':
+      'Its agents can write to the chats here',
+  'Kapalı: bu makinenin sohbetleri öteki makinelere görünmez.':
+      'Off: this machine\'s chats are not visible to your other machines.',
+  'Bir ajan öteki makinelerindeki sohbetleri arayıp o ajana sorabilir. '
+          'Uygulama iki makineye de bağlanınca kendiliğinden tanışırlar.':
+      'An agent can search the chats on your other machines and ask the agent '
+      'there. They get to know each other once the app is connected to both.',
+  'Buradaki ajanlar şu makinelerdeki sohbetlere ulaşır: {l}.':
+      'Agents here can reach the chats on: {l}.',
+  '{n} mesaj sırada bekliyor.': '{n} messages waiting.',
   'Sil': 'Delete',
   '{ad} silindi.': '{ad} deleted.',
   'Silinemedi: {e}': 'Couldn\'t delete: {e}',
@@ -856,8 +869,7 @@ const Map<String, String> enAyarlar = {
   'Widget\'ın üstünde durur; ayarı ana ekrandan açar.':
       'Sits on the widget; opens its settings on the home screen.',
   'Yeni: Akış widget\'ı': 'New: Stream widget',
-  'Seçtiğin sohbetin son adımlarını canlı gösterir; widget\'tan hızlı komut gönderirsin.':
-      'Shows the latest steps of the chat you pick, live; send quick commands from the widget.',
+  'Seçtiğin sohbetin son adımlarını canlı gösterir; widget\'tan hızlı komut gönderirsin.': 'Shows the latest steps of the chat you pick, live; send quick commands from the widget.',
   '{ad} → Akış yap': '{ad} → make it Stream',
   'Akış widget\'ı ekle': 'Add the Stream widget',
   'Vurgu rengi': 'Accent color',

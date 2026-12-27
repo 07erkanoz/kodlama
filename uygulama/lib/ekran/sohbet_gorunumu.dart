@@ -1343,6 +1343,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                             icon: const Icon(Icons.schema_outlined),
                             onPressed: _diyagram,
                           ),
+                        araclar.bicim,
                         if (_sesVar)
                           ListenableBuilder(
                             listenable: s.ses,
@@ -1351,12 +1352,13 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                                   ? tx('Sesli konuşmayı bitir')
                                   : tx('Codex ile sesli konuş'),
                               isSelected: s.ses.acik,
-                              icon: const Icon(Icons.mic_none_rounded),
-                              selectedIcon: const Icon(Icons.mic_rounded),
+                              icon: const Icon(Icons.graphic_eq_rounded),
+                              selectedIcon: const Icon(
+                                Icons.graphic_eq_rounded,
+                              ),
                               onPressed: _sesDegistir,
                             ),
                           ),
-                        araclar.bicim,
                       ],
                     ),
                   ),

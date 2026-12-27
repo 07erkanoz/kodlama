@@ -363,23 +363,64 @@ class KopruIstemci {
 
   /// Yanıtı gelmeyen mesajlar (sohbet → içeriği ve kimliği). Yazma kutusuna
   /// dönen aynı metin yeniden gönderilirse aynı kimlikle gider: ilki aslında
-  /// ulaştıysa iş iki kez yapılmaz.
-  static final _ulasmayan = <String, (String, String)>{};
+  /// ulaştıysa iş iki kez yapılmaz. Uygulama kapanıp açılsa da bilinir
+  /// ([ulasmayaniSakla]); on dakika sonra aynı metin yeni bir mesajdır.
+  static final _ulasmayan = <String, (String, String, DateTime)>{};
+  static const _ulasmayanOmru = Duration(minutes: 10);
+  static void Function(String)? _ulasmayaniYaz;
   static final _rastgele = Random.secure();
+
+  /// Açılışta bir kez: önceki çalışmada yanıtı gelmeyen mesajlar ve bundan
+  /// sonrakilerin yazılacağı yer. Mesajın kendisi değil özeti saklanır.
+  static void ulasmayaniSakla(String? kayit, void Function(String) yaz) {
+    _ulasmayan.clear();
+    _ulasmayaniYaz = yaz;
+    try {
+      for (final e in (jsonDecode(kayit ?? '{}') as Map).entries) {
+        final v = e.value as List;
+        _ulasmayan['${e.key}'] = (
+          v[0] as String,
+          v[1] as String,
+          DateTime.fromMillisecondsSinceEpoch(v[2] as int),
+        );
+      }
+    } catch (_) {} // bozuk kayıt: boş say
+  }
+
+  static void _ulasmayanDegis(String oturum, (String, String)? mesaj) {
+    if (mesaj == null && !_ulasmayan.containsKey(oturum)) return;
+    final simdi = DateTime.now();
+    mesaj == null
+        ? _ulasmayan.remove(oturum)
+        : _ulasmayan[oturum] = (mesaj.$1, mesaj.$2, simdi);
+    _ulasmayan.removeWhere((_, x) => _eskidi(x.$3, simdi));
+    _ulasmayaniYaz?.call(
+      jsonEncode({
+        for (final e in _ulasmayan.entries)
+          e.key: [e.value.$1, e.value.$2, e.value.$3.millisecondsSinceEpoch],
+      }),
+    );
+  }
+
+  static bool _eskidi(DateTime an, DateTime simdi) =>
+      simdi.difference(an).abs() > _ulasmayanOmru;
 
   /// Sohbete mesaj gönderir. Bağlantı o sırada koptuysa yeniden kurulmasını
   /// bekler ve kendiliğinden bir daha dener.
   Future<void> mesajGonder(Map<String, dynamic> m) async {
     final oturum = '${m['oturum']}';
-    final icerik = jsonEncode(m);
+    final icerik = sha1.convert(utf8.encode(jsonEncode(m))).toString();
     final eski = _ulasmayan[oturum];
-    var yeniden = eski != null && eski.$1 == icerik;
+    var yeniden =
+        eski != null && eski.$1 == icerik && !_eskidi(eski.$3, DateTime.now());
     final kimlik = yeniden
         ? eski.$2
         : [
             for (var i = 0; i < 4; i++)
               _rastgele.nextInt(1 << 32).toRadixString(16).padLeft(8, '0'),
           ].join();
+    // Önce yazılır: uygulama yanıtı beklerken kapanabilir.
+    _ulasmayanDegis(oturum, (icerik, kimlik));
     for (var deneme = 1; ; deneme++) {
       try {
         await iste('gonder', {
@@ -387,14 +428,14 @@ class KopruIstemci {
           'mesaj': kimlik,
           if (yeniden) 'yeniden': true,
         });
-        _ulasmayan.remove(oturum);
+        _ulasmayanDegis(oturum, null);
         return;
       } on KopruHatasi catch (e) {
         if (!e.ulasmadi) {
-          _ulasmayan.remove(oturum);
+          _ulasmayanDegis(oturum, null);
           rethrow;
         }
-        _ulasmayan[oturum] = (icerik, kimlik);
+        _ulasmayanDegis(oturum, (icerik, kimlik));
         if (deneme >= 3 || !_mesajKimligi || !await _bagliOlunca()) rethrow;
         yeniden = true;
       }

@@ -28,4 +28,9 @@
     <style name="WidgetAyar" parent="@style/KomutPenceresi">
         <item name="android:backgroundDimAmount">0.15</item>
     </style>
+    <!-- Launcher sayfasından başlayan işlerin görünmez penceresi: sayfa olduğu gibi arkada durur. -->
+    <style name="LauncherPenceresi" parent="@style/KomutPenceresi">
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../arayuz/gemini_anahtari.dart';
 import '../arayuz/ortak.dart';
 import '../arayuz/tema.dart';
 import '../ekran/kullanim_ekrani.dart';
@@ -380,6 +381,12 @@ class WidgetYoneticisi {
         unawaited(
           g.push(MaterialPageRoute(builder: (_) => OturumArama(calisma: c))),
         );
+      case 'gemini':
+        // Launcher sayfasındaki "Gemini API anahtarı yok" satırı.
+        for (var i = 0; i < 80 && c.baglanti != BaglantiDurumu.bagli; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+        if (g.mounted) await geminiAnahtariGir(g.context, c);
       case 'masaustu':
         // Simgeye uzun basıp "Bilgisayarı kullan": bağlanınca doğrudan açılır.
         for (var i = 0; i < 80 && !uzakMasaustuVar(c); i++) {

@@ -92,6 +92,41 @@ void main() {
     },
   );
 
+  test(
+    'uygulama kapanıp açılınca da kimlik aynı; on dakika sonra yeni',
+    () async {
+      String? kayit;
+      KopruIstemci.ulasmayaniSakla(null, (v) => kayit = v);
+      addTearDown(() => KopruIstemci.ulasmayaniSakla(null, (_) {}));
+      kopru.kimlikBilir = false;
+      await istemci.baglan();
+      final ilk = istemci.mesajGonder(mesaj);
+      // Yanıt beklenirken kapansa bile yazılmış olur; metnin kendisi yazılmaz.
+      expect(kayit, isNot(contains('selam')));
+      expect(jsonDecode(kayit!), contains('o'));
+      await expectLater(ilk, throwsA(isA<KopruHatasi>()));
+      final beklerken = kayit!;
+      Future<void> acilis(String k) async {
+        KopruIstemci.ulasmayaniSakla(k, (v) => kayit = v);
+        while (istemci.durum.value != BaglantiDurumu.bagli) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        await istemci.mesajGonder(mesaj);
+      }
+
+      await acilis(beklerken);
+      expect(kopru.gelen[1]['mesaj'], kopru.gelen[0]['mesaj']);
+      expect(kopru.gelen[1]['yeniden'], isTrue);
+      expect(kayit, '{}');
+      final eski = (jsonDecode(beklerken) as Map)['o'] as List;
+      eski[2] = (eski[2] as int) - 11 * 60000;
+      await acilis(jsonEncode({'o': eski}));
+      expect(kopru.gelen[2]['mesaj'], isNot(kopru.gelen[0]['mesaj']));
+      expect(kopru.gelen[2]['yeniden'], isNull);
+      KopruIstemci.ulasmayaniSakla('bozuk', (_) {});
+    },
+  );
+
   test('köprü "olmaz" derse yinelenmez', () async {
     kopru
       ..yut = 0

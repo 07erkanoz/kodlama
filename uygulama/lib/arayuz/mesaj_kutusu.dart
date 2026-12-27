@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../model/istemler.dart';
 import '../dil/dil.dart';
+import '../model/sesli_konusma.dart';
+import '../servis/dikte.dart';
+import 'dikte_seridi.dart';
 import '../model/yol.dart';
 
 /// Mesaj yazma kutusu: üstte ekler, ortada geniş metin alanı, altta tek
@@ -91,11 +96,77 @@ class _MesajKutusuState extends State<MesajKutusu> {
     widget.denetleyici.addListener(_yenile);
   }
 
+  /// Mikrofonla yazma sürerken açık.
+  Dikte? _dikte;
+
+  Future<void> _dikteAc() async {
+    _odak.unfocus();
+    final d = Dikte();
+    setState(() => _dikte = d);
+    d.addListener(_dikteDegisti);
+    await d.basla();
+  }
+
+  void _dikteDegisti() {
+    final d = _dikte;
+    if (d == null || !mounted) return;
+    if (d.acik) return setState(() {});
+    // Kendiliğinden durdu (uzun sessizlik, ağ): duyulan kutuda kalır.
+    final neden = d.hata;
+    _dikteKapat(d.metin);
+    if (neden != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(neden)));
+    }
+  }
+
+  /// [duyulan] kutudaki yazının sonuna eklenir; kutudaki silinmez.
+  void _dikteKapat(String duyulan) {
+    final d = _dikte;
+    _dikte = null;
+    d?.removeListener(_dikteDegisti);
+    // Kendi bildiriminin içinden kapatılıyor olabilir.
+    if (d != null) scheduleMicrotask(d.dispose);
+    if (duyulan.isNotEmpty) {
+      final m = Dikte.ekle(widget.denetleyici.text, duyulan);
+      widget.denetleyici.value = TextEditingValue(
+        text: m,
+        selection: TextSelection.collapsed(offset: m.length),
+      );
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _dikteBitir({bool gonder = false}) async {
+    final d = _dikte;
+    if (d == null || d.bitiyor) return;
+    d.removeListener(_dikteDegisti);
+    final m = await d.bitir();
+    if (!mounted || _dikte != d) return;
+    _dikteKapat(m);
+    if (gonder &&
+        widget.gonderilebilir &&
+        (widget.denetleyici.text.trim().isNotEmpty ||
+            widget.ekler.isNotEmpty)) {
+      widget.gonder();
+    }
+  }
+
+  void _dikteVazgec() {
+    unawaited(_dikte?.vazgec());
+    _dikteKapat('');
+  }
+
   void _odakDegisti() => setState(() => _odakta = _odak.hasFocus);
   void _yenile() => setState(() {});
 
   @override
   void dispose() {
+    if (_dikte case final d?) {
+      d.removeListener(_dikteDegisti);
+      unawaited(d.vazgec());
+      d.dispose();
+    }
     widget.denetleyici.removeListener(_yenile);
     _odak.removeListener(_odakDegisti);
     if (widget.odak == null) _odak.dispose();
@@ -158,98 +229,129 @@ class _MesajKutusuState extends State<MesajKutusu> {
                   ],
                 ),
               ),
-            ..._oneriler(t),
-            TextField(
-              controller: widget.denetleyici,
-              focusNode: _odak,
-              autofocus: widget.otomatikOdak,
-              minLines: widget.enAzSatir,
-              maxLines: 12,
-              textInputAction: TextInputAction.newline,
-              onTapOutside: (_) => _odak.unfocus(),
-              contentInsertionConfiguration: widget.icerikEklendi == null
-                  ? null
-                  : ContentInsertionConfiguration(
-                      onContentInserted: (icerik) {
-                        final veri = icerik.data;
-                        if (veri == null || veri.isEmpty) return;
-                        final uzanti = icerik.mimeType.split('/').last;
-                        widget.icerikEklendi!(
-                          'klavye_${DateTime.now().millisecondsSinceEpoch}.$uzanti',
-                          veri,
-                        );
-                      },
-                    ),
-              style: t.textTheme.bodyLarge?.copyWith(
-                fontSize: 16,
-                height: 1.45,
-              ),
-              decoration: InputDecoration(
-                hintText: widget.ipucu ?? tx('Mesaj yaz'),
-                filled: false,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                contentPadding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(6, 0, 8, 8),
-              child: Row(
-                children: [
-                  if (widget.ekle != null)
-                    _Yuvarlak(
-                      ipucu: tx('Dosya ekle'),
-                      onTap: widget.ekle,
-                      child: Icon(
-                        Icons.add,
-                        size: 22,
-                        color: r.onSurfaceVariant,
+            if (_dikte case final d?)
+              DikteSeridi(
+                dikte: d,
+                once: widget.denetleyici.text,
+                enAzSatir: widget.enAzSatir,
+                vazgec: _dikteVazgec,
+                birak: _dikteBitir,
+                gonder: widget.gonderilebilir
+                    ? () => _dikteBitir(gonder: true)
+                    : null,
+              )
+            else ...[
+              ..._oneriler(t),
+              TextField(
+                controller: widget.denetleyici,
+                focusNode: _odak,
+                autofocus: widget.otomatikOdak,
+                minLines: widget.enAzSatir,
+                maxLines: 12,
+                textInputAction: TextInputAction.newline,
+                onTapOutside: (_) => _odak.unfocus(),
+                contentInsertionConfiguration: widget.icerikEklendi == null
+                    ? null
+                    : ContentInsertionConfiguration(
+                        onContentInserted: (icerik) {
+                          final veri = icerik.data;
+                          if (veri == null || veri.isEmpty) return;
+                          final uzanti = icerik.mimeType.split('/').last;
+                          widget.icerikEklendi!(
+                            'klavye_${DateTime.now().millisecondsSinceEpoch}.$uzanti',
+                            veri,
+                          );
+                        },
                       ),
-                    )
-                  else
-                    const SizedBox(width: 4),
-                  Expanded(
-                    child: Row(
-                      children: [
-                        for (final c in widget.cipler) Flexible(child: c),
-                      ],
-                    ),
-                  ),
-                  ...widget.sagda,
-                  const SizedBox(width: 4),
-                  if (widget.calisiyor && widget.durdur != null)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: _Yuvarlak(
-                        ipucu: tx('Durdur'),
-                        onTap: widget.durdur,
-                        cerceve: r.outline.withValues(alpha: .5),
-                        zemin: r.surface,
+                style: t.textTheme.bodyLarge?.copyWith(
+                  fontSize: 16,
+                  height: 1.45,
+                ),
+                decoration: InputDecoration(
+                  hintText: widget.ipucu ?? tx('Mesaj yaz'),
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  contentPadding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 0, 8, 8),
+                child: Row(
+                  children: [
+                    if (widget.ekle != null)
+                      _Yuvarlak(
+                        ipucu: tx('Dosya ekle'),
+                        onTap: widget.ekle,
                         child: Icon(
-                          Icons.stop_rounded,
-                          size: 18,
-                          color: r.onSurface,
+                          Icons.add,
+                          size: 22,
+                          color: r.onSurfaceVariant,
+                        ),
+                      )
+                    else
+                      const SizedBox(width: 4),
+                    Expanded(
+                      child: Row(
+                        children: [
+                          for (final c in widget.cipler) Flexible(child: c),
+                        ],
+                      ),
+                    ),
+                    ...widget.sagda,
+                    if (Dikte.destekleniyor)
+                      // Konuşma açıkken mikrofon onundur.
+                      ValueListenableBuilder(
+                        valueListenable: SesliKonusma.herhangiAcik,
+                        builder: (context, konusuyor, _) => _Yuvarlak(
+                          ipucu: tx('Mikrofonla yaz'),
+                          onTap: konusuyor ? null : _dikteAc,
+                          child: Icon(
+                            Icons.mic_none_rounded,
+                            size: 22,
+                            color: konusuyor ? r.outline : r.onSurfaceVariant,
+                          ),
                         ),
                       ),
+                    const SizedBox(width: 4),
+                    if (widget.calisiyor && widget.durdur != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: _Yuvarlak(
+                          ipucu: tx('Durdur'),
+                          onTap: widget.durdur,
+                          cerceve: r.outline.withValues(alpha: .5),
+                          zemin: r.surface,
+                          child: Icon(
+                            Icons.stop_rounded,
+                            size: 18,
+                            color: r.onSurface,
+                          ),
+                        ),
+                      ),
+                    _Yuvarlak(
+                      ipucu: _enterGonderir
+                          ? tx('Gönder (Enter)')
+                          : tx('Gönder'),
+                      onTap: dolu && widget.gonderilebilir
+                          ? widget.gonder
+                          : null,
+                      zemin: dolu && widget.gonderilebilir
+                          ? r.onSurface
+                          : r.surfaceContainerHighest,
+                      child: Icon(
+                        Icons.arrow_upward_rounded,
+                        size: 20,
+                        color: dolu && widget.gonderilebilir
+                            ? r.surface
+                            : r.outline,
+                      ),
                     ),
-                  _Yuvarlak(
-                    ipucu: _enterGonderir ? tx('Gönder (Enter)') : tx('Gönder'),
-                    onTap: dolu && widget.gonderilebilir ? widget.gonder : null,
-                    zemin: dolu && widget.gonderilebilir
-                        ? r.onSurface
-                        : r.surfaceContainerHighest,
-                    child: Icon(
-                      Icons.arrow_upward_rounded,
-                      size: 20,
-                      color: dolu && widget.gonderilebilir
-                          ? r.surface
-                          : r.outline,
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),

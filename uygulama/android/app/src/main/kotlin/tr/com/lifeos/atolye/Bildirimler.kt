@@ -13,6 +13,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 
 /**
  * Atölye'nin bildirimleri.
@@ -212,6 +213,32 @@ class AtolyeServisi : Service() {
         /** Servis ön planda mı, mikrofon türüyle mi. */
         @Volatile var calisiyor = false
         @Volatile var mikrofonla = false
+        private var ornek: AtolyeServisi? = null
+
+        /** Servisi açar ya da açık olanın bildirimini ve türünü günceller. */
+        fun goster(b: Context, baslik: String, metin: String, oturum: String?, ilerleme: Boolean, ses: Boolean) {
+            val o = ornek
+            if (calisiyor && mikrofonla == ses) {
+                // Servis zaten açık: yalnız bildirimi güncelle (arka plandan servis yeniden başlatmak Android 12+ yasak).
+                try {
+                    NotificationManagerCompat.from(b).notify(
+                        Bildirimler.SERVIS_KIMLIGI, Bildirimler.calisanBildirimi(b, baslik, metin, oturum, ilerleme, ses),
+                    )
+                } catch (_: SecurityException) {}
+            } else if (calisiyor && !ses && o != null) {
+                // Mikrofonu bırakmak için yeniden başlatmak gerekmez: konuşma ekran kapalıyken de bitebilir.
+                o.onPlan(Bildirimler.calisanBildirimi(b, baslik, metin, oturum, ilerleme), false)
+            } else {
+                ContextCompat.startForegroundService(b, Intent(b, AtolyeServisi::class.java)
+                    .putExtra("baslik", baslik).putExtra("metin", metin).putExtra("oturum", oturum)
+                    .putExtra("ilerleme", ilerleme).putExtra("ses", ses))
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        ornek = this
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -239,6 +266,11 @@ class AtolyeServisi : Service() {
             intent?.getBooleanExtra("ilerleme", true) ?: true,
             ses,
         )
+        onPlan(bildirim, ses)
+        return START_NOT_STICKY
+    }
+
+    private fun onPlan(bildirim: Notification, ses: Boolean) {
         var tur = 0
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             tur = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -258,10 +290,10 @@ class AtolyeServisi : Service() {
             mikrofonla = false
         }
         calisiyor = true
-        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        if (ornek === this) ornek = null
         calisiyor = false
         mikrofonla = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)

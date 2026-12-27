@@ -14,23 +14,35 @@ import 'ekran/kurulum_ekrani.dart';
 import 'ekran/paylasim_yoneticisi.dart';
 import 'model/bildirim_yoneticisi.dart';
 import 'model/calisma.dart';
+import 'model/launcher_yoneticisi.dart';
 import 'model/widget_yoneticisi.dart';
 import 'servis/ayarlar.dart';
+import 'servis/bildirim.dart';
+import 'servis/kopru_istemci.dart' show KopruIstemci;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
   final ayarlar = await Ayarlar.yukle();
   Dil.ayarla(ayarlar.dil);
+  KopruIstemci.ulasmayaniSakla(
+    ayarlar.ulasmayanMesajlar,
+    (v) => ayarlar.ulasmayanMesajlar = v,
+  );
   tamEkranBaslat(ayarlar.tamEkran);
   tepsiAyarla(ayarlar.tepsideKal);
   final calisma = Calisma(ayarlar);
   final kilit = Kilit.ornek = Kilit(ayarlar);
   // Ajan çalışırken kalıcı bildirim, onay/sonuç bildirimleri; uygulama boyunca yaşar.
-  final bildirim = BildirimYoneticisi(calisma);
+  final bildirim = BildirimYoneticisi(
+    calisma,
+    ekranda: await Bildirim.ekranVar(),
+  );
   final gezgin = GlobalKey<NavigatorState>();
   // Ana ekran widget'ı: durumu gönderir, düğmelerini karşılar.
-  WidgetYoneticisi(calisma, bildirim, gezgin);
+  final widgetlar = WidgetYoneticisi(calisma, bildirim, gezgin);
+  // LifeOS Launcher'daki Atölye sayfası.
+  LauncherYoneticisi(calisma, bildirim, widgetlar);
   // Paylaş menüsünden gelenler (kurulum bitmişse).
   if (ayarlar.kurulumBitti) PaylasimYoneticisi(calisma, gezgin);
   runApp(AtolyeUygulamasi(calisma: calisma, gezgin: gezgin, kilit: kilit));
@@ -104,6 +116,11 @@ class _AtolyeUygulamasiState extends State<AtolyeUygulamasi>
           // Linux'ta başlık çubuğunu uygulama çizer; GTK pencereleri de
           // açık/koyu temayı izler.
           final kilit = widget.kilit;
+          // Motor launcher sayfası için ekransız açıldı: ekran gelene dek
+          // çizecek yer yok.
+          if (Bildirim.destekleniyor && MediaQuery.sizeOf(context).isEmpty) {
+            return const SizedBox.shrink();
+          }
           if (!ozelPencereCubugu) {
             return kilit == null || !Kilit.destekleniyor
                 ? child!

@@ -48,6 +48,20 @@ Map<String, String> get _effortAdlari => {
   'ultra': 'Ultra',
 };
 
+/// Düşünme gücünün köprüden gelen adı; eski köprüde yerleşik ad.
+String effortAdi(Calisma c, String e) =>
+    c.effortAdlari[e] ?? _effortAdlari[e] ?? e;
+
+/// Sohbetin modelinin görünen adı: liste yüklenmemişse kimliği, seçilmemişse
+/// ajanın varsayılanı (bilinmiyorsa null).
+String? ajanModelAdi(Calisma c, String ajan, Object? model) {
+  final l = c.modeller[ajan] ?? const <Map<String, dynamic>>[];
+  final m = l
+      .where((x) => model == null ? x['varsayilan'] == true : x['id'] == model)
+      .firstOrNull;
+  return (m?['ad'] ?? model) as String?;
+}
+
 /// Bir ajanın o anki ayarları; panel her açılışta ve her seçimde güncel
 /// değerleri okusun diye fonksiyon olarak verilir.
 typedef AjanAyari = ({String ajan, String? model, String? effort, String mod});
@@ -230,8 +244,6 @@ List<AyarBolumu> ajanAyarBolumleri({
   required void Function(String mod) modSec,
 }) {
   final b = _ajanBilgisi(calisma, ajan, model);
-  String effortAdi(String e) =>
-      calisma.effortAdlari[e] ?? _effortAdlari[e] ?? e;
   final varsayilanEffort = b.secili?['varsayilan_effort'] as String?;
   return [
     AyarBolumu(
@@ -279,13 +291,13 @@ List<AyarBolumu> ajanAyarBolumleri({
             tx('Varsayılan'),
             varsayilanEffort != null
                 ? tx('Modelin varsayılanı kullanılır: {x}.', {
-                    'x': effortAdi(varsayilanEffort),
+                    'x': effortAdi(calisma, varsayilanEffort),
                   })
                 : tx('Modelin varsayılanı kullanılır.'),
             true,
           ),
           for (final e in b.effortlar)
-            (e, effortAdi(e), _effortAciklamalari[e], true),
+            (e, effortAdi(calisma, e), _effortAciklamalari[e], true),
         ],
         secildi: (v) => effortSec(v.isEmpty ? null : v),
       ),

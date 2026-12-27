@@ -128,7 +128,7 @@ async def main():
             await asyncio.sleep(0.05)
         raise AssertionError("iş bitmedi")
 
-    async def yolla(o, metin, *yanitlar, karar=None, **m):
+    async def yolla(o, metin, *yanitlar, karar=None, artan=False, **m):
         """Gönderir, bitmesini bekler; onay çıkarsa karar verilir. Turun olaylarını döner."""
         olaylar.clear()
         ISTEKLER.clear()
@@ -138,7 +138,8 @@ async def main():
             await bekle(o, lambda: any(e.get("ev") == "onay" for e in olaylar))
             await iste("onay", oturum=o.id, rid=next(e["rid"] for e in olaylar if e.get("ev") == "onay"), karar=karar)
         await bekle(o)
-        assert not YANITLAR, YANITLAR
+        assert artan or not YANITLAR, YANITLAR
+        YANITLAR.clear()
         return list(olaylar)
 
     def son(ev, liste=None):
@@ -176,6 +177,41 @@ async def main():
     e = await yolla(o, "iki dosya", *[[cagri("Read", file_path=("oku.txt", "AGENTS.md")[i % 2], offset=i // 2 + 1)]
                                       for i in range(k.GEMINI_BOSUNA + 3)], [{"text": "bitti"}])
     assert not son("bitti", e)[-1]["hata"], son("bitti", e)
+    # tek yanıtta 25 aynı çağrı: sınırda durur, kalanlar çalıştırılmadan yanıtlanır (API her çağrıya yanıt ister)
+    n = len(o.icerik)
+    e = await yolla(o, "toplu", [cagri("Read", file_path="oku.txt", offset=1) for _ in range(25)], [{"text": "olmaz"}], artan=True)
+    assert "yineleyip" in son("bitti", e)[-1]["hata"] and len(son("arac", e)) == k.GEMINI_BOSUNA + 1, len(son("arac", e))
+    toplu = [p["functionResponse"]["response"] for i in o.icerik[n:] for p in i["parts"] if p.get("functionResponse")]
+    assert len(toplu) == 25 and sum("Not run" in str(x.get("error")) for x in toplu) == 24 - k.GEMINI_BOSUNA, toplu[-2:]
+    # yalnız süresi değişen okuma sonucu yeni bilgi değildir
+    asil, sayac, yanitla = o._cagir, [0], None
+
+    async def sahte(c):
+        sayac[0] += 1
+        return o._yanit(c, yanitla(sayac[0]), [], False)
+    o._cagir = sahte
+    grep = cagri("Bash", command="curl -s localhost/durum")
+    for yanitla, adim in ((lambda i: f'{{"durum": "bekliyor", "duration_ms": {i * 7}}}', k.GEMINI_BOSUNA + 1),
+                          (lambda i: f"3 satır\nreal\t0m0.{i:03}s", k.GEMINI_BOSUNA + 1),
+                          (lambda i: f'{{"satir": {i}, "duration_ms": 5}}', 40)):  # gerçek değişim: sürer
+        sayac[0] = 0
+        e = await yolla(o, "durum", *[[grep] for _ in range(40)], [{"text": "bitti"}], artan=True)
+        assert sayac[0] == adim, (sayac, adim)
+    # dosyanın içindeki sayı ölçüm değildir; değiştiren komutun çıktısı olduğu gibi karşılaştırılır
+    yanitla = lambda i: f"duration: {i}s"
+    for c in (cagri("Read", file_path="oku.txt"), cagri("Bash", command="python3 olc.py")):
+        sayac[0] = 0
+        await yolla(o, "değişen", *[[c] for _ in range(20)], [{"text": "bitti"}], artan=True)
+        assert sayac[0] == 20, sayac
+    # turun kendi üst sınırları: adım ve yeni jeton
+    ust = k.GEMINI_TUR_ARACI, k.GEMINI_TUR_JETONU
+    yanitla = lambda i: f"yeni {i}"
+    for k.GEMINI_TUR_ARACI, k.GEMINI_TUR_JETONU, soz in ((5, 10 ** 9, "5 adım"), (10 ** 9, 1, "jeton")):
+        sayac[0] = 0
+        e = await yolla(o, "uzun", *[[cagri("Read", file_path="oku.txt")] for _ in range(20)], [{"text": "bitti"}], artan=True)
+        assert soz in son("bitti", e)[-1]["hata"] and sayac[0] <= 5, (sayac, son("bitti", e))
+    k.GEMINI_TUR_ARACI, k.GEMINI_TUR_JETONU = ust
+    o._cagir = asil
     # diskten açılan uzun konuşmanın boyu ilk istekten önce bilinir
     await o._kaydet()
     o._yuklendi, o.icerik, o._girdi_jetonu = False, [], 0

@@ -1,6 +1,5 @@
 package tr.com.lifeos.atolye
 
-import android.app.Activity
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -9,6 +8,7 @@ import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
@@ -20,7 +20,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * Uzak masaüstünün hareketli görüntüsü (H.264) ve sesi (Opus): köprüden gelen paketler telefonun kendi çözücüsüyle
  * açılır, görüntü Flutter dokusuna çizilir. Çözücü düşerse Dart'a "hata" gider, orada parça parça görüntüye dönülür.
  */
-class UzakMedya(private val etkinlik: Activity, private val motor: FlutterEngine) {
+class UzakMedya(private val motor: FlutterEngine) {
+    private val ana = Handler(Looper.getMainLooper())
     private val kanal = MethodChannel(motor.dartExecutor.binaryMessenger, "atolye/uzakmedya")
     private var goruntu: Goruntu? = null
     private var ses: Ses? = null
@@ -81,7 +82,7 @@ class UzakMedya(private val etkinlik: Activity, private val motor: FlutterEngine
         }
     }
 
-    private fun hata(g: Goruntu, neden: String) = etkinlik.runOnUiThread {
+    private fun hata(g: Goruntu, neden: String) = ana.post {
         if (goruntu === g) kanal.invokeMethod("videoHatasi", neden)
     }
 

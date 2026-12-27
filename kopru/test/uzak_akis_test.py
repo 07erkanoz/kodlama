@@ -155,6 +155,51 @@ async def girdi():
     await g(("tasi", .2, .2))
     await kp._canli_birak(ws)
     assert E.girdi[-1] == ["birak", "sag"]
+    # uygulanamayan paket: ikinci gelişinde başarı denmez, yeniden de denenmez; ilkinin hatası döner
+    async def red(*o, **m):
+        try:
+            return await g(*o, **m)
+        except (RuntimeError, ValueError) as e:
+            return str(e)
+    asil, denenen = kp._canli_is, []
+
+    async def bozuk(ad, m, ws):
+        denenen.append(m)
+        raise RuntimeError("ekran yok")
+    kp._canli_is = bozuk
+    assert [await red(("bas", "sol"), akis="d", sira=1) for _ in range(2)] == ["ekran yok"] * 2 and len(denenen) == 1
+    # basılmış olabilir: bırakılacaklarda durur; bırakılamayan da bırakılmış sayılmaz
+    assert kp._canli_girdi["d"]["basili"] == {"sol"}
+    kp._canli_is = asil
+    await g(("bas", "sag"), akis="d", sira=2)
+    kp._canli_is = bozuk
+    assert await red(("birak", "sag"), akis="d", sira=3) == "ekran yok" and kp._canli_girdi["d"]["basili"] == {"sol", "sag"}
+    kp._canli_is = asil
+    assert (await g(("bas", "sag"), akis="d", sira=2)) == {"sira": 2}  # yanıtı kaybolan başarı
+    n = len(E.girdi)
+    await kp._canli_birak(ws)
+    assert E.girdi[n:] == [["birak", "sag"], ["birak", "sol"]], E.girdi[n:]
+    await g(("birak", "sag"), akis="d", sira=4)  # gecikmiş bırakma zararsız
+    assert not kp._canli_girdi["d"]["basili"]
+    # iş sürerken kesildi: işlenip işlenmediği bilinmez, yinelenmez; uygulama gittiyse düğme bırakılır
+    basladi = asyncio.Event()
+
+    async def takili(ad, m, ws):
+        basladi.set()
+        await asyncio.sleep(30)
+    kp._canli_is = takili
+    t = asyncio.ensure_future(g(("bas", "sol"), akis="d", sira=5))
+    await basladi.wait()
+    await kp._canli_birak(ws)
+    kp._canli_is = asil
+    t.cancel()
+    await asyncio.wait({t})
+    assert "bilinmiyor" in await red(("bas", "sol"), akis="d", sira=5, hat=yeni)
+    await asyncio.sleep(.05)
+    assert E.girdi[-1] == ["birak", "sol"], E.girdi[-3:]
+    # yeri çoktan unutulmuş çok eski paket de başarı sayılmaz
+    await g(("tut",), akis="d", sira=900, hat=yeni)
+    assert "bilinmiyor" in await red(("bas", "sol"), akis="d", sira=6, hat=yeni)
     # art arda paketler sırayla
     E.girdi.clear()
     await asyncio.gather(*[g(("yaz", str(i)), akis="c", sira=i) for i in range(1, 40)])

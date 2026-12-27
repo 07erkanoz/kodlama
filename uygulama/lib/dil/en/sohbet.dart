@@ -15,8 +15,10 @@ const Map<String, String> enSohbet = {
   'Yeni kabuk': 'New shell',
   'Terminal açılamadı: {e}': 'Could not open terminal: {e}',
   'Yeniden dene': 'Try again',
-  'Önceki iletiler gelmedi, yeniden dene': 'Earlier messages did not load, try again',
-  'Yeni iletiler alınamadı, yeniden dene': 'Could not get new messages, try again',
+  'Önceki iletiler gelmedi, yeniden dene':
+      'Earlier messages did not load, try again',
+  'Yeni iletiler alınamadı, yeniden dene':
+      'Could not get new messages, try again',
   'kayıt bulunamadı': 'record not found',
   'Tamamı gelmedi, yeniden dene': 'The rest did not load, try again',
   'Yapıştır': 'Paste',
@@ -231,6 +233,26 @@ const Map<String, String> enSohbet = {
   'Araya yaz — çalışan işe eklenir':
       'Write in between — added to the running task',
   'Devam et…': 'Continue…',
+  'Mikrofonla yaz': 'Dictate',
+  'Dinliyorum…': 'Listening…',
+  'Kutuda bırak': 'Keep in the box',
+  'Hemen gönder': 'Send now',
+  'Konuşma tanımaya ulaşılamadı; internetini denetle.':
+      'Could not reach speech recognition; check your internet.',
+  'Telefonunun konuşma tanıması bu dili bilmiyor. Telefon ayarlarından dil '
+          'paketini indirebilirsin.':
+      'Your phone\'s speech recognition does not know this language. You can '
+      'download the language pack in the phone settings.',
+  'Bu telefonda sesle yazma yok; klavyenin mikrofonunu kullanabilirsin.':
+      'No dictation on this phone; you can use your keyboard\'s microphone.',
+  'Mikrofon açılamadı. Yeniden dene.':
+      'Could not open the microphone. Try again.',
+  'Bu makinedeki köprü Gemini sesini bilmiyor.':
+      'The bridge on this machine does not support Gemini voice.',
+  'Bu makinedeki köprü sesli konuşmayı bilmiyor.':
+      'The bridge on this machine does not support voice conversations.',
+  'Sesli konuşma açılamadı.': 'Could not start the voice conversation.',
+  'Bilinmeyen komut': 'Unknown command',
   'İnceleme ayarlanamadı: {e}': 'Could not set review: {e}',
   'Sesli konuşmayı bitir': 'End voice conversation',
   'Codex ile sesli konuş': 'Talk with Codex by voice',
@@ -429,7 +451,8 @@ const Map<String, String> enSohbet = {
   'Sözünü kesebileyim': 'Let me interrupt',
   'O konuşurken de seni dinler; söze girince susar. Durup dururken susuyorsa kapat.': 'Hears you while it speaks and stops when you cut in. Turn off if it stops for no reason.',
   'Kulaklıkla konuşuyorum': 'I use headphones',
-  'Mikrofon olduğu gibi dinlenir; hoparlörde açma.': 'The microphone is used as it is; leave off when using the speaker.',
+  'Mikrofon olduğu gibi dinlenir; hoparlörde açma.':
+      'The microphone is used as it is; leave off when using the speaker.',
   'Yankı\'nın ses düzeyi': 'Yankı\'s loudness',
   'Normal': 'Normal',
   'Ses günlüğü': 'Voice log',
