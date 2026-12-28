@@ -10,6 +10,7 @@ import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../servis/kopru_istemci.dart';
 import '../servis/masaustu_kopru.dart';
+import '../servis/pano.dart';
 import '../servis/termux.dart';
 import 'canli_masaustu.dart';
 import 'terminal_sayfasi.dart';
@@ -34,6 +35,13 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
 
   /// Paylaş menüsünden gelen, ilk mesajla gönderilecek dosyalar.
   final _paylasilan = <({String ad, String yol, int boyut})>[];
+
+  /// Yapıştırılan resim ya da dosyalar da ilk mesajla gider.
+  void _yapistirilan(List<PanoDosyasi> dosyalar) => setState(
+    () => _paylasilan.addAll(
+      dosyalar.where((d) => !_paylasilan.any((v) => v.yol == d.yol)),
+    ),
+  );
 
   @override
   void initState() {
@@ -146,7 +154,8 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
     var proje = _seciliProje;
     final ajan = _seciliAjan;
     final sunucu = _seciliSunucu;
-    if (metin.isEmpty || ajan == null || _gonderiliyor) return;
+    if (metin.isEmpty && _paylasilan.isEmpty || ajan == null || _gonderiliyor)
+      return;
     setState(() => _gonderiliyor = true);
     if (sunucu == null && proje == null) {
       // Hiç proje yok (yeni kurulum): ilk iş için kendiliğinden bir klasör.
@@ -555,6 +564,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                               () =>
                                   _paylasilan.removeWhere((d) => d.yol == yol),
                             ),
+                            dosyaYapistir: _yapistirilan,
                             otomatikOdak: !dar,
                             enAzSatir: 4,
                             gonderilebilir:

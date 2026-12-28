@@ -85,6 +85,10 @@ abstract final class Termux {
   static Future<void> apkKur(String yol) =>
       _cagir<void>('apkKur', {'yol': yol});
 
+  /// İnmiş dosyayı telefondaki uygun uygulamada açar; açan yoksa false.
+  static Future<bool> dosyaAc(String yol) async =>
+      await _cagir<bool>('dosyaAc', {'yol': yol}) ?? false;
+
   /// Termux'ta bir komut çalıştırır. [arkaPlan] ise terminal açılmaz;
   /// değilse Termux'ta yeni bir oturum açılır (giriş adımları için).
   static Future<void> calistir(

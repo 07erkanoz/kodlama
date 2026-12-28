@@ -8,6 +8,7 @@ import '../model/istemler.dart';
 import '../dil/dil.dart';
 import '../model/sesli_konusma.dart';
 import '../servis/dikte.dart';
+import '../servis/pano.dart';
 import 'dikte_seridi.dart';
 import '../model/yol.dart';
 
@@ -34,6 +35,7 @@ class MesajKutusu extends StatefulWidget {
     this.otomatikOdak = false,
     this.enAzSatir = 2,
     this.icerikEklendi,
+    this.dosyaYapistir,
     this.istemler = const [],
   });
 
@@ -42,6 +44,9 @@ class MesajKutusu extends StatefulWidget {
 
   /// Klavyeden (Gboard'un panosu, çıkartma, GIF) eklenen resim.
   final void Function(String ad, Uint8List veri)? icerikEklendi;
+
+  /// Yapıştırılan resim ya da dosyalar (Ctrl+V, Yapıştır menüsü).
+  final void Function(List<PanoDosyasi>)? dosyaYapistir;
 
   final TextEditingController denetleyici;
   final VoidCallback gonder;
@@ -88,7 +93,7 @@ class _MesajKutusuState extends State<MesajKutusu> {
           e is KeyDownEvent &&
           e.logicalKey == LogicalKeyboardKey.enter &&
           !HardwareKeyboard.instance.isShiftPressed) {
-        if (widget.gonderilebilir) widget.gonder();
+        unawaited(_gonder());
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
@@ -148,13 +153,88 @@ class _MesajKutusuState extends State<MesajKutusu> {
         widget.gonderilebilir &&
         (widget.denetleyici.text.trim().isNotEmpty ||
             widget.ekler.isNotEmpty)) {
-      widget.gonder();
+      unawaited(_gonder());
     }
   }
 
   void _dikteVazgec() {
     unawaited(_dikte?.vazgec());
     _dikteKapat('');
+  }
+
+  bool get _dosyaYapisir => widget.dosyaYapistir != null && Pano.yapistirilir;
+
+  /// Süren yapıştırma: hemen ardından gönderilen mesaj onu bekler.
+  Future<void>? _yapisan;
+
+  Future<void> _gonder() async {
+    if (_yapisan case final y?) await y;
+    if (mounted && widget.gonderilebilir) widget.gonder();
+  }
+
+  Future<void> _yapistir(SelectionChangedCause neden) async {
+    final once = _yapisan;
+    final y = _yapisan = _yapistirIs(neden, once);
+    await y;
+    if (identical(_yapisan, y)) _yapisan = null;
+  }
+
+  /// Panoda resim ya da dosya varsa eklenir, yoksa metin yapıştırılır.
+  Future<void> _yapistirIs(
+    SelectionChangedCause neden,
+    Future<void>? once,
+  ) async {
+    if (once != null) await once;
+    final dosyalar = await Pano.yapistirilacak();
+    if (!mounted) return;
+    if (dosyalar.isEmpty) {
+      return _odak.context
+          ?.findAncestorStateOfType<EditableTextState>()
+          ?.pasteText(neden);
+    }
+    // Okunmadan önce bakılır: büyük dosya belleği doldurmasın.
+    final sigan = [
+      for (final d in dosyalar)
+        if (d.boyut <= Pano.enBuyuk) d,
+    ];
+    if (sigan.length < dosyalar.length) {
+      final buyuk = dosyalar.firstWhere((d) => d.boyut > Pano.enBuyuk);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tx('{ad} çok büyük (en çok 45 MB)', {'ad': buyuk.ad})),
+        ),
+      );
+    }
+    if (sigan.isNotEmpty) widget.dosyaYapistir?.call(sigan);
+  }
+
+  /// Flutter Yapıştır'ı yalnız panoda metin varken gösterir; resim için de çıksın.
+  Widget _menu(BuildContext context, EditableTextState yazi) {
+    final ogeler = [...yazi.contextMenuButtonItems];
+    if (_dosyaYapisir) {
+      final yapistir = ContextMenuButtonItem(
+        kind: ContextMenuButtonKind.paste,
+        onPressed: () {
+          yazi.hideToolbar();
+          unawaited(_yapistir(SelectionChangedCause.toolbar));
+        },
+      );
+      final i = ogeler.indexWhere((o) => o.kind == yapistir.kind);
+      if (i >= 0) {
+        ogeler[i] = yapistir;
+      } else {
+        final kes = ogeler.lastIndexWhere(
+          (o) =>
+              o.kind == ContextMenuButtonKind.cut ||
+              o.kind == ContextMenuButtonKind.copy,
+        );
+        ogeler.insert(kes + 1, yapistir);
+      }
+    }
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: yazi.contextMenuAnchors,
+      buttonItems: ogeler,
+    );
   }
 
   void _odakDegisti() => setState(() => _odakta = _odak.hasFocus);
@@ -242,38 +322,47 @@ class _MesajKutusuState extends State<MesajKutusu> {
               )
             else ...[
               ..._oneriler(t),
-              TextField(
-                controller: widget.denetleyici,
-                focusNode: _odak,
-                autofocus: widget.otomatikOdak,
-                minLines: widget.enAzSatir,
-                maxLines: 12,
-                textInputAction: TextInputAction.newline,
-                onTapOutside: (_) => _odak.unfocus(),
-                contentInsertionConfiguration: widget.icerikEklendi == null
-                    ? null
-                    : ContentInsertionConfiguration(
-                        onContentInserted: (icerik) {
-                          final veri = icerik.data;
-                          if (veri == null || veri.isEmpty) return;
-                          final uzanti = icerik.mimeType.split('/').last;
-                          widget.icerikEklendi!(
-                            'klavye_${DateTime.now().millisecondsSinceEpoch}.$uzanti',
-                            veri,
-                          );
-                        },
-                      ),
-                style: t.textTheme.bodyLarge?.copyWith(
-                  fontSize: 16,
-                  height: 1.45,
-                ),
-                decoration: InputDecoration(
-                  hintText: widget.ipucu ?? tx('Mesaj yaz'),
-                  filled: false,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+              Actions(
+                actions: {
+                  if (_dosyaYapisir)
+                    PasteTextIntent: CallbackAction<PasteTextIntent>(
+                      onInvoke: (i) => unawaited(_yapistir(i.cause)),
+                    ),
+                },
+                child: TextField(
+                  controller: widget.denetleyici,
+                  focusNode: _odak,
+                  autofocus: widget.otomatikOdak,
+                  minLines: widget.enAzSatir,
+                  maxLines: 12,
+                  textInputAction: TextInputAction.newline,
+                  onTapOutside: (_) => _odak.unfocus(),
+                  contextMenuBuilder: _menu,
+                  contentInsertionConfiguration: widget.icerikEklendi == null
+                      ? null
+                      : ContentInsertionConfiguration(
+                          onContentInserted: (icerik) {
+                            final veri = icerik.data;
+                            if (veri == null || veri.isEmpty) return;
+                            final uzanti = icerik.mimeType.split('/').last;
+                            widget.icerikEklendi!(
+                              'klavye_${DateTime.now().millisecondsSinceEpoch}.$uzanti',
+                              veri,
+                            );
+                          },
+                        ),
+                  style: t.textTheme.bodyLarge?.copyWith(
+                    fontSize: 16,
+                    height: 1.45,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: widget.ipucu ?? tx('Mesaj yaz'),
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                  ),
                 ),
               ),
               Padding(
@@ -334,9 +423,7 @@ class _MesajKutusuState extends State<MesajKutusu> {
                       ipucu: _enterGonderir
                           ? tx('Gönder (Enter)')
                           : tx('Gönder'),
-                      onTap: dolu && widget.gonderilebilir
-                          ? widget.gonder
-                          : null,
+                      onTap: dolu && widget.gonderilebilir ? _gonder : null,
                       zemin: dolu && widget.gonderilebilir
                           ? r.onSurface
                           : r.surfaceContainerHighest,

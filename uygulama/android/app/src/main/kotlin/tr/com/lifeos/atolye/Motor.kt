@@ -2,6 +2,7 @@ package tr.com.lifeos.atolye
 
 import android.Manifest
 import android.appwidget.AppWidgetManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.KeyEvent
+import android.webkit.MimeTypeMap
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -19,6 +21,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.Locale
 
 /**
  * Atölye'nin Flutter motoru. Ekrana değil sürece bağlıdır: Atölye'nin ekranı kapalıyken de köprüye bağlı kalır,
@@ -359,6 +362,14 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
                             result.error("kurulamadi", e.message, null)
                         }
                     }
+                    "dosyaAc" -> try {
+                        dosyaAc(File(call.argument<String>("yol")!!))
+                        result.success(true)
+                    } catch (_: ActivityNotFoundException) {
+                        result.success(false)
+                    } catch (e: Exception) {
+                        result.error("acilamadi", e.message, null)
+                    }
                     "izinIste" -> {
                         if (izinVar()) {
                             result.success(true)
@@ -384,6 +395,24 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /** İnen dosyayı türüne uygun uygulamada açar; o türü açan yoksa bütün uygulamalar sorulur. */
+    private fun dosyaAc(dosya: File) {
+        val adres = FileProvider.getUriForFile(b, "${b.packageName}.dosyalar", dosya)
+        val tur = MimeTypeMap.getSingleton().getMimeTypeFromExtension(dosya.extension.lowercase(Locale.ROOT))
+        fun goster(tur: String) = ac(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(adres, tur)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        if (tur != null) {
+            try {
+                return goster(tur)
+            } catch (_: ActivityNotFoundException) {
+            }
+        }
+        goster("*/*")
     }
 
     private fun paketKurulu(paket: String): Boolean = paket.isNotEmpty() && try {

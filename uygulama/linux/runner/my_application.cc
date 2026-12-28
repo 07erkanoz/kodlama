@@ -4,6 +4,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "masaustu.h"
+#include "pano.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -169,6 +170,7 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(pencere_kanali, pencere_cagrisi,
                                             window, nullptr);
   masaustu_kur(window, view);
+  pano_kur(view);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

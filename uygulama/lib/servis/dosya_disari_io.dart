@@ -1,12 +1,12 @@
 import 'dart:io';
 
-import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../dil/dil.dart';
 import 'indirme.dart';
+import 'termux.dart';
 
 /// Dosya köprünün makinesindedir; başka uygulamalar oraya erişemez. Önce
 /// uygulamanın önbelleğine iner (inmişse yeniden inmez), sonra sistemin
@@ -32,19 +32,10 @@ Future<void> baskaUygulamadaAc(
   String? zip,
 }) async {
   final f = await _indir(adres, ad, anahtar, boyut, zip);
-  if (Platform.isWindows) {
-    // open_filex'in Windows karşılığı yok: dosya varsayılan uygulamasıyla açılır
-    if (!await launchUrl(Uri.file(f.path))) {
-      throw Exception(tx('açacak uygulama bulunamadı'));
-    }
-    return;
-  }
-  final r = await OpenFilex.open(f.path);
-  if (r.type != ResultType.done) {
-    throw Exception(
-      r.message.isEmpty ? tx('açacak uygulama bulunamadı') : r.message,
-    );
-  }
+  final acildi = Platform.isAndroid
+      ? await Termux.dosyaAc(f.path)
+      : await launchUrl(Uri.file(f.path));
+  if (!acildi) throw Exception(tx('açacak uygulama bulunamadı'));
 }
 
 Future<void> paylas(

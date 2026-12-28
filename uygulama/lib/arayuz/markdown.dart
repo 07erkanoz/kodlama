@@ -3,10 +3,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:markdown/markdown.dart' as md;
 
-import 'kod_blogu.dart';
+import '../dil/dil.dart';
 import '../model/yol.dart';
+import 'kod_blogu.dart';
+import 'mesaj_kopyala.dart';
 
 /// An AI program's answer as it wrote it, Markdown drawn: headings,
 /// paragraphs, bold and italic, lists, tables, quotes and code. Selectable
@@ -22,6 +25,7 @@ class Markdown extends StatefulWidget {
     this.links = const {},
     this.block,
     this.onLink,
+    this.mesaj = false,
   });
 
   final String text;
@@ -31,6 +35,9 @@ class Markdown extends StatefulWidget {
 
   /// Bir bağlantıya ya da dosya yoluna benzeyen satır içi koda basıldı.
   final void Function(String target)? onLink;
+
+  /// Sohbet mesajı: masaüstünde sağ tık menüsünde "Mesajı kopyala" da çıkar.
+  final bool mesaj;
 
   @override
   State<Markdown> createState() => _MarkdownState();
@@ -45,6 +52,8 @@ class _Cizili {
 }
 
 class _MarkdownState extends State<Markdown> {
+  static final _varsayilanMenu = ekliSecimMenusu(const []);
+
   /// Çizilmekte olan bloğun dokunma tanıyıcıları (bloğuyla yaşar, bırakılır).
   var _taps = <TapGestureRecognizer>[];
 
@@ -176,6 +185,14 @@ class _MarkdownState extends State<Markdown> {
       color: scheme.onSurface,
     );
     return SelectionArea(
+      contextMenuBuilder: widget.mesaj && masaustuUygulamasi
+          ? ekliSecimMenusu([
+              (
+                ad: tx('Mesajı kopyala'),
+                yap: () => Clipboard.setData(ClipboardData(text: text)),
+              ),
+            ])
+          : _varsayilanMenu,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [for (final b in _ciz(nodes, base, scheme)) ...b.widgets],

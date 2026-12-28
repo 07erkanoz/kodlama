@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../arayuz/ajan_ayarlari.dart';
 import '../arayuz/inceleme_kartlari.dart';
 import '../arayuz/markdown.dart';
+import '../arayuz/mesaj_kopyala.dart';
 import '../arayuz/mesaj_kutusu.dart';
 import '../arayuz/ortak.dart';
 import '../arayuz/plan_karti.dart';
@@ -1290,6 +1292,10 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                       ekKaldir: (e) => setState(() => _ekler.remove(e)),
                       icerikEklendi: (ad, veri) =>
                           _yukle([(ad: ad, oku: () async => veri)]),
+                      dosyaYapistir: (dosyalar) => _yukle([
+                        for (final d in dosyalar)
+                          (ad: d.ad, oku: () => yerelDosyaOku(d.yol)),
+                      ]),
                       ipucu: s.calisiyor
                           ? tx('Araya yaz — çalışan işe eklenir')
                           : tx('Devam et…'),
@@ -1478,7 +1484,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     _AjanBasligi(:final ajan) => _AjanSatiri(ajan: ajan ?? s.ajan),
     _MetinBlok(:final oge) => Padding(
       padding: const EdgeInsets.only(bottom: 6),
-      child: Markdown(oge.metin, size: 15, onLink: _dosyaAc),
+      child: Markdown(oge.metin, size: 15, onLink: _dosyaAc, mesaj: true),
     ),
     _DusunceBlok(:final oge) => _Dusunce(oge: oge),
     _EtkinlikBlok(:final araclar) => _Etkinlik(araclar: araclar, kok: _kok),
@@ -2015,6 +2021,14 @@ class _KullaniciBalonu extends StatelessWidget {
     }
   }
 
+  /// Kısaltılmış geldiyse önce tamamı alınır; alınamazsa null.
+  Future<String?> _tamMetin(BuildContext context) async {
+    if (oge.tamamla case final tamamla?) {
+      if (!context.mounted || !await _tamamla(context, tamamla)) return null;
+    }
+    return oge.metin;
+  }
+
   Future<void> _menu(BuildContext context) async {
     HapticFeedback.selectionClick();
     final secim = await showModalBottomSheet<String>(
@@ -2044,18 +2058,19 @@ class _KullaniciBalonu extends StatelessWidget {
         ),
       ),
     );
+    if (secim != null && context.mounted) await _yap(context, secim);
+  }
+
+  Future<void> _yap(BuildContext context, String secim) async {
+    final metin = await _tamMetin(context);
+    if (metin == null) return;
     switch (secim) {
       case 'kopyala':
-        if (oge.tamamla case final tamamla?) {
-          if (!context.mounted || !await _tamamla(context, tamamla)) return;
-        }
-        await Clipboard.setData(ClipboardData(text: oge.metin));
-      case 'duzenle' || 'yeniden':
-        // Kısaltılmış geldiyse yarım metin gönderilmesin.
-        if (oge.tamamla case final tamamla?) {
-          if (!context.mounted || !await _tamamla(context, tamamla)) return;
-        }
-        secim == 'duzenle' ? duzenle(oge) : yenidenGonder(oge);
+        await Clipboard.setData(ClipboardData(text: metin));
+      case 'duzenle':
+        duzenle(oge);
+      case 'yeniden':
+        yenidenGonder(oge);
     }
   }
 
@@ -2063,98 +2078,135 @@ class _KullaniciBalonu extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final r = t.colorScheme;
-    return Align(
-      alignment: Alignment.centerRight,
-      child: GestureDetector(
-        onLongPress: () => _menu(context),
-        child: Container(
-          margin: const EdgeInsets.only(top: 18, bottom: 4, left: 56),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: r.surfaceContainerHigh,
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(18),
-              topRight: Radius.circular(18),
-              bottomLeft: Radius.circular(18),
-              bottomRight: Radius.circular(6),
+    // Fareyle uzun basılmaz: kopyalama düğmesi görünür, yazı seçilir,
+    // menüdeki işler sağ tıktadır.
+    final fareyle = kIsWeb || masaustuUygulamasi;
+    final balon = Container(
+      margin: EdgeInsets.only(top: 18, bottom: 4, left: fareyle ? 0 : 56),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: r.surfaceContainerHigh,
+        borderRadius: const BorderRadius.only(
+          topLeft: Radius.circular(18),
+          topRight: Radius.circular(18),
+          bottomLeft: Radius.circular(18),
+          bottomRight: Radius.circular(6),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (oge.metin.isNotEmpty)
+            Text(
+              oge.metin,
+              style: t.textTheme.bodyLarge?.copyWith(
+                fontSize: 15,
+                height: 1.45,
+              ),
             ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              if (oge.metin.isNotEmpty)
-                Text(
-                  oge.metin,
-                  style: t.textTheme.bodyLarge?.copyWith(
-                    fontSize: 15,
-                    height: 1.45,
-                  ),
-                ),
-              if (oge.tamamla case final tamamla?)
-                TextButton(
-                  onPressed: () => _tamamla(context, tamamla),
-                  child: Text(tx('Tamamını göster')),
-                ),
-              if (oge.ekler.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  alignment: WrapAlignment.end,
-                  children: [
-                    for (final e in oge.ekler)
-                      if (resim != null && _resimUzantisi.hasMatch(e))
-                        GestureDetector(
-                          onTap: () => dosyaAc(e),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: Image(
-                              image: ResizeImage(resim!(e), width: 420),
-                              height: 140,
-                              width: 140,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => Container(
-                                width: 140,
-                                height: 140,
-                                color: r.surfaceContainerHighest,
-                                alignment: Alignment.center,
-                                child: Icon(
-                                  Icons.broken_image_outlined,
-                                  color: r.onSurfaceVariant,
-                                ),
-                              ),
-                              loadingBuilder: (context, cocuk, ilerleme) =>
-                                  ilerleme == null
-                                  ? cocuk
-                                  : Container(
-                                      width: 140,
-                                      height: 140,
-                                      color: r.surfaceContainerHighest,
-                                      alignment: Alignment.center,
-                                      child: const SizedBox.square(
-                                        dimension: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      ),
-                                    ),
+          if (oge.tamamla case final tamamla?)
+            TextButton(
+              onPressed: () => _tamamla(context, tamamla),
+              child: Text(tx('Tamamını göster')),
+            ),
+          if (oge.ekler.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              alignment: WrapAlignment.end,
+              children: [
+                for (final e in oge.ekler)
+                  if (resim != null && _resimUzantisi.hasMatch(e))
+                    GestureDetector(
+                      onTap: () => dosyaAc(e),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image(
+                          image: ResizeImage(resim!(e), width: 420),
+                          height: 140,
+                          width: 140,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(
+                            width: 140,
+                            height: 140,
+                            color: r.surfaceContainerHighest,
+                            alignment: Alignment.center,
+                            child: Icon(
+                              Icons.broken_image_outlined,
+                              color: r.onSurfaceVariant,
                             ),
                           ),
-                        )
-                      else
-                        ActionChip(
-                          avatar: Icon(dosyaSimgesi(e), size: 14),
-                          label: Text(
-                            e.yolAdi.replaceFirst(RegExp(r'^\d+_'), ''),
-                          ),
-                          onPressed: () => dosyaAc(e),
+                          loadingBuilder: (context, cocuk, ilerleme) =>
+                              ilerleme == null
+                              ? cocuk
+                              : Container(
+                                  width: 140,
+                                  height: 140,
+                                  color: r.surfaceContainerHighest,
+                                  alignment: Alignment.center,
+                                  child: const SizedBox.square(
+                                    dimension: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                ),
                         ),
-                  ],
-                ),
+                      ),
+                    )
+                  else
+                    ActionChip(
+                      avatar: Icon(dosyaSimgesi(e), size: 14),
+                      label: Text(e.yolAdi.replaceFirst(RegExp(r'^\d+_'), '')),
+                      onPressed: () => dosyaAc(e),
+                    ),
               ],
-            ],
+            ),
+          ],
+        ],
+      ),
+    );
+    if (!fareyle) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: GestureDetector(onLongPress: () => _menu(context), child: balon),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(left: 16),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (oge.metin.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4, right: 4),
+              child: KopyalaDugmesi(
+                metin: () => _tamMetin(context),
+                ipucu: tx('Mesajı kopyala'),
+                kopyalandi: tx('Kopyalandı'),
+              ),
+            ),
+          Flexible(
+            child: masaustuUygulamasi
+                ? SelectionArea(
+                    contextMenuBuilder: ekliSecimMenusu([
+                      for (final (secim, ad) in [
+                        ('kopyala', tx('Mesajı kopyala')),
+                        ('duzenle', tx('Düzenleyip gönder')),
+                        ('yeniden', tx('Yeniden gönder')),
+                      ])
+                        (ad: ad, yap: () => unawaited(_yap(context, secim))),
+                    ]),
+                    child: balon,
+                  )
+                : GestureDetector(
+                    onLongPress: () => _menu(context),
+                    child: balon,
+                  ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -3072,7 +3124,7 @@ class _Dosyalar extends StatelessWidget {
   }
 }
 
-class _BittiSatiri extends StatefulWidget {
+class _BittiSatiri extends StatelessWidget {
   const _BittiSatiri({
     required this.oge,
     required this.yanit,
@@ -3086,36 +3138,9 @@ class _BittiSatiri extends StatefulWidget {
   final VoidCallback? incelet;
   final String inceletEtiketi;
 
-  @override
-  State<_BittiSatiri> createState() => _BittiSatiriState();
-}
-
-class _BittiSatiriState extends State<_BittiSatiri> {
-  bool _kopyalandi = false;
-  Timer? _sayac;
-
-  BittiOge get oge => widget.oge;
-
   String get _maliyet => oge.maliyet == null
       ? ''
       : ' · ${'\u0024'}${oge.maliyet!.toStringAsFixed(3)}';
-
-  @override
-  void dispose() {
-    _sayac?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _kopyala() async {
-    await Clipboard.setData(ClipboardData(text: widget.yanit));
-    HapticFeedback.selectionClick();
-    if (!mounted) return;
-    setState(() => _kopyalandi = true);
-    _sayac?.cancel();
-    _sayac = Timer(const Duration(seconds: 2), () {
-      if (mounted) setState(() => _kopyalandi = false);
-    });
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -3145,8 +3170,8 @@ class _BittiSatiriState extends State<_BittiSatiri> {
         ),
       );
     }
-    final kopyalanir = widget.yanit.isNotEmpty;
-    if (oge.maliyet == null && !kopyalanir && widget.incelet == null) {
+    final kopyalanir = yanit.isNotEmpty;
+    if (oge.maliyet == null && !kopyalanir && incelet == null) {
       return const SizedBox(height: 4);
     }
     return Padding(
@@ -3154,26 +3179,15 @@ class _BittiSatiriState extends State<_BittiSatiri> {
       child: Row(
         children: [
           if (kopyalanir)
-            IconButton(
-              tooltip: _kopyalandi
-                  ? tx('Kopyalandı')
-                  : '${tx('Yanıtı kopyala')}$_maliyet',
-              visualDensity: VisualDensity.compact,
-              iconSize: 17,
-              color: r.onSurfaceVariant,
-              // dokunma alanı korunur, simge metnin hizasında durur
-              style: IconButton.styleFrom(
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              onPressed: _kopyala,
-              icon: Icon(
-                _kopyalandi ? Icons.check_rounded : Icons.copy_rounded,
-              ),
+            KopyalaDugmesi(
+              metin: () => yanit,
+              ipucu: '${tx('Yanıtı kopyala')}$_maliyet',
+              kopyalandi: tx('Kopyalandı'),
             ),
-          if (widget.incelet != null)
+          if (incelet != null)
             Flexible(
               child: TextButton.icon(
-                onPressed: widget.incelet,
+                onPressed: incelet,
                 style: TextButton.styleFrom(
                   foregroundColor: r.onSurfaceVariant,
                   visualDensity: VisualDensity.compact,
@@ -3181,7 +3195,7 @@ class _BittiSatiriState extends State<_BittiSatiri> {
                 ),
                 icon: const Icon(Icons.rate_review_outlined, size: 16),
                 label: Text(
-                  widget.inceletEtiketi,
+                  inceletEtiketi,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),

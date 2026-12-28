@@ -39,7 +39,7 @@ class Pano(private val b: Context, haberci: BinaryMessenger) {
             b.contentResolver.openInputStream(adres)?.use { g ->
                 hedef.outputStream().use { g.copyTo(it) }
             } ?: continue
-            return mapOf("ad" to hedef.name, "yol" to hedef.absolutePath)
+            return mapOf("ad" to hedef.name, "yol" to hedef.absolutePath, "boyut" to hedef.length())
         }
         return null
     }

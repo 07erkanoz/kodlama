@@ -25,6 +25,7 @@ const Map<String, String> enSohbet = {
   'kod': 'code',
   'Kopyalandı': 'Copied',
   'Kopyala': 'Copy',
+  'Mesajı kopyala': 'Copy message',
   'Kaydedildi.': 'Saved.',
   'Dosya değişti': 'File changed',
   'Sen düzenlerken dosya başka biri (muhtemelen ajan) tarafından değiştirildi. Kendi halini üstüne yazarsan o değişiklikler kaybolur.': 'The file was changed by someone else (probably the agent) while you were editing. If you overwrite it with your version, those changes will be lost.',
