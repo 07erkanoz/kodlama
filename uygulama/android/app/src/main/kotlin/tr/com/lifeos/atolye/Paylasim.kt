@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -13,6 +14,7 @@ import android.provider.OpenableColumns
 import android.view.DragEvent
 import android.view.View
 import android.webkit.MimeTypeMap
+import android.widget.Toast
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -51,15 +53,13 @@ class Paylasim(private val b: Context, haberci: BinaryMessenger) {
                 "indirilenlere" -> {
                     val yol = call.argument<String>("yol")!!
                     val ad = call.argument<String>("ad")!!
+                    val alt = call.argument<String>("alt") ?: ""
                     Thread {
-                        val hata = try {
-                            indirilenlere(File(yol), ad)
-                            null
+                        try {
+                            val adres = indirilenlere(File(yol), ad, alt).toString()
+                            ana.post { result.success(adres) }
                         } catch (e: Exception) {
-                            e.message ?: e.javaClass.simpleName
-                        }
-                        ana.post {
-                            if (hata == null) result.success(null) else result.error("indirilenler", hata, null)
+                            ana.post { result.error("indirilenler", e.message ?: e.javaClass.simpleName, null) }
                         }
                     }.start()
                 }
@@ -68,8 +68,8 @@ class Paylasim(private val b: Context, haberci: BinaryMessenger) {
         }
     }
 
-    /** Dosyayı telefonun İndirilenler klasörüne koyar; geçici kopya silinir. */
-    private fun indirilenlere(dosya: File, ad: String) {
+    /** Dosyayı telefonun İndirilenler klasörüne ([alt]: içindeki klasöre) koyar; geçici kopya silinir. */
+    private fun indirilenlere(dosya: File, ad: String, alt: String): Uri {
         if (Build.VERSION.SDK_INT < 29) throw UnsupportedOperationException("Android 10+")
         val tur = MimeTypeMap.getSingleton()
             .getMimeTypeFromExtension(ad.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
@@ -80,6 +80,7 @@ class Paylasim(private val b: Context, haberci: BinaryMessenger) {
                 put(MediaStore.Downloads.DISPLAY_NAME, ad)
                 put(MediaStore.Downloads.MIME_TYPE, tur)
                 put(MediaStore.Downloads.IS_PENDING, 1)
+                if (alt.isNotEmpty()) put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$alt")
             },
         ) ?: throw IllegalStateException("MediaStore")
         try {
@@ -90,6 +91,7 @@ class Paylasim(private val b: Context, haberci: BinaryMessenger) {
             throw e
         }
         dosya.delete()
+        return adres
     }
 
     /** Bölünmüş ekranda başka uygulamadan sürüklenip Atölye'nin üstüne bırakılan dosyalar. */
@@ -124,6 +126,10 @@ class Paylasim(private val b: Context, haberci: BinaryMessenger) {
             niyet.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString(),
         ).filter { it.isNotBlank() }.distinct().joinToString("\n\n")
         val adresler = akislar(niyet)
+        // Dosyalar kopyalanırken ekranda bir şey görünsün.
+        if (adresler.isNotEmpty()) {
+            Toast.makeText(b, Dil.m(b, "Dosyalar hazırlanıyor…", "Preparing files…"), Toast.LENGTH_SHORT).show()
+        }
         isleniyor = true
         Thread {
             val dosyalar = kopyala(adresler)

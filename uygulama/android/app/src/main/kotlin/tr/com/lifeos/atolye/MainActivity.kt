@@ -44,9 +44,10 @@ class MainActivity : FlutterActivity() {
         Motor.kanallar?.niyet(intent)
     }
 
-    @Deprecated("Android 10 ve öncesinde kilit doğrulaması")
+    @Deprecated("Kilit doğrulaması (Android 10 ve öncesi) ve dosya seçici")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (Kilit.sonucGeldi(requestCode, resultCode)) return
+        if (Motor.kanallar?.dosyalar?.sonucGeldi(requestCode, resultCode, data) == true) return
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
     }

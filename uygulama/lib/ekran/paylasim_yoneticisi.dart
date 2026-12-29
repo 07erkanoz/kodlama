@@ -7,6 +7,7 @@ import '../model/calisma.dart';
 import '../servis/kopru_istemci.dart';
 import '../servis/paylasim.dart';
 import '../dil/dil.dart';
+import 'dosyalar.dart';
 
 /// Paylaş menüsünden Atölye'ye gelen metin ya da dosyalar için hedef sorar:
 /// açık oturum, son oturumlardan biri ya da yeni oturum. Seçilen yerin yazma
@@ -41,15 +42,62 @@ class PaylasimYoneticisi {
       context: baglam,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (context) => _HedefSecici(c: c, p: p),
+      // Öteki bilgisayarlar birazdan bağlanabilir.
+      builder: (context) => ListenableBuilder(
+        listenable: c,
+        builder: (_, _) => _HedefSecici(c: c, p: p),
+      ),
     );
     if (hedef == null) return;
+    if (hedef.startsWith('klasor:')) {
+      if (baglam.mounted) {
+        await dosyalariAc(baglam, c, makine: hedef.substring(7), gelen: p);
+      }
+      return;
+    }
+    if (hedef.startsWith('makine:')) {
+      return _bilgisayara(g, hedef.substring(7), p);
+    }
+    if (p.dosyalar.isNotEmpty) p = await p.klasorsuz();
     if (hedef == '') {
       c.baslangica();
     } else if (c.secili?.id != hedef) {
       await c.oturumuAc(hedef);
     }
     c.paylasim.value = p;
+  }
+}
+
+/// Bilgisayarın İndirilenler klasörüne; gidişi bildirimde ve Dosyalar'da
+/// görünür.
+extension on PaylasimYoneticisi {
+  Future<void> _bilgisayara(NavigatorState g, String makine, Paylasim p) async {
+    final m = ScaffoldMessenger.maybeOf(g.context);
+    final ad = c.makineAdi(makine);
+    try {
+      final r = await c.makineIste(makine, 'dosyalar_yerler');
+      await c.aktarimlar.paylasilaniGonder(
+        makine,
+        ad,
+        r['indirilenler'] as String,
+        p,
+      );
+      m?.showSnackBar(
+        SnackBar(
+          persist: false,
+          duration: const Duration(seconds: 6),
+          content: Text(
+            tx('{m} bilgisayarının İndirilenler klasörüne gidiyor.', {'m': ad}),
+          ),
+          action: SnackBarAction(
+            label: tx('Göster'),
+            onPressed: () => dosyalariAc(g.context, c, makine: makine),
+          ),
+        ),
+      );
+    } catch (e) {
+      m?.showSnackBar(SnackBar(content: Text('$e')));
+    }
   }
 }
 
@@ -92,6 +140,20 @@ class _HedefSecici extends StatelessWidget {
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
             ),
             const SizedBox(height: 12),
+            if (p.dosyalar.isNotEmpty)
+              for (final (id, ad) in c.yetenekliMakineler('dosyalar'))
+                if (id != 'yerel')
+                  ListTile(
+                    leading: const Icon(Icons.computer),
+                    title: Text(tx('{m} bilgisayarına gönder', {'m': ad})),
+                    subtitle: Text(tx('İndirilenler klasörüne')),
+                    trailing: IconButton(
+                      tooltip: tx('Başka klasör seç'),
+                      onPressed: () => Navigator.pop(context, 'klasor:$id'),
+                      icon: const Icon(Icons.folder_open),
+                    ),
+                    onTap: () => Navigator.pop(context, 'makine:$id'),
+                  ),
             ListTile(
               leading: const Icon(Icons.add_circle_outline),
               title: Text(tx('Yeni oturum')),

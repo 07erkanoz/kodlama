@@ -171,6 +171,7 @@ static void my_application_activate(GApplication* application) {
                                             window, nullptr);
   masaustu_kur(window, view);
   pano_kur(view);
+  birakma_kur(view);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

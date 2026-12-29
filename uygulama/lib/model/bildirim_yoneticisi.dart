@@ -6,6 +6,7 @@ import '../arayuz/ortak.dart';
 import '../servis/bildirim.dart';
 import '../servis/kilit.dart';
 import '../servis/kopru_istemci.dart';
+import 'aktarim.dart';
 import 'calisma.dart';
 import 'sesli_konusma.dart';
 import '../dil/dil.dart';
@@ -29,6 +30,8 @@ class BildirimYoneticisi {
     c.kurulum.addListener(_servisiGuncelle);
     SesliKonusma.herhangiAcik.addListener(_servisiGuncelle);
     onayDegisti.addListener(_servisiGuncelle);
+    c.aktarimlar.addListener(_servisiGuncelle);
+    _aktarimAbone = c.aktarimlar.sonlanan.listen(_aktarimBitti);
     _abone = c.olaylar.listen(_olay);
     _arkaAbone = c.arkaOlaylar.listen(_arkaOlay);
     Bildirim.dinle(
@@ -53,6 +56,7 @@ class BildirimYoneticisi {
   late final AppLifecycleListener _yasam;
   StreamSubscription? _abone;
   StreamSubscription? _arkaAbone;
+  StreamSubscription? _aktarimAbone;
   bool _onde;
   bool _arkada = false;
   String _sonServis = '';
@@ -81,6 +85,8 @@ class BildirimYoneticisi {
     SesliKonusma.herhangiAcik.removeListener(_servisiGuncelle);
     _abone?.cancel();
     _arkaAbone?.cancel();
+    c.aktarimlar.removeListener(_servisiGuncelle);
+    _aktarimAbone?.cancel();
   }
 
   void _yasamDegisti(AppLifecycleState s) {
@@ -89,6 +95,7 @@ class BildirimYoneticisi {
     // arka plana geçince (hidden/paused) bir kez.
     final arkada =
         s == AppLifecycleState.hidden || s == AppLifecycleState.paused;
+    if (arkada) c.aktarimlar.kaydet();
     if (arkada && !_arkada) {
       // Uygulamadan çıkıldı: sen içerdeyken gelmiş, hâlâ bekleyen onaylar da
       // bildirime düşsün (yoksa yalnız bundan sonra gelenler görünürdü).
@@ -141,6 +148,7 @@ class BildirimYoneticisi {
     final ses = SesliKonusma.herhangiAcik.value;
     String baslik, metin;
     String? oturum;
+    final aktarim = _aktarimOzeti();
     if (ses) {
       oturum = c.secili?.id;
       baslik = tx('Sesli konuşma sürüyor');
@@ -164,7 +172,13 @@ class BildirimYoneticisi {
               'ajan': ajanAdi(ilk['ajan'] as String? ?? ''),
             })
           : tx('{n} ajan çalışıyor', {'n': calisanlar.length});
-      metin = calisanlar.map((o) => o['baslik'] as String? ?? '').join(' · ');
+      metin = [
+        ...calisanlar.map((o) => o['baslik'] as String? ?? ''),
+        if (aktarim != null) '${aktarim.$1} ${aktarim.$2}',
+      ].join(' · ');
+    } else if (aktarim != null) {
+      // Aktarım ekran kapalıyken de sürsün: servis ön planda kalır.
+      (baslik, metin) = aktarim;
     } else if (c.kurulum.calisiyor) {
       baslik = tx('Kurulum sürüyor');
       metin = c.kurulum.adim;
@@ -198,6 +212,57 @@ class BildirimYoneticisi {
       oturum: oturum,
       ilerleme: ilerleme,
       ses: ses,
+    );
+  }
+
+  /// Süren dosya aktarımları: başlık, yüzde ve ad.
+  (String, String)? _aktarimOzeti() {
+    final l = c.aktarimlar.surenler.toList();
+    if (l.isEmpty) return null;
+    final gonder = l.every((a) => a.gonder), al = l.every((a) => !a.gonder);
+    var yapilan = 0, boyut = 0;
+    for (final a in l) {
+      yapilan += a.yapilan;
+      boyut += a.boyut ?? a.yapilan;
+    }
+    final n = boyut == 0 ? 0 : yapilan * 100 ~/ boyut;
+    return (
+      gonder
+          ? tx('Dosya gönderiliyor')
+          : al
+          ? tx('Dosya iniyor')
+          : tx('Dosya aktarılıyor'),
+      [
+        l.every((a) => a.bekliyor)
+            ? tx('Bağlantı bekleniyor')
+            : Dil.ingilizce
+            ? '$n%'
+            : '%$n',
+        l.length == 1 ? l.first.ad : tx('{n} aktarım', {'n': l.length}),
+      ].join(' · '),
+    );
+  }
+
+  /// Uygulama ekranda değilken biten ya da olmayan aktarım haber verilir.
+  void _aktarimBitti(Aktarim a) {
+    if (_onde) return;
+    final hata = a.hal == AktarimHali.hata;
+    final kimlik = 60000 + (a.id.hashCode & 0xfff);
+    _gosterilen.add(kimlik);
+    unawaited(
+      Bildirim.goster(
+        kimlik: kimlik,
+        baslik: hata
+            ? tx('Aktarılamadı: {ad}', {'ad': a.ad})
+            : a.gonder
+            ? tx('Gönderildi: {ad}', {'ad': a.ad})
+            : tx('İndi: {ad}', {'ad': a.ad}),
+        metin: hata
+            ? a.hata ?? ''
+            : a.gonder
+            ? [a.makineAdi, ?a.uyari].join(' · ')
+            : [tx('İndirilenler klasörüne'), ?a.uyari].join(' · '),
+      ),
     );
   }
 

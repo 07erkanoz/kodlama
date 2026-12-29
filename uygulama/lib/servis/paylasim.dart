@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'yerel_dosya.dart';
+
 /// Android'in paylaş menüsünden gelen: metin ve uygulamanın önbelleğine
 /// kopyalanmış dosyalar (MainActivity › Paylasim.kt).
 class Paylasim {
@@ -9,6 +11,12 @@ class Paylasim {
 
   /// ad: diske uygun, asilAd: paylaşan uygulamadaki adı.
   final List<({String ad, String asilAd, String yol, int boyut})> dosyalar;
+
+  /// Klasör sohbete eklenemez; bilgisayarda bırakılanların arasında olabilir.
+  Future<Paylasim> klasorsuz() async => Paylasim(metin, [
+    for (final d in dosyalar)
+      if (await yerelDosyaMi(d.yol)) d,
+  ]);
 
   bool get bos => metin.trim().isEmpty && dosyalar.isEmpty;
 
@@ -32,6 +40,14 @@ class Paylasim {
   /// Üstüne dosya bırakılınca onu kendisi alan ekran.
   static void Function(Paylasim)? birakilanlar;
 
+  /// Bırakıldığı an sorulur: dosyalara bakılması sürerken ekran değişse de
+  /// bırakılanlar dönen işleve verilir.
+  static void Function(Paylasim) Function()? birakmaHedefi;
+  static final _hedefler = <int, void Function(Paylasim)>{};
+
+  /// Bilgisayarda dosyalar pencerenin üstünde sürükleniyor.
+  static void Function(bool)? uzerinde;
+
   /// Dosyayı telefonun İndirilenler klasörüne taşır.
   static Future<void> indirilenlere(String yol, String ad) =>
       _kanal.invokeMethod('indirilenlere', {'yol': yol, 'ad': ad});
@@ -42,7 +58,8 @@ class Paylasim {
   /// Uygulama bir paylaşımla açıldıysa onu (bir kez) döner; sonra gelenleri
   /// [gelince] ile bildirir.
   static Future<Paylasim?> dinle(void Function(Paylasim) gelince) async {
-    if (!destekleniyor) return null;
+    final linux = !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
+    if (!destekleniyor && !linux) return null;
     _kanal.setMethodCallHandler((c) async {
       if (c.method == 'paylasildi') {
         final p = _coz(c.arguments);
@@ -51,9 +68,16 @@ class Paylasim {
         // Bölünmüş ekranda üstümüze bırakıldı: açık olan uzak masaüstüyse
         // bilgisayara, değilse paylaşılmış gibi seçilen sohbete.
         final p = _coz(c.arguments);
-        if (p != null) (birakilanlar ?? gelince)(p);
+        final hedef = _hedefler.remove((c.arguments as Map?)?['no']);
+        if (p != null) (hedef ?? birakilanlar ?? gelince)(p);
+      } else if (c.method == 'birakiliyor') {
+        _hedefler[c.arguments as int] =
+            birakmaHedefi?.call() ?? birakilanlar ?? gelince;
+      } else if (c.method == 'uzerinde') {
+        uzerinde?.call(c.arguments == true);
       }
     });
+    if (linux) return null;
     try {
       return _coz(await _kanal.invokeMethod<Object?>('acilisPaylasimi'));
     } on MissingPluginException {

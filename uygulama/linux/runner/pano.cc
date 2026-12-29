@@ -15,9 +15,10 @@ struct Istek {
 
 static FlMethodChannel* pano_kanali = nullptr;
 
-static void ekle(FlValue* liste, const gchar* yol) {
+static void ekle(FlValue* liste, const gchar* yol, gboolean klasor = FALSE) {
   GStatBuf bilgi;
-  if (g_stat(yol, &bilgi) != 0 || !S_ISREG(bilgi.st_mode)) return;
+  if (g_stat(yol, &bilgi) != 0) return;
+  if (!S_ISREG(bilgi.st_mode) && !(klasor && S_ISDIR(bilgi.st_mode))) return;
   g_autofree gchar* ad = g_path_get_basename(yol);
   // Flutter yalnız UTF-8 yazı taşır.
   if (!g_utf8_validate(yol, -1, nullptr)) return;
@@ -112,10 +113,7 @@ static void dosyadan_sonra(GtkClipboard* pano, Istek* i) {
   }
 }
 
-static void adresler_geldi(GtkClipboard* pano, gchar** adresler,
-                           gpointer veri) {
-  Istek* i = static_cast<Istek*>(veri);
-  g_autoptr(FlValue) liste = fl_value_new_list();
+static void adresleri_ekle(FlValue* liste, gchar** adresler, gboolean klasor) {
   for (gchar** a = adresler; a != nullptr && *a != nullptr; a++) {
     g_autofree gchar* makine = nullptr;
     g_autofree gchar* yol = g_filename_from_uri(*a, &makine, nullptr);
@@ -123,8 +121,15 @@ static void adresler_geldi(GtkClipboard* pano, gchar** adresler,
     const gboolean yerel = makine == nullptr || *makine == '\0' ||
                            g_ascii_strcasecmp(makine, "localhost") == 0 ||
                            g_ascii_strcasecmp(makine, g_get_host_name()) == 0;
-    if (yol != nullptr && yerel) ekle(liste, yol);
+    if (yol != nullptr && yerel) ekle(liste, yol, klasor);
   }
+}
+
+static void adresler_geldi(GtkClipboard* pano, gchar** adresler,
+                           gpointer veri) {
+  Istek* i = static_cast<Istek*>(veri);
+  g_autoptr(FlValue) liste = fl_value_new_list();
+  adresleri_ekle(liste, adresler, FALSE);
   if (fl_value_get_length(liste) > 0) {
     bitir(i, liste);
   } else {
@@ -184,4 +189,87 @@ void pano_kur(FlView* view) {
       FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(pano_kanali, pano_cagrisi, nullptr,
                                             nullptr);
+}
+
+static FlMethodChannel* birakma_kanali = nullptr;
+static gboolean uzerinde = FALSE;
+
+static void uzerinde_bildir(gboolean v) {
+  if (uzerinde == v) return;
+  uzerinde = v;
+  g_autoptr(FlValue) deger = fl_value_new_bool(v);
+  fl_method_channel_invoke_method(birakma_kanali, "uzerinde", deger, nullptr,
+                                  nullptr, nullptr);
+}
+
+static gboolean suruklendi(GtkWidget*, GdkDragContext* s, gint, gint, guint an,
+                           gpointer) {
+  gdk_drag_status(s, GDK_ACTION_COPY, an);
+  uzerinde_bildir(TRUE);
+  return TRUE;
+}
+
+static void ayrildi(GtkWidget*, GdkDragContext*, guint, gpointer) {
+  uzerinde_bildir(FALSE);
+}
+
+static gboolean birakildi(GtkWidget* w, GdkDragContext* s, gint, gint, guint an,
+                          gpointer) {
+  GdkAtom tur = gtk_drag_dest_find_target(w, s, nullptr);
+  if (tur == GDK_NONE) return FALSE;
+  gtk_drag_get_data(w, s, tur, an);
+  return TRUE;
+}
+
+static void birakilana_bak(GTask* is, gpointer, gpointer veri, GCancellable*) {
+  FlValue* liste = fl_value_new_list();
+  adresleri_ekle(liste, static_cast<gchar**>(veri), TRUE);
+  g_task_return_pointer(is, liste,
+                        reinterpret_cast<GDestroyNotify>(fl_value_unref));
+}
+
+static void birakilan_hazir(GObject*, GAsyncResult* sonuc, gpointer no) {
+  g_autoptr(FlValue) liste =
+      static_cast<FlValue*>(g_task_propagate_pointer(G_TASK(sonuc), nullptr));
+  if (liste == nullptr) return;
+  g_autoptr(FlValue) olay = fl_value_new_map();
+  fl_value_set_string_take(olay, "no", fl_value_new_int(GPOINTER_TO_INT(no)));
+  fl_value_set_string(olay, "dosyalar", liste);
+  fl_method_channel_invoke_method(birakma_kanali, "birakildi", olay, nullptr,
+                                  nullptr, nullptr);
+}
+
+static void birakilan_geldi(GtkWidget*, GdkDragContext* s, gint, gint,
+                            GtkSelectionData* gelen, guint, guint an,
+                            gpointer) {
+  gchar** adresler = gtk_selection_data_get_uris(gelen);
+  gtk_drag_finish(s, adresler != nullptr, FALSE, an);
+  uzerinde_bildir(FALSE);
+  if (adresler == nullptr) return;
+  // Dosyalar yavaş bir ağ diskinde olabilir: arayüz beklemez. Hedef şimdi
+  // belirlenir; bakarken başka klasöre geçilebilir.
+  static gint64 sira = 0;
+  g_autoptr(FlValue) no = fl_value_new_int(++sira);
+  fl_method_channel_invoke_method(birakma_kanali, "birakiliyor", no, nullptr,
+                                  nullptr, nullptr);
+  g_autoptr(GTask) is = g_task_new(nullptr, nullptr, birakilan_hazir,
+                                   GINT_TO_POINTER(static_cast<gint>(sira)));
+  g_task_set_task_data(is, adresler, reinterpret_cast<GDestroyNotify>(g_strfreev));
+  g_task_run_in_thread(is, birakilana_bak);
+}
+
+void birakma_kur(FlView* view) {
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  birakma_kanali = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), "atolye/paylas",
+      FL_METHOD_CODEC(codec));
+  GtkWidget* w = GTK_WIDGET(view);
+  gtk_drag_dest_set(w, static_cast<GtkDestDefaults>(0), nullptr, 0,
+                    GDK_ACTION_COPY);
+  gtk_drag_dest_add_uri_targets(w);
+  g_signal_connect(w, "drag-motion", G_CALLBACK(suruklendi), nullptr);
+  g_signal_connect(w, "drag-leave", G_CALLBACK(ayrildi), nullptr);
+  g_signal_connect(w, "drag-drop", G_CALLBACK(birakildi), nullptr);
+  g_signal_connect(w, "drag-data-received", G_CALLBACK(birakilan_geldi),
+                   nullptr);
 }

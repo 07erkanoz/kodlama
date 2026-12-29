@@ -478,6 +478,11 @@ Future<void> surdurerekIndir(
       if (kod == 404 || kod == 410) {
         throw KaliciIndirmeHatasi(tx('dosya artık orada yok'));
       }
+      if (kod == 403 && u.path == '/al') {
+        throw KaliciIndirmeHatasi(
+          tx('Bu cihazın izni kaldırılmış; bilgisayara yeniden bağlan.'),
+        );
+      }
       if (kod == 416) {
         // Yarım dosya sunucudakiyle uyuşmuyor: baştan.
         gelen = 0;
@@ -486,7 +491,7 @@ Future<void> surdurerekIndir(
       }
       if (kod == 200) {
         gelen = 0; // ilk istek ya da sunucudaki dosya değişmiş: baştan
-        if (yanit.contentLength > 0) toplam = yanit.contentLength;
+        if (yanit.contentLength >= 0) toplam = yanit.contentLength;
       } else if (kod == 206) {
         final m = RegExp(
           r'bytes (\d+)-\d+/(\d+)',
@@ -534,7 +539,12 @@ Future<void> surdurerekIndir(
       try {
         await yazici?.close();
       } catch (_) {}
-      if (e is _Degismemis || e is KaliciIndirmeHatasi) rethrow;
+      // Diskte yer yok ya da yazılamıyor: yeniden bağlanmak çözmez.
+      if (e is _Degismemis ||
+          e is KaliciIndirmeHatasi ||
+          e is FileSystemException) {
+        rethrow;
+      }
       dur();
       // Diske gerçekten yazılan: bağlantı koparken tamponda kalan sayılmaz.
       if (gelen > 0) gelen = await hedef.exists() ? await hedef.length() : 0;

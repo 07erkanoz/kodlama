@@ -81,6 +81,7 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
     private val haberci = motor.dartExecutor.binaryMessenger
     val kanal = MethodChannel(haberci, "atolye/bildirim")
     val paylasim = Paylasim(b, haberci)
+    val dosyalar = Dosyalar(b, haberci)
     private val uzakMedya = UzakMedya(motor)
     private val dikte = Dikte(b, haberci)
 
@@ -153,6 +154,7 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
     fun kapat() {
         ekranKapandi()
         uzakMedya.kapat()
+        dosyalar.kapat()
         LauncherKapisi.kopar(motor)
         Bildirimler.kanal = null
         AtolyeWidget.hepsiniGuncelle(b)

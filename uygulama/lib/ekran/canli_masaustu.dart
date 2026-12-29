@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'dosyalar.dart';
 import '../arayuz/tam_ekran.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
@@ -92,8 +93,42 @@ Future<void> uzakMasaustunuAc(BuildContext context, Calisma c) async {
         iste: (op, arg) => istemci().iste(op, arg),
         dosyaAdresi: (yol, boyut) =>
             c.dosyaAdresi(yol, boyut: boyut, makineId: secilen.$1),
+        dosyalar:
+            c.yetenekliMakineler('dosyalar').any((m) => m.$1 == secilen.$1)
+            ? DosyaKoprusu(
+                ac: (context) => dosyalariAc(context, c, makine: secilen.$1),
+                gonder: (p) => _indirilenlereGonder(c, secilen.$1, p),
+                al: (l) => c.aktarimlar.al(secilen.$1, secilen.$2, l),
+              )
+            : null,
       ),
     ),
+  );
+}
+
+/// Uzak masaüstünün Dosyalar sayfasına ve aktarımlara açılan yolu. Köprüsü
+/// eski bilgisayarda yoktur; orada eski, küçük aktarım kullanılır.
+class DosyaKoprusu {
+  const DosyaKoprusu({
+    required this.ac,
+    required this.gonder,
+    required this.al,
+  });
+  final Future<void> Function(BuildContext context) ac;
+  final Future<void> Function(Paylasim p) gonder;
+  final Future<void> Function(
+    List<({String yol, String ad, bool klasor, int boyut})> ogeler,
+  )
+  al;
+}
+
+Future<void> _indirilenlereGonder(Calisma c, String makine, Paylasim p) async {
+  final r = await c.makineIste(makine, 'dosyalar_yerler');
+  await c.aktarimlar.paylasilaniGonder(
+    makine,
+    c.makineAdi(makine),
+    r['indirilenler'] as String,
+    p,
   );
 }
 
@@ -150,6 +185,7 @@ class CanliMasaustu extends StatefulWidget {
     required this.baslik,
     required this.iste,
     this.dosyaAdresi,
+    this.dosyalar,
     this.ayarlar,
   });
   final String baslik;
@@ -160,6 +196,8 @@ class CanliMasaustu extends StatefulWidget {
 
   /// Köprünün teslim klasöründeki bir dosyanın indirme adresi.
   final DosyaAdresi Function(String yol, int? boyut)? dosyaAdresi;
+
+  final DosyaKoprusu? dosyalar;
 
   @override
   State<CanliMasaustu> createState() => CanliMasaustuState();
@@ -775,6 +813,11 @@ class CanliMasaustuState extends State<CanliMasaustu>
       if (p.metin.isNotEmpty) _yaz(p.metin);
       return;
     }
+    if (widget.dosyalar case final d?) {
+      _soyle(tx("Bilgisayarın İndirilenler klasörüne gidiyor."));
+      unawaited(d.gonder(p).catchError((Object e) => _soyle('$e')));
+      return;
+    }
     unawaited(
       _dosyaGonder([
         for (final d in p.dosyalar)
@@ -784,6 +827,7 @@ class CanliMasaustuState extends State<CanliMasaustu>
   }
 
   Future<void> _dosyaMenusu() async {
+    if (widget.dosyalar case final d?) return d.ac(context);
     final s = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -920,6 +964,25 @@ class CanliMasaustuState extends State<CanliMasaustu>
   bool _panoBilgisayarda = false;
 
   Future<void> _dosyaAl(List<dynamic> dosyalar) async {
+    if (widget.dosyalar case final d?) {
+      try {
+        await d.al([
+          for (final h in dosyalar.cast<Map>())
+            (
+              yol: '${h['yol']}',
+              ad: '${h['ad']}',
+              klasor: h['klasor'] == true,
+              boyut: (h['boyut'] as num?)?.toInt() ?? 0,
+            ),
+        ]);
+        return _soyle(
+          tx('İndirilenler klasörüne iniyor.'),
+          dugme: (tx('Göster'), () => unawaited(d.ac(context))),
+        );
+      } catch (e) {
+        return _soyle('$e');
+      }
+    }
     final adres = widget.dosyaAdresi;
     if (adres == null || !mounted) return;
     if (_aktarim != null) return _soyle(tx('Önceki aktarım sürüyor.'));
@@ -1456,7 +1519,9 @@ class CanliMasaustuState extends State<CanliMasaustu>
     if (!_yeni) return;
     await Future<void>.delayed(const Duration(milliseconds: 350));
     try {
-      final r = await widget.iste('canli_masaustu_pano_al', const {});
+      final r = await widget.iste('canli_masaustu_pano_al', {
+        if (widget.dosyalar != null) 'yerinde': true,
+      });
       final metin = r['metin'] as String? ?? '';
       final dosyalar = (r['dosyalar'] as List?) ?? const [];
       if (dosyalar.isNotEmpty && widget.dosyaAdresi != null) {

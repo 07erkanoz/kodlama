@@ -5,3 +5,5 @@ import 'dart:typed_data';
 Future<Uint8List> yerelDosyaOku(String yol) => File(yol).readAsBytes();
 
 Stream<List<int>> yerelDosyaAkisi(String yol) => File(yol).openRead();
+
+Future<bool> yerelDosyaMi(String yol) => FileSystemEntity.isFile(yol);

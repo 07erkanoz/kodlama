@@ -13,6 +13,7 @@ import '../servis/masaustu_kopru.dart';
 import '../servis/pano.dart';
 import '../servis/termux.dart';
 import 'canli_masaustu.dart';
+import 'dosyalar.dart';
 import 'terminal_sayfasi.dart';
 import 'claude_sohbetleri.dart';
 import 'klonla_penceresi.dart';
@@ -583,6 +584,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                         },
                       ),
                       if (uzakMasaustuVar(c) ||
+                          dosyalarVar(c) ||
                           terminalMakineleri(c).isNotEmpty) ...[
                         const SizedBox(height: 20),
                         Card(
@@ -610,7 +612,22 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                   trailing: const Icon(Icons.chevron_right),
                                   onTap: () => uzakMasaustunuAc(context, c),
                                 ),
-                              if (uzakMasaustuVar(c) &&
+                              if (uzakMasaustuVar(c) && dosyalarVar(c))
+                                const Divider(height: 1),
+                              if (dosyalarVar(c))
+                                ListTile(
+                                  leading: Icon(
+                                    Icons.drive_folder_upload_outlined,
+                                    color: r.primary,
+                                  ),
+                                  title: Text(tx('Bilgisayarın dosyaları')),
+                                  subtitle: Text(
+                                    tx('Dosya gönder, al, aç ve düzenle.'),
+                                  ),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: () => dosyalariAc(context, c),
+                                ),
+                              if ((uzakMasaustuVar(c) || dosyalarVar(c)) &&
                                   terminalMakineleri(c).isNotEmpty)
                                 const Divider(height: 1),
                               if (terminalMakineleri(c).isNotEmpty)

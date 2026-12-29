@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -87,6 +89,89 @@ IconData dosyaSimgesi(String yol) {
   if (_metin.contains(u)) return Icons.code;
   return Icons.insert_drive_file_outlined;
 }
+
+/// [uzakOnizleme] bu dosyayı gösterebilir mi.
+bool uzakOnizlenir(String ad) {
+  final u = uzanti(ad);
+  return resimMi(ad) ||
+      videoMu(ad) ||
+      _metin.contains(u) ||
+      _ses.contains(u) ||
+      const {'txt', 'md', 'pdf'}.contains(u);
+}
+
+/// Bilgisayarın herhangi bir klasöründeki dosyayı uygulamanın içinde açar:
+/// resim, video, ses, pdf, metin. Video ve ses inmesi beklenmeden çalar. Ötekiler
+/// için null (başka uygulamada açılır).
+Widget? uzakOnizleme(String ad, String anahtar, DosyaAdresi adres) {
+  final u = uzanti(ad);
+  if (resimMi(ad)) {
+    return InteractiveViewer(
+      maxScale: 8,
+      child: Center(
+        child: Image(
+          image: kopruResmi(anahtar, adres),
+          loadingBuilder: (_, c, _) => c,
+          frameBuilder: (_, c, kare, hemen) => kare == null && !hemen
+              ? const CircularProgressIndicator(color: Colors.white70)
+              : c,
+          errorBuilder: (_, e, _) => _Bilgi(
+            simge: Icons.broken_image_outlined,
+            metin: tx('Resim açılamadı: {e}', {'e': e}),
+          ),
+        ),
+      ),
+    );
+  }
+  if (_metin.contains(u) || u == 'txt' || u == 'md') {
+    return FutureBuilder(
+      future: () async {
+        final f = File(
+          await Indirmeler.indir(Indirmeler.al(anahtar, ad), adres),
+        );
+        final b = await f.openRead(0, 1 << 20).expand((x) => x).toList();
+        return utf8.decode(b, allowMalformed: true);
+      }(),
+      builder: (_, y) => y.hasError
+          ? _Bilgi(simge: Icons.cloud_off_outlined, metin: '${y.error}')
+          : !y.hasData
+          ? const Center(child: CircularProgressIndicator())
+          : Align(
+              alignment: Alignment.topLeft,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: SelectableText(
+                  y.data!,
+                  style: TextStyle(
+                    fontFamily: u == 'txt' ? null : 'monospace',
+                    fontSize: u == 'txt' ? 14.5 : 12.5,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+  final ses = _ses.contains(u);
+  if (u != 'pdf' && !ses && !_video.contains(u)) return null;
+  return FutureBuilder(
+    future: Future.sync(adres),
+    builder: (_, y) => y.hasError
+        ? _Bilgi(simge: Icons.cloud_off_outlined, metin: '${y.error}')
+        : !y.hasData
+        ? const Center(child: CircularProgressIndicator())
+        : u == 'pdf'
+        ? PdfViewer.uri(y.data!)
+        : _Oynatici(adres: y.data!, ses: ses, ad: ad),
+  );
+}
+
+bool resimMi(String ad) {
+  final u = uzanti(ad);
+  return _resim.contains(u) || const {'heic', 'heif', 'avif'}.contains(u);
+}
+
+bool videoMu(String ad) => _video.contains(uzanti(ad));
 
 /// Bir dosyanın önizlemesi. Dosya köprü üzerinden okunur; Termux'un
 /// klasörüne doğrudan erişilmez. Tanınmayan türlerde "başka uygulamada
@@ -719,14 +804,13 @@ List<Widget> _disariDugmeleri(BuildContext context, Calisma c, String yol) {
   return [
     IconButton(
       tooltip: tx('Başka uygulamada aç'),
-      onPressed: () =>
-          dene(
-            () => baskaUygulamadaAc(
-              c.dosyaAdresi(yol),
-              ad,
-              anahtar: c.dosyaAnahtari(yol),
-            ),
-          ),
+      onPressed: () => dene(
+        () => baskaUygulamadaAc(
+          c.dosyaAdresi(yol),
+          ad,
+          anahtar: c.dosyaAnahtari(yol),
+        ),
+      ),
       icon: const Icon(Icons.open_in_new),
     ),
     IconButton(

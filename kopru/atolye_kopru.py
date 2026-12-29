@@ -25,8 +25,10 @@ import codecs
 import contextlib
 import functools
 import contextvars
+from concurrent.futures import ThreadPoolExecutor
 import csv
 import hashlib
+import heapq
 import hmac
 import ipaddress
 import itertools
@@ -39,6 +41,7 @@ import re
 import secrets
 import shlex
 import socket
+import stat
 import math
 import shutil
 import struct
@@ -64,10 +67,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.72.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.73.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu", "dosyalar"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -13085,7 +13088,6 @@ def ses_hava(yer: str, gun: int) -> dict:
 
 
 def ses_haberler(konu: str, adet: int) -> dict:
-    from concurrent.futures import ThreadPoolExecutor
 
     def oku(k):
         try:
@@ -13723,6 +13725,997 @@ async def dosya_akit(tr, p: Path, boyut: int, basliklar: Headers, aralik: tuple[
         tr.close()
     except Exception:
         tr.abort()
+
+
+# --- dosya yöneticisi: uygulamadaki Dosyalar sayfası bu makinenin klasörlerinde gezer, dosya alır ve gönderir.
+# Yalnız köprünün kendi klasörü (anahtarlar) ve SSH anahtarları kapalıdır (gizli_yol).
+
+DOSYA_LISTE_SINIRI = 5000
+DOSYA_AGAC_SINIRI = 20000
+DOSYA_ARAMA_SINIRI = 300
+ARAMADA_ATLA = {"node_modules", "__pycache__"}
+KUCUK_RESIM = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".ico", ".avif", ".heic", ".heif"}
+KUCUK_VIDEO = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v", ".3gp", ".mts", ".wmv", ".flv"}
+
+
+def dosyalar_yolu(yol) -> Path:
+    """Tam yol. Bağlantılar (symlink) çözülmez: kullanıcı gezdiği yolu görür."""
+    y = str(yol or "~")
+    if "\0" in y:
+        raise ValueError(_t("geçersiz yol"))
+    y = os.path.expanduser(y)
+    if not os.path.isabs(y):
+        raise ValueError(_t("geçersiz yol"))
+    p = Path(os.path.normpath(y))
+    if gizli_yol(p.resolve()):
+        raise PermissionError(_t("Burası Atölye'nin ya da SSH'nin anahtar klasörü; buradan açılmaz."))
+    return p
+
+
+def _dosya_hatasi(e: OSError, yol=None) -> Exception:
+    """İşletim sisteminin hatası kullanıcının anlayacağı bir cümleyle."""
+    import errno
+    ad = Path(str(yol or e.filename or "")).name
+    if e.errno in (errno.EACCES, errno.EPERM):
+        return PermissionError(_t("{ad}: izin yok (başka bir kullanıcının ya da sistemin).", ad=ad or "?"))
+    if e.errno == errno.EROFS:
+        return PermissionError(_t("Bu disk salt okunur bağlı; değiştirilemiyor."))
+    if e.errno in (errno.ENOSPC, errno.EDQUOT):
+        return OSError(_t("Bilgisayarda yer kalmadı."))
+    if e.errno == errno.ENOENT:
+        return FileNotFoundError(_t("{ad} artık orada yok.", ad=ad or "?"))
+    if e.errno == errno.ENOTDIR:
+        return NotADirectoryError(_t("{ad} bir klasör değil.", ad=ad or "?"))
+    if e.errno == errno.ENAMETOOLONG:
+        return OSError(_t("Bu ad çok uzun."))
+    return e
+
+
+def dosya_adi(ad) -> str:
+    """Tek bir dosya ya da klasör adı; yol olamaz."""
+    ad = str(ad or "").strip()
+    if WINDOWS:
+        ad = re.sub(r'[\\:*?"<>|\x00-\x1f]', "_", ad).rstrip(". ")
+    if not ad or ad in (".", "..") or "/" in ad or "\0" in ad:
+        raise ValueError(_t("geçersiz ad"))
+    if len(ad.encode("utf-8", "surrogateescape")) > 240:
+        raise ValueError(_t("Bu ad çok uzun."))
+    return ad
+
+
+def bos_ad(klasor: Path, ad: str, klasor_mu: bool = False) -> Path:
+    """Klasörde bu adla bir şey varsa «ad (1).uzantı»."""
+    hedef, n = klasor / ad, 1
+    kok, uz = (ad, "") if klasor_mu else os.path.splitext(ad)
+    if kok.lower().endswith(".tar"):
+        kok, uz = kok[:-4], kok[-4:] + uz
+    while os.path.lexists(hedef):
+        hedef = klasor / f"{kok} ({n}){uz}"
+        n += 1
+    return hedef
+
+
+_YERLESTIRME = threading.Lock()
+
+
+def _yeni_ada(a, b):
+    """os.rename, ama hedefte bir şey varsa üzerine yazmaz: FileExistsError."""
+    import ctypes
+    import errno
+    if sys.platform.startswith(("linux", "android")):
+        with contextlib.suppress(AttributeError):  # çok eski libc
+            c = ctypes.CDLL(None, use_errno=True)
+            if c.renameat2(-100, os.fsencode(a), -100, os.fsencode(b), 1) == 0:  # AT_FDCWD, RENAME_NOREPLACE
+                return
+            no = ctypes.get_errno()
+            if no not in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP):  # bunlar: dosya sistemi bilmiyor
+                raise OSError(no, os.strerror(no), str(a), None, str(b))
+    if not WINDOWS and stat.S_ISREG(os.lstat(a).st_mode):
+        try:
+            os.link(a, b)  # bu da var olanın üzerine yazmaz
+        except OSError as e:
+            if e.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EMLINK, errno.EACCES):
+                raise
+        else:
+            os.unlink(a)
+            return
+    if os.path.lexists(b):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(b))
+    os.rename(a, b)
+
+
+def yerine_koy(a, klasor: Path, ad: str, klasor_mu: bool = False) -> Path:
+    """[a]yı klasöre bu adla taşır; ad doluysa «ad (1)». Aynı anda gelen iki dosya birbirini ezmez."""
+    with _YERLESTIRME:
+        for _ in range(1000):
+            hedef = bos_ad(klasor, ad, klasor_mu)
+            try:
+                _yeni_ada(a, hedef)
+                return hedef
+            except FileExistsError:
+                continue
+    raise OSError(_t("Burada bu adla bir şey zaten var."))
+
+
+def _utf8(ad: str) -> bool:
+    try:
+        ad.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def _dosya_bilgisi(e: os.DirEntry) -> dict:
+    d = {"ad": e.name, "klasor": False, "boyut": 0, "zaman": 0}
+    try:
+        d["klasor"] = e.is_dir()
+        st = e.stat()
+        d["boyut"], d["zaman"] = 0 if d["klasor"] else st.st_size, int(st.st_mtime)
+    except OSError:  # kopuk bağlantı (symlink) ya da izin yok: yine de görünsün
+        d["kopuk"] = True
+    return d
+
+
+def _dosya_sirasi(sirala: str):
+    ad = lambda d: dogal_sira(d["ad"])  # noqa: E731
+    if sirala == "ad":
+        return lambda d: (not d["klasor"], ad(d))
+    if sirala == "boyut":
+        return lambda d: (not d["klasor"], -d["boyut"], ad(d))
+    if sirala == "tur":
+        return lambda d: (not d["klasor"], os.path.splitext(d["ad"])[1].lower(), ad(d))
+    return lambda d: (not d["klasor"], -d["zaman"], ad(d))
+
+
+def dosyalar_listele(yol, sirala: str = "yeni", gizliler: bool = False) -> dict:
+    p = dosyalar_yolu(yol)
+    toplam = okunmaz = gizli = 0
+
+    def hepsi(it):
+        nonlocal toplam, okunmaz, gizli
+        for e in it:
+            if not _utf8(e.name):  # adı bozuk (eski bir diskten): uygulamaya taşınamaz
+                okunmaz += 1
+            elif e.name.startswith(".") and not gizliler:
+                gizli += 1
+            else:
+                toplam += 1
+                yield _dosya_bilgisi(e)
+    try:
+        with os.scandir(p) as it:  # yüz binlerce dosyada da bellekte yalnız gösterilecekler durur
+            ogeler = heapq.nsmallest(DOSYA_LISTE_SINIRI, hepsi(it), key=_dosya_sirasi(sirala))
+    except OSError as e:
+        raise _dosya_hatasi(e, p)
+    son = time.monotonic() + .35  # klasörlerin içinde kaç şey var: yavaş diskte beklenmez
+    for d in ogeler:
+        if not d["klasor"] or time.monotonic() > son:
+            break
+        with contextlib.suppress(OSError), os.scandir(p / d["ad"]) as it:
+            d["sayi"] = sum(1 for x in itertools.islice(it, 2000) if gizliler or not x.name.startswith("."))
+    ust = str(p.parent) if p.parent != p else None
+    return {"yol": str(p), "ust": ust, "ogeler": ogeler, "toplam": toplam, "gizli": gizli, "okunmaz": okunmaz,
+            "yazilir": os.access(p, os.W_OK)}
+
+
+def sade_metin(s: str) -> str:
+    """Aramada harf büyüklüğü ve Türkçe harfler fark etmesin: «GÖRÜNTÜ» ile «goruntu» aynı."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", s.replace("ı", "i").replace("İ", "i")).lower()
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def dosyalar_ara(yol, sorgu, gizliler: bool = False, sure: float = 6) -> dict:
+    p, aranan = dosyalar_yolu(yol), sade_metin(str(sorgu or "").strip()).split()
+    bulunan, son, eksik = [], time.monotonic() + sure, False
+    if not aranan:
+        return {"ogeler": [], "eksik": False}
+    kuyruk, asil = deque([str(p)]), p.resolve()  # yakındakiler önce
+    while kuyruk and not eksik:
+        klasor = kuyruk.popleft()
+        try:
+            with os.scandir(klasor) as it:
+                for e in it:
+                    if time.monotonic() > son or len(bulunan) >= DOSYA_ARAMA_SINIRI or len(kuyruk) > 200_000:
+                        eksik = True
+                        break
+                    if (e.name.startswith(".") and not gizliler) or not _utf8(e.path):
+                        continue
+                    ad = sade_metin(e.name)
+                    if all(x in ad for x in aranan):
+                        bulunan.append({**_dosya_bilgisi(e), "yol": e.path})
+                    if e.is_dir(follow_symlinks=False) and e.name not in ARAMADA_ATLA:
+                        if not gizli_yol(asil / os.path.relpath(e.path, p)):
+                            kuyruk.append(e.path)
+        except OSError:
+            continue
+    return {"ogeler": bulunan[:DOSYA_ARAMA_SINIRI], "eksik": eksik}
+
+
+def dosyalar_agac(yollar) -> dict:
+    """Seçilenlerin içindeki bütün dosyalar, göreli yollarıyla: klasör telefona klasör olarak iner. eksik: sınır
+    aşıldı; atlanan: okunamayan dosya ve klasör sayısı; klasorler: içi boş olanlar."""
+    out, boslar, boyut, atlanan, eksik = [], [], 0, 0, False
+
+    def okunamadi(_e):
+        nonlocal atlanan
+        atlanan += 1
+
+    def ekle(tam: str, goreli: str):
+        nonlocal boyut, eksik, atlanan
+        if len(out) >= DOSYA_AGAC_SINIRI:
+            eksik = True
+            return
+        try:
+            if os.path.islink(tam) and (not os.path.exists(tam) or gizli_yol(Path(tam).resolve())):
+                return  # kopuk bağlantı ya da anahtar klasörüne giden
+            st = os.stat(tam)
+            if stat.S_ISREG(st.st_mode):
+                if not _utf8(tam) or not os.access(tam, os.R_OK):
+                    raise OSError
+                out.append({"yol": tam, "goreli": goreli, "boyut": st.st_size})
+                boyut += st.st_size
+        except OSError as e:
+            okunamadi(e)
+    for y in yollar or []:
+        p = dosyalar_yolu(y)
+        if not p.is_dir():
+            ekle(str(p), p.name)
+            continue
+        asil = p.resolve()
+        for kok, klasorler, dosyalar in os.walk(p, onerror=okunamadi):
+            ic = os.path.relpath(kok, p)
+            klasorler[:] = sorted(x for x in klasorler if not gizli_yol(asil / ic / x))
+            on = Path(p.name, ic)
+            if not klasorler and not dosyalar and _utf8(kok) and len(boslar) < DOSYA_AGAC_SINIRI:
+                boslar.append(on.as_posix())
+            for d in sorted(dosyalar):
+                if eksik:
+                    break
+                ekle(os.path.join(kok, d), (on / d).as_posix())
+            if eksik:
+                break
+    return {"dosyalar": out, "klasorler": boslar, "boyut": boyut, "eksik": eksik, "atlanan": atlanan}
+
+
+def _xdg_klasorleri() -> dict[str, Path]:
+    """Masaüstü, İndirilenler… (kullanıcının dilindeki adlarıyla)."""
+    ev, d = Path.home(), {}
+    with contextlib.suppress(OSError):
+        kok = Path(os.environ.get("XDG_CONFIG_HOME") or ev / ".config")
+        for m in re.finditer(r'^XDG_(\w+)_DIR="(.*)"', (kok / "user-dirs.dirs").read_text(errors="replace"), re.M):
+            d[m[1]] = Path(m[2].replace("$HOME", str(ev)))
+    for ad, varsayilan in (("DESKTOP", "Desktop"), ("DOWNLOAD", "Downloads"), ("DOCUMENTS", "Documents"),
+                           ("PICTURES", "Pictures")):
+        d.setdefault(ad, ev / varsayilan)
+    return {k: p for k, p in d.items() if p != ev and p.is_dir()}
+
+
+def _baglama_yerleri() -> list[tuple[str, str, str]]:
+    """(aygıt, klasör, tür): kullanıcının diskleri; önyükleme, sistem ve sanal bölümler değil."""
+    out, gorulen = [], set()
+    try:
+        satirlar = Path("/proc/self/mounts").read_text(errors="surrogateescape").splitlines()
+    except OSError:
+        return []
+    for s in satirlar:
+        x = [re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), y) for y in s.split(" ")]
+        if len(x) < 3:
+            continue
+        aygit, yer, tur = x[:3]
+        ag = tur in ("nfs", "nfs4", "cifs", "smb3", "fuse.sshfs", "fuse.rclone")
+        if not (aygit.startswith("/dev/") or ag) or tur in ("squashfs", "iso9660") and aygit.startswith("/dev/loop"):
+            continue
+        if yer != "/" and not ag and not yer.startswith(("/run/media/", "/media/", "/mnt")):
+            continue
+        if yer in gorulen or not _utf8(yer):
+            continue
+        gorulen.add(yer)
+        out.append((aygit, yer, "ag" if ag else tur))
+    return out
+
+
+def _usb_mi(aygit: str) -> bool:
+    with contextlib.suppress(OSError):
+        ad = os.path.basename(os.path.realpath(aygit))
+        return "/usb" in os.path.realpath(f"/sys/class/block/{ad}")
+    return False
+
+
+def dosyalar_diskleri() -> list[dict]:
+    if WINDOWS:
+        yerler = [(h, h, "") for h in (f"{x}:\\" for x in "ABCDEFGHIJKLMNOPQRSTUVWXYZ") if os.path.isdir(h)]
+    elif TERMUX:
+        yerler = [("", x, "") for x in (str(Path.home() / "storage" / "shared"), "/sdcard") if os.access(x, os.R_OK)][:1]
+    else:
+        yerler = _baglama_yerleri()
+    out = []
+    for aygit, yer, tur in yerler:
+        try:
+            k = shutil.disk_usage(yer)
+        except OSError:
+            continue
+        cins = "sistem" if yer == "/" else "telefon" if TERMUX else "ag" if tur == "ag" else "usb" if _usb_mi(aygit) else "disk"
+        ad = {"sistem": _t("Sistem"), "telefon": _t("Telefonun dosyaları")}.get(cins) or (yer if WINDOWS else os.path.basename(yer) or yer)
+        out.append({"ad": ad, "yol": yer, "tur": cins, "bos": k.free, "toplam": k.total})
+    return out
+
+
+def dosyalar_yerler() -> dict:
+    ev, x = Path.home(), _xdg_klasorleri()
+    yerler = [{"tur": "ev", "ad": _t("Ev"), "yol": str(ev)}]
+    for ad, tur, etiket in (("DOWNLOAD", "indirilenler", _t("İndirilenler")), ("DESKTOP", "masaustu", _t("Masaüstü")),
+                            ("DOCUMENTS", "belgeler", _t("Belgeler")), ("PICTURES", "resimler", _t("Resimler"))):
+        if ad in x:
+            yerler.append({"tur": tur, "ad": etiket, "yol": str(x[ad])})
+    if KOK.is_dir() and KOK.resolve() != ev.resolve():
+        yerler.append({"tur": "projeler", "ad": _t("Projeler"), "yol": str(KOK)})
+    if not WINDOWS:
+        yerler.append({"tur": "cop", "ad": _t("Çöp kutusu"), "yol": ""})
+    return {"yerler": yerler, "diskler": dosyalar_diskleri(), "ev": str(ev),
+            "indirilenler": str(x.get("DOWNLOAD") or indirilenler())}
+
+
+def _korunan(p: Path):
+    """Ev klasörü, disklerin kökü ve anahtar klasörleri (ya da onları içeren bir klasör) taşınmaz, silinmez."""
+    r = p.parent.resolve() / p.name
+    for k in (Path.home().resolve(), EV.resolve(), Path.home().resolve() / ".ssh"):
+        if r == k or r in k.parents:
+            raise PermissionError(_t("{ad} taşınamaz ve silinemez: içinde ev klasörün ya da Atölye var.", ad=p.name or str(p)))
+    if os.path.ismount(p) and not p.is_symlink():
+        raise PermissionError(_t("{ad} bir disk; taşınamaz ve silinemez.", ad=p.name or str(p)))
+
+
+def dosyalar_klasor(yol, ad, benzersiz: bool = False, altlar=None) -> dict:
+    """benzersiz: aynı adda bir şey varsa «ad (1)» (telefondan klasör gelirken); altlar: içindeki boş klasörler."""
+    p = dosyalar_yolu(yol) / dosya_adi(ad)
+    if benzersiz:
+        p = bos_ad(p.parent, p.name, True)
+    try:
+        p.mkdir()
+        for alt in altlar or []:
+            dosyalar_yolu(p.joinpath(*(dosya_adi(x) for x in str(alt).split("/") if x))).mkdir(parents=True, exist_ok=True)
+    except FileExistsError:
+        raise ValueError(_t("Burada bu adla bir şey zaten var."))
+    except OSError as e:
+        raise _dosya_hatasi(e, yol)
+    return {"yol": str(p)}
+
+
+def dosyalar_adlandir(yol, ad) -> dict:
+    p = dosyalar_yolu(yol)
+    yeni = p.with_name(dosya_adi(ad))
+    if yeni == p:
+        return {"yol": str(p)}
+    _korunan(p)
+    try:
+        # Yalnız harf büyüklüğü değişiyorsa (FAT, NTFS) var olan kendisidir.
+        if p.name.casefold() == yeni.name.casefold() and os.path.exists(yeni) and os.path.samefile(p, yeni):
+            os.rename(p, yeni)
+        else:
+            with _YERLESTIRME:
+                _yeni_ada(p, yeni)
+    except FileExistsError:
+        raise ValueError(_t("Burada bu adla bir şey zaten var."))
+    except OSError as e:
+        raise _dosya_hatasi(e, p)
+    return {"yol": str(yeni)}
+
+
+class DosyaIsi:
+    """Taşıma ya da kopyalama: ayrı iş parçacığında sürer, uygulama ilerlemesini sorar, durdurabilir. Yarım kalan
+    dosya ortada bırakılmaz: gizli bir adla yazılır, bitince yerine konur."""
+
+    def __init__(self, tur: str, yollar: list, hedef):
+        self.tur, self.hedef = tur, dosyalar_yolu(hedef)
+        self.yollar = [dosyalar_yolu(y) for y in yollar or []]
+        if tur not in ("tasi", "kopyala") or not self.yollar:
+            raise ValueError(_t("geçersiz istek"))
+        if not self.hedef.is_dir():
+            raise ValueError(_t("{ad} bir klasör değil.", ad=self.hedef.name))
+        asil = self.hedef.resolve()
+        for p in self.yollar:
+            if tur == "tasi":
+                _korunan(p)
+            r = p.resolve()
+            if p.is_dir() and not p.is_symlink() and (r == asil or r in asil.parents):
+                raise ValueError(_t("{ad} kendi içine konamaz.", ad=p.name))
+        self.toplam = self.yapilan = 0
+        self.bitti, self.hata, self.sonuc, self.an = False, None, [], time.monotonic()
+        self.korunan = self.kalan = 0  # kopyalanmayan anahtar klasörleri; taşınırken eski yerinde kalanlar
+        self.dur = threading.Event()
+        self.is_ = threading.Thread(target=self._calis, daemon=True)
+        self.is_.start()
+
+    def durum(self) -> dict:
+        return {"toplam": self.toplam, "yapilan": self.yapilan, "bitti": self.bitti, "hata": self.hata,
+                "durduruldu": self.dur.is_set(), "yollar": self.sonuc, "korunan": self.korunan, "kalan": self.kalan}
+
+    def _calis(self):
+        try:
+            tasinan = []
+            for p in self.yollar:
+                if self.dur.is_set():
+                    raise InterruptedError
+                if self.tur == "tasi" and p.parent.resolve() == self.hedef.resolve():
+                    self.sonuc.append(str(p))  # zaten orada
+                elif self.tur == "tasi" and p.lstat().st_dev == self.hedef.stat().st_dev:
+                    try:
+                        self.sonuc.append(str(yerine_koy(p, self.hedef, p.name, p.is_dir())))
+                    except OSError as e:
+                        import errno
+                        if e.errno != errno.EXDEV:  # btrfs alt bölümü: aynı disk ama taşınamaz, kopyalanır
+                            raise
+                        tasinan.append(p)
+                else:
+                    tasinan.append(p)
+            for p in tasinan:
+                self.toplam += self._boy(p)
+            for p in tasinan:
+                self._birini(p)
+        except InterruptedError:
+            pass
+        except OSError as e:
+            self.hata = str(_dosya_hatasi(e))
+        except Exception as e:
+            self.hata = str(e) or type(e).__name__
+        self.bitti, self.an = True, time.monotonic()
+
+    def _boy(self, p: Path) -> int:
+        if p.is_symlink() or not p.is_dir():
+            return p.lstat().st_size
+        n = 0
+        for kok, _, dosyalar in os.walk(p):
+            if self.dur.is_set():
+                raise InterruptedError
+            for d in dosyalar:
+                with contextlib.suppress(OSError):
+                    n += os.lstat(os.path.join(kok, d)).st_size
+        return n
+
+    def _birini(self, p: Path):
+        gecici = self.hedef / f".atolye-{uuid.uuid4().hex[:12]}"
+        self.kopyalanan: list[tuple] = []  # (yol, iz): klasörler içindekilerden sonra
+        try:
+            self._kopyala(str(p), str(gecici), str(p.parent.resolve() / p.name))
+            if not os.path.lexists(gecici):
+                raise OSError(_t("{ad} kopyalanamaz: bir dosya değil.", ad=p.name))
+            yeni = yerine_koy(gecici, self.hedef, p.name, p.is_dir())
+        except BaseException:
+            _sil(gecici)
+            raise
+        self.sonuc.append(str(yeni))
+        if self.tur == "tasi":
+            _diske_yaz(self.hedef)
+            self._aslini_sil()
+
+    def _aslini_sil(self):
+        """Yalnız kopyası alınmış ve o zamandan beri değişmemiş olanlar silinir; taşınırken eklenen ya da değişen
+        dosya eski yerinde kalır."""
+        for yol, iz in self.kopyalanan:
+            try:
+                if len(iz) == 2:  # klasör: yalnız kopyalanan klasörün kendisi, o da boşaldıysa
+                    if self._iz(os.lstat(yol))[:2] == iz:
+                        os.rmdir(yol)
+                    else:
+                        self.kalan += 1
+                elif self._iz(os.lstat(yol)) == iz:
+                    os.unlink(yol)
+                else:
+                    self.kalan += 1
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                if len(iz) != 2 or not os.path.isdir(yol):
+                    self.kalan += 1
+                elif not any(os.scandir(yol)):  # boş ama silinemiyor
+                    raise e
+        # Yalnız kopyalanamayanlar yüzünden dolu kalan klasör de söylensin.
+        if not self.kalan and self.kopyalanan and os.path.lexists(self.kopyalanan[-1][0]):
+            self.kalan = 1
+
+    @staticmethod
+    def _iz(st: os.stat_result) -> tuple:
+        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+
+    def _kopyala(self, a: str, b: str, asil: str):
+        """asil: a'nın bağlantıları çözülmüş yolu (anahtar klasörleri başka adla da kopyalanmasın)."""
+        if self.dur.is_set():
+            raise InterruptedError
+        ilk = os.lstat(a)
+        if stat.S_ISLNK(ilk.st_mode):
+            os.symlink(os.readlink(a), b)
+            self.kopyalanan.append((a, self._iz(ilk)))
+            return
+        if stat.S_ISDIR(ilk.st_mode):
+            if gizli_yol(Path(asil)):
+                self.korunan += 1
+                return
+            os.mkdir(b)
+            for ad in os.listdir(a):
+                self._kopyala(os.path.join(a, ad), os.path.join(b, ad), os.path.join(asil, ad))
+            self.kopyalanan.append((a, self._iz(ilk)[:2]))
+        elif stat.S_ISREG(ilk.st_mode):
+            with open(a, "rb") as g, open(b, "xb") as c:
+                iz = self._iz(os.fstat(g.fileno()))
+                while parca := g.read(1 << 20):
+                    if self.dur.is_set():
+                        raise InterruptedError
+                    c.write(parca)
+                    self.yapilan += len(parca)
+            self.kopyalanan.append((a, iz))
+        else:
+            return  # soket, boru: içeriği yok
+        with contextlib.suppress(OSError):  # FAT gibi disklerde izinler tutulmaz
+            shutil.copystat(a, b)
+
+
+def _diske_yaz(klasor: Path):
+    """Bu diske yazılanlar gerçekten diskte olsun (aslı silinmeden, USB çekilmeden önce). Olmazsa OSError."""
+    if WINDOWS:
+        return
+    import ctypes
+    c = ctypes.CDLL(None, use_errno=True)
+    if not hasattr(c, "syncfs"):
+        os.sync()
+        return
+    fd = os.open(klasor, os.O_RDONLY)
+    try:
+        if c.syncfs(fd):
+            no = ctypes.get_errno()
+            raise OSError(no, os.strerror(no), str(klasor))
+    finally:
+        os.close(fd)
+
+
+def _sil(p: Path, sessiz: bool = True):
+    try:
+        if p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p)
+        else:
+            p.unlink()
+    except OSError:
+        if not sessiz:
+            raise
+
+
+# Çöp kutusu: masaüstünün kullandığı klasörler (freedesktop.org Trash); oradan da geri alınabilir.
+
+def _ev_copu() -> Path:
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "Trash"
+
+
+def _disk_koku(p: Path) -> Path:
+    p = p.parent.resolve()
+    while not os.path.ismount(p) and p.parent != p:
+        p = p.parent
+    return p
+
+
+def _copu(p: Path) -> tuple[Path, Path | None]:
+    """(çöp klasörü, disk kökü): dosya kendi diskinin çöpüne gider ki büyük dosya kopyalanmasın."""
+    ev = _ev_copu()
+    ev.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if p.lstat().st_dev == ev.stat().st_dev:
+        return ev, None
+    kok = _disk_koku(p)
+    return kok / f".Trash-{os.getuid()}", kok
+
+
+def _windows_copu(p: Path):
+    import ctypes
+    from ctypes import wintypes
+
+    class Is(ctypes.Structure):
+        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("durduruldu", wintypes.BOOL),
+                    ("ad", ctypes.c_void_p), ("baslik", wintypes.LPCWSTR)]
+    # FO_DELETE; FOF_ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI
+    y = Is(None, 3, str(p) + "\0", None, 0x40 | 0x10 | 0x4 | 0x400, False, None, None)
+    if ctypes.windll.shell32.SHFileOperationW(ctypes.byref(y)) or y.durduruldu:
+        raise OSError(_t("{ad} çöp kutusuna atılamadı.", ad=p.name))
+
+
+def cope_at(p: Path) -> str:
+    if WINDOWS:
+        _windows_copu(p)
+        return ""
+    cop, kok = _copu(p)
+    try:
+        for x in (cop, cop / "files", cop / "info"):
+            x.mkdir(exist_ok=True, mode=0o700)
+    except OSError:
+        raise AyrintiliHata(_t("Bu diskin çöp kutusu yok."), {"cop_yok": True})
+    asil = p.parent.resolve() / p.name
+    yazilan = str(asil.relative_to(kok)) if kok else str(asil)
+    metin = ("[Trash Info]\nPath=" + urllib.parse.quote(os.fsencode(yazilan)) +
+             "\nDeletionDate=" + time.strftime("%Y-%m-%dT%H:%M:%S") + "\n").encode()
+    n, kok_ad, uz = 1, *os.path.splitext(p.name)
+    ad = p.name
+    while True:
+        kunye = cop / "info" / f"{ad}.trashinfo"
+        try:
+            fd = os.open(kunye, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            n += 1
+            ad = f"{kok_ad}.{n}{uz}"
+            continue
+        with os.fdopen(fd, "wb") as f:
+            f.write(metin)
+        try:
+            _yeni_ada(p, cop / "files" / ad)
+            return str(kunye)
+        except FileExistsError:  # künyesi silinmiş eski bir dosya
+            kunye.unlink(missing_ok=True)
+            n += 1
+            ad = f"{kok_ad}.{n}{uz}"
+        except OSError as e:
+            import errno
+            kunye.unlink(missing_ok=True)
+            if e.errno == errno.EXDEV:
+                raise AyrintiliHata(_t("Bu diskin çöp kutusu yok."), {"cop_yok": True})
+            raise
+
+
+def dosyalar_sil(yollar, kalici: bool = False) -> dict:
+    """Çöp kutusuna atar; dönen kimliklerle geri alınabilir. kalici: diskin çöpü yoksa, kullanıcı onaylayınca.
+    Biri silinemezse ötekiler yine silinir: copsuz (çöpü olmayan diskte) ve hata ayrıca döner."""
+    ps = [dosyalar_yolu(y) for y in yollar or []]
+    for p in ps:
+        _korunan(p)
+    kimlikler, copsuz, silinen, hata = [], [], 0, None
+    for p in ps:
+        try:
+            if kalici:
+                _sil(p, sessiz=False)
+            else:
+                kimlikler.append(cope_at(p))
+            silinen += 1
+        except AyrintiliHata:
+            copsuz.append(str(p))
+        except OSError as e:
+            hata = hata or str(_dosya_hatasi(e, p))
+    return {"silinen": silinen, "cop": [k for k in kimlikler if k], "copsuz": copsuz, "hata": hata}
+
+
+def _cop_klasorleri() -> list[tuple[Path, Path | None]]:
+    if WINDOWS:
+        return []
+    out = [(_ev_copu(), None)]
+    for _, yer, _ in [] if TERMUX else _baglama_yerleri():
+        out.append((Path(yer) / f".Trash-{os.getuid()}", Path(yer)))
+    # Başka diskteki çöpün içi bağlantıyla başka yere gitmesin: oradan silinir, oradan geri alınır.
+    return [(c, k) for c, k in out if (c / "info").is_dir() and (
+        k is None or not any(x.is_symlink() for x in (c, c / "info", c / "files")))]
+
+
+def _cop_ogesi(kunye: Path, kok: Path | None) -> dict | None:
+    dosya = kunye.parent.parent / "files" / kunye.name.removesuffix(".trashinfo")
+    try:
+        metin = kunye.read_text(errors="replace")
+        yol = urllib.parse.unquote(re.search(r"^Path=(.*)$", metin, re.M)[1])
+        st = dosya.lstat()
+        zaman = kunye.stat().st_mtime
+        if m := re.search(r"^DeletionDate=(\S+)", metin, re.M):
+            with contextlib.suppress(ValueError):
+                zaman = time.mktime(time.strptime(m[1][:19], "%Y-%m-%dT%H:%M:%S"))
+    except (OSError, TypeError):
+        return None
+    asil = Path(yol) if os.path.isabs(yol) else (kok or Path("/")) / yol
+    if not _utf8(str(kunye)) or not _utf8(str(asil)):
+        return None
+    klasor = dosya.is_dir() and not dosya.is_symlink()
+    return {"kimlik": str(kunye), "ad": asil.name, "asil": str(asil), "dosya": str(dosya), "klasor": klasor,
+            "boyut": 0 if klasor else st.st_size, "zaman": int(zaman)}
+
+
+def _cop_ogeleri():
+    for cop, kok in _cop_klasorleri():
+        with contextlib.suppress(OSError):
+            for k in (cop / "info").glob("*.trashinfo"):
+                if o := _cop_ogesi(k, kok):
+                    yield o
+
+
+def dosyalar_cop() -> dict:
+    toplam = 0
+
+    def hepsi():
+        nonlocal toplam
+        for o in _cop_ogeleri():
+            toplam += 1
+            yield o
+    ogeler = heapq.nsmallest(DOSYA_LISTE_SINIRI, hepsi(), key=lambda o: -o["zaman"])
+    return {"ogeler": ogeler, "toplam": toplam}
+
+
+def _cop_bul(kimlikler) -> list[dict]:
+    out = []
+    for k in kimlikler or []:
+        kunye = Path(str(k))
+        kok = next(((c, d) for c, d in _cop_klasorleri() if kunye.parent == c / "info"), None)
+        if kok and kunye.name.endswith(".trashinfo") and (o := _cop_ogesi(kunye, kok[1])):
+            out.append(o)
+    return out
+
+
+def dosyalar_cop_geri(kimlikler) -> dict:
+    yollar = []
+    for o in _cop_bul(kimlikler):
+        asil = dosyalar_yolu(o["asil"])
+        try:
+            asil.parent.mkdir(parents=True, exist_ok=True)
+            hedef = yerine_koy(o["dosya"], asil.parent, asil.name, o["klasor"])
+        except OSError as e:
+            raise _dosya_hatasi(e, asil)
+        Path(o["kimlik"]).unlink(missing_ok=True)
+        yollar.append(str(hedef))
+    return {"yollar": yollar}
+
+
+def dosyalar_cop_sil(kimlikler) -> dict:
+    """Kalıcı siler (uygulama önce sorar). kimlikler None: çöpün tamamı."""
+    silinen, hata = 0, None
+    for o in _cop_ogeleri() if kimlikler is None else _cop_bul(kimlikler):
+        try:
+            _sil(Path(o["dosya"]), sessiz=False)
+            Path(o["kimlik"]).unlink(missing_ok=True)
+            silinen += 1
+        except OSError as e:  # ötekiler yine silinir
+            hata = hata or str(_dosya_hatasi(e, o["asil"]))
+    return {"silinen": silinen, "hata": hata}
+
+
+_KUCUK_IS = ThreadPoolExecutor(3, thread_name_prefix="kucuk")
+_kucuk_temizlik = 0.0
+
+
+def kucuk_resim(p: Path, en: int) -> Path | None:
+    """Resmin ya da videonun küçüğü (önbellekten). Yapılamıyorsa None: uygulama türün simgesini gösterir."""
+    global _kucuk_temizlik
+    uz = p.suffix.lower()
+    if uz not in KUCUK_RESIM | KUCUK_VIDEO:
+        return None
+    st = p.stat()
+    iz = hashlib.sha1(f"{p}|{st.st_mtime_ns}|{st.st_size}|{en}".encode("utf-8", "surrogateescape")).hexdigest()
+    klasor = EV / "kucuk"
+    hedef = klasor / f"{iz}.jpg"
+    if hedef.is_file():
+        return hedef if hedef.stat().st_size else None
+    klasor.mkdir(parents=True, exist_ok=True)
+    if time.monotonic() - _kucuk_temizlik > 3600 or not _kucuk_temizlik:
+        _kucuk_temizlik = time.monotonic()
+        _kucuk_temizle(klasor)
+    gecici = klasor / f".{iz}.{uuid.uuid4().hex[:6]}.jpg"
+    try:
+        if uz in KUCUK_RESIM:
+            with contextlib.suppress(Exception):
+                from PIL import Image, ImageOps
+                with Image.open(p) as im:
+                    im.draft("RGB", (en * 2, en * 2))  # büyük JPEG'in tamamı açılmaz
+                    im = ImageOps.exif_transpose(im)
+                    im.thumbnail((en * 2, en * 2))
+                    if im.mode in ("RGBA", "LA", "P", "PA"):
+                        im = im.convert("RGBA")
+                        zemin = Image.new("RGB", im.size, (240, 240, 242))
+                        zemin.paste(im, mask=im.getchannel("A"))
+                        im = zemin
+                    im = im.convert("RGB")
+                    oran = en / min(im.size)
+                    if oran < 1:
+                        im = im.resize((max(1, round(im.width * oran)), max(1, round(im.height * oran))))
+                    im.save(gecici, "JPEG", quality=80)
+        if not gecici.is_file() and (ff := shutil.which("ffmpeg")):
+            for bas in (["-ss", "1"], []) if uz in KUCUK_VIDEO else ([],):
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    subprocess.run([ff, "-v", "error", "-nostdin", *bas, "-i", str(p), "-frames:v", "1", "-vf",
+                                    f"scale='if(gt(iw,ih),-2,{en})':'if(gt(iw,ih),{en},-2)'", "-y", str(gecici)],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=7)
+                if gecici.is_file() and gecici.stat().st_size:
+                    break
+        if not gecici.is_file():
+            gecici.touch()  # açılamayan dosya her seferinde yeniden denenmesin
+        os.replace(gecici, hedef)
+    finally:
+        gecici.unlink(missing_ok=True)
+    return hedef if hedef.stat().st_size else None
+
+
+def _kucuk_temizle(klasor: Path, sinir: int = 200 << 20):
+    dosyalar = []
+    for f in klasor.iterdir():
+        with contextlib.suppress(OSError):
+            st = f.stat()
+            dosyalar.append((st.st_mtime, st.st_size, f))
+    toplam = sum(x[1] for x in dosyalar)
+    for _, boy, f in sorted(dosyalar, key=lambda x: x[0]):
+        if toplam <= sinir:
+            break
+        f.unlink(missing_ok=True)
+        toplam -= boy
+
+
+def panodaki_yerler(yollar: list) -> list[dict]:
+    """Dosya yöneticisinde kopyalananlar, klasörler de: kopyalanmadan, kendi yerlerinden iner."""
+    out = []
+    for yol in yollar[:500]:
+        with contextlib.suppress(OSError, ValueError):
+            p = dosyalar_yolu(yol)
+            st = p.stat()
+            out.append({"ad": p.name, "yol": str(p), "klasor": p.is_dir(), "boyut": 0 if p.is_dir() else st.st_size})
+    return out
+
+
+class Yuklemeler:
+    """Uygulamadan bu makineye dosya: kendi WebSocket hattından ham baytlar. Yarım kalan, gideceği klasörde gizli
+    durur; hat kopsa, uygulama ya da köprü kapansa da aynı kimlikle kaldığı bayttan sürer."""
+
+    def __init__(self):
+        self.acik: dict[str, tuple] = {}
+        self.temizlik = 0.0
+
+    @staticmethod
+    def _kunye(kimlik) -> Path:
+        kimlik = str(kimlik or "")
+        if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", kimlik):
+            raise ValueError(_t("geçersiz dosya"))
+        return EV / "yukleme" / f"{kimlik}.json"
+
+    @staticmethod
+    def _oku(f: Path) -> dict | None:
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def _temizle(self):
+        """Üç gündür dokunulmayan yarımlar silinir (saatte bir bakılır)."""
+        if self.temizlik and time.monotonic() - self.temizlik < 3600:
+            return
+        self.temizlik = time.monotonic()
+        with contextlib.suppress(OSError):
+            for f in (EV / "yukleme").glob("*.json"):
+                d = self._oku(f) or {}
+                if f.stem in self.acik:
+                    continue
+                yarim = Path(d["yarim"]) if d.get("yarim") else None
+                with contextlib.suppress(OSError):
+                    son = max(f.stat().st_mtime, yarim.stat().st_mtime if yarim and yarim.is_file() else 0)
+                    if time.time() - son > 3 * 86400:
+                        if yarim and yarim.name.startswith(".atolye-"):
+                            yarim.unlink(missing_ok=True)
+                        f.unlink(missing_ok=True)
+
+    def sil(self, kimlik) -> dict:
+        f = self._kunye(kimlik)
+        d = self._oku(f)
+        if d and d.get("yarim") and not d.get("yol"):
+            Path(d["yarim"]).unlink(missing_ok=True)
+        f.unlink(missing_ok=True)
+        return {}
+
+    def _hazirla(self, y: dict) -> tuple[Path, dict, int]:
+        f = self._kunye(y.get("id"))
+        klasor, ad = dosyalar_yolu(y.get("klasor") or indirilenler()), dosya_adi(re.sub(r"[/\x00]", "_", str(y.get("ad") or "")))
+        boyut = int(y["boyut"]) if isinstance(y.get("boyut"), int) and y["boyut"] >= 0 else None
+        d = self._oku(f)
+        if d and d.get("yol"):
+            return f, d, 0  # bitmişti; haberi ulaşmamış
+        if not klasor.is_dir():
+            raise AyrintiliHata(_t("{ad} artık orada yok.", ad=klasor.name), {"kalici": True})
+        for x in str(y.get("alt") or "").split("/"):  # gönderilen klasörün içindeki klasörler
+            if x:
+                klasor = klasor / dosya_adi(x)
+        klasor = dosyalar_yolu(klasor)
+        klasor.mkdir(parents=True, exist_ok=True)
+        self._temizle()
+        alinan, zaman = 0, y.get("zaman") if isinstance(y.get("zaman"), (int, float)) else None
+        # Yalnız aynı dosyanın aynı hâli kaldığı yerden sürer; arada değiştiyse baştan gelir.
+        if d and (d.get("klasor"), d.get("boyut"), d.get("zaman")) == (str(klasor), boyut, zaman) and \
+                Path(d["yarim"]).is_file() and not Path(d["yarim"]).is_symlink():
+            alinan = Path(d["yarim"]).stat().st_size
+            if boyut is not None and alinan > boyut:
+                alinan = 0
+        else:
+            if d and d.get("yarim"):
+                Path(d["yarim"]).unlink(missing_ok=True)
+            d = {"klasor": str(klasor), "ad": ad, "boyut": boyut, "zaman": zaman,
+                 "yarim": str(klasor / f".atolye-{uuid.uuid4().hex}.yarim")}
+        if boyut is not None and shutil.disk_usage(klasor).free < boyut - alinan:
+            raise AyrintiliHata(_t("Bilgisayarda yer kalmadı."), {"kalici": True})
+        if not alinan:
+            with open(d["yarim"], "wb"):
+                pass
+        saglam_yaz(f, json.dumps(d))
+        return f, d, alinan
+
+    @staticmethod
+    def _yerlestir(f: Path, d: dict, zaman) -> str:
+        yarim = Path(d["yarim"])
+        with open(yarim, "rb+") as g:
+            os.fsync(g.fileno())
+        if isinstance(zaman, (int, float)) and zaman > 0:
+            with contextlib.suppress(OSError, OverflowError):
+                os.utime(yarim, (time.time(), zaman))
+        hedef = yerine_koy(yarim, Path(d["klasor"]), d["ad"])
+        d["yol"] = str(hedef)
+        saglam_yaz(f, json.dumps(d))
+        return str(hedef)
+
+    @staticmethod
+    def _ozet(yarim: str) -> str:
+        h = hashlib.sha1()
+        with open(yarim, "rb") as g:
+            while parca := g.read(1 << 20):
+                h.update(parca)
+        return h.hexdigest()
+
+    async def al(self, ws, ilk: dict):
+        async def soyle(m: dict):
+            await ws.send(json.dumps(m, ensure_ascii=False))
+        y, no, bitti = ilk["yukleme"], ilk.get("no"), asyncio.Event()
+        kimlik = str(y.get("id") or "")
+        dosya = None
+        try:
+            if eski := self.acik.get(kimlik):  # eski hat ölmüş olabilir: yazdığı bitince ölçülür
+                self.acik[kimlik] = (ws, bitti)
+                await eski[0].close()
+                await eski[1].wait()
+            self.acik[kimlik] = (ws, bitti)
+            f, d, alinan = await asyncio.to_thread(self._hazirla, y)
+            if d.get("yol"):
+                await soyle({"no": no, "sonuc": {"bitti": True, "yol": d["yol"]}})
+                return
+            dosya = open(d["yarim"], "ab")
+            ek = {}
+            if alinan and d.get("zaman") is None:  # aynı dosya mı bilinemiyor: uygulama içeriğe baksın
+                ek["ozet"] = await asyncio.to_thread(self._ozet, d["yarim"])
+            await soyle({"no": no, "sonuc": {"alinan": alinan, **ek}})
+            async for veri in ws:
+                if isinstance(veri, bytes):
+                    await asyncio.to_thread(dosya.write, veri)
+                    alinan += len(veri)
+                    if d["boyut"] is not None and alinan > d["boyut"]:
+                        dosya.close()
+                        await asyncio.to_thread(self.sil, kimlik)
+                        raise AyrintiliHata(_t("Dosya gönderilirken değişti; yeniden gönder."), {"degisti": True})
+                    await soyle({"alinan": alinan})
+                    continue
+                m = json.loads(veri)
+                if m.get("bastan"):
+                    await asyncio.to_thread(dosya.truncate, 0)
+                    alinan = 0
+                    await soyle({"alinan": 0})
+                    continue
+                if m.get("vazgec"):
+                    dosya.close()
+                    await asyncio.to_thread(self.sil, kimlik)
+                    await soyle({"vazgecildi": True})
+                    return
+                if m.get("son"):
+                    dosya.close()
+                    if m.get("boyut") != alinan or d["boyut"] not in (None, alinan):
+                        await asyncio.to_thread(self.sil, kimlik)
+                        raise AyrintiliHata(_t("Dosya gönderilirken değişti; yeniden gönder."), {"degisti": True})
+                    await soyle({"bitti": True, "yol": await asyncio.to_thread(self._yerlestir, f, d, y.get("zaman"))})
+                    return
+        except ConnectionClosed:
+            pass
+        except Exception as e:
+            import errno
+            kalici = isinstance(e, (PermissionError, ValueError)) or getattr(e, "errno", None) in (
+                errno.ENOSPC, errno.EROFS, errno.EACCES, errno.EPERM, errno.ENAMETOOLONG, errno.EFBIG)
+            e2 = _dosya_hatasi(e) if isinstance(e, OSError) else e
+            with contextlib.suppress(ConnectionClosed):
+                await soyle({"no": no, "hata": str(e2) or type(e).__name__,
+                             "hata_ayrinti": {"kalici": kalici, **(getattr(e, "ayrinti", None) or {})}})
+        finally:
+            if dosya:
+                with contextlib.suppress(OSError):
+                    dosya.close()
+            bitti.set()
+            if (self.acik.get(kimlik) or (None,))[0] is ws:
+                del self.acik[kimlik]
 
 
 class KomsuYok(RuntimeError):
@@ -14383,6 +15376,9 @@ class Kopru:
         self._yukle()
         self._kotalari_yukle()
         self.komsu = Komsular(self)
+        self.yuklemeler = Yuklemeler()
+        self._dosya_isleri: dict[str, DosyaIsi] = {}
+        self._kucuk_isler: dict[tuple, asyncio.Future] = {}
 
     # --- kalıcılık
 
@@ -15845,6 +16841,12 @@ class Kopru:
             with contextlib.suppress(OSError):
                 self._cihazlari_yaz(d)
         return x["kimlik"] if x else None
+
+    def uygulama_cihazi(self, token: str) -> bool:
+        """Anahtar, uygulamanın kurulu olduğu bir cihazın mı (komşu köprününki değil)."""
+        kimlik = self.cihaz_bul(token)
+        return kimlik is not None and any(
+            x["kimlik"] == kimlik and x.get("tur") != "kopru" for x in self.cihaz_kayitlari()["cihazlar"])
 
     def cihaz_kaydet(self, m: dict, uzak: str = "") -> dict:
         if TERMUX:
@@ -17350,7 +18352,8 @@ class Kopru:
         else:
             y = await self.canli_lifeos(exe, kisa_ad, m, ws)
         if kisa_ad == "pano_al" and y.get("dosyalar"):
-            y["dosyalar"] = await asyncio.to_thread(self.panodaki_dosyalar, y["dosyalar"])
+            y["dosyalar"] = await asyncio.to_thread(
+                panodaki_yerler if m.get("yerinde") is True else self.panodaki_dosyalar, y["dosyalar"])
         return y
 
     GIRDI_SESSIZ = 15.0  # sn: düğme basılıyken bu kadar ses çıkmazsa telefon gitmiş demektir (uygulama 4 sn'de bir "tut" der)
@@ -17554,6 +18557,52 @@ class Kopru:
                 continue
             out.append({"ad": p.name, "yol": str(hedef), "boyut": boyut})
         return out
+
+    async def dosyalar_islem(self, op: str, m: dict) -> dict:
+        """Dosyalar sayfası: gezme, arama, taşıma, silme. Dosyanın kendisi /al ile iner, yukleme hattıyla gelir."""
+        yap = asyncio.to_thread
+        if op == "yerler":
+            return await yap(dosyalar_yerler)
+        if op == "listele":
+            return await yap(dosyalar_listele, m.get("yol"), str(m.get("sirala") or "yeni"), m.get("gizliler") is True)
+        if op == "ara":
+            return await yap(dosyalar_ara, m.get("yol"), m.get("sorgu"), m.get("gizliler") is True)
+        if op == "agac":
+            return await yap(dosyalar_agac, m.get("yollar"))
+        if op == "klasor":
+            return await yap(dosyalar_klasor, m.get("yol"), m.get("ad"), m.get("benzersiz") is True,
+                             m.get("altlar"))
+        if op == "adlandir":
+            return await yap(dosyalar_adlandir, m.get("yol"), m.get("ad"))
+        if op == "sil":
+            return await yap(dosyalar_sil, m.get("yollar"), m.get("kalici") is True)
+        if op == "cop":
+            return await yap(dosyalar_cop)
+        if op == "cop_geri":
+            return await yap(dosyalar_cop_geri, m.get("kimlikler"))
+        if op == "cop_sil":
+            if m.get("hepsi") is not True and not isinstance(m.get("kimlikler"), list):
+                raise ValueError(_t("geçersiz istek"))
+            return await yap(dosyalar_cop_sil, None if m.get("hepsi") is True else m["kimlikler"])
+        if op == "yukleme_sil":
+            return await yap(self.yuklemeler.sil, m.get("id"))
+        if op == "is":  # {id, tur, yollar, hedef}: başlatır; aynı kimlikle yeniden sorulursa ilerlemesini söyler
+            kimlik, isler = str(m.get("id") or "")[:64], self._dosya_isleri
+            for k in [k for k, x in isler.items() if x.bitti and time.monotonic() - x.an > 600]:
+                del isler[k]
+            if kimlik not in isler:
+                if not kimlik or not m.get("tur"):
+                    raise ValueError(_t("Bu iş artık sürmüyor."))
+                isler[kimlik] = await yap(DosyaIsi, m["tur"], m.get("yollar"), m.get("hedef"))
+            i = isler[kimlik]
+            if m.get("dur") is True:
+                i.dur.set()
+            for _ in range(8):
+                if i.bitti:
+                    break
+                await asyncio.sleep(.1)
+            return i.durum()
+        raise ValueError(_t("bilinmeyen işlem: {op}", op=op))
 
     async def dosya_parcasi(self, m: dict) -> dict:
         """Telefondan bu makineye dosya, parça parça (bağlantının ileti sınırına takılmadan): İndirilenler'e yazılır.
@@ -19551,6 +20600,8 @@ class Kopru:
                                                   "ses_baslat", "ses_al", "ses_dur",
                                                   "akis_baslat", "akis_al", "akis_dur")}:
             return await self.canli_masaustu(op, m, ws)
+        if op.startswith("dosyalar_"):
+            return await self.dosyalar_islem(op.removeprefix("dosyalar_"), m)
         if op == "dosya_parcasi":
             return await self.dosya_parcasi(m)
         if op == "masaustu_ajanlari":
@@ -19862,6 +20913,9 @@ class Kopru:
                 return
         if ilk.get("abone") is False and isinstance(ilk.get("adb_kanal"), dict) and not TERMUX:
             await self.adb_kanali_sun(ws, ilk)
+            return
+        if ilk.get("abone") is False and isinstance(ilk.get("yukleme"), dict):
+            await self.yuklemeler.al(ws, ilk)
             return
         if ilk.get("abone") is False:
             # Köprünün kendi yardımcıları (ekran, yan oturum, onay MCP'leri): yalnız istek-yanıt. Olay yayınına
@@ -21145,6 +22199,8 @@ class Kopru:
             # sağlık yoklaması serbest. WebSocket el sıkışması geçer, kimliğe baglanti bakar.
             k = self._ts_kimlik.get(uzak)
             if urllib.parse.urlsplit(istek.path).path != "/saglik" and not (k and k[1]):
+                if k is None:  # köprü yeni açıldı, uygulama daha bağlanmadı: izinsiz değil, biraz sonra yeniden
+                    return Response(503, "Service Unavailable", Headers([("Content-Type", "text/plain")]), b"once baglan")
                 return Response(403, "Forbidden", Headers([("Content-Type", "text/plain")]), b"yetkisiz")
         if istek.headers.get("Upgrade", "").lower() == "websocket":
             # Tarayıcıdaki bir sayfa (önizleme dahil) WebSocket açarken Origin gönderir; Atölye ve izinli
@@ -21183,6 +22239,21 @@ class Kopru:
             basliklar["Content-Type"] = "application/json"
             return Response(200, "OK", basliklar, json.dumps(
                 {"token": x["token"], "paket": x["paket"], "surum": SURUM, "protokol": DIS_PROTOKOL}).encode())
+        if u.path in ("/al", "/kucuk"):
+            # Dosyalar sayfası: bu makinenin her klasöründen. Önizleme anahtarı yetmez; uygulamanın kendi anahtarı.
+            t = q.get("t", [""])[0]
+            if not t or not (secrets.compare_digest(t.encode(), self.token.encode()) or self.uygulama_cihazi(t)):
+                return Response(403, "Forbidden", basliklar, b"yetkisiz")
+            try:
+                p = dosyalar_yolu(q.get("yol", [""])[0])
+                if not p.is_file():
+                    raise FileNotFoundError(_t("dosya artık orada yok"))
+            except (OSError, ValueError) as e:
+                return Response(404, "Not Found", basliklar, str(e).encode())
+            if u.path == "/kucuk":
+                en = max(64, min(640, int(e))) if (e := q.get("en", [""])[0]).isdigit() else 256
+                return self._kucuk_yaniti(baglanti, istek, p, en, basliklar)
+            return self._dosya_yaniti(baglanti, istek, p, basliklar)
         # /s/<token>/<mutlak yol>: HTML sayfaları göreli css/js/resimleriyle açılsın
         if u.path.startswith("/s/"):
             _, _, t, *parca = u.path.split("/", 3)
@@ -21250,6 +22321,24 @@ class Kopru:
             return Response(e.kod, "Gone" if e.kod == 410 else "Bad Gateway", basliklar, str(e).encode())
         except (OSError, ValueError, KeyError, zipfile.BadZipFile) as e:
             return Response(502, "Bad Gateway", basliklar, str(e).encode())
+
+    async def _kucuk_yaniti(self, baglanti, istek, p: Path, en: int, basliklar: Headers) -> Response:
+        """Yetişmezse 503 (el sıkışma 10 sn'de biter): iş sürer, uygulama yeniden sorunca önbellekten gelir."""
+        isler, iz = self._kucuk_isler, (str(p), en)
+        if not (is_ := isler.get(iz)):
+            if len(isler) >= 60:  # hızlı kaydırma: geride kalanlar bitsin
+                return Response(503, "Service Unavailable", basliklar, b"")
+            is_ = isler[iz] = asyncio.get_running_loop().run_in_executor(_KUCUK_IS, kucuk_resim, p, en)
+            is_.add_done_callback(lambda i: (isler.pop(iz, None), i.cancelled() or i.exception()))
+        try:
+            f = await asyncio.wait_for(asyncio.shield(is_), 8)
+        except asyncio.TimeoutError:
+            return Response(503, "Service Unavailable", basliklar, b"")
+        except OSError:
+            f = None
+        if f is None:
+            return Response(404, "Not Found", basliklar, b"")
+        return self._dosya_yaniti(baglanti, istek, f, basliklar)
 
     def _dosya_yaniti(self, baglanti, istek, p: Path, basliklar: Headers) -> Response:
         try:
@@ -22347,6 +23436,33 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    "geçersiz yol": "invalid path",
+    "Burası Atölye'nin ya da SSH'nin anahtar klasörü; buradan açılmaz.": "This is Atölye's or SSH's key folder; it can't be opened from here.",
+    "{ad}: izin yok (başka bir kullanıcının ya da sistemin).": "{ad}: no permission (it belongs to another user or the system).",
+    "Bu disk salt okunur bağlı; değiştirilemiyor.": "This disk is mounted read-only; it can't be changed.",
+    "Bilgisayarda yer kalmadı.": "The computer is out of space.",
+    "{ad} artık orada yok.": "{ad} is no longer there.",
+    "{ad} bir klasör değil.": "{ad} is not a folder.",
+    "Bu ad çok uzun.": "This name is too long.",
+    "Telefonun dosyaları": "Phone files",
+    "Ev": "Home",
+    "İndirilenler": "Downloads",
+    "Masaüstü": "Desktop",
+    "Belgeler": "Documents",
+    "Resimler": "Pictures",
+    "Projeler": "Projects",
+    "Çöp kutusu": "Trash",
+    "{ad} taşınamaz ve silinemez: içinde ev klasörün ya da Atölye var.": "{ad} can't be moved or deleted: it holds your home folder or Atölye.",
+    "{ad} bir disk; taşınamaz ve silinemez.": "{ad} is a disk; it can't be moved or deleted.",
+    "{ad} kopyalanamaz: bir dosya değil.": "{ad} can't be copied: it isn't a file.",
+    "Burada bu adla bir şey zaten var.": "Something with this name already exists here.",
+    "geçersiz istek": "invalid request",
+    "{ad} kendi içine konamaz.": "{ad} can't be put inside itself.",
+    "{ad} çöp kutusuna atılamadı.": "{ad} couldn't be moved to the trash.",
+    "Bu diskin çöp kutusu yok.": "This disk has no trash.",
+    "Dosya gönderilirken değişti; yeniden gönder.": "The file changed while it was being sent; send it again.",
+    "Bu iş artık sürmüyor.": "This job is no longer running.",
+    "dosya artık orada yok": "the file is no longer there",
     "Bu makinede ajanlar buradan güncellenemez.": "Agents can't be updated from here on this machine.",
     "bağlı uygulama yok": "no such connected app",
     "Uzak masaüstü için bu bilgisayarın LifeOS'unu güncelle (Mağaza › Güncellemeler).": "Update this computer's LifeOS for the remote desktop (Store › Updates).",

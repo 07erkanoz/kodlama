@@ -19,6 +19,7 @@ import '../servis/guncelleme.dart';
 import '../servis/termux.dart';
 import 'calisma_alani.dart';
 import 'canli_masaustu.dart';
+import 'dosyalar.dart';
 import 'canli_onizleme.dart';
 import 'hafiza_sayfasi.dart';
 import 'baslangic_ekrani.dart';
@@ -312,6 +313,13 @@ AppBar _ustCubukIci(
         ),
       // Dar ekranda sohbet açıkken başlığa yer kalsın: orada ⋯ menüsünde.
       if ((s == null || MediaQuery.sizeOf(context).width >= 600) &&
+          dosyalarVar(c))
+        IconButton(
+          tooltip: tx('Bilgisayarın dosyaları'),
+          onPressed: () => dosyalariAc(context, c),
+          icon: const Icon(Icons.drive_folder_upload_outlined),
+        ),
+      if ((s == null || MediaQuery.sizeOf(context).width >= 600) &&
           terminalMakineleri(c).isNotEmpty)
         IconButton(
           tooltip: s != null && s.sunucu == null
@@ -361,6 +369,7 @@ AppBar _ustCubukIci(
           onSelected: (v) async {
             if (v == 'yeni') return c.baslangica();
             if (v == 'yazi') return yaziBoyutuAc(context, c);
+            if (v == 'dosyalar') return dosyalariAc(context, c);
             if (v == 'terminal') {
               Navigator.of(context).push(
                 MaterialPageRoute(
@@ -426,6 +435,11 @@ AppBar _ustCubukIci(
             PopupMenuItem(value: 'yeni', child: Text(tx('Yeni oturum'))),
             if (s.sunucu == null && c.yetenek('terminal'))
               const PopupMenuItem(value: 'terminal', child: Text('Terminal')),
+            if (dosyalarVar(c))
+              PopupMenuItem(
+                value: 'dosyalar',
+                child: Text(tx('Bilgisayarın dosyaları')),
+              ),
             if (s.sunucu == null && !s.yanki && c.yetenek('hafiza'))
               PopupMenuItem(value: 'hafiza', child: Text(tx('Proje hafızası'))),
             PopupMenuItem(

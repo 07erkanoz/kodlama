@@ -22,6 +22,7 @@ import '../arayuz/pencere.dart' show tepsiDiliniAyarla;
 import 'sesli_konusma.dart';
 import 'kota.dart';
 import 'sohbet.dart';
+import 'aktarim.dart';
 import 'telefon_adb.dart';
 import 'terminal_oturumu.dart';
 import '../dil/dil.dart';
@@ -137,6 +138,7 @@ class Calisma extends ChangeNotifier {
   /// Uygulama öne geldi.
   void oneGeldi() {
     if (!_basladi) return;
+    aktarimlar.durtukle();
     unawaited(istemci.yokla());
     for (final m in arkaMakineler.values) {
       unawaited(m.istemci?.yokla());
@@ -194,7 +196,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.72.0';
+  static const gerekenKopruSurumu = '0.73.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -519,6 +521,50 @@ class Calisma extends ChangeNotifier {
     if (p == null) throw KopruHatasi(tx('Makine bulunamadı'));
     return _profilYolu(p, buyuk: buyuk);
   }
+
+  /// Bu cihazla bilgisayarlar arasındaki dosya aktarımları.
+  late final Aktarimlar aktarimlar =
+      _ana?.aktarimlar ??
+      (Aktarimlar(yol: _dosyaYolu, iste: makineIste)..yukle());
+
+  /// Makineye dosya taşıyan yol: sohbeti yavaşlatmayan ayrı tünel, o
+  /// açılamazsa sohbetinki.
+  Future<({String host, int port, String token})> _dosyaYolu(String id) async {
+    if (id == 'yerel') {
+      return (host: '127.0.0.1', port: ayarlar.port, token: ayarlar.token);
+    }
+    try {
+      return await makineYolu(
+        id,
+        buyuk: true,
+      ).timeout(const Duration(seconds: 30));
+    } catch (_) {
+      return makineYolu(id);
+    }
+  }
+
+  /// Makinenin açık bağlantısı.
+  KopruIstemci? makineIstemcisi(String id) =>
+      id == etkinMakine ? istemci : arkaMakineler[id]?.istemci;
+
+  Future<Map<String, dynamic>> makineIste(
+    String id,
+    String op, [
+    Map<String, dynamic> arg = const {},
+  ]) async {
+    final i = makineIstemcisi(id);
+    if (i == null) throw KopruHatasi(tx('bağlı değil'));
+    return i.iste(op, arg);
+  }
+
+  /// [ozellik]i olan bağlı makineler, (kimlik, ad).
+  List<(String, String)> yetenekliMakineler(String ozellik) => [
+    if (baglanti == BaglantiDurumu.bagli && yetenek(ozellik))
+      (etkinMakine, makineAdi(etkinMakine)),
+    for (final m in arkaMakineler.values)
+      if (m.baglanti == BaglantiDurumu.bagli && m.yetenekler.contains(ozellik))
+        (m.id, m.ad),
+  ];
 
   /// Telefonun adb bağlantısı (yalnız Android): Atölye açık kaldıkça kendisi toparlar.
   late final TelefonAdb telefonAdb = _ana?.telefonAdb ?? TelefonAdb(this);
@@ -963,6 +1009,7 @@ class Calisma extends ChangeNotifier {
 
   void _durumDegisti() {
     if (baglanti == BaglantiDurumu.bagli) {
+      if (_ana == null) aktarimlar.durtukle();
       _toparlama?.cancel();
       _toparlama = null;
       _toparlamaSayisi = 0;
@@ -2017,7 +2064,10 @@ class Calisma extends ChangeNotifier {
   @override
   void dispose() {
     _bitti = true;
-    if (_ana == null) komsuluk?.kapat();
+    if (_ana == null) {
+      komsuluk?.kapat();
+      aktarimlar.dispose();
+    }
     _toparlama?.cancel();
     _olayAbone?.cancel();
     _acikSohbetleriKapat();

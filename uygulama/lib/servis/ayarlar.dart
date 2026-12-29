@@ -282,6 +282,14 @@ class Ayarlar {
   String get uzakKalite => _p.getString('uzakKalite') ?? 'oto';
   set uzakKalite(String v) => _p.setString('uzakKalite', v);
 
+  /// Dosyalar sayfası: ızgara mı liste mi, sıralama, gizli dosyalar.
+  bool get dosyaIzgara => _p.getBool('dosyaIzgara') ?? false;
+  set dosyaIzgara(bool v) => _p.setBool('dosyaIzgara', v);
+  String get dosyaSirala => _p.getString('dosyaSirala') ?? 'yeni';
+  set dosyaSirala(String v) => _p.setString('dosyaSirala', v);
+  bool get dosyaGizliler => _p.getBool('dosyaGizliler') ?? false;
+  set dosyaGizliler(bool v) => _p.setBool('dosyaGizliler', v);
+
   /// İlk açılıştaki hareket ipucu gösterilsin mi.
   bool get uzakIpucu => _p.getBool('uzakIpucu') ?? true;
   set uzakIpucu(bool v) => _p.setBool('uzakIpucu', v);

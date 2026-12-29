@@ -8,4 +8,8 @@
 // Flutter'ın panosu yalnızca metin okur.
 void pano_kur(FlView* view);
 
+// "atolye/paylas" kanalı: dosya yöneticisinden sürüklenip pencereye bırakılan
+// dosya ve klasörler.
+void birakma_kur(FlView* view);
+
 #endif  // RUNNER_PANO_H_

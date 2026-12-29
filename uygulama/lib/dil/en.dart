@@ -1,5 +1,6 @@
 import 'en/ayarlar.dart';
 import 'en/cekirdek.dart';
+import 'en/dosyalar.dart';
 import 'en/kurulum.dart';
 import 'en/sehir_gorev.dart';
 import 'en/sohbet.dart';
@@ -11,5 +12,6 @@ final Map<String, String> ingilizceMetinler = {
   ...enSohbet,
   ...enKurulum,
   ...enSehirGorev,
+  ...enDosyalar,
   ...enCekirdek,
 };

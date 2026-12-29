@@ -123,6 +123,15 @@ class KopruIstemci {
     queryParameters: {'yol': yol, 't': _adresAnahtari},
   );
 
+  /// Dosyalar sayfasındaki dosyanın küçük resmi.
+  Uri kucukAdresi(String yol, int en) => Uri(
+    scheme: 'http',
+    host: host,
+    port: port,
+    path: '/kucuk',
+    queryParameters: {'yol': yol, 't': token, 'en': '$en'},
+  );
+
   /// Dosyayı yolu adreste olacak biçimde verir (köprü 0.7+): HTML
   /// sayfaları göreli css/js/resimleriyle tarayıcıda düzgün açılır.
   Uri sayfaAdresi(String yol) => Uri(
