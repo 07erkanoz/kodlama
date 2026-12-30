@@ -7,6 +7,10 @@ import android.os.Bundle
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import org.json.JSONObject
 
 /**
@@ -95,15 +99,18 @@ class KopruIzni : Activity() {
         }
         Thread {
             val sonuc = try {
-                val adres = URL(
-                    "http://127.0.0.1:$port/istemci?paket=" + URLEncoder.encode(paket, "UTF-8") +
+                val istek = "/istemci?paket=" + URLEncoder.encode(paket, "UTF-8") +
                         "&etiket=" + URLEncoder.encode(etiket, "UTF-8") +
                         (if (yalnizVarsa) "&yalniz_varsa=1" else "") +
                         listOf("aciklama" to 200, "ajanlar" to 100, "model" to 80, "effort" to 20)
                             .map { it.first to ek(it.first, it.second) }.filter { it.second.isNotEmpty() }
-                            .joinToString("") { "&${it.first}=" + URLEncoder.encode(it.second, "UTF-8") },
-                )
-                val b = baglan(adres, anaAnahtar)
+                            .joinToString("") { "&${it.first}=" + URLEncoder.encode(it.second, "UTF-8") }
+                val kanit = tanis("http://127.0.0.1:$port", anaAnahtar, istek)
+                val b = (URL("http://127.0.0.1:$port$istek").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 4000
+                    readTimeout = 8000
+                    setRequestProperty("X-Atolye-Kanit", kanit)
+                }
                 val kod = b.responseCode
                 val govde = (if (kod in 200..299) b.inputStream else b.errorStream)
                     ?.bufferedReader()?.use { it.readText() } ?: ""
@@ -140,12 +147,38 @@ class KopruIzni : Activity() {
         }.start()
     }
 
+    private fun imza(anahtar: String, metin: String) = Mac.getInstance("HmacSHA256").run {
+        init(SecretKeySpec(anahtar.toByteArray(), "HmacSHA256"))
+        doFinal(metin.toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Portta gerçekten Atölye'nin köprüsü mü var: önce o, anahtarı bildiğini kanıtlar; dönen, yalnız bu [istek] için
+     * geçen bizim kanıtımızdır. Anahtarın kendisi hiç gönderilmez (köprü kapalıyken portu başka bir uygulama tutabilir).
+     */
+    private fun tanis(kok: String, anahtar: String, istek: String): String {
+        val n = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        val b = baglan(URL("$kok/selam?iz=${imza(anahtar, "atolye-iz").take(16)}&n=$n"))
+        val y = try {
+            if (b.responseCode == 200) JSONObject(b.inputStream.bufferedReader().use { it.readText() }) else null
+        } catch (_: org.json.JSONException) {
+            null
+        } finally {
+            b.disconnect()
+        }
+        val bizim = y?.optString("n").orEmpty()
+        val beklenen = imza(anahtar, "kopru|$n|$bizim")
+        if (bizim.isEmpty() || !MessageDigest.isEqual(beklenen.toByteArray(), y?.optString("kanit").orEmpty().toByteArray())) {
+            throw Exception(Dil.m(this, "Atölye köprüsü eski ya da yanıt veren başka bir program: Atölye'yi açıp köprüyü güncelle.", "Atölye's bridge is outdated, or another program is answering: open Atölye and update the bridge."))
+        }
+        return "$bizim." + imza(anahtar, "uygulama|$n|$bizim|$istek")
+    }
+
     /** Köprüye bağlanır; kapalıysa Termux'ta başlatıp açılmasını bekler (en çok 25 sn). */
-    private fun baglan(adres: URL, anahtar: String): HttpURLConnection {
+    private fun baglan(adres: URL): HttpURLConnection {
         fun dene() = (adres.openConnection() as HttpURLConnection).apply {
             connectTimeout = 4000
             readTimeout = 8000
-            setRequestProperty("X-Atolye-Token", anahtar)
             connect()
         }
         try {

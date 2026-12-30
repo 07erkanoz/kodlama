@@ -18,6 +18,7 @@ import 'model/launcher_yoneticisi.dart';
 import 'model/widget_yoneticisi.dart';
 import 'servis/ayarlar.dart';
 import 'servis/bildirim.dart';
+import 'servis/kanit.dart';
 import 'servis/kopru_istemci.dart' show KopruIstemci;
 
 Future<void> main() async {
@@ -29,6 +30,7 @@ Future<void> main() async {
     ayarlar.ulasmayanMesajlar,
     (v) => ayarlar.ulasmayanMesajlar = v,
   );
+  Kanit.sakla(ayarlar.kanitliKopruler, (v) => ayarlar.kanitliKopruler = v);
   tamEkranBaslat(ayarlar.tamEkran);
   tepsiAyarla(ayarlar.tepsideKal);
   final calisma = Calisma(ayarlar);

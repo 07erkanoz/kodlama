@@ -104,6 +104,31 @@ void main() {
       await kod(Uri.parse('$a'.replaceFirst('/a/s.html', '/b/s.html'))),
       403,
     );
+
+    // Ajanın gösterdiği tasarımlar projenin gizli .atolye/ekler klasöründedir.
+    for (final y in [
+      'a/.atolye/ekler/t.png',
+      'a/.atolye/hafiza.md',
+      'a/.git/config',
+      'a/.env',
+    ]) {
+      File('$kok/$y')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('x');
+    }
+    final t = i.sayfaAdresi('$kok/a/.atolye/ekler/t.png');
+    expect(await kod(t), 200);
+    // Oradaki bir sayfa kendi klasörünün dışına çıkamaz.
+    for (final y in ['/a/s.html', '/a/.atolye/hafiza.md', '/a/.env']) {
+      expect(
+        await kod(Uri.parse('$t'.replaceFirst('/a/.atolye/ekler/t.png', y))),
+        403,
+        reason: y,
+      );
+    }
+    for (final y in ['a/.git/config', 'a/.env']) {
+      expect(await kod(i.sayfaAdresi('$kok/$y')), 403, reason: y);
+    }
     await i.kapat();
   }, skip: port == null ? 'deneme köprüsü yok' : false);
 

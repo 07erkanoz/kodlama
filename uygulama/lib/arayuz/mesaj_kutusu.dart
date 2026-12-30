@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../model/istemler.dart';
@@ -12,9 +14,8 @@ import '../servis/pano.dart';
 import 'dikte_seridi.dart';
 import '../model/yol.dart';
 
-/// Mesaj yazma kutusu: üstte ekler, ortada geniş metin alanı, altta tek
-/// satırda ekle, seçim çipleri ve gönder/durdur. Çipler alt satıra taşmaz,
-/// sığmazsa kısalır. Fiziksel klavyesi olan cihazlarda (masaüstü, web)
+/// Mesaj yazma kutusu: üstte ekler, ortada geniş metin alanı, altta ekle,
+/// seçim çipleri ve gönder/durdur; tek satıra sığmazsa düğmeler alta iner. Fiziksel klavyesi olan cihazlarda (masaüstü, web)
 /// Enter gönderir, Shift+Enter yeni satır açar.
 class MesajKutusu extends StatefulWidget {
   const MesajKutusu({
@@ -367,75 +368,82 @@ class _MesajKutusuState extends State<MesajKutusu> {
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(6, 0, 8, 8),
-                child: Row(
-                  children: [
-                    if (widget.ekle != null)
-                      _Yuvarlak(
-                        ipucu: tx('Dosya ekle'),
-                        onTap: widget.ekle,
-                        child: Icon(
-                          Icons.add,
-                          size: 22,
-                          color: r.onSurfaceVariant,
-                        ),
-                      )
-                    else
-                      const SizedBox(width: 4),
-                    Expanded(
-                      child: Row(
-                        children: [
-                          for (final c in widget.cipler) Flexible(child: c),
-                        ],
-                      ),
-                    ),
-                    ...widget.sagda,
-                    if (Dikte.destekleniyor)
-                      // Konuşma açıkken mikrofon onundur.
-                      ValueListenableBuilder(
-                        valueListenable: SesliKonusma.herhangiAcik,
-                        builder: (context, konusuyor, _) => _Yuvarlak(
-                          ipucu: tx('Mikrofonla yaz'),
-                          onTap: konusuyor ? null : _dikteAc,
+                child: AracSatiri(
+                  sol: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (widget.ekle != null)
+                        _Yuvarlak(
+                          ipucu: tx('Dosya ekle'),
+                          onTap: widget.ekle,
                           child: Icon(
-                            Icons.mic_none_rounded,
+                            Icons.add,
                             size: 22,
-                            color: konusuyor ? r.outline : r.onSurfaceVariant,
+                            color: r.onSurfaceVariant,
                           ),
+                        )
+                      else
+                        const SizedBox(width: 4),
+                      Flexible(
+                        child: Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: widget.cipler,
                         ),
                       ),
-                    const SizedBox(width: 4),
-                    if (widget.calisiyor && widget.durdur != null)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: _Yuvarlak(
-                          ipucu: tx('Durdur'),
-                          onTap: widget.durdur,
-                          cerceve: r.outline.withValues(alpha: .5),
-                          zemin: r.surface,
-                          child: Icon(
-                            Icons.stop_rounded,
-                            size: 18,
-                            color: r.onSurface,
+                    ],
+                  ),
+                  sag: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ...widget.sagda,
+                      if (Dikte.destekleniyor)
+                        // Konuşma açıkken mikrofon onundur.
+                        ValueListenableBuilder(
+                          valueListenable: SesliKonusma.herhangiAcik,
+                          builder: (context, konusuyor, _) => _Yuvarlak(
+                            ipucu: tx('Mikrofonla yaz'),
+                            onTap: konusuyor ? null : _dikteAc,
+                            child: Icon(
+                              Icons.mic_none_rounded,
+                              size: 22,
+                              color: konusuyor ? r.outline : r.onSurfaceVariant,
+                            ),
                           ),
                         ),
+                      const SizedBox(width: 4),
+                      if (widget.calisiyor && widget.durdur != null)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: _Yuvarlak(
+                            ipucu: tx('Durdur'),
+                            onTap: widget.durdur,
+                            cerceve: r.outline.withValues(alpha: .5),
+                            zemin: r.surface,
+                            child: Icon(
+                              Icons.stop_rounded,
+                              size: 18,
+                              color: r.onSurface,
+                            ),
+                          ),
+                        ),
+                      _Yuvarlak(
+                        ipucu: _enterGonderir
+                            ? tx('Gönder (Enter)')
+                            : tx('Gönder'),
+                        onTap: dolu && widget.gonderilebilir ? _gonder : null,
+                        zemin: dolu && widget.gonderilebilir
+                            ? r.onSurface
+                            : r.surfaceContainerHighest,
+                        child: Icon(
+                          Icons.arrow_upward_rounded,
+                          size: 20,
+                          color: dolu && widget.gonderilebilir
+                              ? r.surface
+                              : r.outline,
+                        ),
                       ),
-                    _Yuvarlak(
-                      ipucu: _enterGonderir
-                          ? tx('Gönder (Enter)')
-                          : tx('Gönder'),
-                      onTap: dolu && widget.gonderilebilir ? _gonder : null,
-                      zemin: dolu && widget.gonderilebilir
-                          ? r.onSurface
-                          : r.surfaceContainerHighest,
-                      child: Icon(
-                        Icons.arrow_upward_rounded,
-                        size: 20,
-                        color: dolu && widget.gonderilebilir
-                            ? r.surface
-                            : r.outline,
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -650,3 +658,97 @@ List<(String, String, String, IconData)> get calismaBicimleri => [
 
 (String, String, String, IconData) bicim(String kod) => calismaBicimleri
     .firstWhere((b) => b.$1 == kod, orElse: () => calismaBicimleri.first);
+
+/// Yazma kutusunun alt satırı: solda model ve çipler, sağda düğmeler. Dar
+/// ekranda ya da büyük yazıda sığmazlarsa düğmeler alt satıra iner; model
+/// adı "Varsa…" diye kesilmez.
+class AracSatiri extends MultiChildRenderObjectWidget {
+  AracSatiri({super.key, required Widget sol, required Widget sag})
+    : super(children: [sol, sag]);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderAracSatiri();
+}
+
+class _AracVerisi extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderAracSatiri extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _AracVerisi>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _AracVerisi> {
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _AracVerisi) child.parentData = _AracVerisi();
+  }
+
+  (Size, Offset, Offset) _yerlestir(double enCok, Size sol, Size sag) {
+    final en = enCok.isFinite ? enCok : sol.width + sag.width;
+    if (sol.width + sag.width <= en) {
+      final boy = math.max(sol.height, sag.height);
+      return (
+        Size(en, boy),
+        Offset(0, (boy - sol.height) / 2),
+        Offset(en - sag.width, (boy - sag.height) / 2),
+      );
+    }
+    return (
+      Size(en, sol.height + sag.height),
+      Offset.zero,
+      Offset(en - sag.width, sol.height),
+    );
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final k = BoxConstraints(maxWidth: constraints.maxWidth);
+    return constraints.constrain(
+      _yerlestir(
+        constraints.maxWidth,
+        firstChild!.getDryLayout(k),
+        lastChild!.getDryLayout(k),
+      ).$1,
+    );
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) => math.max(
+    firstChild!.getMinIntrinsicWidth(height),
+    lastChild!.getMinIntrinsicWidth(height),
+  );
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      firstChild!.getMaxIntrinsicWidth(height) +
+      lastChild!.getMaxIntrinsicWidth(height);
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      getDryLayout(BoxConstraints(maxWidth: width)).height;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      computeMinIntrinsicHeight(width);
+
+  @override
+  void performLayout() {
+    final k = BoxConstraints(maxWidth: constraints.maxWidth);
+    final sol = firstChild!..layout(k, parentUsesSize: true);
+    final sag = lastChild!..layout(k, parentUsesSize: true);
+    final (boyut, solYeri, sagYeri) = _yerlestir(
+      constraints.maxWidth,
+      sol.size,
+      sag.size,
+    );
+    (sol.parentData! as _AracVerisi).offset = solYeri;
+    (sag.parentData! as _AracVerisi).offset = sagYeri;
+    size = constraints.constrain(boyut);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+}

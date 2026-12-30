@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../servis/kopru_istemci.dart';
 import '../servis/sohbet_onbellegi.dart';
+import 'kota_surdurme.dart';
 import 'yanki_secimi.dart';
 import 'sesli_konusma.dart';
 import '../dil/dil.dart';
@@ -259,7 +260,17 @@ class AracOge extends Oge {
 }
 
 class OnayOge extends Oge {
-  OnayOge(this.rid, this.arac, this.ozet, this.girdi, this.neden);
+  OnayOge(
+    this.rid,
+    this.arac,
+    this.ozet,
+    this.girdi,
+    this.neden, {
+    this.guven = false,
+  });
+
+  /// Aracın değil projenin sorusu: kendi komutları çalışsın mı.
+  final bool guven;
   final String rid;
   final String arac;
   final String ozet;
@@ -277,9 +288,18 @@ class DosyaOge extends Oge {
 }
 
 class BittiOge extends Oge {
-  BittiOge(this.hata, this.maliyet);
+  BittiOge(this.hata, this.maliyet, {this.kota});
   final String? hata;
   final double? maliyet;
+
+  /// İş ajanın kullanım kotası dolduğu için durdu.
+  final KotaDurusu? kota;
+}
+
+/// Sohbeti buradan sonra başka bir ajan yürütüyor.
+class GecisOge extends Oge {
+  GecisOge(this.ajan, this.onceki);
+  final String ajan, onceki;
 }
 
 /// Turun dosya değişiklikleri kaydı: geri alınabilir (köprü turdan önce ve
@@ -400,6 +420,12 @@ class Sohbet extends ChangeNotifier {
   /// geri konur ki kaybolmasın.
   ({String metin, String hata})? gonderilemedi;
 
+  /// İlk mesaj ulaşmadı: ekran onu yazma kutusuna geri koyar.
+  void ulasmadi(String metin, Object hata) {
+    gonderilemedi = (metin: metin, hata: '$hata');
+    notifyListeners();
+  }
+
   String get id => _ozet['id'] as String;
   String get ajan => _ozet['ajan'] as String;
   String get cwd => _ozet['cwd'] as String;
@@ -410,6 +436,50 @@ class Sohbet extends ChangeNotifier {
   String? get model => _ozet['model'] as String?;
   String? get effort => _ozet['effort'] as String?;
   bool get calisiyor => _ozet['durum'] == 'calisiyor';
+
+  /// Kota açılınca iş kendiliğinden sürecekse o an.
+  DateTime? get kotaBekleme => switch (_ozet['kota_bekle']) {
+    {'zaman': final num sn} => DateTime.fromMillisecondsSinceEpoch(
+      (sn * 1000).round(),
+    ),
+    _ => null,
+  };
+
+  /// Kotası dolduğu için işi bırakan asıl ajan (sohbeti şimdi başkası
+  /// yürütüyor).
+  KotaDurusu? get kotaOncesi => KotaDurusu.json(_ozet['kota_oncesi']);
+
+  /// İş kotadan yarıda duruyor ve sonrasında bir şey olmadı: kart etkin.
+  KotaDurusu? get kotaKartinda {
+    if (calisiyor) return null;
+    final son = sonDurak;
+    if (son is! BittiOge) return null;
+    // Kendiliğinden sürdürme ağ hatasıyla başlayamadıysa da bekleme görünür.
+    if (kotaBekleme case final v?) {
+      return son.kota ?? KotaDurusu(ajan, null, v);
+    }
+    return son.kota?.ajan == ajan ? son.kota : null;
+  }
+
+  /// Son mesaj, tur sonu ya da ajan değişimi.
+  Oge? get sonDurak => ogeler.reversed
+      .where((o) => o is BittiOge || o is KullaniciOge || o is GecisOge)
+      .firstOrNull;
+
+  /// Sohbet daha önce başka bir ajandaydı.
+  bool get ajanDegisti => _ozet['ajan_gecmisi'] is List;
+
+  /// O anda sohbeti yürüten ajan; şimdikiyse null.
+  String? _oZamankiAjan(Object? zaman) {
+    final l = _ozet['ajan_gecmisi'];
+    if (l is! List || zaman is! num) return null;
+    for (final x in l) {
+      if (x is Map && x['bitis'] is num && zaman <= (x['bitis'] as num)) {
+        return x['ajan'] as String?;
+      }
+    }
+    return null;
+  }
 
   /// Projeden bağımsız Asistan oturumu (Codex konuşur, ağır işi Claude yapar).
   bool get asistan => _ozet['asistan'] == true;
@@ -892,9 +962,14 @@ class Sohbet extends ChangeNotifier {
   void isle(Map<String, dynamic> e, {bool bildir = true}) {
     final once = ogeler.length;
     _isle(e);
-    if (ogeler.length > once && e['kaynak'] is String) {
-      for (final o in ogeler.skip(once)) {
-        o.kaynak = e['kaynak'] as String;
+    if (ogeler.length > once) {
+      final kaynak = e['kaynak'] is String
+          ? e['kaynak'] as String
+          : _oZamankiAjan(e['zaman']);
+      if (kaynak != null) {
+        for (final o in ogeler.skip(once)) {
+          o.kaynak = kaynak;
+        }
       }
     }
     if (bildir) notifyListeners();
@@ -1172,6 +1247,7 @@ class Sohbet extends ChangeNotifier {
           e['ozet'] as String? ?? '',
           e['girdi'] as String? ?? '',
           e['neden'] as String? ?? '',
+          guven: e['tur'] == 'guven',
         );
         // Aynı onay yeniden geldiyse açık kartının yerini alır.
         if (_onaylar[o.rid] case final eski? when !eski.kapandi) {
@@ -1215,12 +1291,37 @@ class Sohbet extends ChangeNotifier {
           return bos;
         });
         sikistiriliyor = false;
+        final kota = KotaDurusu.json(e['kota']);
+        if (kota != null) _kotaYazisiniKaldir(e['hata'] as String? ?? '');
         // Yalnız sıkıştırma turuysa "bitti" satırı eklenmez: özetleme satırı yeter.
         if (ogeler.lastOrNull is! SikistirmaOge || e['hata'] != null) {
           ogeler.add(
-            BittiOge(e['hata'] as String?, (e['maliyet'] as num?)?.toDouble()),
+            BittiOge(
+              e['hata'] as String?,
+              (e['maliyet'] as num?)?.toDouble(),
+              kota: kota,
+            ),
           );
         }
+      case 'ajan_degisti':
+        final ajan = e['ajan'] as String, onceki = e['onceki'] as String;
+        for (final o in ogeler) {
+          o.kaynak ??= onceki;
+        }
+        // Arada iş yapılmadan yeniden değiştiyse tek çizgi (geri dönüldüyse
+        // hiç) kalır.
+        // Başlayamayan geçişin bıraktığı soru ve uyarılar iş sayılmaz.
+        var ilk = onceki;
+        for (var i = ogeler.length - 1; i >= 0; i--) {
+          final o = ogeler[i];
+          if (o is GecisOge) {
+            ilk = o.onceki;
+            ogeler.removeAt(i);
+          } else if (o is! OnayOge && o is! UyariOge) {
+            break;
+          }
+        }
+        if (ilk != ajan) ogeler.add(GecisOge(ajan, ilk));
       case 'sikistiriliyor':
         sikistiriliyor = true;
       case 'sikistirildi':
@@ -1245,10 +1346,35 @@ class Sohbet extends ChangeNotifier {
         if (e['durum'] == 'calisiyor' && !calisiyor) turBasi = DateTime.now();
         _ozet = {..._ozet, 'durum': e['durum']};
       case 'oturum':
+        final onceki = ajan;
         _ozet = (e['ozet'] as Map).cast<String, dynamic>();
+        if (ajan != onceki) {
+          // Bunlar öteki ajanın konuşmasınındı.
+          _baglam = null;
+          oneri = null;
+          elleInceleyen = null;
+        }
         _altAjanlariEsitle();
       default:
         return;
+    }
+  }
+
+  /// Ajan sınırı söyleyen yazıyı turun sonundan önce ayrıca yazar: kart
+  /// aynı şeyi gösteriyor, ikinci kez görünmesin.
+  void _kotaYazisiniKaldir(String hata) {
+    final h = hata.trim();
+    if (h.isEmpty) return;
+    for (var i = ogeler.length - 1; i >= 0 && i >= ogeler.length - 6; i--) {
+      final o = ogeler[i];
+      if (o is KullaniciOge || o is BittiOge) return;
+      final metin = switch (o) {
+        UyariOge(:final metin) || MetinOge(:final metin) => metin.trim(),
+        _ => '',
+      };
+      if (metin.isEmpty || metin != h && !h.endsWith(metin)) continue;
+      ogeler.removeAt(i);
+      if (o is MetinOge) _metinler.remove(o.anahtar);
     }
   }
 
@@ -1341,11 +1467,25 @@ class Sohbet extends ChangeNotifier {
       'inceleme': ayar,
     });
     _ozet = (r['oturum'] as Map).cast<String, dynamic>();
+    elleInceleyen = null;
     notifyListeners();
   }
 
-  /// Son turun (yoksa commit edilmemiş farkın) tek seferlik incelemesi.
-  Future<void> incelet() => istemci.iste('incelet', {'oturum': id});
+  /// Bu sohbette düğmenin listesinden seçilen inceleyen; otomatik incelemenin
+  /// ayarını değiştirmez.
+  String? elleInceleyen;
+
+  /// Son turun (yoksa commit edilmemiş farkın) tek seferlik incelemesi. [ajan]
+  /// sohbetin ayarındaki değilse o ajanın varsayılan modeliyle inceler.
+  Future<void> incelet(String ajan) => istemci.iste('incelet', {
+    'oturum': id,
+    if (inceleme?['ajan'] != ajan)
+      'inceleme': {
+        'ajan': ajan,
+        'bicim': inceleme?['bicim'] ?? 'oto',
+        'tur': inceleme?['tur'] ?? 3,
+      },
+  });
 
   /// Son incelemenin kartta görünen bütün bulgularını (notlar da) yazan ajana
   /// gönder: düzeltsin, düzeltme turu yeniden incelensin.
@@ -1441,6 +1581,37 @@ class Sohbet extends ChangeNotifier {
   }
 
   Future<void> durdur() => istemci.iste('durdur', {'oturum': id});
+
+  /// İstek yoldayken kartın düğmeleri bekler.
+  bool kotaIsleniyor = false;
+
+  Future<void> _kotaIstegi(
+    String op, [
+    Map<String, Object?> m = const {},
+  ]) async {
+    if (kotaIsleniyor) return;
+    kotaIsleniyor = true;
+    _bildir();
+    try {
+      // Sonuç köprünün olaylarıyla gelir (sohbetin özeti, çalışma durumu).
+      await istemci.iste(op, {'oturum': id, ...m});
+    } finally {
+      kotaIsleniyor = false;
+      _bildir();
+    }
+  }
+
+  /// Yarıda kalan işi [ajan] (yoksa şimdiki) kaldığı yerden sürdürür;
+  /// [surdur] false ise yalnız ajan değişir ("Claude'a dön").
+  Future<void> kotaSurdur(String? ajan, {bool surdur = true}) =>
+      _kotaIstegi('kota_surdur', {'ajan': ?ajan, if (!surdur) 'surdur': false});
+
+  /// Kota açılınca iş kendiliğinden sürsün ([acik]) ya da vazgeçildi.
+  Future<void> kotayiBekle(bool acik) =>
+      _kotaIstegi('kota_bekle', {'acik': acik});
+
+  /// "Claude'a dön" şeridini kapatır.
+  Future<void> kotaDonmeKapat() => _kotaIstegi('kota_donme');
 
   /// Plana geçmeden önceki kip (plan akışında "Uygula" buna döner).
   String? get planOncesi => _ozet['plan_oncesi'] as String?;

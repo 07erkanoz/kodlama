@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:atolye/servis/kopru_istemci.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'kopru_selami.dart';
+
 /// Sahte köprü: ilk [yut] mesajın yanıtını vermeden bağlantıyı koparır.
 class _Kopru {
   int yut = 1;
@@ -19,6 +21,7 @@ class _Kopru {
     _s.listen((i) async {
       final ws = await WebSocketTransformer.upgrade(i);
       ws.listen((ham) {
+        if (selamYaniti(ham) case final y?) return ws.add(y);
         final m = jsonDecode(ham as String) as Map<String, dynamic>;
         if (m['op'] == 'gonder') {
           gelen.add(m);

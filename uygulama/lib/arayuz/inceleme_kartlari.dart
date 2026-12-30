@@ -36,6 +36,7 @@ class IncelemeKarti extends StatefulWidget {
     this.onLink,
     this.yazan,
     this.ilet,
+    this.baskaAjan,
   });
   final IncelemeOge oge;
   final void Function(String)? onLink;
@@ -45,6 +46,9 @@ class IncelemeKarti extends StatefulWidget {
 
   /// Bulguları yazana gönder; null ise düğme yok.
   final Future<void> Function()? ilet;
+
+  /// İncelenemediyse başka bir ajan seçtir; null ise düğme yok.
+  final VoidCallback? baskaAjan;
 
   @override
   State<IncelemeKarti> createState() => _IncelemeKartiState();
@@ -141,6 +145,15 @@ class _IncelemeKartiState extends State<IncelemeKarti> {
               child: Text(
                 o.hata!,
                 style: t.textTheme.bodySmall?.copyWith(color: r.error),
+              ),
+            ),
+          if (o.durum == 'hata' && widget.baskaAjan != null)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                onPressed: widget.baskaAjan,
+                icon: const Icon(Icons.rate_review_outlined, size: 16),
+                label: Text(tx('Başka ajana incelet')),
               ),
             ),
           if (o.degerlendirme.isNotEmpty) _yazanYaniti(t, o),

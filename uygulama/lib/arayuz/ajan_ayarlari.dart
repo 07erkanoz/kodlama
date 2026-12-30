@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../dil/dil.dart';
 import '../model/calisma.dart';
+import '../model/inceleyen.dart';
 import 'ayar_paneli.dart';
 import 'mesaj_kutusu.dart';
 import 'ortak.dart';
@@ -126,7 +127,7 @@ Widget modelCipi({
           AjanRozeti(ajan: ajan, boyut: 16),
           const SizedBox(width: 6),
         ],
-        Flexible(child: Text(modelAdi)),
+        Flexible(child: SiganYazi(modelAdi)),
         const SizedBox(width: 7),
         EforCubugu(seviye: seviyeCubugu(sira, b.effortlar.length + 1)),
         const SizedBox(width: 3),
@@ -188,7 +189,7 @@ Widget modelCipi({
         ipucu: tx('Model ve düşünme gücü'),
         onTap: etkin ? () => ac(context) : null,
         cocuklar: [
-          Flexible(child: Text(modelAdi)),
+          Flexible(child: SiganYazi(modelAdi)),
           const SizedBox(width: 7),
           EforCubugu(seviye: seviyeCubugu(sira, b.effortlar.length + 1)),
           const SizedBox(width: 3),
@@ -403,7 +404,7 @@ Widget incelemeCipi({
         AjanRozeti(ajan: ajan, boyut: 16),
         if (!dar) ...[
           const SizedBox(width: 6),
-          Flexible(child: Text(modelAdi)),
+          Flexible(child: SiganYazi(modelAdi)),
         ],
         const SizedBox(width: 6),
         EforCubugu(seviye: seviyeCubugu(sira, b.effortlar.length + 1)),
@@ -412,18 +413,15 @@ Widget incelemeCipi({
   },
 );
 
-/// Yeni açılan incelemenin varsayılanı: öbür ajan, diff okumak için bir alt
-/// sınıf model (Claude'da Sonnet), orta düşünme, otomatik düzelt, 3 tur.
-Map<String, dynamic> varsayilanInceleme(String yazan, [String? ajan]) {
-  final kim = ajan ?? (yazan == 'claude' ? 'codex' : 'claude');
-  return {
-    'ajan': kim,
-    'model': kim == 'claude' ? 'sonnet' : null,
-    'effort': 'medium',
-    'bicim': 'oto',
-    'tur': 3,
-  };
-}
+/// [ajan]a yeni açılan incelemenin varsayılanı: diff okumak için bir alt sınıf
+/// model (Claude'da Sonnet), orta düşünme, otomatik düzelt, 3 tur.
+Map<String, dynamic> varsayilanInceleme(String ajan) => {
+  'ajan': ajan,
+  'model': ajan == 'claude' ? 'sonnet' : null,
+  'effort': 'medium',
+  'bicim': 'oto',
+  'tur': 3,
+};
 
 Future<void> incelemePaneliAc(
   BuildContext context, {
@@ -469,11 +467,17 @@ Future<void> incelemePaneliAc(
                 ajanKisaAdi(x),
                 x == yazan
                     ? tx('Aynı ajan ama ayrı, temiz bir oturum.')
-                    : kurulu(x)
-                    ? null
-                    : x == 'gemini'
-                    ? tx('Gemini API anahtarı gerekli')
-                    : tx('Kurulu değil'),
+                    : !kurulu(x)
+                    ? (x == 'gemini'
+                          ? tx('Gemini API anahtarı gerekli')
+                          : tx('Kurulu değil'))
+                    : switch (inceleyenHali(calisma.ajanlar, x, yazan: yazan)) {
+                        InceleyenHali.girisYok => tx('Giriş yapılmamış'),
+                        InceleyenHali.girisYenile => tx(
+                          'Yeniden giriş gerekiyor',
+                        ),
+                        _ => null,
+                      },
                 kurulu(x),
               ),
           ],
@@ -481,7 +485,7 @@ Future<void> incelemePaneliAc(
             if (v.isEmpty) return yaz(null);
             if (v == ajan) return;
             yaz({
-              ...varsayilanInceleme(yazan, v),
+              ...varsayilanInceleme(v),
               if (a != null) 'bicim': a['bicim'],
               if (a != null) 'tur': a['tur'],
               if (a?['plan'] == true) 'plan': true,

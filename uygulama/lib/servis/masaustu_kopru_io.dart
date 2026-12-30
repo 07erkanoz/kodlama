@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import '../dil/dil.dart';
+import 'kanit.dart';
 import 'kopru_istemci.dart';
 
 /// Masaüstünde (Linux, macOS, Windows) köprüyü uygulama kendisi başlatır:
@@ -140,7 +141,11 @@ class MasaustuKopru {
   static String? _anahtar() {
     try {
       final f = File('$_ev/token');
-      return f.existsSync() ? f.readAsStringSync().trim() : null;
+      if (!f.existsSync()) return null;
+      final t = f.readAsStringSync().trim();
+      // Köprü bu dosyayı kanıt verebiliyorsa bırakır.
+      if (File('$_ev/kanit').existsSync()) Kanit.isaretle(t);
+      return t;
     } catch (_) {
       return null;
     }

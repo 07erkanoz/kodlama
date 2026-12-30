@@ -175,7 +175,7 @@ class Hat:
             with contextlib.suppress(OSError):
                 while v := await a.read(65536):
                     n += 1
-                    if geri and self.kes and n > 2:  # el sıkışması ve selam geçer, isteğin cevabı geçmez
+                    if geri and self.kes and n > 3:  # el sıkışması, selam ve hello geçer, isteğin cevabı geçmez
                         self.kes -= 1
                         self.kesilen += 1
                         break

@@ -66,13 +66,22 @@ Köprünün portu `~/.atolye/kopru.port` dosyasındadır (yoksa 8765). WebSocket
 ```
 
 İzin penceresi açık olan Atölye'de çıkar (telefondan bağlıysa telefonda). 120 saniye beklenir. Yanıt:
-`{"no": 1, "sonuc": {"token": "…", "port": 8765, "protokol": 1}}`. Her yeni izinde anahtar değişir.
+`{"no": 1, "sonuc": {"token": "…", "port": 8765, "protokol": 2}}`. Her yeni izinde anahtar değişir.
 
 Web sayfaları bağlanamaz: `Origin` gönderen bağlantı reddedilir.
 
 ## Bağlanmak ve sormak
 
-`ws://127.0.0.1:<port>`; ilk ileti `{"no": 1, "op": "hello", "token": "…"}`. Yanıtta `protokol`, `ajanlar`
+`ws://127.0.0.1:<port>`. Köprü kapalıyken portu başka bir program tutabilir; bu yüzden anahtar gönderilmez, iki taraf
+da onu bildiğini kanıtlar (`protokol` 2, köprü 0.74+). `imza(x)` = `x`'in anahtarla HMAC-SHA256'sı, küçük harf onaltılık:
+
+1. `{"no": 1, "op": "selam", "iz": imza("atolye-iz")'nin ilk 16 harfi, "n": rastgele 16 bayt (onaltılık)}`
+2. Yanıt: `{"no": 1, "sonuc": {"n": "…", "kanit": "…"}}`. `kanit`, `imza("kopru|<senin n>|<köprünün n>")` değilse
+   bağlantıyı kapat: karşıdaki Atölye değil.
+3. `{"no": 2, "op": "hello", "kanit": imza("uygulama|<senin n>|<köprünün n>")}`
+
+`ak1_` ile başlayan anahtarla hep böyle bağlan. Eski köprüler (`protokol` 1) yalnız
+`{"no": 1, "op": "hello", "token": "…"}` bilir; yeni köprü bunu da kabul eder. `hello` yanıtında `protokol`, `ajanlar`
 (`ad`, `kurulu`, `giris`), `kotalar` ve `yetenekler` gelir.
 
 Her isteğe kendi `no`'nu ver. Yanıt aynı `no` ile `sonuc` ya da `hata` + `kod` taşır. `ev` alanı olan ileti olaydır.

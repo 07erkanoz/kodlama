@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   PYTHON_SURUM: "3.12.10"
@@ -30,9 +30,11 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ env.PYTHON_SURUM }}
 
@@ -44,7 +46,7 @@ jobs:
           PYTHONUTF8: "1"
         run: python kopru/test/duman.py --ekran
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           cache: true
@@ -138,17 +140,26 @@ jobs:
           if ($kalan) { throw "oturum açılışı kaydı kaldı" }
           Write-Output "kaldırma tamam"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: atolye-windows
           path: ${{ runner.temp }}/cikti
           if-no-files-found: ignore
 
+  yukle:
+    if: inputs.yukle
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read # derlenen dosyayı indirmek için
+    steps:
       - name: Sürüme ekle
-        if: inputs.yukle
         env:
           GH_TOKEN: ${{ github.token }}
+          SURUM_NO: ${{ inputs.surum_no }}
         run: |
-          gh release upload "apk-${{ inputs.surum_no }}" `
-            "$env:RUNNER_TEMP\cikti\atolye-windows-x64-kurulum.exe" "$env:RUNNER_TEMP\cikti\atolye-windows-x64.zip"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name atolye-windows --dir "$RUNNER_TEMP/cikti"
+          gh release upload "apk-$SURUM_NO" "$RUNNER_TEMP/cikti/atolye-windows-x64-kurulum.exe" \
+            "$RUNNER_TEMP/cikti/atolye-windows-x64.zip" --repo "$GITHUB_REPOSITORY"

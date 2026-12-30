@@ -11,6 +11,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../arayuz/ajan_ayarlari.dart';
 import '../arayuz/inceleme_kartlari.dart';
+import '../arayuz/inceleyen_secici.dart';
+import '../arayuz/kota_karti.dart';
 import '../arayuz/markdown.dart';
 import '../arayuz/mesaj_kopyala.dart';
 import '../arayuz/mesaj_kutusu.dart';
@@ -20,6 +22,8 @@ import '../arayuz/ssh_hatasi.dart';
 import '../arayuz/yanki/yanki_figur.dart';
 import '../arayuz/yanki/yanki_paneli.dart';
 import '../model/calisma.dart';
+import '../model/inceleyen.dart';
+import '../model/kota_surdurme.dart';
 import '../model/sesli_konusma.dart';
 import '../model/sohbet.dart';
 import '../servis/indirme.dart';
@@ -88,6 +92,11 @@ class _BittiBlok extends _Blok {
   final String yanit;
 }
 
+class _GecisBlok extends _Blok {
+  _GecisBlok(this.oge);
+  final GecisOge oge;
+}
+
 class _IncelemeBlok extends _Blok {
   _IncelemeBlok(this.oge);
   final IncelemeOge oge;
@@ -141,7 +150,7 @@ class _UyariBlok extends _Blok {
   final Map<String, dynamic>? kur;
 }
 
-List<_Blok> _bloklar(List<Oge> ogeler) {
+List<_Blok> _bloklar(List<Oge> ogeler, String ajan) {
   final out = <_Blok>[];
   // Ajan başlığı yalnız ilk yanıtta ve konuşan ajan değişince (Yankı'da
   // Codex ↔ Claude) görünür; her turda tekrarlanmaz.
@@ -159,9 +168,10 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
         o is! IncelemeOge &&
         o is! IncelemeSonucOge &&
         o is! PlanOge &&
-        (ilk || o.kaynak != kaynak)) {
+        o is! GecisOge &&
+        (ilk || (o.kaynak ?? ajan) != kaynak)) {
       out.add(_AjanBasligi(o.kaynak));
-      kaynak = o.kaynak;
+      kaynak = o.kaynak ?? ajan;
       ilk = false;
     }
     switch (o) {
@@ -198,6 +208,12 @@ List<_Blok> _bloklar(List<Oge> ogeler) {
         blok.ekle(o);
       case BittiOge():
         out.add(_BittiBlok(o, turMetni.join('\n\n')));
+        turMetni.clear();
+      case GecisOge():
+        // "Buradan sonrası Codex": ajan başlığının yerini tutar.
+        out.add(_GecisBlok(o));
+        kaynak = o.ajan;
+        ilk = false;
         turMetni.clear();
       case TerminalIstekOge():
         out.add(_TerminalIstekBlok(o));
@@ -416,6 +432,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _paylasimiAl());
     widget.sohbet.addListener(_ulasmayaniAl);
     widget.sohbet.addListener(_terminalIstegiBak);
+    widget.sohbet.addListener(_incelemeyeBak);
     WidgetsBinding.instance.addPostFrameCallback((_) => _terminalIstegiBak());
     WidgetsBinding.instance.addPostFrameCallback((_) => _ulasmayaniAl());
     // Liste ters: 0 en alt. Biraz yukarı çıkınca "en alta in" düğmesi görünür.
@@ -484,7 +501,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       _capa.sifirla();
     } else if (ek > 0) {
       // Aynı karede sona da öğe gelmiş olabilir: başa eklenenler ayrı sayılır.
-      _taban -= blokSayisi - _bloklar(s.ogeler.sublist(ek)).length;
+      _taban -= blokSayisi - _bloklar(s.ogeler.sublist(ek), s.ajan).length;
     }
     if (ek > 0) _boyBayat = true;
     final basa = ek > 0 && identical(son, _sonOge);
@@ -585,17 +602,161 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     _yaziOdak.requestFocus();
   }
 
+  /// Son yanıtın altındaki düğmenin inceleyeni: bu sohbette seçilen, sohbetin
+  /// inceleme ayarı, en son seçilen; hazır değillerse hazır bir başkası.
+  String get _inceleyen => inceleyenSec(
+    widget.calisma.ajanlarBurada(s.sunucu),
+    yazan: s.ajan,
+    gemini: s.sunucu == null && widget.calisma.yetenek('gemini_ajan'),
+    istenen: [
+      s.elleInceleyen,
+      if (_incelemeVar) s.inceleme?['ajan'] as String?,
+      widget.calisma.ayarlar.sonInceleyen,
+    ],
+    dolu: (a) {
+      final asil = s.kotaOncesi;
+      if (asil?.ajan == a && asil!.acilis != null) return !asil.acildi;
+      return a != 'gemini' &&
+          s.sunucu == null &&
+          kotaDurumu(widget.calisma.guncelKotalar, a)?.bos == 0;
+    },
+  );
+
+  /// İstek yoldayken düğme bekler: iki dokunuş iki inceleme başlatmasın.
+  bool _inceletiliyor = false;
+
   Future<void> _incelet(String yanit) async {
+    if (_inceletiliyor) return;
+    setState(() => _inceletiliyor = true);
+    try {
+      await _oneriyeIncelet(yanit);
+    } finally {
+      if (mounted) setState(() => _inceletiliyor = false);
+    }
+  }
+
+  Future<void> _oneriyeIncelet(String yanit) async {
+    final ajan = _inceleyen;
+    if (s.sunucu case final sunucu?) {
+      // Düğme çizilirken sunucuda hangi ajanların olduğu bilinmiyordu.
+      await widget.calisma.sunucuAjanlariGetir(sunucu);
+      if (!mounted) return;
+      if (_inceleyen != ajan) {
+        setState(() {});
+        return _inceleyenSec(yanit);
+      }
+    }
+    await _inceletBaslat(ajan, yanit);
+  }
+
+  /// "Kime incelettirelim?" listesi; seçilen hemen inceler ve hatırlanır.
+  Future<void> _inceleyenSec(String yanit, {IncelemeOge? hatali}) async {
+    final ajan = await inceleyenSor(
+      context,
+      calisma: widget.calisma,
+      yazan: s.ajan,
+      secili: _inceleyen,
+      sunucu: s.sunucu,
+      hataAjan: hatali?.ajan,
+      hata: hatali?.hata,
+      ayarAc: _incelemeVar ? _incelemeAyarlari : null,
+    );
+    if (ajan == null || !mounted) return;
+    widget.calisma.ayarlar.sonInceleyen = ajan;
+    setState(() {
+      s.elleInceleyen = ajan;
+      _inceletiliyor = true;
+    });
+    try {
+      await _inceletBaslat(ajan, yanit);
+    } finally {
+      if (mounted) setState(() => _inceletiliyor = false);
+    }
+  }
+
+  void _incelemeAyarlari() {
+    if (!mounted) return;
+    unawaited(
+      incelemePaneliAc(
+        context,
+        calisma: widget.calisma,
+        dinle: s,
+        yazan: s.ajan,
+        ayar: () => s.inceleme,
+        degistir: _incelemeAyarla,
+      ),
+    );
+  }
+
+  Future<void> _incelemeAyarla(Map<String, dynamic>? v) async {
     final m = ScaffoldMessenger.of(context);
     try {
-      if (_incelemeVar) {
-        await s.incelet();
-        return;
-      }
-      await widget.calisma.inceletme(s, yanit);
+      await s.incelemeAyarla(v);
     } catch (e) {
       m.showSnackBar(
-        SnackBar(content: Text(tx('İnceleme başlatılamadı: {e}', {'e': e}))),
+        SnackBar(content: Text(tx('İnceleme ayarlanamadı: {e}', {'e': e}))),
+      );
+    }
+  }
+
+  /// Son yapılan işin son incelemesi; sonra yeni iş istendiyse yok.
+  IncelemeOge? get _sonInceleme => s.ogeler.reversed
+      .takeWhile((x) => x is! KullaniciOge)
+      .whereType<IncelemeOge>()
+      .firstOrNull;
+
+  /// Düğmeyle başlatılan inceleme sürerken: ondan önceki son kart ve yanıt.
+  ({IncelemeOge? once, String ajan, String yanit})? _beklenenInceleme;
+
+  /// Düğmeyle başlatılan inceleme yapılamadıysa (abonelik yok, kota bitti)
+  /// başka bir ajan seçtirir. Kullanıcı bir şey yazıyorsa araya girmez;
+  /// karttaki düğme durur.
+  void _incelemeyeBak() {
+    final b = _beklenenInceleme;
+    if (b == null) return;
+    final son = _sonInceleme;
+    if (son == null || identical(son, b.once) || son.durum == 'basladi') return;
+    _beklenenInceleme = null;
+    if (son.durum != 'hata' ||
+        !son.elle ||
+        son.ajan != b.ajan ||
+        !mounted ||
+        _yazi.text.isNotEmpty ||
+        !(ModalRoute.of(context)?.isCurrent ?? false)) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && identical(son, _sonInceleme)) {
+        unawaited(_inceleyenSec(b.yanit, hatali: son));
+      }
+    });
+  }
+
+  Future<void> _inceletBaslat(String ajan, String yanit) async {
+    final m = ScaffoldMessenger.of(context);
+    final kartla = _incelemeVar;
+    try {
+      if (kartla) {
+        _beklenenInceleme = (once: _sonInceleme, ajan: ajan, yanit: yanit);
+        await s.incelet(ajan);
+        return;
+      }
+      await widget.calisma.inceletme(s, yanit, ajan);
+    } catch (e) {
+      _beklenenInceleme = null;
+      m.showSnackBar(
+        SnackBar(
+          content: Text(tx('İnceleme başlatılamadı: {e}', {'e': e})),
+          // Sunucuda oturum açılamadı: başka bir ajan açılabilir.
+          action: kartla || !mounted
+              ? null
+              : SnackBarAction(
+                  label: tx('Başka ajan seç'),
+                  onPressed: () {
+                    if (mounted) unawaited(_inceleyenSec(yanit));
+                  },
+                ),
+        ),
       );
     }
   }
@@ -631,6 +792,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     widget.calisma.paylasim.removeListener(_paylasimiAl);
     widget.sohbet.removeListener(_ulasmayaniAl);
     widget.sohbet.removeListener(_terminalIstegiBak);
+    widget.sohbet.removeListener(_incelemeyeBak);
     _yazi.dispose();
     _yaziOdak.dispose();
     _kaydirma.dispose();
@@ -1028,7 +1190,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     return ListenableBuilder(
       listenable: s,
       builder: (context, _) {
-        final bloklar = _bloklar(s.ogeler);
+        final bloklar = _bloklar(s.ogeler, s.ajan);
         final araclar = ajanAraclari(
           calisma: widget.calisma,
           dinle: s,
@@ -1256,7 +1418,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                               ),
                               label: Text(
                                 s.oneri!,
-                                maxLines: 1,
+                                maxLines: 3,
                                 overflow: TextOverflow.ellipsis,
                               ),
                               onPressed: () {
@@ -1270,6 +1432,14 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                           ),
                         ),
                       ),
+              ),
+            if (s.kotaOncesi != null)
+              _sar(
+                DonusSeridi(
+                  calisma: widget.calisma,
+                  sohbet: s,
+                  acildi: () => setState(() {}),
+                ),
               ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
@@ -1323,23 +1493,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                             etkin: !s.calisiyor,
                             yazan: s.ajan,
                             ayar: () => s.inceleme,
-                            degistir: (v) async {
-                              try {
-                                await s.incelemeAyarla(v);
-                              } catch (e) {
-                                if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        tx('İnceleme ayarlanamadı: {e}', {
-                                          'e': e,
-                                        }),
-                                      ),
-                                    ),
-                                  );
-                                }
-                              }
-                            },
+                            degistir: _incelemeAyarla,
                           ),
                       ],
                       sagda: [
@@ -1465,6 +1619,29 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
   /// Yolları kısaltmak için projenin klasörü (uzakta uzak klasör).
   String? get _kok => s.sunucu == null ? s.cwd : s.uzakKlasor;
 
+  /// Kotadan duruş: sondaysa kart; iş sürdüyse ince bir çizgi (hemen ardından
+  /// ajan değiştiyse onun çizgisi yeter).
+  Widget _kotaBlogu(BittiOge oge, KotaDurusu kota) {
+    if (s.kotaKartinda != null && identical(oge, s.sonDurak)) {
+      return KotaKarti(
+        key: ObjectKey(oge),
+        calisma: widget.calisma,
+        sohbet: s,
+        durus: kota,
+      );
+    }
+    final sonraki = s.ogeler
+        .skip(s.ogeler.indexOf(oge) + 1)
+        .where((o) => o is! TurKaydiOge && o is! DosyaOge && o is! TeslimOge)
+        .firstOrNull;
+    return sonraki is GecisOge
+        ? const SizedBox.shrink()
+        : SohbetCizgisi(
+            ajan: kota.ajan,
+            metin: tx('{ajanin} kotası doldu', {'ajanin': ajanin(kota.ajan)}),
+          );
+  }
+
   Widget _blok(_Blok b) => switch (b) {
     _KullaniciBlok(:final oge) => _KullaniciBalonu(
       oge: oge,
@@ -1498,6 +1675,19 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       dosyalar: dosyalar.values,
       ac: _dosyaAc,
     ),
+    _GecisBlok(:final oge) => SohbetCizgisi(
+      ajan: oge.ajan,
+      metin: tx('Buradan sonrası {ajan}', {'ajan': ajanKisaAdi(oge.ajan)}),
+    ),
+    _BittiBlok(oge: BittiOge(:final kota?) && final oge)
+        when widget.calisma.yetenek('kota_surdur') =>
+      _kotaBlogu(oge, kota),
+    _BittiBlok(:final oge)
+        when s.kotaBekleme != null &&
+            identical(oge, s.sonDurak) &&
+            s.kotaKartinda != null &&
+            widget.calisma.yetenek('kota_surdur') =>
+      _kotaBlogu(oge, s.kotaKartinda!),
     _BittiBlok(:final oge, :final yanit) => _BittiSatiri(
       oge: oge,
       yanit: yanit,
@@ -1508,16 +1698,18 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
               identical(oge, s.ogeler.whereType<BittiOge>().lastOrNull)
           ? () => _incelet(yanit)
           : null,
-      inceletEtiketi: _incelemeVar
-          ? tx('{ajan} incelet', {
-              'ajan': ajanaYonelme(
-                (s.inceleme?['ajan'] as String?) ??
-                    (s.ajan == 'claude' ? 'codex' : 'claude'),
-              ),
-            })
-          : (s.ajan == 'claude'
-                ? tx("Codex'e incelet")
-                : tx("Claude'a incelet")),
+      inceleyen: _inceleyen,
+      yazan: s.ajan,
+      inceleyenSec: _inceletiliyor ? null : () => _inceleyenSec(yanit),
+      // Devralan ajan işi yapamadı: kullanıcı onunla kalmasın.
+      baskaAjan:
+          s.ajanDegisti &&
+              !s.calisiyor &&
+              !s.yanki &&
+              widget.calisma.yetenek('kota_surdur') &&
+              identical(oge, s.sonDurak)
+          ? () => baskasiylaSurdur(context, widget.calisma, s)
+          : null,
     ),
     _IncelemeBlok(:final oge) => IncelemeKarti(
       oge: oge,
@@ -1536,6 +1728,14 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
               // Eski köprü raporun kimliğini bilmez: yenisi gelmiş olabilir.
               (oge.rapor != null || !s.eskidi)
           ? () => s.incelemeIlet(oge)
+          : null,
+      baskaAjan:
+          _incelemeVar &&
+              !oge.plan &&
+              !s.calisiyor &&
+              !_inceletiliyor &&
+              identical(oge, _sonInceleme)
+          ? () => _inceleyenSec('', hatali: oge)
           : null,
     ),
     _IncelemeSonucBlok(:final oge) => IncelemeSonucSatiri(oge: oge),
@@ -2798,6 +2998,9 @@ class _OnayKarti extends StatelessWidget {
   final bool projede;
 
   String get _baslik {
+    if (oge.guven) {
+      return tx('Bu projeye güveniyor musun? {ad}', {'ad': oge.ozet});
+    }
     final yol = oge.ozet.yolAdi;
     return switch (oge.arac) {
       'Bash' || 'Komut' => tx('Komut çalıştırmak istiyor'),
@@ -2817,6 +3020,16 @@ class _OnayKarti extends StatelessWidget {
     final r = t.colorScheme;
     if (oge.kapandi) {
       final (simge, metin, renk) = switch (oge.karar) {
+        'red' when oge.guven => (
+          Icons.gpp_maybe_outlined,
+          tx('Güvenilmedi, projenin komutları kapalı'),
+          r.onSurfaceVariant,
+        ),
+        _ when oge.guven => (
+          Icons.verified_user_outlined,
+          tx('Projeye güvenildi'),
+          r.onSurfaceVariant,
+        ),
         'red' => (Icons.block, tx('Reddedildi'), r.error),
         'hep' => (
           Icons.done_all,
@@ -2872,7 +3085,9 @@ class _OnayKarti extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Icon(
-                  aracGorunumu(oge.arac).$2,
+                  oge.guven
+                      ? Icons.verified_user_outlined
+                      : aracGorunumu(oge.arac).$2,
                   size: 16,
                   color: r.primary,
                 ),
@@ -2883,7 +3098,9 @@ class _OnayKarti extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      tx('{ajan} izin istiyor', {'ajan': ajanAdi(ajan)}),
+                      oge.guven
+                          ? tx('Proje güveni')
+                          : tx('{ajan} izin istiyor', {'ajan': ajanAdi(ajan)}),
                       style: t.textTheme.labelSmall?.copyWith(
                         color: r.primary,
                         fontWeight: FontWeight.w600,
@@ -2924,13 +3141,14 @@ class _OnayKarti extends StatelessWidget {
             children: [
               OutlinedButton(
                 onPressed: () => karar('red'),
-                child: Text(tx('Reddet')),
+                child: Text(oge.guven ? tx('Güvenme') : tx('Reddet')),
               ),
-              OutlinedButton(
-                onPressed: () => karar('hep'),
-                child: Text(tx('Bu oturumda hep')),
-              ),
-              if (projede)
+              if (!oge.guven)
+                OutlinedButton(
+                  onPressed: () => karar('hep'),
+                  child: Text(tx('Bu oturumda hep')),
+                ),
+              if (projede && !oge.guven)
                 OutlinedButton(
                   onPressed: () => karar('proje'),
                   child: Text(tx('Bu projede hep')),
@@ -2941,7 +3159,7 @@ class _OnayKarti extends StatelessWidget {
                   karar('izin');
                 },
                 icon: const Icon(Icons.check, size: 18),
-                label: Text(tx('İzin ver')),
+                label: Text(oge.guven ? tx('Güven') : tx('İzin ver')),
               ),
             ],
           ),
@@ -3128,15 +3346,22 @@ class _BittiSatiri extends StatelessWidget {
   const _BittiSatiri({
     required this.oge,
     required this.yanit,
+    required this.inceleyen,
+    required this.yazan,
     this.incelet,
-    this.inceletEtiketi = '',
+    this.inceleyenSec,
+    this.baskaAjan,
   });
   final BittiOge oge;
   final String yanit;
 
-  /// Verilirse "öbür ajana incelet" düğmesi görünür.
-  final VoidCallback? incelet;
-  final String inceletEtiketi;
+  /// Hata satırında "Başka ajanla sürdür".
+  final VoidCallback? baskaAjan;
+
+  /// Verilirse "[inceleyen]e incelet" düğmesi ve yanında başka bir ajan
+  /// seçtiren ok görünür.
+  final VoidCallback? incelet, inceleyenSec;
+  final String inceleyen, yazan;
 
   String get _maliyet => oge.maliyet == null
       ? ''
@@ -3154,18 +3379,34 @@ class _BittiSatiri extends StatelessWidget {
           color: r.errorContainer,
           borderRadius: BorderRadius.circular(10),
         ),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.error_outline, size: 16, color: r.onErrorContainer),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                oge.hata!,
-                style: t.textTheme.bodySmall?.copyWith(
-                  color: r.onErrorContainer,
+            Row(
+              children: [
+                Icon(Icons.error_outline, size: 16, color: r.onErrorContainer),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    oge.hata!,
+                    style: t.textTheme.bodySmall?.copyWith(
+                      color: r.onErrorContainer,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (baskaAjan != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 12),
+                child: TextButton(
+                  onPressed: baskaAjan,
+                  style: TextButton.styleFrom(
+                    foregroundColor: r.onErrorContainer,
+                  ),
+                  child: Text(tx('Başka ajanla sürdür')),
                 ),
               ),
-            ),
           ],
         ),
       );
@@ -3184,23 +3425,51 @@ class _BittiSatiri extends StatelessWidget {
               ipucu: '${tx('Yanıtı kopyala')}$_maliyet',
               kopyalandi: tx('Kopyalandı'),
             ),
-          if (incelet != null)
+          if (incelet != null) ...[
             Flexible(
-              child: TextButton.icon(
-                onPressed: incelet,
-                style: TextButton.styleFrom(
-                  foregroundColor: r.onSurfaceVariant,
-                  visualDensity: VisualDensity.compact,
-                  textStyle: t.textTheme.labelMedium,
-                ),
-                icon: const Icon(Icons.rate_review_outlined, size: 16),
-                label: Text(
-                  inceletEtiketi,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+              child: InkWell(
+                onTap: incelet,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 9, 2, 9),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AjanRozeti(ajan: inceleyen, boyut: 18),
+                      const SizedBox(width: 7),
+                      Flexible(
+                        child: SiganYazi(
+                          inceleyen == yazan
+                              ? tx('Yeniden incelet')
+                              : tx('{ajan} incelet', {
+                                  'ajan': ajanaYonelme(inceleyen),
+                                }),
+                          style: t.textTheme.labelMedium?.copyWith(
+                            color: r.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
+            Tooltip(
+              message: tx('Başka ajan seç'),
+              child: InkWell(
+                onTap: inceleyenSec,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(2, 9, 12, 9),
+                  child: Icon(
+                    Icons.expand_more_rounded,
+                    size: 18,
+                    color: r.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          ],
           if (oge.maliyet != null && !kopyalanir)
             Padding(
               padding: EdgeInsets.only(left: kopyalanir ? 4 : 0),

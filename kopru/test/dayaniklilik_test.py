@@ -171,6 +171,32 @@ def onizleme():
     assert al(f"{G}/kok/a/../b/s.txt") == 403 and al("/etc/passwd") == 403
     assert al(f"{G}/kok/b/s.txt", str(G / "kok"), "0" * 64) == 403, "imzasız klasör"
     assert al("/etc/passwd", "/etc") == 404, "imzalı olsa da kökün dışı"
+    # klasör istenince sunulacak index.html de aynı sınırda kalır
+    (G / "kok/a/alt/index.html").write_text("a")
+    assert al(f"{G}/kok/a/alt") == 200
+    for ad, hedef in (("ic", "kok/b/s.txt"), ("gizli", "kok/a/.env"), ("git", "kok/a/.git/config")):
+        (G / hedef).parent.mkdir(parents=True, exist_ok=True)
+        (G / hedef).touch()
+        (G / "kok/a" / ad).mkdir()
+        (G / "kok/a" / ad / "index.html").symlink_to(G / hedef)
+        assert al(f"{G}/kok/a/{ad}") == 403, ad
+    # göreli yol: denetlenen ile sunulan dosya farklı olmasın
+    def goreli(yol, kls=str(G / "kok/a")):
+        kod = base64.urlsafe_b64encode(kls.encode()).decode().rstrip("=")
+        t = f"k.{kod}.{k.onizleme_imzasi(kp.onizleme, kls)}"
+        return kp.http(b, SimpleNamespace(path=f"/dosya?yol={yol}&t={t}", headers={})).status_code
+    eski = os.getcwd()
+    try:
+        os.chdir(G / "kok/a")
+        assert goreli("b/s.txt") == 403 and goreli(f"{G}/kok/a/alt/s.html") == 200
+    finally:
+        os.chdir(eski)
+    # .git'e bağlı gizli klasör: imzalı olsa da .git açılmaz
+    (G / "kok/a/.tasarim").symlink_to(G / "kok/a/.git")
+    assert al(f"{G}/kok/a/.tasarim/config", str(G / "kok/a/.tasarim")) == 403
+    (G / "kok/a/.atolye/ekler").mkdir(parents=True)
+    (G / "kok/a/.atolye/ekler/r.png").write_text("a")
+    assert al(f"{G}/kok/a/.atolye/ekler/r.png", str(G / "kok/a/.atolye/ekler")) == 200
 
 
 anahtar()

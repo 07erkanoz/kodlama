@@ -90,7 +90,7 @@ async def ana(port: int):
 
         async with connect(f"ws://127.0.0.1:{port}") as d:
             s = (await iste(d, "hello", token=a._anahtar()))["sonuc"]
-            assert s["protokol"] == 1
+            assert s["protokol"] == 2
             assert (await iste(d, "gonder", oturum="yok", metin="x"))["kod"] == "oturum_yok"
             assert (await iste(d, "projeler"))["kod"] == "islem_kapali"
             assert (await iste(d, "tek_tur", ajan="claude", metin=""))["kod"] == "gecersiz_istek"
@@ -111,7 +111,7 @@ async def ana(port: int):
             P = "com.ornek.android"
             assert http(paket=P, yalniz_varsa=1)[0] == 410
             st, y = http(paket=P, etiket="Android", ajanlar="codex,x", model="o p u s", aciklama="A")
-            assert st == 200 and y["protokol"] == 1
+            assert st == 200 and y["protokol"] == 2
             assert http(paket=P, yalniz_varsa=1)[1]["token"] == y["token"]
             kayit = {x["paket"]: x for x in json.loads((EV / "istemciler.json").read_text())}
             assert kayit[P]["oneri"] == {"ajanlar": ["codex"], "aciklama": "A"}

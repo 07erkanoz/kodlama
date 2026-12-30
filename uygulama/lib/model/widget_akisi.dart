@@ -7,6 +7,7 @@ import '../servis/kopru_istemci.dart';
 import 'bildirim_yoneticisi.dart';
 import 'calisma.dart';
 import 'sohbet.dart';
+import 'kota_surdurme.dart';
 
 /// Akış widget'ının gösterdiği sohbetler: her biri köprüden canlı izlenir ve
 /// son adımları kısa satırlara çevrilir. Ana ekranda akış widget'ı yoksa
@@ -275,6 +276,11 @@ class WidgetAkisi {
             durum == 'basladi'
                 ? tx('{ad} inceliyor', {'ad': ajanKisaAdi(ajan)})
                 : tx('{ad} incelemesi', {'ad': ajanKisaAdi(ajan)}),
+          );
+        case BittiOge(kota: final kota?):
+          ekle(
+            'hata',
+            tx('{ajanin} kotası doldu', {'ajanin': ajanin(kota.ajan)}),
           );
         case BittiOge(:final hata?):
           ekle('hata', yazi(hata));

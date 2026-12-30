@@ -83,6 +83,11 @@ class _BaglantiSeridiState extends State<BaglantiSeridi> {
                               '{m} bu cihazı tanımadı: Ayarlar\'dan yeniden bağlan.',
                               {'m': c.kopruEtiketi},
                             )
+                          : c.istemci.yabanci
+                          ? tx(
+                              '{m} adresinde Atölye köprüsü değil başka bir program yanıt veriyor. Anahtar gönderilmedi, yeniden deneniyor.',
+                              {'m': c.kopruEtiketi},
+                            )
                           : tx(
                               '{m} ile bağlantı yok. Kendiliğinden yeniden deneniyor.',
                               {'m': c.kopruEtiketi},

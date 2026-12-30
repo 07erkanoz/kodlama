@@ -6,6 +6,8 @@ import 'package:atolye/servis/ayarlar.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'kopru_selami.dart';
+
 /// Büyük dosya sohbetin tünelinden değil, ayrı bir tünelden iner. Bu cihazın
 /// köprüsünün yerine yalnız tunel_ac'a yanıt veren bir sunucu geçer.
 void main() {
@@ -21,6 +23,7 @@ void main() {
     kopru.listen((i) async {
       final ws = await WebSocketTransformer.upgrade(i);
       ws.listen((m) {
+        if (selamYaniti(m) case final y?) return ws.add(y);
         final j = jsonDecode(m as String) as Map<String, dynamic>;
         if (j['op'] == 'tunel_ac') istekler.add(j);
         ws.add(
@@ -35,7 +38,7 @@ void main() {
         );
       });
     });
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'token': 't'});
     final a = await Ayarlar.yukle();
     a.port = kopru.port;
     a.kopruProfilleri = [

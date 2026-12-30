@@ -110,6 +110,8 @@ const Map<String, String> enDosyalar = {
       '{n} item(s) couldn\'t be read and were skipped',
   'Bu cihazın izni kaldırılmış; bilgisayara yeniden bağlan.':
       'This device\'s access was removed; connect to the computer again.',
+  'Bağlanılan yer Atölye köprüsü değil.':
+      'The other end isn\'t the Atölye bridge.',
   'Bilgisayardaki köprü eski; güncelleyince gönderilir.':
       'The bridge on the computer is outdated; update it to send files.',
   'Dosya gönderilirken değişti; yeniden gönder.':

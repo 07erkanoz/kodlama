@@ -5,6 +5,8 @@ import 'package:atolye/model/komsuluk.dart';
 import 'package:atolye/servis/kopru_istemci.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'kopru_selami.dart';
+
 /// Makineler arası ajan mesajlarında uygulamanın payı: tanıştırma ve taşıma.
 void main() {
   setUpAll(() => HttpOverrides.global = null);
@@ -101,6 +103,7 @@ class _Kopru {
     s.listen((r) async {
       final w = await WebSocketTransformer.upgrade(r);
       w.listen((h) {
+        if (selamYaniti(h) case final y?) return w.add(y);
         final m = (jsonDecode(h as String) as Map).cast<String, dynamic>();
         k._gelen.add(m);
         if (k.sus && m['op'] == 'komsu_istek') return;

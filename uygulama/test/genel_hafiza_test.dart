@@ -10,6 +10,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'kopru_selami.dart';
+
 /// Genel hafıza: uygulama metni ve o makineyle son eşitlenen hâlini (taban)
 /// gönderir, köprünün birleştirdiği metni saklar; sayfadan düzenlenir.
 void main() {
@@ -24,6 +26,7 @@ void main() {
     s.listen((r) async {
       final ws = soket = await WebSocketTransformer.upgrade(r);
       ws.listen((h) {
+        if (selamYaniti(h) case final y?) return ws.add(y);
         final m = jsonDecode('$h') as Map;
         if (m['op'] == 'genel_hafiza') istekler.add(m);
         ws.add(

@@ -4473,7 +4473,8 @@ class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
       aciklama: tx(
         'Bir oturumda seçtiğin izin kipi o projenin yeni oturumlarında da '
         'kullanılır. Onaylarda "Bu projede hep" dediğin araçlar o projede '
-        'bir daha sorulmaz.',
+        'bir daha sorulmaz. Ajan açılınca kendi komutlarını çalıştıran bir '
+        'projeye güvenip güvenmediğin de burada durur.',
       ),
       sag: IconButton(
         tooltip: tx('Yenile'),
@@ -4500,6 +4501,7 @@ class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
     final r = t.colorScheme;
     final anahtar = p['anahtar'] as String;
     final mod = p['mod'] as String?;
+    final guven = p['guven'] as String?;
     final hep = (p['hep'] as Map? ?? const {}).cast<String, dynamic>();
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -4530,6 +4532,20 @@ class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
             spacing: 6,
             runSpacing: 6,
             children: [
+              if (guven != null)
+                InputChip(
+                  avatar: Icon(
+                    guven == 'red'
+                        ? Icons.gpp_maybe_outlined
+                        : Icons.verified_user_outlined,
+                    size: 16,
+                  ),
+                  label: Text(
+                    guven == 'red' ? tx('Güvenilmiyor') : tx('Güveniliyor'),
+                  ),
+                  onDeleted: () =>
+                      _sil({'anahtar': anahtar, 'guven_sil': true}),
+                ),
               if (mod != null)
                 InputChip(
                   avatar: Icon(bicim(mod).$4, size: 16),
@@ -4546,7 +4562,7 @@ class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
                   ),
             ],
           ),
-          if (mod == null && hep.isEmpty)
+          if (mod == null && hep.isEmpty && guven == null)
             Text(
               tx('Kayıt yok'),
               style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),

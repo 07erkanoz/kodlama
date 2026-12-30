@@ -10,6 +10,7 @@ import 'aktarim.dart';
 import 'calisma.dart';
 import 'sesli_konusma.dart';
 import '../dil/dil.dart';
+import 'kota_surdurme.dart';
 
 /// Ajanların durumunu bildirimlere çevirir:
 ///
@@ -328,7 +329,13 @@ class BildirimYoneticisi {
           hata == null
               ? tx('Tamamlandı · {baslik}', {'baslik': _baslik(oturum)})
               : tx('Durdu · {baslik}', {'baslik': _baslik(oturum)}),
-          hata ?? tx('Ajan işini bitirdi. Sonucu görmek için dokun.'),
+          _bitisMetni(e),
+        );
+      case 'kota_surdu':
+        _goster(
+          oturum,
+          tx('Sürüyor · {baslik}', {'baslik': _baslik(oturum)}),
+          _kotaMetni(e),
         );
       case 'onizleme':
         _goster(
@@ -421,10 +428,35 @@ class BildirimYoneticisi {
           oturum,
           '${hata == null ? tx('Tamamlandı') : tx('Durdu')} · ${c.makineAdi(mid)} · '
           '${m?.baslik(oturum) ?? tx('Oturum')}',
-          hata ?? tx('Ajan işini bitirdi. Sonucu görmek için dokun.'),
+          _bitisMetni(e),
+        );
+      case 'kota_surdu' when !_onde:
+        final m = c.arkaMakineler[mid];
+        _goster(
+          oturum,
+          tx('Sürüyor · {baslik}', {
+            'baslik':
+                '${c.makineAdi(mid)} · ${m?.baslik(oturum) ?? tx('Oturum')}',
+          }),
+          _kotaMetni(e),
         );
     }
   }
+
+  static String _bitisMetni(Map<String, dynamic> e) {
+    if (KotaDurusu.json(e['kota']) case final k?) {
+      return tx('{ajanin} kotası doldu. Sürdürmek için dokun.', {
+        'ajanin': ajanin(k.ajan),
+      });
+    }
+    return e['hata'] as String? ??
+        tx('Ajan işini bitirdi. Sonucu görmek için dokun.');
+  }
+
+  static String _kotaMetni(Map<String, dynamic> e) =>
+      tx('{ajanin} kotası açıldı, iş kaldığı yerden sürüyor.', {
+        'ajanin': ajanin(e['ajan'] as String? ?? ''),
+      });
 
   void _arkaOnayGoster(String mid, String oturum) {
     final m = c.arkaMakineler[mid];

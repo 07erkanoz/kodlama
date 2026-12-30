@@ -18,6 +18,7 @@ import '../servis/yerel_dosya.dart';
 import 'kurulum.dart';
 import 'komsuluk.dart';
 import 'makine.dart';
+import '../arayuz/ortak.dart' show ajanAdi;
 import '../arayuz/pencere.dart' show tepsiDiliniAyarla;
 import 'sesli_konusma.dart';
 import 'kota.dart';
@@ -188,6 +189,30 @@ class Calisma extends ChangeNotifier {
   List<Map<String, dynamic>> oturumlar = [];
   List<Map<String, dynamic>> ajanlar = [];
 
+  /// Kayıtlı sunuculardaki ajanlar, son bakıldığında (sunucu adı → ajanlar).
+  final _sunucuAjanlari = <String, List<Map<String, dynamic>>>{};
+
+  /// [sunucu]daki, verilmezse köprünün makinesindeki ajanlar; sunucuya daha
+  /// bakılmadıysa boş.
+  List<Map<String, dynamic>> ajanlarBurada(String? sunucu) =>
+      sunucu == null ? ajanlar : _sunucuAjanlari[sunucu] ?? const [];
+
+  /// Sunucuya bağlanıp ajanlarına bakar; bir kez bakıldıysa [yenile]
+  /// istenmedikçe yeniden bakılmaz. Ulaşılamazsa bilinen kalır.
+  Future<void> sunucuAjanlariGetir(String sunucu, {bool yenile = false}) async {
+    if (!yenile && _sunucuAjanlari.containsKey(sunucu)) return;
+    final baglanti = istemci;
+    try {
+      final r = await baglanti.iste('sunucu_dene', {'ad': sunucu});
+      if (r['ajanlar'] case final List l when identical(baglanti, istemci)) {
+        _sunucuAjanlari[sunucu] = [
+          for (final m in l) (m as Map).cast<String, dynamic>(),
+        ];
+        notifyListeners();
+      }
+    } catch (_) {} // sunucuya ulaşılamıyor: inceleme başlarken görünür
+  }
+
   /// Başka bir ajan bu ajana iş verdiğinde (yan oturum) kullanılacak model ve
   /// effort: ajan → {model, effort}. Köprüde saklanır.
   Map<String, Map<String, dynamic>> gorevVarsayilanlari = {};
@@ -196,7 +221,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.73.0';
+  static const gerekenKopruSurumu = '0.74.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -205,6 +230,9 @@ class Calisma extends ChangeNotifier {
   /// köprüde liste yoktur: uygulama o zaman eski yola (Termux penceresi) düşer.
   Set<String> kopruYetenekleri = {};
   bool yetenek(String ad) => kopruYetenekleri.contains(ad);
+
+  /// Bağlı köprü bu telefonun kendisinde (Termux).
+  bool get kopruBuTelefonda => Platform.isAndroid && etkinMakine == 'yerel';
 
   /// Plan akışı (köprüde saklı, varsayılanı kapalı): plan kipinde biten turun
   /// altına plan kartı gelir (Uygula, Kaydet, Kuyruğa böl). Kapalıyken plan
@@ -843,6 +871,7 @@ class Calisma extends ChangeNotifier {
   void _durumuSifirla() {
     oturumlar = [];
     ajanlar = [];
+    _sunucuAjanlari.clear();
     projeler = [];
     sunucular = [];
     kotalar = {};
@@ -1303,7 +1332,9 @@ class Calisma extends ChangeNotifier {
     }
   }
 
-  Future<void> yeniOturum({
+  /// Açılan sohbeti döndürür: geçmişi yüklenirken kullanıcı başka bir sohbete
+  /// geçebilir, [secili] o olmayabilir.
+  Future<Sohbet> yeniOturum({
     required String ajan,
     required String cwd,
     String mod = 'otomatik',
@@ -1329,39 +1360,46 @@ class Calisma extends ChangeNotifier {
     });
     final ozet = (r['oturum'] as Map).cast<String, dynamic>();
     oturumlar = [ozet, ...oturumlar];
-    await sec(ozet);
+    final acilis = sec(ozet);
+    final s = secili!;
+    await acilis;
     if (yanki) await _yankiCihaziBagla();
+    return s;
   }
 
-  /// [s]'de yapılan işi öbür ajana (Claude ↔ Codex) aynı klasörde
-  /// inceletir: yeni bir oturum açılır ve inceleme isteği gönderilir.
-  Future<void> inceletme(Sohbet s, String ozet) async {
-    final hedef = s.ajan == 'claude' ? 'codex' : 'claude';
-    final kim = s.ajan == 'claude' ? 'Claude Code' : 'Codex';
+  /// [s]'de yapılan işi [hedef] ajana aynı klasörde inceletir: yeni bir oturum
+  /// açılır ve inceleme isteği gönderilir.
+  Future<void> inceletme(Sohbet s, String ozet, String hedef) async {
+    final kim = ajanAdi(s.ajan);
     final kisa = ozet.length > 6000 ? '${ozet.substring(0, 6000)}…' : ozet;
-    await yeniOturum(
+    final inceleyen = await yeniOturum(
       ajan: hedef,
       cwd: s.cwd,
       mod: 'sor', // inceleyen okur; değiştireceği bir şey olursa sorar
       sunucu: s.sunucu,
       uzakKlasor: s.uzakKlasor,
     );
-    await secili?.gonder(
-      tx(
-            'Bu projede {kim} az önce bir iş yaptı. Yaptığı değişiklikleri bağımsız '
-            'olarak incele: önce `git status` ve `git diff` ile neyin değiştiğine bak, '
-            'gerekirse dosyaları oku. Hataları, eksik kalan yerleri, güvenlik '
-            'sorunlarını ve test edilmemiş durumları önem sırasıyla, dosya ve satır '
-            'vererek listele. Kod değiştirme; yalnız bulguları yaz.',
-            {'kim': kim},
-          ) +
-          (kisa.trim().isEmpty
-              ? ''
-              : tx('\n\n{kim} yaptığını şöyle özetledi:\n{ozet}', {
-                  'kim': kim,
-                  'ozet': kisa,
-                })),
-    );
+    final istek =
+        tx(
+          'Bu projede {kim} az önce bir iş yaptı. Yaptığı değişiklikleri bağımsız '
+          'olarak incele: önce `git status` ve `git diff` ile neyin değiştiğine bak, '
+          'gerekirse dosyaları oku. Hataları, eksik kalan yerleri, güvenlik '
+          'sorunlarını ve test edilmemiş durumları önem sırasıyla, dosya ve satır '
+          'vererek listele. Kod değiştirme; yalnız bulguları yaz.',
+          {'kim': kim},
+        ) +
+        (kisa.trim().isEmpty
+            ? ''
+            : tx('\n\n{kim} yaptığını şöyle özetledi:\n{ozet}', {
+                'kim': kim,
+                'ozet': kisa,
+              }));
+    try {
+      await inceleyen.gonder(istek);
+    } catch (e) {
+      // İnceleyenin sohbeti açıldı ama istek ulaşmadı: yazma kutusunda kalsın.
+      inceleyen.ulasmadi(istek, e);
+    }
   }
 
   /// Asistan'ı aç: varsa en son Asistan oturumu, yoksa yenisi (Codex).
@@ -1706,7 +1744,7 @@ class Calisma extends ChangeNotifier {
     bool hatirla = false,
     List<({String ad, String yol, int boyut})> yerelEkler = const [],
   }) async {
-    await yeniOturum(
+    final s = await yeniOturum(
       hatirla: hatirla,
       model: model,
       effort: effort,
@@ -1717,8 +1755,6 @@ class Calisma extends ChangeNotifier {
       sunucu: sunucu,
       uzakKlasor: uzakKlasor,
     );
-    final s = secili;
-    if (s == null) return;
     try {
       final ekler = <String>[];
       for (final e in yerelEkler) {
@@ -1730,8 +1766,7 @@ class Calisma extends ChangeNotifier {
     } catch (e) {
       // Oturum açıldı ama mesaj ulaşmadı: başlangıç ekranı kapandığı için
       // hata orada gösterilemez; metin sohbetin yazma kutusuna geri konur.
-      s.gonderilemedi = (metin: metin, hata: '$e');
-      notifyListeners();
+      s.ulasmadi(metin, e);
     }
   }
 

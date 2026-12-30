@@ -439,3 +439,17 @@ class DiffGorunumu extends StatelessWidget {
     );
   }
 }
+
+/// Tek satırlık yazı: yer yetmezse "Varsa…" diye kesilmez, küçülür.
+class SiganYazi extends StatelessWidget {
+  const SiganYazi(this.metin, {super.key, this.style});
+  final String metin;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.scaleDown,
+    alignment: AlignmentDirectional.centerStart,
+    child: Text(metin, maxLines: 1, style: style),
+  );
+}

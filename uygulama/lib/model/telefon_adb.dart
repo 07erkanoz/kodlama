@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../dil/dil.dart';
 import '../servis/ekran_hizmeti.dart';
+import '../servis/kanit.dart';
 import '../servis/kopru_istemci.dart';
 import 'calisma.dart';
 
@@ -165,7 +166,12 @@ class TelefonAdb extends ChangeNotifier {
     final y = await c.makineYolu(h, buyuk: true);
     durum = await c.yereldeIste('adb_paylas', {
       'acik': true,
-      'hedef': {'host': y.host, 'port': y.port, 'token': y.token},
+      'hedef': {
+        'host': y.host,
+        'port': y.port,
+        'token': y.token,
+        'kanitli': Kanit.kanitli(y.token),
+      },
       'cihaz': cihaz?['model'] as String? ?? '',
     });
   }

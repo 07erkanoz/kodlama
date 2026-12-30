@@ -72,7 +72,11 @@ async def kapatma_gecmez():
     ss = await asyncio.start_unix_server(adb_sunucu, str(k.ADB_SOKETI))
 
     async def karsila(ws):
-        await kopru.adb_kanali_sun(ws, json.loads(await ws.recv()))
+        m = json.loads(await ws.recv())
+        if m["op"] == "selam":  # eski köprü: tanımaz
+            await ws.send(json.dumps({"no": m["no"], "hata": "yetkisiz"}))
+            return
+        await kopru.adb_kanali_sun(ws, m)
     async with k.serve(karsila, "127.0.0.1", 0, create_connection=k.Hat) as s:
         kanal = ASIL_KANAL("127.0.0.1", s.sockets[0].getsockname()[1], "t", "Telefon")
         await kanal.ac()
@@ -96,7 +100,8 @@ async def kapatma_gecmez():
 
     # eski köprü isteği iki parçada iletse de telefon tanır
     async def eski_kopru(ws):
-        await ws.recv()
+        if json.loads(await ws.recv())["op"] == "selam":
+            return await ws.send('{"no": 0, "hata": "yetkisiz"}')
         await ws.send('{"sonuc": {"port": 1}}')
         await ws.send('{"ac": 7}')
         for p in (b"0009", b"host:", b"kill"):
@@ -181,7 +186,7 @@ async def ana():
     acilan = []
 
     class Kanal:
-        def __init__(self, h, p_, t, c):
+        def __init__(self, h, p_, t, c, kanitli=False):
             self.host, self.hport, self.token, self.port, self.acik, self.hata = h, p_, t, 15037, True, ""
 
         async def ac(self):

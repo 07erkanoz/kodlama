@@ -460,7 +460,9 @@ const Map<String, String> enAyarlar = {
   '{n} sohbet': '{n} chats',
   'Bağlantıyı kaldır': 'Remove connection',
   'Proje izinleri': 'Project permissions',
-  'Bir oturumda seçtiğin izin kipi o projenin yeni oturumlarında da kullanılır. Onaylarda "Bu projede hep" dediğin araçlar o projede bir daha sorulmaz.': 'The permission mode you choose in a session is also used for that project\'s new sessions. Tools you approved with "Always in this project" aren\'t asked about again in that project.',
+  'Bir oturumda seçtiğin izin kipi o projenin yeni oturumlarında da kullanılır. Onaylarda "Bu projede hep" dediğin araçlar o projede bir daha sorulmaz. Ajan açılınca kendi komutlarını çalıştıran bir projeye güvenip güvenmediğin de burada durur.': 'The permission mode you choose in a session is also used for that project\'s new sessions. Tools you approved with "Always in this project" aren\'t asked about again in that project. Whether you trust a project that runs its own commands when the agent starts is kept here too.',
+  'Güveniliyor': 'Trusted',
+  'Güvenilmiyor': 'Not trusted',
   'Henüz kayıtlı proje izni yok.': 'No saved project permissions yet.',
   'Bu projenin izinlerini unut': 'Forget this project\'s permissions',
   'Kip: {x}': 'Mode: {x}',
@@ -770,6 +772,8 @@ const Map<String, String> enAyarlar = {
   "ilk-projem": "my-first-project",
   "{m} bu cihazı tanımadı: Ayarlar'dan yeniden bağlan.":
       "{m} didn't recognize this device: reconnect from Settings.",
+  '{m} adresinde Atölye köprüsü değil başka bir program yanıt veriyor. Anahtar gönderilmedi, yeniden deneniyor.':
+      'Something other than the Atölye bridge is answering at {m}. The key wasn\'t sent; retrying.',
   "{m} ile bağlantı yok. Kendiliğinden yeniden deneniyor.":
       "No connection to {m}. Retrying by itself.",
   "Komut çalıştırabilsin, dosyalarıma erişebilsin":

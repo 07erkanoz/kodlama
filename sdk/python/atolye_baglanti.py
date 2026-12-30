@@ -9,8 +9,11 @@ Anahtar ~/.config/<kimlik>/atolye.json içinde yalnız kullanıcının okuyabile
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
+import secrets
 from pathlib import Path
 from typing import Callable
 
@@ -60,10 +63,13 @@ class Atolye:
     # --- bağlantı
 
     @staticmethod
-    def _ac():
-        ev = Path(os.environ.get("ATOLYE_EV") or Path.home() / ".atolye")
+    def _ev() -> Path:
+        return Path(os.environ.get("ATOLYE_EV") or Path.home() / ".atolye")
+
+    @classmethod
+    def _ac(cls):
         try:
-            port = int((ev / "kopru.port").read_text())
+            port = int((cls._ev() / "kopru.port").read_text())
         except (OSError, ValueError):
             port = 8765
         try:
@@ -91,8 +97,20 @@ class Atolye:
         return m.get("sonuc") or {}
 
     def _gir(self, ws) -> dict:
+        """Köprü anahtarı bildiğini kanıtlar, sonra biz: anahtarın kendisi gönderilmez (portu başka bir program
+        tutuyor olabilir). Yalnız eski köprüye düz anahtar gider."""
+        anahtar = self._anahtar() or ""
+
+        def imza(*parca) -> str:
+            return hmac.new(anahtar.encode(), "|".join(parca).encode(), hashlib.sha256).hexdigest()
         try:
-            return self._iste(ws, "hello", {"token": self._anahtar() or ""})
+            if not (anahtar.startswith("ak1_") or (self._ev() / "kanit").exists()):
+                return self._iste(ws, "hello", {"token": anahtar})
+            n = secrets.token_hex(16)
+            y = self._iste(ws, "selam", {"iz": imza("atolye-iz")[:16], "n": n})
+            if not hmac.compare_digest(str(y.get("kanit")).encode(), imza("kopru", n, str(y.get("n"))).encode()):
+                raise AtolyeHatasi("kopru_kapali", "Yanıt veren program Atölye değil: Atölye'yi aç ve yeniden dene.")
+            return self._iste(ws, "hello", {"kanit": imza("uygulama", n, str(y["n"]))})
         except AtolyeHatasi as e:
             if e.kod == "izin_yok":
                 self.unut()

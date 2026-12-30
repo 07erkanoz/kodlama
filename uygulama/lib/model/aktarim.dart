@@ -11,6 +11,7 @@ import '../dil/dil.dart';
 import '../servis/cihaz_dosyasi.dart';
 import '../servis/indirme_iptali.dart';
 import '../servis/indirme_io.dart';
+import '../servis/kanit.dart';
 import '../servis/kopru_istemci.dart';
 import '../servis/paylasim.dart';
 import '../servis/ws_ac.dart';
@@ -682,7 +683,10 @@ class Aktarimlar extends ChangeNotifier {
       host: y.host,
       port: y.port,
       path: '/al',
-      queryParameters: {'yol': yolu, 't': y.token},
+      queryParameters: {
+        'yol': yolu,
+        't': Kanit.dosyaImzasi(y.token, 'al', yolu) ?? y.token,
+      },
     );
   }
 
@@ -900,7 +904,8 @@ class Aktarimlar extends ChangeNotifier {
     }
 
     var alinan = -1;
-    String? biten, ozet;
+    String? biten, ozet, kanit;
+    final sayi = Kanit.yeniSayi();
     (_kesiciler[a.id] ??= {}).add(kes);
     final abone = kanal.stream.listen(
       (ham) {
@@ -920,6 +925,13 @@ class Aktarimlar extends ChangeNotifier {
               : KopruHatasi('${m['hata']}');
         }
         final s = m['sonuc'] as Map? ?? m;
+        if (m['no'] == 0 && sorun == null) {
+          kanit = Kanit.yanitla(y.token, sayi, s);
+          if (kanit == null) {
+            sorun = KopruHatasi(tx('Bağlanılan yer Atölye köprüsü değil.'));
+          }
+          return durt();
+        }
         if (s['alinan'] != null) {
           final n = (s['alinan'] as num).toInt();
           final akti = alinan >= 0 && n > alinan;
@@ -1006,11 +1018,16 @@ class Aktarimlar extends ChangeNotifier {
 
     try {
       await kanal.ready.timeout(const Duration(seconds: 25));
+      // Kanıt vermeyen eski köprüde anahtarın kendisi gider (Kanit).
+      if (Kanit.kanitli(y.token)) {
+        kanal.sink.add(jsonEncode({'no': 0, ...Kanit.selam(y.token, sayi)}));
+        await bekle(() => kanit != null, const Duration(seconds: 40));
+      }
       kanal.sink.add(
         jsonEncode({
           'no': 1,
           'op': 'hello',
-          'token': y.token,
+          if (kanit != null) 'kanit': kanit else 'token': y.token,
           'abone': false,
           'dil': Dil.kod,
           'yukleme': {

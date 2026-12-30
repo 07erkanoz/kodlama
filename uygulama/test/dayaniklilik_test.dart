@@ -11,6 +11,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'kopru_selami.dart';
+
 /// Yazılanın kaybolmaması ve kopan bağlantının söylenmesi.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -66,6 +68,7 @@ void main() {
         final ws = await WebSocketTransformer.upgrade(r);
         final ilk = ++baglanan == 1;
         ws.listen((h) {
+          if (selamYaniti(h) case final y?) return ws.add(y);
           final m = jsonDecode('$h') as Map;
           if (ilk && m['op'] != 'hello') return; // bilgisayar uyudu
           ws.add(jsonEncode({'no': m['no'], 'sonuc': {}}));
@@ -112,6 +115,7 @@ void main() {
     s.listen((r) async {
       final ws = soket = await WebSocketTransformer.upgrade(r);
       ws.listen((h) {
+        if (selamYaniti(h) case final y?) return ws.add(y);
         final m = jsonDecode('$h') as Map;
         if (m['op'] == 'kopru_guncelle') guncelleme++;
         ws.add(

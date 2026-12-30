@@ -16,7 +16,9 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 
 /// Uygulamanın izin ekranında görünen tanıtımı.
@@ -108,7 +110,7 @@ class Atolye {
   final Future<int> Function()? portBul;
 
   static const _kanal = MethodChannel('atolye_baglanti');
-  static const protokol = 1;
+  static const protokol = 2;
 
   /// Atölye bu cihazda var mı.
   Future<bool> get kurulu async {
@@ -121,12 +123,11 @@ class Atolye {
   Future<bool> get bagli async => await depo.oku() != null;
 
   /// Kullanıcıdan izin ister. Vermezse [AtolyeHatasi] ('izin_verilmedi').
-  Future<void> baglan() async => depo.yaz(
-    Platform.isAndroid ? await _androidIzni() : await _masaustuIzni(),
-  );
+  Future<void> baglan() async =>
+      _sakla(Platform.isAndroid ? await _androidIzni() : await _masaustuIzni());
 
   /// Anahtarı unutur. İznin kendisi Atölye › Ayarlar › Bağlı uygulamalar'dan kaldırılır.
-  Future<void> unut() => depo.yaz(null);
+  Future<void> unut() => _sirayla(() => depo.yaz(null));
 
   Future<AtolyeIzni> _androidIzni({bool uyandir = false}) async {
     final r = await _kanal.invokeMapMethod<String, dynamic>('baglan', {
@@ -143,9 +144,108 @@ class Atolye {
     );
   }
 
-  static File get _portDosyasi => File(
-    '${Platform.environment['ATOLYE_EV'] ?? '${Platform.environment['HOME'] ?? Platform.environment['USERPROFILE']}/.atolye'}/kopru.port',
-  );
+  static String get _ev =>
+      Platform.environment['ATOLYE_EV'] ??
+      '${Platform.environment['HOME'] ?? Platform.environment['USERPROFILE']}/.atolye';
+
+  static File get _portDosyasi => File('$_ev/kopru.port');
+
+  /// Köprünün kanıt verdiği anahtar, depoda bu önekle durur: ona bir daha
+  /// düz anahtar gönderilmez.
+  static const _kanitli = 'kanitli:';
+
+  /// Aynı bilgi, bu çalışmada: aynı anda açılan bağlantılar depoyu beklemesin.
+  static final _kanitlilar = <String>{};
+
+  static String _ham(String anahtar) => anahtar.startsWith(_kanitli)
+      ? anahtar.substring(_kanitli.length)
+      : anahtar;
+
+  static bool _ayni(AtolyeIzni? a, AtolyeIzni b) =>
+      a != null && _ham(a.anahtar) == _ham(b.anahtar);
+
+  static Future<void> _son = Future.value();
+
+  /// Depo yazmaları sırayla: geç biten bir yazma kanıt bilgisini ezmesin.
+  static Future<T> _sirayla<T>(Future<T> Function() is_) {
+    final f = _son.then((_) => is_());
+    _son = f.then((_) {}, onError: (_) {});
+    return f;
+  }
+
+  /// İzni yazar; aynı anahtar daha önce kanıtlandıysa bu bilgi silinmez.
+  /// [yerine]: yalnız depoda hâlâ bu izin duruyorsa yazar; bağlanırken
+  /// unutulan ya da yenilenen izin geri gelmesin, onunla bağlanılmasın.
+  Future<AtolyeIzni> _sakla(AtolyeIzni izin, {AtolyeIzni? yerine}) =>
+      _sirayla(() async {
+        final ham = _ham(izin.anahtar);
+        final eski = await depo.oku();
+        if (yerine != null && !_ayni(eski, yerine)) {
+          throw eski == null
+              ? const AtolyeHatasi('izin_yok', 'Önce Atölye’ye bağlan.')
+              : const AtolyeHatasi(
+                  'baglanamadi',
+                  'İzin yenilendi; yeniden dene.',
+                );
+        }
+        final kanitli =
+            izin.anahtar != ham ||
+            eski?.anahtar == '$_kanitli$ham' ||
+            _kanitlilar.contains(ham);
+        final yeni = AtolyeIzni(izin.port, kanitli ? '$_kanitli$ham' : ham);
+        await depo.yaz(yeni);
+        return yeni;
+      });
+
+  /// Bağlanır ve tanışır. Köprü anahtarı bildiğini kanıtlar, sonra biz:
+  /// anahtarın kendisi gönderilmez (köprü kapalıyken portu başka bir program
+  /// tutabilir). Yalnız kanıt vermeyi bilmeyen eski köprüye düz gider.
+  Future<_Baglanti> _gir(_Baglanti b, AtolyeIzni izin) async {
+    final anahtar = _ham(izin.anahtar);
+    final isaretli = izin.anahtar != anahtar;
+    final kesin =
+        isaretli ||
+        anahtar.startsWith('ak1_') ||
+        (!Platform.isAndroid &&
+            portBul == null &&
+            await File('$_ev/kanit').exists());
+    const yabanci = AtolyeHatasi(
+      'kopru_kapali',
+      'Yanıt veren program Atölye değil: Atölye’yi aç ve yeniden dene.',
+    );
+    String imza(String metin) =>
+        '${Hmac(sha256, utf8.encode(anahtar)).convert(utf8.encode(metin))}';
+    final r = Random.secure();
+    final n = [
+      for (var i = 0; i < 16; i++)
+        r.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+    final Map<String, dynamic> y;
+    try {
+      y = await b.iste('selam', {
+        'iz': imza('atolye-iz').substring(0, 16),
+        'n': n,
+      });
+    } on AtolyeHatasi catch (e) {
+      if (!e.izinGerek || b.kanitBilir) rethrow;
+      if (kesin) throw yabanci;
+      await b.kapat();
+      final eski = await _Baglanti.ac(izin.port);
+      try {
+        // Bu sırada başka bir bağlantı köprünün kanıtını görmüş olabilir.
+        if (_kanitlilar.contains(anahtar)) throw yabanci;
+        return eski..selam = await eski.iste('hello', {'token': anahtar});
+      } catch (_) {
+        await eski.kapat();
+        rethrow;
+      }
+    }
+    if (y['kanit'] != imza('kopru|$n|${y['n']}')) throw yabanci;
+    _kanitlilar.add(anahtar);
+    if (!isaretli) await _sakla(izin, yerine: izin);
+    return b
+      ..selam = await b.iste('hello', {'kanit': imza('uygulama|$n|${y['n']}')});
+  }
 
   Future<int> _port() async {
     if (portBul != null) return portBul!();
@@ -176,6 +276,8 @@ class Atolye {
     if (izin == null) {
       throw const AtolyeHatasi('izin_yok', 'Önce Atölye’ye bağlan.');
     }
+    final ilk = izin;
+    var yeni = false;
     _Baglanti b;
     try {
       b = await _Baglanti.ac(izin.port);
@@ -185,14 +287,18 @@ class Atolye {
           ? await _androidIzni(uyandir: true)
           : AtolyeIzni(await _port(), izin.anahtar);
       b = await _Baglanti.ac(izin.port);
-      await depo.yaz(izin);
+      yeni = true;
     }
     try {
-      b.selam = await b.iste('hello', {'token': izin.anahtar});
-      return b;
-    } on AtolyeHatasi catch (e) {
+      return await _gir(b, yeni ? await _sakla(izin, yerine: ilk) : izin);
+    } catch (e) {
       await b.kapat();
-      if (e.izinGerek) await unut();
+      if (e is AtolyeHatasi && e.izinGerek) {
+        final giden = izin;
+        await _sirayla(() async {
+          if (_ayni(await depo.oku(), giden)) await depo.yaz(null);
+        });
+      }
       rethrow;
     }
   }
@@ -374,6 +480,7 @@ class _Baglanti {
         }
         final c = _bekleyen.remove(m['no']);
         if (c == null) return;
+        if (m['kanit'] == true) kanitBilir = true;
         if (m['hata'] != null) {
           final kod =
               m['kod'] ??
@@ -392,8 +499,9 @@ class _Baglanti {
   static Future<_Baglanti> ac(int port) async {
     try {
       return _Baglanti(
-        await WebSocket.connect('ws://127.0.0.1:$port')
-            .timeout(const Duration(seconds: 10)),
+        await WebSocket.connect(
+          'ws://127.0.0.1:$port',
+        ).timeout(const Duration(seconds: 10)),
       );
     } catch (_) {
       throw const AtolyeHatasi(
@@ -407,6 +515,9 @@ class _Baglanti {
   final _bekleyen = <int, Completer<Map<String, dynamic>>>{};
   final _olaylar = StreamController<Map<String, dynamic>>.broadcast();
   Map<String, dynamic> selam = const {};
+
+  /// Köprü "selam"ı biliyor ama anahtarı tanımadı.
+  bool kanitBilir = false;
   int _no = 0;
 
   Stream<Map<String, dynamic>> get olaylar => _olaylar.stream;

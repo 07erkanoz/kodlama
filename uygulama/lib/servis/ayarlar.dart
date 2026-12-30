@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../model/istemler.dart';
+import 'kanit.dart';
 
 /// Uygulamanın kendi ayarları: köprü erişim anahtarı, port, kurulumun durumu.
 class Ayarlar {
@@ -21,7 +22,9 @@ class Ayarlar {
       final r = Random.secure();
       const harfler =
           'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-      t = List.generate(32, (_) => harfler[r.nextInt(harfler.length)]).join();
+      t =
+          Kanit.onek +
+          List.generate(32, (_) => harfler[r.nextInt(harfler.length)]).join();
       _p.setString('token', t);
     }
     return t;
@@ -34,6 +37,11 @@ class Ayarlar {
   set ulasmayanMesajlar(String? v) => v == null
       ? _p.remove('ulasmayanMesajlar')
       : _p.setString('ulasmayanMesajlar', v);
+
+  /// Kanıt verdiği görülen köprülerin izleri (Kanit yazar).
+  List<String> get kanitliKopruler =>
+      _p.getStringList('kanitliKopruler') ?? const [];
+  set kanitliKopruler(List<String> v) => _p.setStringList('kanitliKopruler', v);
 
   /// Yazma kutusundaki "/" hazır istemleri.
   List<Istem> get istemler => istemleriCoz(_p.getString('istemler'));
@@ -132,6 +140,11 @@ class Ayarlar {
 
   /// Çalışma alanının animasyonu: agac, fabrika, ebru, sehir ya da akis.
   String get sahne => _p.getString('sahne') ?? 'agac';
+
+  /// "Kime incelettirelim?" listesinde en son seçilen ajan.
+  String? get sonInceleyen => _p.getString('sonInceleyen');
+  set sonInceleyen(String? v) =>
+      v == null ? _p.remove('sonInceleyen') : _p.setString('sonInceleyen', v);
   set sahne(String v) => _p.setString('sahne', v);
 
   String get tema => _p.getString('tema') ?? 'sistem';

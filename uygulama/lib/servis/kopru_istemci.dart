@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:crypto/crypto.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'kanit.dart';
 import 'ws_ac.dart';
 
 import '../dil/dil.dart';
@@ -24,6 +25,14 @@ class KopruHatasi implements Exception {
   final Map<String, dynamic>? ayrinti;
   @override
   String toString() => mesaj;
+}
+
+class _Yetkisiz implements Exception {
+  const _Yetkisiz();
+}
+
+class _Yabanci implements Exception {
+  const _Yabanci();
 }
 
 /// Termux'taki Atölye köprüsüne WebSocket bağlantısı.
@@ -87,7 +96,12 @@ class KopruIstemci {
   /// değil; önizlenen bir sayfa adresini okusa da köprüyü yönetemez. Eski
   /// köprüde ana anahtar.
   String? onizlemeAnahtari;
-  String get _adresAnahtari => onizlemeAnahtari ?? token;
+  String get _adresAnahtari =>
+      onizlemeAnahtari ?? (Kanit.kanitli(token) ? '' : token);
+
+  /// Karşıdaki program köprünün anahtarını bilmiyor (port başka bir programda
+  /// ya da tünel başka yere çıkıyor): anahtar gönderilmedi, yeniden denenir.
+  bool yabanci = false;
 
   /// Köprünün proje kökü (köprü 0.59+): sayfalara yalnız kendi projesini açan
   /// anahtar verilebilir.
@@ -95,14 +109,19 @@ class KopruIstemci {
 
   /// Uygulamanın içinde açılan sayfa kendi adresini okuyabilir: ona bütün
   /// projeleri açan anahtar değil, yalnız kendi projesininki gider. Köprü bu
-  /// anahtarla gizli dosyaları (.env, .git) vermez.
+  /// anahtarla gizli dosyaları (.env, .git) vermez; gizli bir klasördeki sayfa
+  /// (ajanların tasarımları .atolye/ekler'dedir) yalnız kendi klasörünü açar.
   String _sayfaAnahtari(String yol) {
     final anahtar = onizlemeAnahtari, kok = _kok;
     if (anahtar == null || kok == null) return _adresAnahtari;
     final ic = yol.startsWith('$kok/')
         ? yol.substring(kok.length + 1).split('/')
         : const <String>[];
-    final klasor = ic.length > 1
+    final gizli =
+        ic.length > 2 &&
+        ic.sublist(1, ic.length - 1).any((x) => x.startsWith('.')) &&
+        !ic.any((x) => x.toLowerCase() == '.git');
+    final klasor = ic.length > 1 && !gizli
         ? '$kok/${ic.first}'
         : yol.substring(0, yol.lastIndexOf('/').clamp(0, yol.length));
     if (klasor.isEmpty) return _adresAnahtari;
@@ -120,7 +139,10 @@ class KopruIstemci {
     host: host,
     port: port,
     path: '/dosya',
-    queryParameters: {'yol': yol, 't': _adresAnahtari},
+    queryParameters: {
+      'yol': yol,
+      't': Kanit.dosyaImzasi(token, 'dosya', yol) ?? _adresAnahtari,
+    },
   );
 
   /// Dosyalar sayfasındaki dosyanın küçük resmi.
@@ -129,7 +151,11 @@ class KopruIstemci {
     host: host,
     port: port,
     path: '/kucuk',
-    queryParameters: {'yol': yol, 't': token, 'en': '$en'},
+    queryParameters: {
+      'yol': yol,
+      't': Kanit.dosyaImzasi(token, 'kucuk', yol) ?? token,
+      'en': '$en',
+    },
   );
 
   /// Dosyayı yolu adreste olacak biçimde verir (köprü 0.7+): HTML
@@ -158,23 +184,20 @@ class KopruIstemci {
     }
     durum.value = BaglantiDurumu.baglaniyor;
     try {
-      final kanal = wsAc(_wsAdres);
-      await kanal.ready.timeout(const Duration(seconds: 5));
-      if (_kapatildi) {
-        // Bağlanırken kapatıldı (makine değişti): görünmeyen bağlantı kalmasın.
-        unawaited(kanal.sink.close());
-        durum.value = BaglantiDurumu.kapali;
-        return;
+      var kanal = await _hatAc();
+      if (kanal == null) return;
+      final kimligi = await _tanis();
+      if (kimligi == null) {
+        // Kanıt veremeyen eski köprü: tanımadığı iletiden sonra hattı kapatır.
+        _hattiBirak();
+        kanal = await _hatAc();
+        if (kanal == null) return;
+        // Bu sırada başka bir bağlantı köprünün kanıtını görmüş olabilir.
+        if (Kanit.kanitli(token)) throw const _Yabanci();
       }
-      _kanal = kanal;
-      _abone = kanal.stream.listen(
-        _gelen,
-        onDone: _koptu,
-        onError: (_) => _koptu(),
-      );
       final yanit = await _istek({
         'op': 'hello',
-        'token': token,
+        ...kimligi ?? {'token': token},
         // Köprü ajanlara giden notları ve kendi iletilerini bu dilde yazar.
         'dil': Dil.kod,
         if (_kopruKimlik != null) 'kimlik': _kopruKimlik,
@@ -188,16 +211,86 @@ class KopruIstemci {
           ],
       }, selam: true);
       if (yanit['hata'] != null) {
-        durum.value = BaglantiDurumu.yetkisiz;
-        _kapatildi = true;
-        await kanal.sink.close();
+        await _yetkisizKapat();
         return;
       }
       _deneme = 0;
+      yabanci = false;
       durum.value = BaglantiDurumu.bagli;
+    } on _Yetkisiz {
+      await _yetkisizKapat();
+    } on _Yabanci {
+      yabanci = true;
+      _hattiBirak();
+      _koptu();
     } catch (_) {
       _koptu();
     }
+  }
+
+  Future<void> _yetkisizKapat() async {
+    final kanal = _kanal;
+    yabanci = false;
+    durum.value = BaglantiDurumu.yetkisiz;
+    _kapatildi = true;
+    await kanal?.sink.close();
+  }
+
+  /// Hattı açar; bu sırada kapatıldıysak null.
+  Future<WebSocketChannel?> _hatAc() async {
+    final kanal = wsAc(_wsAdres);
+    await kanal.ready.timeout(const Duration(seconds: 5));
+    if (_kapatildi) {
+      // Bağlanırken kapatıldı (makine değişti): görünmeyen bağlantı kalmasın.
+      unawaited(kanal.sink.close());
+      durum.value = BaglantiDurumu.kapali;
+      return null;
+    }
+    _kanal = kanal;
+    void bitti() {
+      if (!identical(_kanal, kanal)) return;
+      // Tanışırken kapanan hattın ne olacağına [baglan] karar verir.
+      _tanisiyor ? _bekleyenleriDusur() : _koptu();
+    }
+
+    _abone = kanal.stream.listen(
+      _gelen,
+      onDone: bitti,
+      onError: (_) => bitti(),
+    );
+    return kanal;
+  }
+
+  void _hattiBirak() {
+    unawaited(_abone?.cancel());
+    _abone = null;
+    unawaited(_kanal?.sink.close().catchError((_) => null));
+    _kanal = null;
+  }
+
+  bool _tanisiyor = false;
+
+  /// Köprü anahtarı bildiğini kanıtlar; dönen, "hello"ya eklenecek bizim
+  /// kanıtımız. Kanıtı bilmeyen eski köprüde null.
+  Future<Map<String, dynamic>?> _tanis() async {
+    final sayi = Kanit.yeniSayi(), anahtar = token;
+    final Map<String, dynamic> y;
+    _tanisiyor = true;
+    try {
+      y = await _istek(Kanit.selam(anahtar, sayi));
+    } finally {
+      _tanisiyor = false;
+    }
+    if (y['hata'] != null) {
+      if (y['kanit'] == true) throw const _Yetkisiz();
+      if (Kanit.kanitli(anahtar)) throw const _Yabanci();
+      return null;
+    }
+    final kanit = Kanit.yanitla(anahtar, sayi, y['sonuc']);
+    if (kanit == null) throw const _Yabanci();
+    // Kanıt görüldü: bundan sonrası kopsa da düz anahtara dönülmez.
+    Kanit.isaretle(anahtar);
+    return {'kanit': kanit};
   }
 
   void _gelen(dynamic ham) {
@@ -254,6 +347,7 @@ class KopruIstemci {
     onizlemeAnahtari = s['onizleme'] as String?;
     _kok = s['kok'] as String?;
     _mesajKimligi = s['mesaj_kimligi'] == true;
+    Kanit.saat(token, s['saat']);
     // Devam edilmiyorsa sıra köprünün şimdiki numarasından başlar.
     if (!devam) _sira = s['sira'] as int?;
     final o = s['onaylar'];
@@ -266,12 +360,7 @@ class KopruIstemci {
     _abone?.cancel();
     _abone = null;
     _kanal = null;
-    for (final c in _bekleyen.values) {
-      if (!c.isCompleted) {
-        c.completeError(KopruHatasi(tx('bağlantı koptu'), ulasmadi: true));
-      }
-    }
-    _bekleyen.clear();
+    _bekleyenleriDusur();
     if (durum.value != BaglantiDurumu.yetkisiz) {
       durum.value = BaglantiDurumu.kapali;
     }
@@ -279,6 +368,15 @@ class KopruIstemci {
     final bekle = Duration(seconds: (1 << _deneme.clamp(0, 4)));
     _deneme++;
     _tekrar = Timer(bekle, baglan);
+  }
+
+  void _bekleyenleriDusur() {
+    for (final c in _bekleyen.values) {
+      if (!c.isCompleted) {
+        c.completeError(KopruHatasi(tx('bağlantı koptu'), ulasmadi: true));
+      }
+    }
+    _bekleyen.clear();
   }
 
   /// Uzun sürebilen işler: yanıtı 60 sn yerine 10 dakika beklenir (yoksa
@@ -306,6 +404,7 @@ class KopruIstemci {
     'adb_esle',
     'adb_baglan',
     'mcp_ekle',
+    'kota_surdur', // öteki ajan açılırken
   };
 
   Future<Map<String, dynamic>> _istek(

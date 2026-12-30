@@ -37,7 +37,8 @@ Bu sürücüler Saçmalık Odası'ndakilerden türetildi.
 
 ### Uygulama ↔ köprü
 
-WebSocket `ws://127.0.0.1:8765`, JSON. İlk mesaj `{"op":"hello","token":…}`. İstekler `no` ile eşlenir;
+WebSocket `ws://127.0.0.1:8765`, JSON. İlk mesaj `selam`: iki taraf da anahtarı bildiğini kanıtlar, anahtar gönderilmez
+([ayrıntısı](sdk/BELGE.md#bağlanmak-ve-sormak)). İstekler `no` ile eşlenir;
 köprü olayları (`metin`, `parca`, `arac`, `arac_sonuc`, `onay`, `dosya`, `bitti`, `durum`, `kota`…)
 yayınlar ve her oturumun olaylarını `~/.atolye/kayit/<id>.jsonl` dosyasına yazar; uygulama yeniden
 açılınca geçmiş buradan gelir. Dosyalar aynı porttan `GET /dosya?yol=…&t=<anahtar>` ile sunulur;
