@@ -121,6 +121,18 @@ const Map<String, String> enKurulum = {
       '2. If the page shows a code, paste it here:',
   'Kod': 'Code',
   'Gönder': 'Send',
+  'Yapıştır ve gönder': 'Paste and send',
+  'Panoda kod yok. Tarayıcıdaki sayfada "Kodu kopyala"ya bas.':
+      'No code on the clipboard. Tap "Copy code" on the page in your browser.',
+  'Baştan başla': 'Start over',
+  'Süre doldu. Yeniden dene.': 'Timed out. Try again.',
+  'Başka makineye geçildi; girişin makinesine dönüp gönder.':
+      'You switched to another machine; go back to the one you were signing in to and send it.',
+  'Giriş yarıda kesildi. Yeniden dene.': 'Sign-in was interrupted. Try again.',
+  'Bağlantı yok; kod gönderilemedi. Yeniden gönder.':
+      'Not connected; the code wasn\'t sent. Send it again.',
+  'Bağlantı koptu; kod gönderilemedi. Yeniden gönder.':
+      'Connection lost; the code wasn\'t sent. Send it again.',
   'Kod gönderildi, doğrulanıyor…': 'Code sent, verifying…',
   'Giriş tamamlanınca burası kendiliğinden kapanır.':
       'This closes automatically when sign-in completes.',

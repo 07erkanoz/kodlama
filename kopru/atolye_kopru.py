@@ -69,7 +69,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.74.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.74.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "proje_guveni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu", "dosyalar", "kota_surdur"]
@@ -16161,6 +16161,7 @@ class Komsular:
 class Kopru:
     def __init__(self, token: str):
         self._kota_adimlari: set[asyncio.Task] = set()
+        self._giris_kilidi, self._giris_kimligi = asyncio.Lock(), None
         self.token = token
         # Dosya/sayfa adreslerindeki anahtar: ana anahtardan türetilir ama ondan geri çıkarılamaz. Önizlenen
         # HTML'deki betik adresi okusa da köprüyü yönetemez, yalnız çalışma kökündeki dosyaları okuyabilir.
@@ -18109,8 +18110,14 @@ class Kopru:
 
     # --- ajan girişi (tarayıcıda hesap girişi; adres ve kod uygulamaya iletilir)
 
-    async def giris_baslat(self, ajan: str, sunucu: str | None = None):
-        """Ajanın hesap girişi. [sunucu] verilirse giriş komutu SSH ile o sunucuda çalışır."""
+    async def giris_baslat(self, ajan: str, sunucu: str | None = None, kimlik: str | None = None):
+        """Ajanın hesap girişi. [sunucu] verilirse giriş komutu SSH ile o sunucuda çalışır. [kimlik]: uygulamanın bu
+        denemeye verdiği ad; kod ve iptal yalnız o denemeye gider (aynı köprüye bağlı başka cihaz da başlatabilir)."""
+        async with self._giris_kilidi:
+            self._giris_kimligi = kimlik
+            await self._giris_baslat(ajan, sunucu)
+
+    async def _giris_baslat(self, ajan: str, sunucu: str | None):
         if ajan == "claude_jeton" and not sunucu:
             self.giris_iptal()
             return await self._claude_jeton_al()
@@ -18150,7 +18157,7 @@ class Kopru:
             stderr=asyncio.subprocess.STDOUT, env=env, start_new_session=True)
         durum = {"surec": surec, "ajan": ajan, "url": None, "kod": None, "kod_iste": False,
                  "bitti": False, "basarili": None, "satirlar": deque(maxlen=60),
-                 "sunucu": self.sunucular().get(sunucu) if sunucu else None}
+                 "sunucu": self.sunucular().get(sunucu) if sunucu else None, "kimlik": self._giris_kimligi}
         self._giris = durum
         self.yayinla({"ev": "giris", "tur": "basladi", "ajan": ajan, "sunucu": sunucu})
         asyncio.create_task(self._giris_oku(durum))
@@ -18164,10 +18171,10 @@ class Kopru:
             # zaten girişli: etkileşimli agy giriş ekranı göstermez
             self.yayinla({"ev": "giris", "tur": "basladi", "ajan": "agy", "sunucu": s and s["ad"]})
             self._giris = {"ajan": "agy", "url": None, "kod": None, "kod_iste": False, "bitti": True,
-                           "basarili": True, "surec": None}
+                           "basarili": True, "surec": None, "sunucu": s, "kimlik": self._giris_kimligi}
             if not s:  # bu makinenin girişi
                 self.giris_sorunlari.pop("agy", None)
-            self.yayinla({"ev": "giris", "tur": "bitti", "ajan": "agy", "basarili": True, "hata": None})
+            self._giris_olayi(self._giris, "bitti", basarili=True, hata=None)
             return
         klasor = Path(tempfile.mkdtemp(prefix="agy-giris-"))
         env = {**os.environ, "BROWSER": "true", "TERM": "xterm-256color",
@@ -18180,7 +18187,8 @@ class Kopru:
         kuyruk: asyncio.Queue = asyncio.Queue()
         surec = SanalTTY(argv, klasor, env, 3000, 60, kuyruk.put_nowait)  # geniş: adres tek satırda gelsin
         durum = {"surec": surec, "kuyruk": kuyruk, "ajan": "agy", "url": None, "kod": None, "kod_iste": False, "pty": True,
-                 "bitti": False, "basarili": None, "satirlar": deque(maxlen=60), "sunucu": s, "_son_bakis": 0.0}
+                 "bitti": False, "basarili": None, "satirlar": deque(maxlen=60), "sunucu": s, "_son_bakis": 0.0,
+                 "kimlik": self._giris_kimligi}
         self._giris = durum
         self.yayinla({"ev": "giris", "tur": "basladi", "ajan": "agy", "sunucu": s and s["ad"]})
         asyncio.create_task(self._agy_giris_oku(durum, klasor))
@@ -18209,9 +18217,9 @@ class Kopru:
                     surec.yaz(b"\r")  # 1. Google OAuth
                 if durum["url"] is None and (m := re.search(r"https://accounts\.google\.com/[^\s\x07]+(?=\s)", tampon)):
                     durum["url"] = m.group(0)
-                    self.yayinla({"ev": "giris", "tur": "url", "ajan": "agy", "url": durum["url"]})
+                    self._giris_olayi(durum, "url", url=durum["url"])
                     durum["kod_iste"] = True
-                    self.yayinla({"ev": "giris", "tur": "kod_iste", "ajan": "agy"})
+                    self._giris_olayi(durum, "kod_iste")
                 if (m := re.search(r"Got an error:\s*\n*\s*([^\n]+)", tampon)):
                     hata = m.group(1).strip()
                     break
@@ -18219,7 +18227,6 @@ class Kopru:
             basarili = hata is None and await self._agy_girisli(durum, zorla=True)
             await surec.kapat()
             shutil.rmtree(klasor, ignore_errors=True)
-            durum["bitti"], durum["basarili"] = True, basarili
             if not basarili:
                 if "Malformed" in (hata or "") or "invalid_grant" in (hata or ""):
                     hata = _t("Kod kabul edilmedi (eksik ya da eski kod). Yeniden dene; yeni adresin kodunu yapıştır.")
@@ -18230,7 +18237,7 @@ class Kopru:
                             _t("İptal edildi.") if durum.get("iptal") else _t("Giriş tamamlanamadı."))
             if basarili and not durum.get("sunucu"):
                 self.giris_sorunlari.pop("agy", None)
-            self.yayinla({"ev": "giris", "tur": "bitti", "ajan": "agy", "basarili": basarili, "hata": hata})
+            self._giris_bitti(durum, basarili, hata)
 
     async def _claude_jeton_al(self):
         """Sunucular için Claude'un uzun ömürlü giriş anahtarı (`claude setup-token`): bu cihazın girişini
@@ -18243,7 +18250,8 @@ class Kopru:
         kuyruk: asyncio.Queue = asyncio.Queue()
         surec = SanalTTY([yol, "setup-token"], Path.home(), env, 3000, 60, kuyruk.put_nowait)
         durum = {"surec": surec, "kuyruk": kuyruk, "ajan": "claude_jeton", "url": None, "kod": None, "kod_iste": False, "pty": True,
-                 "bitti": False, "basarili": None, "satirlar": deque(maxlen=60), "sunucu": None}
+                 "bitti": False, "basarili": None, "satirlar": deque(maxlen=60), "sunucu": None,
+                 "kimlik": self._giris_kimligi}
         self._giris = durum
         self.yayinla({"ev": "giris", "tur": "basladi", "ajan": "claude_jeton", "sunucu": None})
         asyncio.create_task(self._claude_jeton_oku(durum))
@@ -18275,9 +18283,9 @@ class Kopru:
                     continue
                 if durum["url"] is None and (m := re.search(r"https://\S*(?:oauth|authorize)\S*", tampon)):
                     durum["url"] = m.group(0).rstrip(".,)")
-                    self.yayinla({"ev": "giris", "tur": "url", "ajan": "claude_jeton", "url": durum["url"]})
+                    self._giris_olayi(durum, "url", url=durum["url"])
                     durum["kod_iste"] = True
-                    self.yayinla({"ev": "giris", "tur": "kod_iste", "ajan": "claude_jeton"})
+                    self._giris_olayi(durum, "kod_iste")
                 elif durum["url"] is None and enter < 5 and re.search(r"(?i)enter to (confirm|continue)", duz):
                     enter += 1  # ilk açılış ekranları (tema vb.): varsayılanla geç
                     surec.yaz(b"\r")
@@ -18288,7 +18296,6 @@ class Kopru:
                 d["claude"] = jeton
                 kimlik_yaz(d)
             basarili = bool(jeton)
-            durum["bitti"], durum["basarili"] = True, basarili
             if not basarili:
                 son = " ".join(x.strip() for x in tampon.splitlines() if len(x.strip()) > 3)[-300:]
                 if hata and ("wasn't accepted" in hata or "invalid" in hata.lower()):
@@ -18297,8 +18304,7 @@ class Kopru:
                 hata = (_t("Süre doldu.") if durum.get("zaman_asimi") else _t("İptal edildi.") if durum.get("iptal") else
                         _t("Anahtar alınamadı: {hata}", hata=hata) if hata else
                         _t("Anahtar alınamadı. Claude'un son mesajı: {son}", son=son) if son else _t("Anahtar alınamadı."))
-            self.yayinla({"ev": "giris", "tur": "bitti", "ajan": "claude_jeton", "basarili": basarili,
-                          "hata": None if basarili else hata})
+            self._giris_bitti(durum, basarili, None if basarili else hata)
 
     async def _agy_girisli(self, durum: dict, zorla: bool = False) -> bool:
         s = durum.get("sunucu")
@@ -18313,7 +18319,7 @@ class Kopru:
     def _giris_zaman_asimi(self, durum: dict):
         if not durum["bitti"]:
             durum["zaman_asimi"] = True
-            self.giris_iptal()
+            self._girisi_durdur(durum)  # yerine yenisi başladıysa ona dokunulmaz
 
     async def _giris_oku(self, durum: dict):
         surec, ajan = durum["surec"], durum["ajan"]
@@ -18330,15 +18336,17 @@ class Kopru:
                     continue
                 if durum["url"] is None and (m := URL.search(satir)):
                     durum["url"] = m.group(0).rstrip(".,)")
-                    self.yayinla({"ev": "giris", "tur": "url", "ajan": ajan, "url": durum["url"]})
+                    self._giris_olayi(durum, "url", url=durum["url"])
                 if durum["kod"] is None and (m := CIHAZ_KODU.match(satir) or CIHAZ_KODU_SATIRDA.search(satir)):
                     durum["kod"] = m.group(1)
-                    self.yayinla({"ev": "giris", "tur": "kod", "ajan": ajan, "kod": durum["kod"]})
+                    self._giris_olayi(durum, "kod", kod=durum["kod"])
                 kucuk = satir.lower()
+                if "code wasn't accepted" in kucuk:
+                    durum["kod_red"] = True
                 if not durum["kod_iste"] and ("paste code" in kucuk or (ajan == "agy" and durum["url"] and (
                         "code" in kucuk or "kod" in kucuk))):
                     durum["kod_iste"] = True
-                    self.yayinla({"ev": "giris", "tur": "kod_iste", "ajan": ajan})
+                    self._giris_olayi(durum, "kod_iste")
         kod = await surec.wait()
         if durum.get("sunucu"):
             basarili = kod == 0 and await uzak_giris_var(durum["sunucu"], ajan)
@@ -18347,17 +18355,31 @@ class Kopru:
         if basarili and ajan == "gh":
             # git push/clone de GitHub CLI'ın kimliğini kullansın
             await calistir(["gh", "auth", "setup-git"], sure=30)
-        durum["bitti"], durum["basarili"] = True, basarili
         hata = None
         if not basarili:
             hata = _t("Süre doldu.") if durum.get("zaman_asimi") else \
-                _t("İptal edildi.") if durum.get("iptal") else _t("Giriş tamamlanamadı (çıkış {kod}).", kod=kod)
+                _t("İptal edildi.") if durum.get("iptal") else \
+                _t("Kod kabul edilmedi (eksik, süresi dolmuş ya da önceki bir denemeden). "
+                   "Yeniden dene; açılan yeni sayfanın kodunu yapıştır.") if durum.get("kod_red") else \
+                _t("Giriş tamamlanamadı (çıkış {kod}).", kod=kod)
         if basarili and not durum.get("sunucu"):
             self.giris_sorunlari.pop(ajan, None)
-        self.yayinla({"ev": "giris", "tur": "bitti", "ajan": ajan, "basarili": basarili, "hata": hata})
+        self._giris_bitti(durum, basarili, hata)
 
-    async def giris_kod_gonder(self, kod: str):
+    def _giris_bitti(self, durum: dict, basarili: bool, hata: str | None):
+        """Sonucu yazar ve bildirir. Yerine yenisi başlatılan girişin sonucu bildirilmez: uygulama onu yeni girişin
+        sonucu sanıp kod kutusunu kapatıyordu."""
+        durum["bitti"], durum["basarili"], durum["hata"] = True, basarili, hata
+        self._giris_olayi(durum, "bitti", basarili=basarili, hata=hata)
+
+    def _giris_olayi(self, durum: dict, tur: str, **alan):
+        if self._giris is durum:
+            self.yayinla({"ev": "giris", "tur": tur, "ajan": durum["ajan"], "kimlik": durum["kimlik"], **alan})
+
+    async def giris_kod_gonder(self, kod: str, kimlik: str | None = None):
         d = self._giris
+        if d and d["kimlik"] != kimlik:
+            raise ValueError(_t("Bu girişin yerine yenisi başlatıldı."))
         if not d or d["bitti"] or (not getattr(d["surec"], "stdin", None) and d.get("pty") is None):
             raise ValueError(_t("Çalışan bir giriş yok."))
         kod = kod.strip()
@@ -18370,8 +18392,11 @@ class Kopru:
         await d["surec"].stdin.drain()
 
     def giris_iptal(self):
-        d = self._giris
-        if d and not d["bitti"]:
+        if self._giris:
+            self._girisi_durdur(self._giris)
+
+    def _girisi_durdur(self, d: dict):
+        if not d["bitti"]:
             d["iptal"] = True
             # Sunucudaki giriş: SSH kopunca uzak komut haber almaz; PID'iyle durdur (eski kimlik geri konur).
             if d.get("sunucu") and d.get("uzak_pid"):
@@ -18387,7 +18412,8 @@ class Kopru:
         if not d:
             return {"var": False}
         return {"var": True, "ajan": d["ajan"], "calisiyor": not d["bitti"], "url": d["url"], "kod": d["kod"],
-                "kod_iste": d["kod_iste"], "basarili": d["basarili"]}
+                "kod_iste": d["kod_iste"], "basarili": d["basarili"], "hata": d.get("hata"), "kimlik": d["kimlik"],
+                "sunucu": (d.get("sunucu") or {}).get("ad")}
 
     # --- köprünün kendini güncellemesi
 
@@ -21386,16 +21412,19 @@ class Kopru:
             self.kur_iptal()
             return {}
         if op == "giris_baslat":
-            await self.giris_baslat(m.get("ajan") or "", m.get("sunucu") or None)
+            await self.giris_baslat(m.get("ajan") or "", m.get("sunucu") or None, m.get("kimlik"))
             return {}
         if op == "giris_kod":
-            await self.giris_kod_gonder(m.get("kod") or "")
+            await self.giris_kod_gonder(m.get("kod") or "", m.get("kimlik"))
             return {}
         if op == "giris_iptal":
-            self.giris_iptal()
+            async with self._giris_kilidi:  # başlamakta olan giriş de durdurulabilsin
+                if self._giris and self._giris["kimlik"] == m.get("kimlik"):  # başka cihazın girişine dokunulmaz
+                    self.giris_iptal()
             return {}
         if op == "giris_durum":
-            return self.giris_durum()
+            async with self._giris_kilidi:
+                return self.giris_durum()
         if op == "kopru_guncelle":
             self.kopru_yaz(m.get("kopru") or "", m.get("rehber"))
             return {"yeniden": True}
@@ -25952,6 +25981,7 @@ EN = {
     "{uzerinden} zaten {ad} üzerinden bağlanıyor": "{uzerinden} already connects via {ad}",
     "parola gerekli": "password required",
     "önce {bagli} kaydından \"üzerinden\" seçimini kaldır": "first remove the \"via\" selection from {bagli}",
+    "Bu girişin yerine yenisi başlatıldı.": "A newer sign-in has replaced this one.",
     "Claude anahtarı sk-ant- ile başlamalı (claude setup-token çıktısı).":
         "The Claude key must start with sk-ant- (output of claude setup-token).",
     "bilinmeyen anahtar": "unknown key",

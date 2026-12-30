@@ -43,6 +43,25 @@ class Ayarlar {
       _p.getStringList('kanitliKopruler') ?? const [];
   set kanitliKopruler(List<String> v) => _p.setStringList('kanitliKopruler', v);
 
+  /// Bu cihazdan başlatılan, henüz bitmemiş ajan girişi: {makine, ajan,
+  /// sunucu, kimlik, zaman}. Tarayıcıdayken uygulama kapanırsa pencere bununla
+  /// döner. Köprü girişi 15 dakika bekletir; daha eskisi yok sayılır.
+  Map<String, dynamic>? get surenGiris {
+    try {
+      final v = _p.getString('surenGiris');
+      if (v == null) return null;
+      final m = (jsonDecode(v) as Map).cast<String, dynamic>();
+      final gecen = DateTime.now().millisecondsSinceEpoch - (m['zaman'] as num);
+      return gecen.abs() < 16 * 60 * 1000 ? m : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  set surenGiris(Map<String, dynamic>? v) => v == null
+      ? _p.remove('surenGiris')
+      : _p.setString('surenGiris', jsonEncode(v));
+
   /// Yazma kutusundaki "/" hazır istemleri.
   List<Istem> get istemler => istemleriCoz(_p.getString('istemler'));
   set istemler(List<Istem> v) => _p.setString('istemler', istemleriYaz(v));

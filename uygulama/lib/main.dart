@@ -10,6 +10,7 @@ import 'arayuz/kilit_kapisi.dart';
 import 'servis/kilit.dart';
 import 'ekran/ana_ekran.dart';
 import 'ekran/uygulama_izni.dart';
+import 'ekran/giris_penceresi.dart';
 import 'ekran/kurulum_ekrani.dart';
 import 'ekran/paylasim_yoneticisi.dart';
 import 'model/bildirim_yoneticisi.dart';
@@ -47,6 +48,7 @@ Future<void> main() async {
   LauncherYoneticisi(calisma, bildirim, widgetlar);
   // Paylaş menüsünden gelenler (kurulum bitmişse).
   if (ayarlar.kurulumBitti) PaylasimYoneticisi(calisma, gezgin);
+  GirisYoneticisi(calisma, gezgin);
   runApp(AtolyeUygulamasi(calisma: calisma, gezgin: gezgin, kilit: kilit));
 }
 

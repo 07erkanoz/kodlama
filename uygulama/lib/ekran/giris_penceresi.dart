@@ -8,6 +8,7 @@ import '../arayuz/gemini_anahtari.dart';
 import '../arayuz/ortak.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
+import '../model/kurulum.dart';
 import '../model/terminal_oturumu.dart';
 import '../servis/termux.dart';
 import 'opencode_giris.dart';
@@ -38,18 +39,7 @@ Future<void> girisPenceresi(
     }
     return;
   }
-  if (sunucu != null) {
-    await c.girisBaslat(ajan, sunucu: sunucu);
-    if (!context.mounted) return;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) =>
-          _GirisPenceresi(calisma: c, ajan: ajan, sunucu: sunucu),
-    );
-    return;
-  }
-  if (!c.yetenek('giris')) {
+  if (sunucu == null && !c.yetenek('giris')) {
     final mesaj = ScaffoldMessenger.of(context);
     bool acildi;
     try {
@@ -73,13 +63,128 @@ Future<void> girisPenceresi(
     );
     return;
   }
-  await c.girisBaslat(ajan);
-  if (!context.mounted) return;
-  await showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (context) => _GirisPenceresi(calisma: c, ajan: ajan),
-  );
+  final gezgin = Navigator.of(context, rootNavigator: true);
+  if (GirisDurumu.pencerede) return;
+  GirisDurumu.pencerede = true;
+  // Yarım kalan giriş sürüyorsa ona dönülür: yenisi başlasa eldeki kod
+  // geçersiz kalırdı.
+  final g = c.giris;
+  final devam =
+      await c.girisiYokla() != GirisYoklama.yok &&
+      g.ajan == ajan &&
+      g.sunucu == sunucu;
+  if (!devam) await c.girisBaslat(ajan, sunucu: sunucu);
+  await _pencereyiAc(gezgin, c, devam: devam);
+}
+
+/// Süren girişin penceresi; [devam]: tarayıcı daha önce açılmıştı.
+Future<void> _pencereyiAc(
+  NavigatorState gezgin,
+  Calisma c, {
+  bool devam = false,
+}) async {
+  final g = c.giris;
+  GirisDurumu.pencerede = true;
+  // Başlarken Ayarlar'dan çıkıldıysa oranın bağlantısı kapanmıştır.
+  if (!gezgin.mounted || c.bitti) {
+    GirisDurumu.pencerede = false;
+    return;
+  }
+  final ajan = g.ajan!;
+  final sunucu = g.sunucu;
+  try {
+    await showDialog<void>(
+      context: gezgin.context,
+      barrierDismissible: false,
+      builder: (context) =>
+          _GirisPenceresi(calisma: c, ajan: ajan, sunucu: sunucu, devam: devam),
+    );
+  } finally {
+    GirisDurumu.pencerede = false;
+  }
+}
+
+/// Giriş sürerken tarayıcıya gidilir; o arada Android uygulamayı kapatmış ya da
+/// pencere kapanmış olabilir. Dönünce pencere kendiliğinden yeniden açılır ki
+/// kodu girecek yer olsun.
+class GirisYoneticisi with WidgetsBindingObserver {
+  GirisYoneticisi(
+    this.c,
+    this.gezgin, {
+    @visibleForTesting Calisma Function(String makine)? baglan,
+  }) : _baglan = baglan ?? c.ayriHedef {
+    WidgetsBinding.instance.addObserver(this);
+    c.addListener(_bak);
+    c.giris.addListener(_bak);
+  }
+
+  final Calisma c;
+  final GlobalKey<NavigatorState> gezgin;
+
+  final Calisma Function(String makine) _baglan;
+
+  /// Giriş başka bir makinenin ayarlarından başlatıldıysa oraya bağlantı.
+  Calisma? _yan;
+
+  /// Uygulama açıldı ya da öne geldi: süren giriş varsa penceresi açılır.
+  /// Kullanıcı pencereyi bırakıp başka sayfaya gittiyse önüne çıkmaz.
+  bool _acilsin = true;
+
+  void birak() {
+    WidgetsBinding.instance.removeObserver(this);
+    c.removeListener(_bak);
+    c.giris.removeListener(_bak);
+    _yaniBirak();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    if (!GirisDurumu.pencerede) _acilsin = true;
+    unawaited((_yan ?? c).girisiYokla());
+    _bak();
+  }
+
+  void _yaniBirak() {
+    final y = _yan;
+    _yan = null;
+    if (y == null) return;
+    y.giris.removeListener(_bak);
+    // Penceresi kapanma hareketini bitirsin.
+    Timer(const Duration(seconds: 1), y.dispose);
+  }
+
+  void _bak() {
+    if (GirisDurumu.pencerede) return;
+    final makine = c.ayarlar.surenGiris?['makine'];
+    if (_yan != null && makine != _yan!.etkinMakine) _yaniBirak();
+    if (makine is! String || !_acilsin) return;
+    if (makine != c.etkinMakine && _yan == null) {
+      if (!c.basladi || !c.makineListesi.any((m) => m.$1 == makine)) return;
+      _yan = _baglan(makine)..giris.addListener(_bak);
+      return; // bağlanınca sorar, sürüyorsa buraya yine gelinir
+    }
+    final y = _yan ?? c;
+    if (!_guncel(y)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final n = gezgin.currentState;
+      if (n == null || GirisDurumu.pencerede || !_guncel(y)) return;
+      _acilsin = false;
+      await _pencereyiAc(n, y, devam: true);
+      _bak(); // bittiyse ayrı bağlantı kapanır
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  /// [y]deki giriş, beklenen giriş mi ve sürüyor mu.
+  bool _guncel(Calisma y) {
+    final k = c.ayarlar.surenGiris;
+    return k != null &&
+        k['kimlik'] == y.giris.kimlik &&
+        k['makine'] == y.etkinMakine &&
+        y.giris.calisiyor &&
+        y.giris.url != null;
+  }
 }
 
 class _GirisPenceresi extends StatefulWidget {
@@ -87,9 +192,13 @@ class _GirisPenceresi extends StatefulWidget {
     required this.calisma,
     required this.ajan,
     this.sunucu,
+    this.devam = false,
   });
   final Calisma calisma;
   final String ajan;
+
+  /// Yarım kalan girişe dönüldü: tarayıcı kendiliğinden yeniden açılmaz.
+  final bool devam;
 
   /// Giriş bu sunucuda yapılıyor (null: bu cihaz).
   final String? sunucu;
@@ -100,9 +209,10 @@ class _GirisPenceresi extends StatefulWidget {
 
 class _GirisPenceresiState extends State<_GirisPenceresi> {
   final _kod = TextEditingController();
-  bool _acildi = false;
+  late bool _acildi = widget.devam;
   bool _kapaniyor = false;
   bool _kodGitti = false; // kod gönderildi, doğrulama bekleniyor
+  String? _kodHatasi; // gönderilemedi; kod kutuda durur
 
   Calisma get c => widget.calisma;
 
@@ -139,7 +249,10 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
     if (hazir && !_acildi && Termux.destekleniyor) {
       _acildi = true;
       if (g.kod != null) Clipboard.setData(ClipboardData(text: g.kod!));
-      Future<void>.delayed(const Duration(milliseconds: 900), _tarayiciAc);
+      final kimlik = g.kimlik;
+      Future<void>.delayed(const Duration(milliseconds: 900), () {
+        if (mounted && g.calisiyor && g.kimlik == kimlik) _tarayiciAc();
+      });
     }
     if (mounted) setState(() {});
   }
@@ -278,18 +391,31 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
               style: t.textTheme.bodyMedium,
             ),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _kod,
-                    decoration: InputDecoration(hintText: tx('Kod')),
-                    onSubmitted: (_) => _kodGonder(),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(onPressed: _kodGonder, child: Text(tx('Gönder'))),
-              ],
+            TextField(
+              controller: _kod,
+              enabled: !_kodGitti,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: InputDecoration(
+                hintText: tx('Kod'),
+                errorText: _kodHatasi,
+                errorMaxLines: 4,
+              ),
+              onSubmitted: (_) => _kodGonder(),
+            ),
+            const SizedBox(height: 8),
+            ValueListenableBuilder(
+              valueListenable: _kod,
+              builder: (context, v, _) => v.text.trim().isEmpty
+                  ? FilledButton.icon(
+                      onPressed: _kodGitti ? null : _yapistir,
+                      icon: const Icon(Icons.content_paste_rounded, size: 18),
+                      label: Text(tx('Yapıştır ve gönder')),
+                    )
+                  : FilledButton(
+                      onPressed: _kodGitti ? null : _kodGonder,
+                      child: Text(tx('Gönder')),
+                    ),
             ),
           ],
           const SizedBox(height: 16),
@@ -323,20 +449,14 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
             ? tx('{ad} girişi · {yer}', {'ad': ad, 'yer': c.kopruEtiketi})
             : tx('{ad} girişi · {yer}', {'ad': ad, 'yer': widget.sunucu}),
       ),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(child: icerik),
-      ),
+      // Başlık da kayar: büyük yazıda ve klavye açıkken kod kutusuna yer kalır.
+      scrollable: true,
+      content: SizedBox(width: 420, child: icerik),
       actions: [
         if (bitti && g.basarili != true)
-          TextButton(
-            onPressed: () async {
-              _acildi = false;
-              _kapaniyor = false;
-              await c.girisBaslat(widget.ajan, sunucu: widget.sunucu);
-            },
-            child: Text(tx('Yeniden dene')),
-          ),
+          TextButton(onPressed: _bastan, child: Text(tx('Yeniden dene'))),
+        if (!bitti && g.url != null)
+          TextButton(onPressed: _bastan, child: Text(tx('Baştan başla'))),
         if (g.basarili != true)
           TextButton(
             onPressed: bitti ? () => Navigator.of(context).pop() : _iptalEt,
@@ -346,12 +466,51 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
     );
   }
 
+  Future<void> _bastan() async {
+    _kod.clear();
+    _acildi = _kapaniyor = _kodGitti = false;
+    _kodHatasi = null;
+    await c.girisBaslat(widget.ajan, sunucu: widget.sunucu);
+  }
+
+  /// Panodaki koda benziyorsa hemen gönderilir; değilse kutuda gösterilir.
+  Future<void> _yapistir() async {
+    final kimlik = c.giris.kimlik;
+    final p = await Clipboard.getData(Clipboard.kTextPlain);
+    final metin = p?.text?.trim() ?? '';
+    if (!mounted || _kodGitti || c.giris.kimlik != kimlik) return;
+    if (metin.length < 10 ||
+        metin.contains(RegExp(r'\s')) ||
+        metin.startsWith('http')) {
+      setState(
+        () => _kodHatasi = tx(
+          'Panoda kod yok. Tarayıcıdaki sayfada "Kodu kopyala"ya bas.',
+        ),
+      );
+      return;
+    }
+    _kod.text = metin;
+    await _kodGonder();
+  }
+
   Future<void> _kodGonder() async {
     final kod = _kod.text.trim();
-    if (kod.isEmpty) return;
-    _kod.clear();
-    setState(() => _kodGitti = true);
-    await c.girisKodGonder(kod);
+    if (kod.isEmpty || _kodGitti) return;
+    setState(() {
+      _kodGitti = true;
+      _kodHatasi = null;
+    });
+    final kimlik = c.giris.kimlik;
+    final hata = await c.girisKodGonder(kod);
+    if (!mounted || c.giris.kimlik != kimlik) return; // baştan başlandı
+    setState(() {
+      if (hata == null) {
+        _kod.clear();
+      } else {
+        _kodGitti = false;
+        _kodHatasi = hata;
+      }
+    });
   }
 }
 

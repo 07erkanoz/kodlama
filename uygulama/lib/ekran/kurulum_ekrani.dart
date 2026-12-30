@@ -46,6 +46,8 @@ class _KurulumEkraniState extends State<KurulumEkrani>
   bool _ilerledi = false;
   String? _paketHatasi;
 
+  Timer? _girisBekleme;
+
   Calisma get c => widget.calisma;
 
   @override
@@ -58,6 +60,18 @@ class _KurulumEkraniState extends State<KurulumEkrani>
     c.istemci.durum.addListener(_baglantiDegisti);
     c.kurulum.addListener(_kurulumDegisti);
     c.addListener(_ciz);
+    if (c.ayarlar.surenGiris?['makine'] == 'yerel') {
+      // Hesaba girerken Android uygulamayı kapattı: giriş adımına dönülür.
+      _adim = 5;
+      c.istemci.baglan();
+      _girisBekleme = Timer(const Duration(seconds: 25), () {
+        if (!mounted || _adim != 5 || c.baglanti == BaglantiDurumu.bagli)
+          return;
+        // Köprü de kapanmış olabilir: kurulum baştan. Açılırsa giriş penceresi
+        // yine gelir.
+        setState(() => _adim = 0);
+      });
+    }
     _kontrol();
   }
 
@@ -68,6 +82,7 @@ class _KurulumEkraniState extends State<KurulumEkrani>
     c.kurulum.removeListener(_kurulumDegisti);
     c.removeListener(_ciz);
     c.kurulumSunucusunuDurdur();
+    _girisBekleme?.cancel();
     super.dispose();
   }
 
@@ -157,6 +172,7 @@ class _KurulumEkraniState extends State<KurulumEkrani>
 
   void _baglantiDegisti() {
     if (!mounted) return;
+    if (c.baglanti == BaglantiDurumu.bagli) _girisBekleme?.cancel();
     if (c.baglanti == BaglantiDurumu.bagli && _adim == 2) {
       _paketlereGec();
     } else {

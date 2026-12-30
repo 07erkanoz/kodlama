@@ -133,6 +133,9 @@ class KurulumDurumu extends ChangeNotifier {
 
 /// Bir ajanın hesabına giriş akışı. Köprü CLI'ın giriş komutunu çalıştırır;
 /// adres ve (Codex'te) cihaz kodu buraya gelir, hesap girişi tarayıcıda yapılır.
+/// Köprüye sorulan girişin durumu; [bilinmiyor]: ulaşılamadı.
+enum GirisYoklama { suruyor, yok, bilinmiyor }
+
 class GirisDurumu extends ChangeNotifier {
   String? ajan;
   bool calisiyor = false;
@@ -142,14 +145,48 @@ class GirisDurumu extends ChangeNotifier {
   bool? basarili;
   String? hata;
 
-  void baslat(String yeniAjan) {
+  /// Giriş bu sunucuda yapılıyor (null: köprünün makinesi).
+  String? sunucu;
+
+  /// Bu denemenin adı: başka cihazın ya da önceki denemenin olayı karışmaz.
+  String? kimlik;
+
+  /// Giriş penceresi açık (ya da açılıyor): ikincisi açılmaz. Hangi makinenin
+  /// girişi olursa olsun tek pencere vardır.
+  static bool pencerede = false;
+
+  void baslat(String yeniAjan, {String? sunucu, String? kimlik}) {
     ajan = yeniAjan;
+    this.sunucu = sunucu;
+    this.kimlik = kimlik;
     calisiyor = true;
     url = null;
     kod = null;
     kodIste = false;
     basarili = null;
     hata = null;
+    notifyListeners();
+  }
+
+  /// Köprüdeki girişin şu anki durumu (`giris_durum`): uygulama yeniden
+  /// açıldıysa ya da olaylar bağlantı yokken geldiyse.
+  void yukle(Map<String, dynamic> r, {String? sunucu, String? kimlik}) {
+    ajan = r['ajan'] as String?;
+    this.sunucu = sunucu;
+    this.kimlik = kimlik;
+    calisiyor = r['calisiyor'] == true;
+    url = r['url'] as String?;
+    kod = r['kod'] as String?;
+    kodIste = r['kod_iste'] == true;
+    basarili = calisiyor ? null : r['basarili'] == true;
+    hata = calisiyor ? null : r['hata'] as String?;
+    notifyListeners();
+  }
+
+  /// Kullanıcı vazgeçti: sonradan gelen olay ve yanıtlar sayılmaz.
+  void birak() {
+    ajan = kimlik = null;
+    calisiyor = false;
     notifyListeners();
   }
 
@@ -162,9 +199,15 @@ class GirisDurumu extends ChangeNotifier {
   }
 
   void isle(Map<String, dynamic> e) {
-    if (ajan != null && e['ajan'] != null && e['ajan'] != ajan) return;
+    if (ajan == null) return; // bu cihazdan başlatılmadı
+    if (e['ajan'] != null && e['ajan'] != ajan) return;
+    if (kimlik != null && e.containsKey('kimlik') && e['kimlik'] != kimlik) {
+      return;
+    }
     switch (e['tur']) {
       case 'url':
+        // Kimliksiz ikinci adres (eski köprü): başka cihazın girişi.
+        if (url != null && !e.containsKey('kimlik')) return;
         url = e['url'] as String?;
       case 'kod':
         kod = e['kod'] as String?;

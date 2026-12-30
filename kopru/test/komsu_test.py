@@ -141,7 +141,8 @@ class Makine:
     def metinler(self, oid) -> list[str]:
         """Ajanın sohbetteki sözleri, kayıttan (uygulama bağlı olmasa da)."""
         f = self.g / "ev/kayit" / f"{oid}.jsonl"
-        l = [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+        # Son satır o an yazılıyor olabilir: satır sonu gelmeden okunmaz.
+        l = [json.loads(x) for x in f.read_text().rpartition("\n")[0].splitlines()] if f.exists() else []
         return [e["metin"] for e in l if e.get("ev") == "metin"]
 
     async def bekle(self, oid, parca, sure=25):

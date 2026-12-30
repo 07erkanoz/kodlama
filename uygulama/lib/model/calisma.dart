@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show Random;
 import 'dart:io' show HttpClient, Platform, Socket, SocketException;
 
 import 'package:flutter/foundation.dart';
@@ -69,6 +70,7 @@ class Calisma extends ChangeNotifier {
   }
 
   bool _bitti = false;
+  bool get bitti => _bitti;
 
   /// Ayarlardan çıkılınca öteki makinenin çalışması bırakılır; o sırada süren
   /// bir istek sonradan dönebilir: artık dinleyen yok.
@@ -174,6 +176,14 @@ class Calisma extends ChangeNotifier {
     });
   }
 
+  /// [makine]de yarım kalan girişe dönmek için kısa ömürlü ayrı bağlantı;
+  /// kullanan bırakır (dispose).
+  Calisma ayriHedef(String makine) {
+    final h = Calisma._hedef(this, makine);
+    unawaited(h.baslat());
+    return h;
+  }
+
   void hedefleriKapat() {
     _ayarHedefi = null;
     for (final h in _hedefler.values) {
@@ -221,7 +231,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.74.0';
+  static const gerekenKopruSurumu = '0.74.1';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -1053,6 +1063,7 @@ class Calisma extends ChangeNotifier {
         _olayAkisi.add({'ev': 'onaylar_esitle', 'onaylar': onaylar});
       }
       unawaited(yenile().then((_) => _onceHazirla()));
+      unawaited(girisiYokla());
       // Köprü güncellenmiş ya da yeniden başlamış olabilir: model adları
       // (sürüm numaralarıyla) yeniden alınır.
       _modelHatasi.clear();
@@ -1132,7 +1143,12 @@ class Calisma extends ChangeNotifier {
         }
       case 'giris':
         giris.isle(e);
-        if (e['tur'] == 'bitti') yenile();
+        if (e['tur'] == 'bitti') {
+          // Başarısız görünen, yerine yenisi başlatılmış eski giriş olabilir:
+          // köprüye sorulur.
+          unawaited(girisiYokla());
+          yenile();
+        }
       case 'oturum':
         final i = oturumlar.indexWhere((o) => o['id'] == e['oturum']);
         if (i >= 0) {
@@ -1626,12 +1642,108 @@ class Calisma extends ChangeNotifier {
   /// Ajanın hesap girişini köprüde başlatır; adres ve kod [giris]e gelir.
   /// [sunucu] verilirse giriş SSH ile o sunucuda yapılır.
   Future<void> girisBaslat(String ajan, {String? sunucu}) async {
-    giris.baslat(ajan);
-    try {
-      await istemci.iste('giris_baslat', {'ajan': ajan, 'sunucu': ?sunucu});
-    } catch (e) {
-      giris.basarisiz('$e');
+    final kimlik =
+        '${DateTime.now().microsecondsSinceEpoch}-'
+        '${Random().nextInt(1 << 32)}';
+    giris.baslat(ajan, sunucu: sunucu, kimlik: kimlik);
+    if (baglanti != BaglantiDurumu.bagli) {
+      ayarlar.surenGiris = null;
+      giris.basarisiz(tx('köprüye bağlı değil'));
+      return;
     }
+    ayarlar.surenGiris = {
+      'makine': etkinMakine,
+      'ajan': ajan,
+      'sunucu': sunucu,
+      'kimlik': kimlik,
+      'zaman': DateTime.now().millisecondsSinceEpoch,
+    };
+    Object? hata;
+    _girisUcusta = _girisBuSurecte = kimlik;
+    try {
+      await istemci.iste('giris_baslat', {
+        'ajan': ajan,
+        'sunucu': ?sunucu,
+        'kimlik': kimlik,
+      });
+    } catch (e) {
+      hata = e;
+    }
+    if (_girisUcusta == kimlik) _girisUcusta = null;
+    if (giris.kimlik != kimlik) return; // bu arada vazgeçildi, yenisi başladı
+    if (hata is KopruHatasi && hata.ulasmadi) {
+      // Yanıtı gelmedi ama köprü başlatmış olabilir: bağlanınca yine sorulur.
+      await _girisBaglantisi();
+      await girisiYokla();
+    } else if (hata != null) {
+      ayarlar.surenGiris = null;
+      giris.basarisiz('$hata');
+    } else if (!giris.calisiyor) {
+      await girisiYokla();
+    }
+  }
+
+  /// Başlatma isteği yolda olan deneme: köprüye sorulmaz (henüz "yok" derdi).
+  String? _girisUcusta;
+
+  /// Uygulama açıldığından beri başlatılan son deneme.
+  String? _girisBuSurecte;
+
+  /// Bu cihazdan başlatılan giriş köprüde ne durumda; [giris] onunla
+  /// tazelenir. Pencere, tarayıcıdayken uygulama kapansa da bağlantı kopsa da
+  /// böylece kaldığı yerden döner.
+  Future<GirisYoklama> girisiYokla() async {
+    final k = ayarlar.surenGiris;
+    if (k == null || k['makine'] != etkinMakine) {
+      // Uzun süre dönülmedi: köprü girişi bıraktı, pencere takılı kalmasın.
+      if (k == null && giris.calisiyor && giris.kimlik != null) {
+        giris.basarisiz(tx('Süre doldu. Yeniden dene.'));
+      }
+      return GirisYoklama.yok;
+    }
+    final kimlik = k['kimlik'] as String?;
+    final sunucu = k['sunucu'] as String?;
+    if (_girisUcusta == kimlik) return GirisYoklama.bilinmiyor;
+    if (giris.ajan == null || giris.kimlik != kimlik) {
+      // Uygulama yeniden açıldı ya da giriş başka bir bağlantıdan başlatıldı.
+      giris.baslat(k['ajan'] as String, sunucu: sunucu, kimlik: kimlik);
+    }
+    final Map<String, dynamic> r;
+    try {
+      r = await istemci.iste('giris_durum');
+    } catch (_) {
+      return GirisYoklama.bilinmiyor;
+    }
+    // Beklerken vazgeçildi ya da yenisi başladı.
+    if (ayarlar.surenGiris?['kimlik'] != kimlik || giris.kimlik != kimlik) {
+      return GirisYoklama.bilinmiyor;
+    }
+    final baskasi =
+        r['var'] != true ||
+        r['ajan'] != k['ajan'] ||
+        // Eski köprü kimlik bilmez: bu açılışta başlatılan ve adresi
+        // değişmemiş olan bizimdir (adres her girişte ayrıdır).
+        (r.containsKey('kimlik')
+            ? r['kimlik'] != kimlik
+            : _girisBuSurecte != kimlik ||
+                  giris.url != null && r['url'] != giris.url);
+    if (baskasi || r['calisiyor'] != true) ayarlar.surenGiris = null;
+    if (baskasi) {
+      if (giris.calisiyor) {
+        giris.basarisiz(tx('Giriş yarıda kesildi. Yeniden dene.'));
+      }
+      return GirisYoklama.yok;
+    }
+    giris.yukle(r, sunucu: sunucu, kimlik: kimlik);
+    return giris.calisiyor ? GirisYoklama.suruyor : GirisYoklama.yok;
+  }
+
+  /// Tarayıcıdan dönünce bağlantı birkaç saniyede toparlanır.
+  Future<bool> _girisBaglantisi() async {
+    for (var i = 0; i < 60 && baglanti != BaglantiDurumu.bagli; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    return baglanti == BaglantiDurumu.bagli;
   }
 
   /// Sunucuya ajan kurulumunu başlatır; ilerleme [sunucuKurulum]'a gelir.
@@ -1701,17 +1813,45 @@ class Calisma extends ChangeNotifier {
     }
   }
 
-  Future<void> girisKodGonder(String kod) async {
+  /// Tarayıcının verdiği kodu köprüye verir. Ulaşmadıysa nedeni döner; giriş
+  /// ve kod yerinde kalır, yeniden gönderilebilir.
+  Future<String?> girisKodGonder(String kod) async {
+    final kimlik = giris.kimlik;
+    final bagli = await _girisBaglantisi();
+    // Vazgeçildi ya da yenisi başladı: kod onun değil.
+    if (giris.kimlik != kimlik) return null;
+    final k = ayarlar.surenGiris;
+    if (k == null || k['kimlik'] != kimlik) {
+      if (giris.calisiyor) {
+        giris.basarisiz(tx('Giriş yarıda kesildi. Yeniden dene.'));
+      }
+      return null;
+    }
+    // Bu arada başka makineye geçildi: kod oraya gitmesin.
+    if (k['makine'] != etkinMakine) {
+      return tx('Başka makineye geçildi; girişin makinesine dönüp gönder.');
+    }
+    if (!bagli) return tx('Bağlantı yok; kod gönderilemedi. Yeniden gönder.');
     try {
-      await istemci.iste('giris_kod', {'kod': kod});
+      await istemci.iste('giris_kod', {'kod': kod, 'kimlik': ?kimlik});
+      return null;
     } catch (e) {
-      giris.basarisiz('$e');
+      if (giris.kimlik != kimlik) return null;
+      if (e is KopruHatasi && e.ulasmadi) {
+        return tx('Bağlantı koptu; kod gönderilemedi. Yeniden gönder.');
+      }
+      if (await girisiYokla() != GirisYoklama.yok) return '$e';
+      if (giris.calisiyor) giris.basarisiz('$e');
+      return null;
     }
   }
 
   Future<void> girisIptalEt() async {
+    final kimlik = giris.kimlik;
+    ayarlar.surenGiris = null;
+    giris.birak(); // bekleyen kod da gitmesin
     try {
-      await istemci.iste('giris_iptal');
+      await istemci.iste('giris_iptal', {'kimlik': ?kimlik});
     } catch (_) {}
   }
 
