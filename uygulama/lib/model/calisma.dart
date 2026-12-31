@@ -14,6 +14,7 @@ import 'yanki_secimi.dart';
 import '../servis/kurulum_sunucusu.dart';
 import '../servis/paylasim.dart';
 import '../servis/sohbet_onbellegi.dart';
+import '../servis/tailnet.dart';
 import '../servis/termux.dart';
 import '../servis/yerel_dosya.dart';
 import 'kurulum.dart';
@@ -231,7 +232,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.74.1';
+  static const gerekenKopruSurumu = '0.75.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -521,14 +522,14 @@ class Calisma extends ChangeNotifier {
     final ts = p['ts_adres'] as String?;
     if (ts != null) {
       final port = (p['ts_port'] as num?)?.toInt() ?? 8765;
-      if (await _ulasiliyor(ts, port)) {
-        return (host: ts, port: port, token: token);
+      if (await _tsYolu(ts, port) case final y?) {
+        return (host: y.host, port: y.port, token: token);
       }
       if (p['sunucu'] == null) {
         throw KopruHatasi(
           tx(
-            "{ad} makinesine Tailscale'den ulaşılamadı: Tailscale bu telefonda "
-            've makinede açık mı?',
+            "{ad} makinesine Tailscale'den ulaşılamadı: bu cihazda Tailscale'e "
+            'girilmiş mi, makine açık mı?',
             {'ad': p['ad']},
           ),
         );
@@ -536,6 +537,40 @@ class Calisma extends ChangeNotifier {
     }
     final port = await _tunelAc(p, buyuk: buyuk);
     return (host: '127.0.0.1', port: port, token: token);
+  }
+
+  /// Tailscale'deki bir köprüye giden yol: Termux köprüsünün kendi
+  /// Tailscale'inin açtığı yerel kapı, girilmemişse doğrudan (cihazda Tailscale
+  /// VPN olarak açıktır). İkisi de yoksa null.
+  Future<({String host, int port})?> _tsYolu(String adres, int port) async {
+    Future<({String host, int port})?> dogrudan() async =>
+        await _ulasiliyor(adres, port) ? (host: adres, port: port) : null;
+    if (!Platform.isAndroid && !tsIcDene) return dogrudan();
+    try {
+      final r = await yereldeIste('ts_ic_kapi', {'adres': adres, 'port': port});
+      final kapi = (r['port'] as num).toInt();
+      if (await _ulasiliyor('127.0.0.1', kapi, sure: 20)) {
+        return (host: '127.0.0.1', port: kapi);
+      }
+    } catch (_) {} // köprünün Tailscale'ine girilmemiş ya da makine kapalı
+    return dogrudan();
+  }
+
+  /// Testler Android'deki yolu masaüstünde dener.
+  @visibleForTesting
+  static bool tsIcDene = false;
+
+  /// Bu cihazın köprüsünün kendi Tailscale'i: {kurulu, bagli, suruyor, yuzde,
+  /// url, hata, ad}. Köprü bunu yapamıyorsa (PC) null. Çıkılamazsa hata verir.
+  Future<Map<String, dynamic>?> tsIc([String op = 'durum']) async {
+    try {
+      return await yereldeIste('ts_ic_$op', {
+        if (op == 'gir') 'ad': (await _cihazTanitimi())['ad'],
+      });
+    } catch (_) {
+      if (op == 'cik') rethrow;
+      return null;
+    }
   }
 
   /// [buyuk]: çok veri taşıyan işlerin (dosya, telefonun adb'si) ayrı tüneli.
@@ -613,11 +648,11 @@ class Calisma extends ChangeNotifier {
     Map<String, dynamic> p,
   ) => _profilYolu(p);
 
-  static Future<bool> _ulasiliyor(String host, int port) async {
+  static Future<bool> _ulasiliyor(String host, int port, {int sure = 4}) async {
     final h = HttpClient()..connectionTimeout = const Duration(seconds: 4);
     try {
       final istek = await h.get(host, port, '/saglik');
-      final yanit = await istek.close().timeout(const Duration(seconds: 4));
+      final yanit = await istek.close().timeout(Duration(seconds: sure));
       final govde = await utf8.decodeStream(yanit);
       return yanit.statusCode == 200 && govde.startsWith('atolye');
     } catch (_) {
@@ -656,21 +691,19 @@ class Calisma extends ChangeNotifier {
       }
       if (kod == 111 || kod == 61 || m.contains('refused')) {
         return tx(
-          "{a} makinesine ulaşılıyor ama köprü Tailscale adresinde "
-          "dinlemiyor. O makinede Atölye açık mı? Ayarlar › Tailscale'de "
-          "\"Tailscale'den bağlanmaya izin ver\" açık olmalı.",
+          "{a} makinesine ulaşılıyor ama Atölye yanıt vermiyor. O makinede "
+          "Atölye'yi aç ve güncelle.",
           {'a': host.split('.').first},
         );
       }
       if (m.contains('lookup') || m.contains('host')) {
-        return tx(
-          "{a} adı çözülemedi: telefonda Tailscale açık mı, MagicDNS açık mı?",
-          {'a': host},
-        );
+        return tx("{a} adı bulunamadı: bu cihazda Tailscale'e girilmiş mi?", {
+          'a': host,
+        });
       }
       return tx(
-        "{a} makinesine ulaşılamadı: telefonda Tailscale açık mı, makine "
-        "açık mı?",
+        "{a} makinesine ulaşılamadı: bu cihazda Tailscale'e girilmiş mi, "
+        "makine açık mı?",
         {'a': host.split('.').first},
       );
     } catch (_) {
@@ -717,12 +750,12 @@ class Calisma extends ChangeNotifier {
         tx("Makinenin Tailscale adı alınamadı (MagicDNS açık mı?)"),
       );
     }
-    if (!await _ulasiliyor(adres, (r['port'] as num).toInt())) {
+    if (await _tsYolu(adres, (r['port'] as num).toInt()) == null) {
       throw KopruHatasi(
         await tsUlasimNedeni(adres, (r['port'] as num).toInt()) ??
             tx(
               "Köprü Tailscale'de dinliyor ama bu telefondan ulaşılamadı: "
-              "telefonda Tailscale açık mı?",
+              "bu cihazda Tailscale'e girilmiş mi?",
             ),
       );
     }
@@ -811,6 +844,14 @@ class Calisma extends ChangeNotifier {
   /// Tailscale ağındaki bilgisayarlar: Tailscale'i olan bir köprüden (etkin
   /// makine ya da arka plandakiler) okunur; telefonda Tailscale'in komutu yok.
   Future<List<Map<String, dynamic>>> tailscaleMakineleri() async {
+    // Bu cihaz kendisi girdiyse onun ağı: başka makine ayrı hesapta olabilir.
+    if ((Platform.isAndroid || tsIcDene) && (await tsIc())?['bagli'] == true) {
+      final r = await yereldeIste('tailscale_makineler');
+      return [
+        for (final x in (r['makineler'] as List? ?? const []))
+          (x as Map).cast<String, dynamic>(),
+      ];
+    }
     final adaylar = [
       if (yetenek('ts_dogrudan')) istemci,
       for (final m in arkaMakineler.values)
@@ -828,6 +869,15 @@ class Calisma extends ChangeNotifier {
         son = e;
       }
     }
+    if (profil != null) {
+      try {
+        final r = await yereldeIste('tailscale_makineler');
+        return [
+          for (final x in (r['makineler'] as List? ?? const []))
+            (x as Map).cast<String, dynamic>(),
+        ];
+      } catch (_) {}
+    }
     throw KopruHatasi(
       son == null
           ? tx("Tailscale'i olan bir makineye bağlı değilsin; adresi elle yaz.")
@@ -838,18 +888,76 @@ class Calisma extends ChangeNotifier {
   /// Tailscale'deki bir makinenin köprüsüne SSH'sız profil: köprüden anahtar
   /// istenir (yalnız aynı Tailscale hesabındaki cihaza verilir), profil
   /// kaydedilip ona geçilir. Aynı köprünün profili varsa ona eklenir.
-  Future<void> tailscaleProfilEkle(String adres, {int port = 8765}) async {
+  /// [vazgecildi] true dönerse hiçbir şey kaydedilmez.
+  Future<void> tailscaleProfilEkle(
+    String adres, {
+    int port = 8765,
+    bool Function()? vazgecildi,
+  }) async {
     adres = adres.trim().replaceAll(RegExp(r'\.$'), '');
     Map<String, dynamic> r;
-    final y = KopruIstemci(port: port, token: '', host: adres);
+    final istenen = adres;
+    var yol = await _tsYolu(adres, port);
+    if (yol?.host != '127.0.0.1' && (await tsIc())?['bagli'] == true) {
+      throw KopruHatasi(
+        tx(
+          "{a} makinesindeki Atölye'ye ulaşılamadı. O makinede Atölye açık ve "
+          'güncel olmalı.',
+          {'a': istenen.split('.').first},
+        ),
+      );
+    }
+    if (yol == null) {
+      // Ad bu cihazda çözülmüyor olabilir: Tailscale'in ad sunucusundan.
+      adres = await Tailnet.yol(adres);
+      if (adres != istenen) yol = await _tsYolu(adres, port);
+    }
+    // Anahtar yalnız Tailscale üzerinden istenir: cihaz ağda değilken o adla
+    // yanıt veren, bağlı olunan Wi-Fi'daki başka biri olabilir.
+    // Bu yüzden ada değil, çözüldüğü Tailscale IP'sine gidilir (VPN'in yolu).
+    String? ip;
+    if (yol?.host != '127.0.0.1') {
+      ip = await Tailnet.vpn() ? await Tailnet.ipsi(adres) : null;
+      if (ip == null) {
+        throw KopruHatasi(
+          await _tailnetNedeni(istenen) ??
+              tx("{a} bu cihazın Tailscale ağında bulunamadı.", {'a': istenen}),
+        );
+      }
+    }
+    if (vazgecildi?.call() ?? false) return;
+    final y = KopruIstemci(
+      port: yol?.port ?? port,
+      token: '',
+      host: ip ?? yol!.host,
+    );
     try {
-      r = await y.eslesTailscale(await _cihazTanitimi());
+      if (yol?.host == '127.0.0.1') {
+        // Köprünün Tailscale'i: anahtarı köprü ister, yerel kapıdan verilmez.
+        r = await yereldeIste('ts_ic_esles', {
+          'adres': adres,
+          'port': port,
+          'cihaz': await _cihazTanitimi(),
+        });
+        if (r['token'] is! String) {
+          throw KopruHatasi(tx('Köprü eşleşmeyi tanımadı: köprüyü güncelle.'));
+        }
+      } else {
+        final e = await y.eslesTailscale(await _cihazTanitimi(), vazgecildi);
+        if (e == null) return;
+        r = e;
+      }
     } on KopruHatasi catch (e) {
       if (e.ayrinti?['ulasilamadi'] != true) rethrow;
-      throw KopruHatasi(await tsUlasimNedeni(adres, port) ?? e.mesaj);
+      throw KopruHatasi(
+        await _tailnetNedeni(istenen) ??
+            await tsUlasimNedeni(adres, port) ??
+            e.mesaj,
+      );
     } finally {
       await y.kapat();
     }
+    if (vazgecildi?.call() ?? false) return;
     final token = r['token'] as String;
     final varolan = ayarlar.kopruProfilleri
         .where((x) => x['token'] == token)
@@ -876,6 +984,23 @@ class Calisma extends ChangeNotifier {
     };
     ayarlar.kopruProfilleri = [...ayarlar.kopruProfilleri, p];
     await profilSec(p['id'] as String);
+  }
+
+  /// Bu cihazın Tailscale'inden kaynaklanan neden: bağlı değil ya da makine
+  /// bu ağda yok (iki cihaz ayrı hesaplarla girmiş).
+  static Future<String?> _tailnetNedeni(String adres) async {
+    final d = await Tailnet.durum();
+    if (d.ad == null && d.ip == null) {
+      return tx("Bu cihazda Tailscale'e girilmemiş. Girip yeniden dene.");
+    }
+    if (!adres.endsWith('.ts.net') || await Tailnet.agdaVar(adres) != false) {
+      return null;
+    }
+    return tx(
+      "{a} bu cihazın Tailscale ağında yok (bu cihaz: {b}). Adı doğruysa iki "
+      "cihaz ayrı Tailscale hesabıyla girmiştir; Tailscale'de aynı hesapla gir.",
+      {'a': adres, 'b': d.ad ?? d.ip},
+    );
   }
 
   void _durumuSifirla() {

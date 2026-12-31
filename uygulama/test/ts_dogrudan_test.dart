@@ -3,8 +3,44 @@ import 'dart:io';
 import 'package:atolye/model/calisma.dart';
 import 'package:atolye/servis/ayarlar.dart';
 import 'package:atolye/servis/kopru_istemci.dart';
+import 'package:atolye/servis/tailnet.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// Köprü yerine geçen: yerel kapı bu cihazdaki sahte makineye çıkar.
+class _Kapili extends Calisma {
+  _Kapili(super.ayarlar, this.kapi);
+  final int? kapi;
+  bool bagli = true;
+  String? secilen;
+  Map<String, dynamic>? eslenen;
+
+  @override
+  Future<Map<String, dynamic>> yereldeIste(
+    String op, [
+    Map<String, dynamic> arg = const {},
+  ]) async => switch (op) {
+    'ts_ic_kapi' when kapi != null && arg['adres'] == 'ofis.tail1.ts.net' => {
+      'port': kapi,
+    },
+    'ts_ic_esles' => () {
+      eslenen = arg;
+      return {'token': 'yeni', 'makine': 'ofis', 'port': 8765};
+    }(),
+    'ts_ic_durum' => {'bagli': bagli},
+    'tailscale_makineler' => {
+      'makineler': [
+        {'ad': 'ofis', 'adres': 'ofis.tail1.ts.net'},
+      ],
+    },
+    'cihaz_anahtarlari' => {'ad': 'Tablet', 'ssh': const []},
+    _ => throw KopruHatasi('yok'),
+  };
+
+  // Gerçek profilSec bu makinenin köprüsüne dokunur.
+  @override
+  Future<void> profilSec(String? id) async => secilen = id;
+}
 
 /// Tailscale'den doğrudan profil: SSH sunucusu olmadan köprünün adresine
 /// gidilir. baslat() çağrılmaz: masaüstünde bu makinenin gerçek köprüsünü
@@ -174,5 +210,99 @@ void main() {
       c.hedefleriKapat();
     },
     skip: port == null ? 'deneme köprüsü yok' : false,
+  );
+
+  test(
+    "VPN yokken köprünün Tailscale'i üzerinden eşleşir ve bağlanır",
+    () async {
+      final makine = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final gelen = <String>[];
+      makine.listen((q) async {
+        if (q.uri.path == '/saglik') {
+          q.response.write('atolye 9.9.9');
+          await q.response.close();
+          return;
+        }
+        gelen.add(q.uri.path); // anahtar yerel kapıdan istenmez
+      });
+      addTearDown(() => makine.close(force: true));
+      Calisma.tsIcDene = true;
+      addTearDown(() => Calisma.tsIcDene = false);
+      SharedPreferences.setMockInitialValues({});
+      final c = _Kapili(await Ayarlar.yukle(), makine.port);
+      await c.tailscaleProfilEkle('ofis.tail1.ts.net');
+      expect(gelen, isEmpty);
+      expect((c.eslenen!['cihaz'] as Map)['ad'], 'Tablet');
+      final p = c.ayarlar.kopruProfilleri.single;
+      expect((p['ts_adres'], p['ts_port']), ('ofis.tail1.ts.net', 8765));
+      expect(c.secilen, p['id']);
+      final y = await c.profilYoluBul(p);
+      expect((y.host, y.port, y.token), ('127.0.0.1', makine.port, 'yeni'));
+
+      // makinede Atölye kapalı: ne yapılacağı söylenir, bir şey kaydedilmez
+      final k = _Kapili(await Ayarlar.yukle(), null);
+      k.ayarlar.kopruProfilleri = [];
+      await expectLater(
+        k.tailscaleProfilEkle('ofis.tail1.ts.net'),
+        throwsA(
+          isA<KopruHatasi>().having((e) => '$e', '', contains('Atölye açık')),
+        ),
+      );
+      expect(k.ayarlar.kopruProfilleri, isEmpty);
+    },
+  );
+
+  test(
+    'cihaz ağda değilken anahtar istenmez; liste kendi hesabından',
+    () async {
+      // Bağlı olunan Wi-Fi'da o adla yanıt veren başka biri
+      final sahte = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final gelen = <String>[];
+      sahte.listen((q) async {
+        gelen.add(q.uri.path);
+        q.response.write('atolye 9.9.9');
+        await q.response.close();
+      });
+      addTearDown(() => sahte.close(force: true));
+      final durum = Tailnet.durum;
+      Tailnet.durum = () async => (ip: null, ad: null);
+      addTearDown(() => Tailnet.durum = durum);
+      Calisma.tsIcDene = true;
+      addTearDown(() => Calisma.tsIcDene = false);
+      SharedPreferences.setMockInitialValues({});
+      final c = _Kapili(await Ayarlar.yukle(), null)..bagli = false;
+      await expectLater(
+        c.tailscaleProfilEkle('localhost', port: sahte.port),
+        throwsA(
+          isA<KopruHatasi>().having((e) => '$e', '', contains('girilmemiş')),
+        ),
+      );
+      expect(gelen.where((x) => x != '/saglik'), isEmpty);
+      expect(c.ayarlar.kopruProfilleri, isEmpty);
+      // Cihaz ağda görünse de ad ağın dışına çıkıyorsa yine istenmez.
+      Tailnet.durum = () async => (ip: '100.99.1.2', ad: 'tab.tail1.ts.net');
+      final vpn = Tailnet.vpn;
+      addTearDown(() => Tailnet.vpn = vpn);
+      for (final acik in [false, true]) {
+        Tailnet.vpn = () async => acik;
+        await expectLater(
+          c.tailscaleProfilEkle('localhost', port: sahte.port),
+          throwsA(
+            isA<KopruHatasi>().having((e) => '$e', '', contains('bulunamadı')),
+          ),
+        );
+      }
+      expect(await Tailnet.ipsi('100.99.1.2'), '100.99.1.2');
+      expect(await Tailnet.ipsi('localhost'), isNull);
+      // Köprünün Tailscale'i bağlıyken başka yoldan da denenmez.
+      c.bagli = true;
+      await expectLater(
+        c.tailscaleProfilEkle('localhost', port: sahte.port),
+        throwsA(isA<KopruHatasi>()),
+      );
+      expect(gelen.where((x) => x != '/saglik'), isEmpty);
+      expect(c.ayarlar.kopruProfilleri, isEmpty);
+      expect((await c.tailscaleMakineleri()).single['ad'], 'ofis');
+    },
   );
 }

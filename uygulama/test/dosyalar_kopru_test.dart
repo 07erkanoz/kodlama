@@ -49,6 +49,14 @@ void main() {
       }
     }
 
+    // Aynı ad, bir süre soldaki aktarımlarda da yazar.
+    Finder listede(String ad) => find.byElementPredicate((e) {
+      final w = e.widget;
+      return w is Text &&
+          w.data == ad &&
+          e.findAncestorWidgetOfExactType<AktarimSatiri>() == null;
+    }, description: 'listede "$ad"');
+
     Future<void> gorun(Finder f) => bekle(() => f.evaluate().isNotEmpty, '$f');
 
     // Bilgisayardaki dosyalar
@@ -179,22 +187,21 @@ void main() {
     await t.pump(const Duration(milliseconds: 500));
 
     // Taşı
-    await gorun(find.text('video.bin'));
-    await t.longPress(find.text('video.bin'));
+    await gorun(listede('video.bin'));
+    await t.longPress(listede('video.bin'));
     await t.pump();
     await t.tap(find.text('Taşı'));
     await t.pump();
-    // Aynı ad soldaki aktarımlarda da yazıyor.
-    await t.tap(find.text('Klasör').last);
+    await t.tap(listede('Klasör').last);
     await gorun(find.text('alt'));
     await t.tap(find.text('Buraya taşı'));
-    await gorun(find.text('video.bin'));
+    await gorun(listede('video.bin'));
     expect(File('${resimler.path}/Klasör/video.bin').existsSync(), isTrue);
     expect(File('${resimler.path}/video.bin').existsSync(), isFalse);
 
     // Sil ve geri al
     await t.pump(const Duration(seconds: 1));
-    await t.longPress(find.text('video.bin'));
+    await t.longPress(listede('video.bin'));
     await t.pump();
     await t.tap(find.text('Sil'));
     await bekle(
@@ -208,7 +215,7 @@ void main() {
       () => File('${resimler.path}/Klasör/video.bin').existsSync(),
       'geri alma',
     );
-    await gorun(find.text('video.bin'));
+    await gorun(listede('video.bin'));
 
     await t.pumpWidget(const SizedBox());
     c.dispose();

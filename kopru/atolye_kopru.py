@@ -33,6 +33,7 @@ import heapq
 import hmac
 import ipaddress
 import itertools
+import inspect
 import io
 import json
 import mimetypes
@@ -53,10 +54,12 @@ import signal
 import sys
 import time
 import types
+import unicodedata
 import urllib.parse
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 
 from websockets.asyncio.server import ServerConnection, serve
@@ -69,7 +72,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.74.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.75.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "proje_guveni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu", "dosyalar", "kota_surdur"]
@@ -80,6 +83,9 @@ METIN_SINIRI = 512 * 1024
 TERMUX = "com.termux" in os.environ.get("PREFIX", "")
 if TERMUX:  # telefonun köprüsüne yalnız kendi Atölye'si bağlanır
     YETENEKLER.remove("cihaz_anahtari")
+TS_IC = TERMUX or os.environ.get("ATOLYE_TS_IC") == "1"  # Tailscale'i köprünün kendisi çalıştırır (IcTailscale)
+if TS_IC:
+    YETENEKLER.append("ts_ic")
 REHBER = Path(__file__).with_name("termux_rehberi.md")
 # Asistan oturumlarının klasörü: bir projeye bağlı değil, proje listesinde görünmez.
 ASISTAN_KLASORU = KOK / ".atolye" / "asistan"
@@ -6420,10 +6426,14 @@ async def ts_yokla(s: dict, sure: float = 2.5) -> bool:
     ok = False
     if h:
         try:
-            _, w = await asyncio.wait_for(asyncio.open_connection(h, int(s.get("tailscale_port") or 22)), sure)
+            port = int(s.get("tailscale_port") or 22)
+            if a := IcTailscale.agdaki(h):  # ilk bağlantı aktarma sunucusundan kurulabilir: daha uzun beklenir
+                _, w = await asyncio.wait_for(IcTailscale.bagla(a, port), 2 * sure)
+            else:
+                _, w = await asyncio.wait_for(asyncio.open_connection(h, port), sure)
             w.close()
             ok = True
-        except (OSError, asyncio.TimeoutError, ValueError):
+        except (OSError, asyncio.TimeoutError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
             ok = False
     TS_YOL[s.get("ad")] = ok
     return ok
@@ -6439,6 +6449,8 @@ def _atlama_secenegi(s: dict) -> list[str]:
     (-J komut satırındaki -o seçeneklerini aradaki makineye geçirmez)."""
     a = s.get("_atlama")
     if not a:
+        if h := IcTailscale.agdaki(str(s.get("host") or "")):  # VPN yok: köprünün Tailscale'inden
+            return ["-o", "ProxyCommand=" + shlex.join([*ts_komut(), "nc", h, str(s.get("port") or 22)]).replace("%", "%%")]
         return []
     a = etkin(a)  # aradaki makineye de Tailscale'den gidilebilir
     ara = ["ssh", *_atlama_secenegi(a), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new",
@@ -7618,7 +7630,7 @@ def yerel_kimlik_yardimcisi_kur():
 
 SUNUCU_AJANLARI = ("claude", "codex", "agy", "opencode")
 
-# Sunucu kurulumunun (ajan ya da Tailscale) en uzun süresi, saniye; aşılınca süreç kapatılır.
+# Kurulum (ajan ya da Tailscale) bu kadar saniye hiç çıktı vermezse kapatılır.
 SUNUCU_KUR_SURE = 20 * 60
 
 SUNUCU_KUR_BETIK = r"""
@@ -7640,6 +7652,60 @@ case "$(uname -s)-$(uname -m)" in
 esac
 mkdir -p "$HOME/.local/bin"
 hata=0
+# Hat ölünce curl sonsuza dek bekler: yarım dakika veri gelmezse bırakıp yeniden dener. Resmi kurulum betiklerinin
+# kendi curl'leri de bu ayarı okur; kullanıcının curl ayarı (vekil gibi) korunur.
+curl_ayarla() {
+  local c
+  # Geçici dosyaların hepsi burada (TMPDIR): iptalde de silinir; zorla kapatılandan kalan sonraki kurulumda.
+  find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'atolye-kur.*' -user "$(id -u)" -mmin +120 -exec rm -rf {} + 2>/dev/null || true
+  CURL_HOME_YENI="$(mktemp -d "${TMPDIR:-/tmp}/atolye-kur.XXXXXX")" && mkdir "$CURL_HOME_YENI/tmp" \
+    || { echo "! geçici klasör açılamadı (disk dolu olabilir)"; exit 1; }
+  trap 'rm -rf "$CURL_HOME_YENI"' EXIT
+  for c in "${CURL_HOME:-}/.curlrc" "${XDG_CONFIG_HOME:-$HOME/.config}/curlrc" "$HOME/.curlrc"; do
+    if [ -f "$c" ]; then cat "$c"; echo; break; fi
+  done > "$CURL_HOME_YENI/.curlrc"
+  printf '%s\n' 'connect-timeout = 20' 'speed-limit = 1000' 'speed-time = 30' 'retry = 3' 'retry-delay = 2' >> "$CURL_HOME_YENI/.curlrc"
+  export CURL_HOME="$CURL_HOME_YENI" TMPDIR="$CURL_HOME_YENI/tmp" npm_config_fetch_timeout=60000 npm_config_fetch_retries=3
+}
+curl_ayarla
+torunlar() {
+  local c
+  echo "$1"
+  for c in $(grep -ls "^PPid:[[:space:]]*$1\$" /proc/[0-9]*/status 2>/dev/null | cut -d/ -f3); do torunlar "$c"; done
+}
+inen_kb() { du -skc "$@" 2>/dev/null | tail -1 | cut -f1; }
+oldur() {
+  local x
+  kill -STOP "$1" 2>/dev/null
+  for x in $(torunlar "$1"); do kill -9 "$x" 2>/dev/null; done
+}
+# takilmadan SANİYE "KLASÖRLER" KOMUT…: komut o süre ne veri alır ne klasörlerine yazarsa kapatılıp bir kez daha denenir;
+# inen miktar arada yazılır (ekran donmuş görünmesin). Boş satır bağlantı yoklamasıdır (köprü atlar): SSH koptuysa ya da
+# iptal edildiyse yazılamaz, kurulum geride sürmez.
+koptu=0; trap 'koptu=1' PIPE
+takilmadan() {
+  local sure="$1" izle="$TMPDIR $2" pid deneme iz eski_iz sessiz bas kb yazilan x kod; shift 2
+  command -v ss >/dev/null 2>&1 || sure=$((sure * 5))
+  for deneme in 1 2; do
+    "$@" </dev/null & pid=$!
+    sessiz=0; eski_iz=""; bas="$(inen_kb $izle)"; bas="${bas:-0}"; yazilan=0
+    while kill -0 "$pid" 2>/dev/null; do
+      sleep "${ATOLYE_BEKCI:-3}"
+      kb="$(inen_kb $izle)"; kb="${kb:-0}"
+      x="$(torunlar "$pid" | tr '\n' '|')"
+      iz="$kb $(ss -tinpOH 2>/dev/null | grep -E "pid=(${x%|})," | grep -o 'bytes_received:[0-9]*' | tr '\n' ' ')"
+      if [ "$iz" = "$eski_iz" ]; then sessiz=$((sessiz + 3)); else sessiz=0; eski_iz="$iz"; fi
+      if [ $(((kb - bas) / 1024)) -ge $((yazilan + 10)) ]; then yazilan=$(((kb - bas) / 1024)); echo "↓ $yazilan MB"; fi
+      echo 2>/dev/null || koptu=1
+      if [ $koptu = 1 ]; then oldur "$pid"; exit 1; fi
+      if [ "$sessiz" -ge "$sure" ]; then oldur "$pid"; break; fi
+    done
+    wait "$pid" 2>/dev/null; kod=$?
+    [ $kod = 0 ] && return 0
+    [ $deneme = 1 ] && echo "↻ indirme takıldı ya da yarım kaldı, yeniden deneniyor"
+  done
+  return $kod
+}
 # Root gereken adım: root'uz, parolasız sudo ya da uygulamada sorulan parola (ATOLYE_P; kurulum betiklerine geçmez).
 P="${ATOLYE_P:-}"; unset ATOLYE_P
 kok() {
@@ -7658,7 +7724,8 @@ paketle_guncelle() {
     case "$1" in claude) npmad=@anthropic-ai/claude-code ;; codex) npmad=@openai/codex ;; opencode) npmad=opencode-ai ;; *) return 2 ;; esac
     command -v npm >/dev/null 2>&1 || return 2
     adim "$1 güncelleniyor (npm)"
-    if [ -w "$(npm root -g)" ]; then npm install -g "$npmad@latest" --no-fund --no-audit
+    if [ -w "$(npm root -g)" ]; then
+      takilmadan 300 "$(npm config get cache 2>/dev/null)/_cacache/tmp" npm install -g "$npmad@latest" --no-fund --no-audit
     else kok npm install -g "$npmad@latest" --no-fund --no-audit; fi
     return $? ;;
   esac
@@ -7681,6 +7748,8 @@ paketle_guncelle() {
   fi
   return 2
 }
+# Betik önce dosyaya iner: yarıda kesilip yeniden denenen indirme bash'e yarım satır vermesin.
+resmi() { local adres="$1"; shift; curl -fsSL -o "$TMPDIR/kur.sh" "$adres" && bash "$TMPDIR/kur.sh" "$@"; }
 for ajan in $ATOLYE_AJANLAR; do
   paketle_guncelle "$ajan" </dev/null; sonuc=$?
   if [ $sonuc = 0 ]; then hash -r; tamam "$ajan $("$ajan" --version 2>/dev/null </dev/null | head -1)"; continue; fi
@@ -7688,13 +7757,13 @@ for ajan in $ATOLYE_AJANLAR; do
   case "$ajan" in
     claude)
       adim "Claude Code kuruluyor (resmi kurulum)"
-      if curl -fsSL https://claude.ai/install.sh | bash && command -v claude >/dev/null 2>&1; then
+      if takilmadan 120 "$HOME/.claude/downloads $HOME/.cache/claude $HOME/.local/share/claude" resmi https://claude.ai/install.sh && command -v claude >/dev/null 2>&1; then
         tamam "Claude Code $(claude --version 2>/dev/null | head -1)"
       else uyar "Claude Code kurulamadı"; hata=1; fi ;;
     codex)
       adim "Codex kuruluyor (GitHub sürümü, $mimari)"
       t="$(mktemp -d)"; ad="codex-$mimari-unknown-linux-musl"
-      if curl -fsSL -o "$t/codex.tgz" "https://github.com/openai/codex/releases/latest/download/$ad.tar.gz" \
+      if takilmadan 120 "" curl -fsSL -o "$t/codex.tgz" "https://github.com/openai/codex/releases/latest/download/$ad.tar.gz" \
          && tar xzf "$t/codex.tgz" -C "$t" && [ -f "$t/$ad" ] \
          && install -m 755 "$t/$ad" "$HOME/.local/bin/codex.yeni" \
          && mv -f "$HOME/.local/bin/codex.yeni" "$HOME/.local/bin/codex"; then
@@ -7703,12 +7772,12 @@ for ajan in $ATOLYE_AJANLAR; do
       rm -rf "$t" ;;
     agy)
       adim "Antigravity kuruluyor (resmi kurulum)"
-      if curl -fsSL https://antigravity.google/cli/install.sh | bash && [ -x "$HOME/.local/bin/agy" ]; then
+      if takilmadan 120 "$HOME/.local" resmi https://antigravity.google/cli/install.sh && [ -x "$HOME/.local/bin/agy" ]; then
         tamam "Antigravity $("$HOME/.local/bin/agy" --version 2>/dev/null | head -1)"
       else uyar "Antigravity kurulamadı"; hata=1; fi ;;
     opencode)
       adim "OpenCode kuruluyor (resmi kurulum)"
-      if curl -fsSL https://opencode.ai/install | bash -s -- --no-modify-path \
+      if takilmadan 120 "$HOME/.opencode" resmi https://opencode.ai/install --no-modify-path \
          && [ -x "$HOME/.opencode/bin/opencode" ] && ln -sf "$HOME/.opencode/bin/opencode" "$HOME/.local/bin/opencode"; then
         tamam "OpenCode $("$HOME/.local/bin/opencode" --version 2>/dev/null | head -1)"
       else uyar "OpenCode kurulamadı"; hata=1; fi ;;
@@ -8403,11 +8472,12 @@ async def port_acik(port: int) -> bool:
 
 # ---------------------------------------------------------------- Tailscale'den doğrudan bağlantı
 #
-# Köprü, ayarı açıksa (EV/ts_dinle) kendi Tailscale adresinde de dinler: telefon SSH tüneli kurmadan
+# Köprü, kapatılmadıysa kendi Tailscale adresinde de dinler: telefon SSH tüneli kurmadan
 # ws://<makine>.<tailnet>.ts.net:PORT ile bağlanır. Tailnet'ten gelen her bağlantının sahibi `tailscale whois`
 # ile sorulur; yalnız bu makineyle aynı Tailscale hesabının (etiketsiz) cihazları kabul edilir. Anahtarı
 # olmayan cihaz "ts_esles" ile anahtarı alır (kendi telefonun); başka hesabın cihazı hiçbir şey yapamaz.
-TS_DINLE_DOSYASI = EV / "ts_dinle"
+# Tailscale varsa kendiliğinden açıktır (kullanıcı ayar aramasın); kapatan EV/ts_dinle_kapali ile kapalı tutar.
+TS_KAPALI = EV / "ts_dinle_kapali"
 TS_AGLARI = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 
 
@@ -8419,12 +8489,20 @@ def tailnet_adresi(ip: str | None) -> bool:
     return any(a in ag for ag in TS_AGLARI)
 
 
-async def tailscale_json(*args: str, sure: float = 10) -> dict | None:
+def ts_komut() -> list[str] | None:
+    """tailscale komutu; Termux'ta köprünün kendi çalıştırdığı kopyanınki."""
+    if TS_IC:
+        return [str(IcTailscale.DIZIN / "tailscale"), f"--socket={IcTailscale.SOKET}"] if IcTailscale.kurulu() else None
     yol = shutil.which("tailscale")
-    if not yol:
+    return [yol] if yol else None
+
+
+async def tailscale_json(*args: str, sure: float = 10) -> dict | None:
+    komut = ts_komut()
+    if not komut:
         return None
     # Go'nun bayrak ayrıştırıcısı ilk konumsal argümanda durur: --json alt komuttan hemen sonra
-    kod, out, _ = await calistir([yol, args[0], "--json", *args[1:]], sure=sure)
+    kod, out, _ = await calistir([*komut, args[0], "--json", *args[1:]], sure=sure)
     try:
         return json.loads(out) if kod == 0 else None
     except ValueError:
@@ -8440,11 +8518,346 @@ def tailscale_makineleri(j: dict) -> list[dict]:
                 "ts_ssh": bool(d.get("sshHostKeys"))}
     out = [makine(j.get("Self") or {}, True)]
     for d in (j.get("Peer") or {}).values():
-        if (d.get("OS") or "").lower() in ("android", "ios", "tvos"):
+        if (d.get("OS") or "").lower() in ("android", "ios", "tvos") or \
+                (d.get("DNSName") or "").startswith(IcTailscale.ON_EK):  # telefonun köprüsündeki Tailscale
             continue
         out.append(makine(d, False))
     out[1:] = sorted(out[1:], key=lambda m: (not m["cevrimici"], m["ad"].casefold()))
     return out
+
+
+class IcTailscale:
+    """Termux'ta köprünün kendi Tailscale'i. Telefondaki Tailscale uygulaması cihaz listesini başka uygulamalara
+    vermiyor; resmî paketin rootsuz (userspace) kipi hem listeyi hem bağlantıyı verir, VPN ve ayrı uygulama gerekmez.
+    Android'de çalışması 1.104 ile geldi. Süreç köprüden bağımsız yaşar: köprü güncellenirken bağlantı kopmaz."""
+    DIZIN = EV / "tailscale"
+    SOKET = DIZIN / "s.sock"
+    GIRILDI = DIZIN / "girildi"  # hesaba girilmişti: köprü açılınca yeniden başlatılır
+    ON_EK = "atolye-mobil-"  # bilgisayar listesinde görünmez
+    PAKET = os.environ.get("ATOLYE_TS_PAKET", "https://pkgs.tailscale.com/stable/")
+    acik = False  # şu an bağlı mı (SSH de buradan geçer); durum() ve dongu() tazeler
+    adlar: dict[str, str] = {}  # ağdaki kısa ad → tam ad (telefonda MagicDNS yok)
+
+    def __init__(self):
+        self.is_: asyncio.Task | None = None
+        self.yuzde: int | None = None
+        self.hata: str | None = None
+        self._up: asyncio.subprocess.Process | None = None
+        self._kilit = asyncio.Lock()
+        self._kapilar: dict[tuple[str, int], tuple[asyncio.Server, int]] = {}
+        self._dur = threading.Event()  # süren indirmenin vazgeçme işareti
+
+    @classmethod
+    def kurulu(cls) -> bool:
+        return (cls.DIZIN / "tailscale").exists() and (cls.DIZIN / "tailscaled").exists()
+
+    @classmethod
+    def agdaki(cls, h: str) -> str | None:
+        """Bağlıyken bu ağdaki bir makinenin adresiyse bağlanılacak adı ya da IP'si; değilse None."""
+        h = h.lower().rstrip(".")
+        if not cls.acik:
+            return None
+        return h if h.endswith(".ts.net") or tailnet_adresi(h) else cls.adlar.get(h)
+
+    @classmethod
+    def adlari_al(cls, j: dict):
+        tam = [(d.get("DNSName") or "").rstrip(".").lower() for d in (j.get("Peer") or {}).values()]
+        cls.adlar = {x.split(".")[0]: x for x in tam if x}
+
+    async def durum(self) -> dict:
+        j = await tailscale_json("status", "--peers=false", sure=4) or {}
+        d = j.get("BackendState")
+        IcTailscale.acik = d == "Running"
+        if d == "Running" and not self.GIRILDI.exists():
+            self.GIRILDI.touch()
+        kendi = j.get("Self") or {}
+        suruyor = bool(self.is_ and not self.is_.done())
+        return {"kurulu": self.kurulu(), "durum": d, "bagli": d == "Running", "suruyor": suruyor, "yuzde": self.yuzde,
+                "url": (j.get("AuthURL") or None) if suruyor and d != "Running" else None, "hata": self.hata,
+                "ad": (kendi.get("DNSName") or "").rstrip(".") or None if d == "Running" else None}
+
+    def gir(self, ad: str):
+        """Kurar (yoksa), başlatır ve girişi açar; ilerleme ve giriş adresi durum()'dan okunur."""
+        if self.is_ and not self.is_.done():
+            return
+        self.hata = None
+        self.is_ = asyncio.create_task(self._gir(ad))
+
+    async def _gir(self, ad: str):
+        try:
+            if not self.kurulu():
+                self.yuzde = 0
+                self._dur = threading.Event()
+                await asyncio.to_thread(self._indir, self._dur)
+            self.yuzde = None
+            await self.baslat()
+            ad = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", ad).encode("ascii", "ignore").decode().lower()).strip("-")
+            acilan = asyncio.ensure_future(asyncio.create_subprocess_exec(
+                *ts_komut(), "up", f"--hostname={self.ON_EK}{ad[:40] or 'cihaz'}", "--accept-dns=false", "--timeout=15m",
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE))
+            try:
+                self._up = up = await asyncio.shield(acilan)
+            except asyncio.CancelledError:  # tam açılırken vazgeçildi: geride giriş bekleyen süreç kalmasın
+                acilan.add_done_callback(lambda f: f.cancelled() or f.exception() or f.result().terminate())
+                raise
+            _, err = await up.communicate()
+            if up.returncode != 0:
+                son = (err.decode("utf-8", "replace").strip().splitlines() or ["?"])[-1]
+                raise RuntimeError(_t("Tailscale'e girilemedi: {e}", e=kisa(son, 200)))
+            self.GIRILDI.touch()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self.hata = str(e) or type(e).__name__
+        finally:
+            if self.is_ is asyncio.current_task():  # vazgeçilen, yerine başlayanın durumunu silmesin
+                self.yuzde = self._up = None
+
+    async def iptal(self):
+        self._dur.set()
+        if self._up and self._up.returncode is None:
+            self._up.terminate()
+        if self.is_ and not self.is_.done():
+            self.is_.cancel()
+        self.is_ = self._up = self.hata = self.yuzde = None
+
+    async def cik(self):
+        """Hesaptan çıkar (yanlış hesapla girildiyse); açık kapılar da kapanır."""
+        await self.iptal()
+        if ts_komut():
+            await self.baslat()
+            kod, _, err = await calistir([*ts_komut(), "logout"], sure=20)
+            if kod != 0:
+                raise RuntimeError(_t("Tailscale'den çıkılamadı: {e}", e=kisa(err.strip() or "?", 200)))
+        self.GIRILDI.unlink(missing_ok=True)
+        IcTailscale.acik, IcTailscale.adlar = False, {}
+        for sunucu, _ in self._kapilar.values():
+            sunucu.close()
+        self._kapilar.clear()
+
+    def _indir(self, dur: threading.Event):
+        import tarfile
+        import urllib.request
+        mimari = {"aarch64": "arm64", "arm64": "arm64", "armv7l": "arm", "armv8l": "arm", "x86_64": "amd64",
+                  "i686": "386"}.get(os.uname().machine)
+        if not mimari:
+            raise RuntimeError(_t("Tailscale bu işlemci için yok"))
+
+        def ac(ad: str):
+            return urllib.request.urlopen(urllib.request.Request(self.PAKET + ad, headers={"User-Agent": "Atolye"}), timeout=30)
+        with ac("?mode=json") as y:
+            ad = str(json.load(y)["Tarballs"][mimari])
+        if not re.fullmatch(r"tailscale_[0-9.]+_[a-z0-9]+\.tgz", ad):
+            raise RuntimeError(_t("Tailscale paketi bulunamadı"))
+        with ac(ad + ".sha256") as y:
+            ozet = y.read(200).decode().split()[0].lower()
+        self.DIZIN.mkdir(parents=True, exist_ok=True)
+        self.DIZIN.chmod(0o700)
+        # Vazgeçilip hemen yeniden denenirse eskisi bitene dek ikisi birden yazabilir: dosyalar ayrı.
+        im = secrets.token_hex(4)
+        gecici = self.DIZIN / f"indirilen-{im}"
+        try:
+            h = hashlib.sha256()
+            with ac(ad) as y, open(gecici, "wb") as f:
+                boy, inen = int(y.headers.get("Content-Length") or 0), 0
+                while p := y.read(256 * 1024):
+                    if dur.is_set():
+                        return
+                    f.write(p)
+                    h.update(p)
+                    inen += len(p)
+                    self.yuzde = min(99, inen * 100 // boy) if boy else 0
+            if h.hexdigest() != ozet:
+                raise RuntimeError(_t("Tailscale paketi bozuk indi; yeniden dene."))
+            with tarfile.open(gecici) as t:
+                for u in t:
+                    if u.isfile() and (b := u.name.rsplit("/", 1)[-1]) in ("tailscale", "tailscaled"):
+                        yeni = self.DIZIN / f"{b}-{im}"
+                        with t.extractfile(u) as k, open(yeni, "wb") as f:
+                            shutil.copyfileobj(k, f)
+                        yeni.chmod(0o700)
+                        yeni.replace(self.DIZIN / b)
+            if not self.kurulu():
+                raise RuntimeError(_t("Tailscale paketi bulunamadı"))
+        finally:
+            for x in self.DIZIN.glob(f"*-{im}"):
+                x.unlink(missing_ok=True)
+
+    async def baslat(self):
+        """Süreç yanıt vermiyorsa başlatır. Yarıda vazgeçilse de açılması beklenir: hemen yeniden denenince ikinci
+        süreç açılıp birincinin soketini almasın."""
+        await asyncio.shield(self._baslat())
+
+    async def _baslat(self):
+        async with self._kilit:
+            if await tailscale_json("status", "--peers=false", sure=4) is not None:
+                return
+            self.SOKET.unlink(missing_ok=True)
+            gunluk = self.DIZIN / "gunluk"
+            gunluk.unlink(missing_ok=True)
+            with open(gunluk, "ab") as f:
+                surec = await asyncio.create_subprocess_exec(
+                    str(self.DIZIN / "tailscaled"), "--tun=userspace-networking", f"--statedir={self.DIZIN / 'durum'}",
+                    f"--socket={self.SOKET}", "--no-logs-no-support", stdin=asyncio.subprocess.DEVNULL, stdout=f, stderr=f,
+                    start_new_session=True, cwd=self.DIZIN, env={**os.environ, "HOME": str(self.DIZIN)})
+            for _ in range(60):
+                if await tailscale_json("status", "--peers=false", sure=4) is not None:
+                    return
+                if surec.returncode is not None:
+                    break
+                await asyncio.sleep(0.25)
+            son = (gunluk.read_text("utf-8", "replace").strip().splitlines() or ["?"])[-1]
+            raise RuntimeError(_t("Tailscale başlatılamadı: {e}", e=kisa(son, 200)))
+
+    async def dongu(self):
+        """Hesaba girilmişse süreç açık kalır (Android kapatırsa yeniden açılır)."""
+        while True:
+            try:
+                if self.GIRILDI.exists() and self.kurulu():
+                    await self.baslat()
+                    if (await self.durum())["bagli"] and (j := await tailscale_json("status")):
+                        self.adlari_al(j)
+                    if (g := self.DIZIN / "gunluk").exists() and g.stat().st_size > 1024 * 1024:
+                        os.truncate(g, 0)
+            except Exception:
+                IcTailscale.acik = False
+            await asyncio.sleep(20)
+
+    @staticmethod
+    def _cevir(adres: str, port: int) -> bytes:
+        if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net", adres) and not tailnet_adresi(adres):
+            raise ValueError(_t("Tailscale adresi değil"))
+        return (f"POST /localapi/v0/dial HTTP/1.1\r\nHost: local-tailscaled.sock\r\nUpgrade: ts-dial\r\nConnection: upgrade\r\n"
+                f"Dial-Host: {adres}\r\nDial-Port: {port}\r\nContent-Length: 0\r\n\r\n").encode()
+
+    @classmethod
+    async def bagla(cls, adres: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        """Tailnet'teki bir makinenin portuna bağlantı (`tailscale nc`'nin yaptığı, ayrı süreç açmadan)."""
+        o, y = await asyncio.open_unix_connection(str(cls.SOKET))
+        try:
+            y.write(cls._cevir(adres, port))
+            await y.drain()
+            bas = await o.readuntil(b"\r\n\r\n")
+            if not bas.startswith(b"HTTP/1.1 101"):
+                raise ConnectionError(kisa((await asyncio.wait_for(o.read(400), 2)).decode("utf-8", "replace").strip(), 200))
+            return o, y
+        except BaseException:
+            y.close()
+            raise
+
+    @staticmethod
+    async def _ilk_mesaj(o: asyncio.StreamReader) -> bytes:
+        """Uygulamanın WebSocket'teki ilk mesajı, ham hâliyle. Telefondaki her uygulama 127.0.0.1'e bağlanabilir;
+        karşı köprü ise buradan geleni bu telefon sanıp anahtar verebilir (ts_esles). Bu yüzden kapıdan yalnız
+        anahtarını kanıtlayacak olan geçer; anahtar almak esles() ile, uygulamanın kendi bağlantısından yapılır."""
+        ham = b""
+        while True:
+            b = await o.readexactly(2)
+            boy = b[1] & 127
+            ek = await o.readexactly({126: 2, 127: 8}.get(boy, 0))
+            boy = int.from_bytes(ek, "big") if ek else boy
+            if boy > 64 * 1024 or not b[1] & 128:
+                raise ValueError("beklenmeyen çerçeve")
+            maske, veri = await o.readexactly(4), await o.readexactly(boy)
+            ham += b + ek + maske + veri
+            if b[0] & 15 in (9, 10):  # ping/pong
+                continue
+            if b[0] & 0x8f != 0x81:  # tek parça metin değil
+                raise ValueError("beklenmeyen çerçeve")
+            veri = bytes(x ^ maske[i & 3] for i, x in enumerate(veri))
+            if b[0] & 0x40:  # sıkıştırılmış
+                veri = zlib.decompressobj(-15).decompress(veri + b"\0\0\xff\xff", 256 * 1024)
+            m = json.loads(veri)
+            if not isinstance(m, dict) or m.get("op") not in ("hello", "selam"):
+                raise ValueError("izinsiz")
+            return ham
+
+    async def esles(self, adres: str, port: int, cihaz: dict) -> dict:
+        """O makineden bu telefonun anahtarını ister (yalnız aynı Tailscale hesabındaysa verir)."""
+        from websockets.asyncio.client import connect
+        vekil = {"proxy": None} if "proxy" in inspect.signature(connect.__init__).parameters else {}  # websockets 15+
+        s = socket.socket(socket.AF_UNIX)
+        try:
+            s.setblocking(False)
+            dongu = asyncio.get_running_loop()
+            async with asyncio.timeout(20):
+                await dongu.sock_connect(s, str(self.SOKET))
+                await dongu.sock_sendall(s, self._cevir(adres, port))
+                bas = b""
+                while not bas.endswith(b"\r\n\r\n"):  # tek tek: ardından gelen WebSocket'e kalsın
+                    if not (p := await dongu.sock_recv(s, 1)) or len(bas) > 8192:
+                        raise ConnectionError(_t("Tailscale yanıt vermedi"))
+                    bas += p
+                if not bas.startswith(b"HTTP/1.1 101"):
+                    raise ConnectionError(_t("Makineye ulaşılamadı"))
+                async with connect(f"ws://{adres}:{port}", sock=s, **vekil) as ws:
+                    await ws.send(json.dumps({"no": 1, "op": "ts_esles", "cihaz": cihaz}))
+                    y = json.loads(await ws.recv())
+        finally:
+            s.close()
+        if y.get("hata"):
+            raise RuntimeError(str(y["hata"]))
+        return y.get("sonuc") or {}
+
+    async def kapi(self, adres: str, port: int) -> int:
+        """Uygulamanın bağlanacağı yerel port: 127.0.0.1:<port> → makinenin portu."""
+        self._cevir(adres, port)  # adresi denetler
+        if k := self._kapilar.get((adres, port)):
+            return k[1]
+
+        async def tasi(o, y):
+            try:
+                while p := await o.read(64 * 1024):
+                    y.write(p)
+                    await y.drain()
+            except (ConnectionError, asyncio.CancelledError):
+                pass
+            finally:
+                y.close()
+
+        async def gelen(o, y):
+            uy = None
+            try:
+                bas = await asyncio.wait_for(o.readuntil(b"\r\n\r\n"), 20)
+                uo, uy = await asyncio.wait_for(self.bagla(adres, port), 20)
+                uy.write(bas)
+                donus = asyncio.ensure_future(tasi(uo, y))
+                if b"\r\nupgrade" in bas.lower():
+                    uy.write(await asyncio.wait_for(self._ilk_mesaj(o), 20))
+                    await tasi(o, uy)
+                await donus
+            except (OSError, ValueError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+                pass
+            finally:
+                y.close()
+                if uy:
+                    uy.close()
+        # Aynı makineye hep aynı port: köprü yeniden başlasa da uygulamanın bağlantısı yerini bulur.
+        istenen = 20000 + int(hashlib.sha256(f"{adres}:{port}".encode()).hexdigest()[:8], 16) % 20000
+        try:
+            sunucu = await asyncio.start_server(gelen, "127.0.0.1", istenen)
+        except OSError:
+            sunucu = await asyncio.start_server(gelen, "127.0.0.1", 0)
+        yerel = sunucu.sockets[0].getsockname()[1]
+        self._kapilar[adres, port] = sunucu, yerel
+        return yerel
+
+    async def kopru_var(self, adres: str, port: int = 8765) -> bool:
+        """O makinede bize açık bir Atölye köprüsü var mı."""
+        try:
+            async with asyncio.timeout(6):
+                o, y = await self.bagla(adres, port)
+                try:
+                    y.write(b"GET /saglik HTTP/1.1\r\nHost: atolye\r\nConnection: close\r\n\r\n")
+                    await y.drain()
+                    yanit = b""
+                    while len(yanit) < 8192 and (p := await o.read(2000)):  # başlık ve gövde ayrı ayrı gelebilir
+                        yanit += p
+                    return yanit.startswith(b"HTTP/1.1 200") and b"\r\n\r\natolye " in yanit
+                finally:
+                    y.close()
+        except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError):
+            return False
 
 
 def tailscale_ayni_hesap(whois: dict | None, kendi_kullanici) -> bool:
@@ -16214,6 +16627,7 @@ class Kopru:
         self._uygulama_izinleri: dict[str, asyncio.Future] = {}  # sorulan uygulama izni (kimlik → kullanıcının kararı)
         self._adb_izin_verildi = False  # Atölye'nin kablosuz hata ayıklamayı kendisi açma izni (bu çalışmada verildi)
         self._adb_sunulan: dict | None = None  # makinede: telefondan gelen adb kanalı {port, ws}
+        self.ts_ic = IcTailscale()
         self._ts_sunucu = None  # Tailscale adresindeki dinleyici (websockets Server)
         self._ts_ip: str | None = None
         self._ts_kimlik: dict[str, tuple[float, bool]] = {}  # tailnet IP → (zaman, aynı hesap mı)
@@ -17646,7 +18060,14 @@ class Kopru:
         surec = durum["surec"]
         kalan = ""
         while True:
-            parca = await surec.stdout.read(4096)
+            try:
+                parca = await asyncio.wait_for(surec.stdout.read(4096), SUNUCU_KUR_SURE)
+            except asyncio.TimeoutError:
+                metin = _t("Kurulum {dk} dakikadır ilerlemiyor; durduruldu.", dk=SUNUCU_KUR_SURE // 60)
+                durum["satirlar"].append({"tur": "uyari", "metin": metin})
+                self.yayinla({"ev": "kurulum", "tur": "uyari", "metin": metin})
+                await grubu_kapat(surec)
+                break
             if not parca:
                 break
             kalan += parca.decode(errors="replace")
@@ -17856,7 +18277,7 @@ class Kopru:
 
     async def ts_dinleyici_esitle(self) -> dict:
         """Ayara göre Tailscale adresindeki dinleyiciyi açar ya da kapatır (adres değiştiyse yeniden açar)."""
-        istenen = TS_DINLE_DOSYASI.exists() and not TERMUX and bool(shutil.which("tailscale")) and bool(self.port)
+        istenen = not TS_KAPALI.exists() and not TERMUX and bool(shutil.which("tailscale")) and bool(self.port)
         ip = None
         if istenen:
             kod, out, _ = await calistir(["tailscale", "ip", "-4"], sure=10)
@@ -17879,7 +18300,7 @@ class Kopru:
         j = await tailscale_json("status", "--peers=false") if shutil.which("tailscale") else None
         kendi = (j or {}).get("Self") or {}
         return {"kurulu": bool(shutil.which("tailscale")), "bagli": (j or {}).get("BackendState") == "Running",
-                "acik": TS_DINLE_DOSYASI.exists(), "dinliyor": self._ts_sunucu is not None,
+                "acik": not TS_KAPALI.exists(), "dinliyor": self._ts_sunucu is not None,
                 "adres": (kendi.get("DNSName") or "").rstrip(".") or None, "ip": self._ts_ip, "port": self.port,
                 "makine": socket.gethostname(),
                 "duvar": await asyncio.to_thread(duvar_durumu, self.port) if self.port else None}
@@ -18035,17 +18456,14 @@ class Kopru:
         surec = durum["surec"]
         try:
             # Takılan kurulum (yanıt vermeyen ağ, bekleyen istem) sonsuza dek "sürüyor" kalmasın.
-            await asyncio.wait_for(self._sunucu_kur_satirlar(ad, durum), SUNUCU_KUR_SURE)
+            await self._sunucu_kur_satirlar(ad, durum)
         except asyncio.TimeoutError:
             durum["zaman_asimi"] = True
-            try:
-                os.killpg(surec.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+            await grubu_kapat(surec)  # önce TERM: geçici dosyalarını silebilsin
         kod = await surec.wait()
         durum["bitti"], durum["kod"] = True, kod
         hata = (None if kod == 0 else _t("İptal edildi.") if durum.get("iptal") else
-                _t("Kurulum {dk} dakikada bitmedi; durduruldu.", dk=SUNUCU_KUR_SURE // 60)
+                _t("Kurulum {dk} dakikadır ilerlemiyor; durduruldu.", dk=SUNUCU_KUR_SURE // 60)
                 if durum.get("zaman_asimi") else
                 _t("SSH bağlantısı kurulamadı.") if kod == 255 else _t("Kurulum tamamlanamadı."))
         olay = {"ev": "sunucu_kurulum", "sunucu": ad, "tur": "bitti", "kod": kod, "hata": hata}
@@ -18068,7 +18486,7 @@ class Kopru:
     async def _sunucu_kur_satirlar(self, ad: str, durum: dict):
         surec, kalan = durum["surec"], ""
         while True:
-            parca = await surec.stdout.read(4096)
+            parca = await asyncio.wait_for(surec.stdout.read(4096), SUNUCU_KUR_SURE)
             if not parca:
                 break
             kalan += parca.decode(errors="replace")
@@ -21286,9 +21704,9 @@ class Kopru:
             if m.get("acik"):
                 if not shutil.which("tailscale"):
                     raise RuntimeError(_t("Bu makinede Tailscale kurulu değil"))
-                TS_DINLE_DOSYASI.touch()
+                TS_KAPALI.unlink(missing_ok=True)
             else:
-                TS_DINLE_DOSYASI.unlink(missing_ok=True)
+                TS_KAPALI.touch()
             d = await self.ts_dinleyici_esitle()
             if m.get("acik") and not d["dinliyor"]:
                 raise RuntimeError(_t("Tailscale adresinde dinlenemedi: Tailscale bağlı mı?"))
@@ -21297,7 +21715,35 @@ class Kopru:
             j = await tailscale_json("status")
             if j is None:
                 raise RuntimeError(_t("Bu makinede Tailscale yok ya da yanıt vermiyor"))
-            return {"makineler": tailscale_makineleri(j), "bagli": j.get("BackendState") == "Running"}
+            makineler = tailscale_makineleri(j)
+            if TS_IC:  # kendisi listelenmez; hangisinde Atölye açık olduğu da sorulur
+                if j.get("BackendState") != "Running":
+                    raise RuntimeError(_t("Bu cihazda Tailscale'e girilmemiş"))
+                IcTailscale.adlari_al(j)
+                makineler = makineler[1:]
+
+                async def bak(x: dict):
+                    x["kopru"] = await self.ts_ic.kopru_var(x["adres"] or x["ip"])
+                await asyncio.gather(*(bak(x) for x in makineler if x["cevrimici"] and (x["adres"] or x["ip"])))
+                makineler.sort(key=lambda x: (not x.get("kopru"), not x["cevrimici"], x["ad"].casefold()))
+            return {"makineler": makineler, "bagli": j.get("BackendState") == "Running"}
+        if op.startswith("ts_ic_"):
+            if not TS_IC:
+                raise ValueError(_t("Bu makinede Tailscale'in kendisi kullanılır"))
+            if op == "ts_ic_gir":
+                self.ts_ic.gir(str(m.get("ad") or ""))
+            elif op == "ts_ic_iptal":
+                await self.ts_ic.iptal()
+            elif op == "ts_ic_cik":
+                await self.ts_ic.cik()
+            elif op in ("ts_ic_kapi", "ts_ic_esles"):
+                if not (await self.ts_ic.durum())["bagli"]:
+                    raise RuntimeError(_t("Bu cihazda Tailscale'e girilmemiş"))
+                yer = str(m.get("adres") or "").lower(), int(m.get("port") or 8765)
+                if op == "ts_ic_esles":
+                    return await self.ts_ic.esles(*yer, m.get("cihaz") if isinstance(m.get("cihaz"), dict) else {})
+                return {"port": await self.ts_ic.kapi(*yer)}
+            return await self.ts_ic.durum()
         if op in ("adb_durum", "adb_kur", "adb_esle", "adb_baglan", "adb_paylas"):
             return await self.adb_islem(op, m)
         if op == "telefon_adb":
@@ -23753,6 +24199,8 @@ async def ana(port: int, token: str):
     asyncio.get_running_loop().create_task(k.kimlik_dongusu())
     asyncio.get_running_loop().create_task(k.ts_dongusu())
     asyncio.get_running_loop().create_task(k.ts_dinleyici_dongusu())
+    if TS_IC:
+        asyncio.get_running_loop().create_task(k.ts_ic.dongu())
     yerel_kimlik_yardimcisi_kur()
     dur = asyncio.get_running_loop().create_future()
     for s in (signal.SIGINT, signal.SIGTERM):
@@ -25185,6 +25633,17 @@ EN = {
         "This device was removed from this machine or isn't in the machine's Tailscale account",
     "telefondaki köprü Tailscale'de dinlemez": "the phone's bridge doesn't listen on Tailscale",
     'Bu makinede Tailscale kurulu değil': 'Tailscale is not installed on this machine',
+    "Tailscale'e girilemedi: {e}": "Couldn't sign in to Tailscale: {e}",
+    'Tailscale bu işlemci için yok': "Tailscale isn't available for this processor",
+    'Tailscale paketi bulunamadı': "Couldn't find the Tailscale package",
+    'Tailscale paketi bozuk indi; yeniden dene.': 'The Tailscale download was corrupted; try again.',
+    'Tailscale başlatılamadı: {e}': "Couldn't start Tailscale: {e}",
+    'Tailscale adresi değil': 'Not a Tailscale address',
+    "Tailscale'den çıkılamadı: {e}": "Couldn't sign out of Tailscale: {e}",
+    'Tailscale yanıt vermedi': "Tailscale didn't respond",
+    'Makineye ulaşılamadı': "Couldn't reach the machine",
+    "Bu cihazda Tailscale'e girilmemiş": "This device isn't signed in to Tailscale",
+    "Bu makinede Tailscale'in kendisi kullanılır": 'This machine uses its own Tailscale',
     'Tailscale adresinde dinlenemedi: Tailscale bağlı mı?': "Couldn't listen on the Tailscale address: is Tailscale connected?",
     'Bu makinede Tailscale yok ya da yanıt vermiyor': "Tailscale isn't on this machine or isn't responding",
     "[Atölye'nin notu, kullanıcı görmez: kullanıcının Android telefonu adb ile bu makineye bağlandı. "
@@ -25869,7 +26328,7 @@ EN = {
     "Bir kurulum zaten sürüyor.": "An installation is already running.",
     "Bu kurulum yalnız Termux'ta çalışır; bu makinede ajanları kendi kurulum yollarıyla kur.":
         "This installation only runs in Termux; install the agents on this machine their own way.",
-    "Kurulum {dk} dakikada bitmedi; durduruldu.": "The installation didn't finish in {dk} minutes; it was stopped.",
+    "Kurulum {dk} dakikadır ilerlemiyor; durduruldu.": "The installation made no progress for {dk} minutes; it was stopped.",
     "bilinmeyen kurulum aşaması": "unknown installation step",
     "kurulum betiği boş ya da çok büyük": "the installation script is empty or too large",
     "kurulacak ajan seçilmedi": "no agent selected to install",

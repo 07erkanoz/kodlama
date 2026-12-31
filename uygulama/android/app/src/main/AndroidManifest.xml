@@ -243,7 +243,6 @@
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
         <package android:name="com.termux"/>
-        <package android:name="com.tailscale.ipn"/>
         <package android:name="com.android.vending"/>
         <package android:name="com.erkan.lifeos.launcher"/>
         <!-- Mikrofonla yazma: telefonun konuşma tanıma hizmeti. -->

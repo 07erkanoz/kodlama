@@ -451,8 +451,10 @@ class KopruIstemci {
   /// kendi Tailscale hesabında olduğunu doğrularsa anahtarını verir.
   /// {token, surum, makine, port}.
   /// [cihaz]: bu cihazın tanıtımı; makine ona özel bir anahtar verir.
-  Future<Map<String, dynamic>> eslesTailscale([
+  /// [vazgecildi] true dönerse istenmez, null döner.
+  Future<Map<String, dynamic>?> eslesTailscale([
     Map<String, dynamic>? cihaz,
+    bool Function()? vazgecildi,
   ]) async {
     final WebSocketChannel k;
     try {
@@ -461,15 +463,15 @@ class KopruIstemci {
     } catch (_) {
       throw KopruHatasi(
         tx(
-          "{a} adresindeki köprüye ulaşılamadı. O makinede Atölye › Ayarlar › "
-          "Tailscale bölümünden \"Tailscale'den bağlanmaya izin ver\"i aç; "
-          "telefonda Tailscale açık olmalı.",
+          "{a} adresindeki köprüye ulaşılamadı. O makinede Atölye'yi aç ve "
+          "güncelle.",
           {'a': host},
         ),
         ayrinti: const {'ulasilamadi': true},
       );
     }
     try {
+      if (vazgecildi?.call() ?? false) return null;
       k.sink.add(jsonEncode({'no': 1, 'op': 'ts_esles', 'cihaz': ?cihaz}));
       final ham = await k.stream.first.timeout(const Duration(seconds: 10));
       final y = jsonDecode(ham as String) as Map<String, dynamic>;

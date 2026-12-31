@@ -71,6 +71,17 @@ class KurulumPaneli extends StatelessWidget {
             if (k.calisiyor) ...[
               const SizedBox(height: 10),
               const LinearProgressIndicator(minHeight: 4),
+              // İnen miktar: büyük indirmede ekran donmuş görünmesin.
+              if (k.satirlar.lastOrNull?.metin case final m?
+                  when m.startsWith('↓') || m.startsWith('↻')) ...[
+                const SizedBox(height: 6),
+                Text(
+                  m,
+                  style: t.textTheme.bodySmall?.copyWith(
+                    color: r.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ],
             const SizedBox(height: 12),
             for (final (i, a) in k.adimlar.indexed)

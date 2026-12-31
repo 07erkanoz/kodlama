@@ -271,6 +271,56 @@ glibc_ortami() {
 SH
 }
 
+# Hat ölünce curl sonsuza dek bekler: yarım dakika veri gelmezse bırakıp yeniden dener. Resmi kurulum betiklerinin
+# kendi curl'leri de bu ayarı okur; kullanıcının curl ayarı (vekil gibi) korunur.
+curl_ayarla() {
+  local c
+  # Geçici dosyaların hepsi burada (TMPDIR): iptalde de silinir; zorla kapatılandan kalan sonraki kurulumda.
+  find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'atolye-kur.*' -user "$(id -u)" -mmin +120 -exec rm -rf {} + 2>/dev/null || true
+  CURL_HOME_YENI="$(mktemp -d "${TMPDIR:-/tmp}/atolye-kur.XXXXXX")" && mkdir "$CURL_HOME_YENI/tmp" \
+    || { echo "! geçici klasör açılamadı (disk dolu olabilir)"; exit 1; }
+  trap 'rm -rf "$CURL_HOME_YENI"' EXIT
+  for c in "${CURL_HOME:-}/.curlrc" "${XDG_CONFIG_HOME:-$HOME/.config}/curlrc" "$HOME/.curlrc"; do
+    if [ -f "$c" ]; then cat "$c"; echo; break; fi
+  done > "$CURL_HOME_YENI/.curlrc"
+  printf '%s\n' 'connect-timeout = 20' 'speed-limit = 1000' 'speed-time = 30' 'retry = 3' 'retry-delay = 2' >> "$CURL_HOME_YENI/.curlrc"
+  export CURL_HOME="$CURL_HOME_YENI" TMPDIR="$CURL_HOME_YENI/tmp" npm_config_fetch_timeout=60000 npm_config_fetch_retries=3
+}
+
+# Büyük dosya: indir ADRES DOSYA. Kesilirse kaldığı yerden sürer, inen miktar yazılır.
+indir() {
+  local i pid kod boy eski=0 son=$SECONDS yazilan=0
+  rm -f "$2"
+  for i in 1 2 3 4 5 6 7 8; do
+    curl -fsSL --connect-timeout 20 --speed-limit 1000 --speed-time "${ATOLYE_BEKLE:-30}" --retry 0 -C - -w '%{http_code}' -o "$2" "$1" > "$2.kod" &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+      sleep 1
+      boy="$(stat -c %s "$2" 2>/dev/null || echo 0)"
+      if [ $((boy / 1048576)) -ge $((yazilan + 5)) ]; then yazilan=$((boy / 1048576)); echo "↓ $yazilan MB"
+      elif [ "$boy" != "$eski" ] && [ $((SECONDS - son)) -ge 30 ]; then echo  # yavaş ama sürüyor: köprü durdurmasın
+      else continue; fi
+      eski="$boy"; son=$SECONDS
+    done
+    kod=0; wait "$pid" || kod=$?
+    # 416: sunucu sürdürmeyi reddetti; curl bunu "zaten inmiş" sayıp yarım dosyayla 0 döner.
+    case "$(cat "$2.kod")" in 416) kod=33 ;; esac
+    rm -f "$2.kod"
+    [ "$kod" = 0 ] && return 0
+    case "$kod" in 22|33) rm -f "$2"; yazilan=0 ;; esac  # sunucu kaldığı yerden sürdürmüyor: baştan
+    [ "$i" = 8 ] || echo "↻ bağlantı kesildi, sürdürülüyor ($i)"
+    sleep $((i * 2))
+  done
+  return 1
+}
+
+# npm'in yayımladığı özet (sha512-…) inen dosyanınki mi
+ozet_tamam() {
+  node -e 'const [f, o] = process.argv.slice(1), i = o.indexOf("-"), h = require("crypto").createHash(o.slice(0, i));
+require("fs").createReadStream(f).on("data", d => h.update(d)).on("end", () => process.exit(h.digest("base64") === o.slice(i + 1) ? 0 : 1))' \
+    "$1" "$2" || { uyar "indirilen paket bozuk"; return 1; }
+}
+
 claude_kur() {
   if [ -z "$NPM_CPU" ]; then
     uyar "Claude Code bu işlemcide desteklenmiyor: $(uname -m)"
@@ -289,12 +339,15 @@ claude_kur() {
     return 1
   fi
 
-  local surum paket gecici hedef="$HOME/.atolye/claude"
+  local surum paket bilgi gecici hedef="$HOME/.atolye/claude"
   surum="$(npm view @anthropic-ai/claude-code version)" || return 1
   paket="@anthropic-ai/claude-code-linux-$NPM_CPU@$surum"
   echo "İndiriliyor: $paket (yaklaşık 100 MB, açılınca 350 MB)…"
+  bilgi="$(npm view "$paket" dist.tarball dist.integrity --json)" || return 1
   gecici="$(mktemp -d)"
-  if ! (cd "$gecici" && npm pack "$paket" --silent >/dev/null && tar xzf ./*.tgz); then
+  if ! { indir "$(node -p 'JSON.parse(process.argv[1])["dist.tarball"]' "$bilgi")" "$gecici/p.tgz" \
+         && ozet_tamam "$gecici/p.tgz" "$(node -p 'JSON.parse(process.argv[1])["dist.integrity"]' "$bilgi")" \
+         && tar xzf "$gecici/p.tgz" -C "$gecici"; }; then
     rm -rf "$gecici"
     return 1
   fi
@@ -329,7 +382,7 @@ agy_kur() {
     echo "Antigravity kurulu; güncelleniyor…"
     "$HOME/.local/bin/agy" update || true
   else
-    curl -fsSL https://antigravity.google/cli/install.sh | bash || return 1
+    indir https://antigravity.google/cli/install.sh "$TMPDIR/agy.sh" && bash "$TMPDIR/agy.sh" || return 1
   fi
   [ -x "$HOME/.local/bin/agy" ] || { uyar "agy kurulamadı: $HOME/.local/bin/agy yok"; return 1; }
   ln -sf "$HOME/.local/bin/agy" "$PREFIX/bin/agy"
@@ -365,7 +418,7 @@ print(a["browser_download_url"], (a.get("digest") or "").removeprefix("sha256:")
 ' "$ad") || { uyar "OpenCode sürümü bulunamadı"; return 1; }
   echo "İndiriliyor: $ad (yaklaşık 130 MB, açılınca 270 MB)…"
   gecici="$(mktemp -d)"
-  if ! curl -fL --retry 3 -o "$gecici/$ad" "$url"; then
+  if ! indir "$url" "$gecici/$ad"; then
     rm -rf "$gecici"; return 1
   fi
   if [ -n "$ozet" ] && ! echo "$ozet  $gecici/$ad" | sha256sum -c --status; then
@@ -482,6 +535,7 @@ RC
 }
 
 faz_paketler() {
+  curl_ayarla
   adim "Depo tazeleniyor, paketler yükseltiliyor"
   tazele || uyar "paketlerin hepsi yükseltilemedi, devam ediliyor"
 

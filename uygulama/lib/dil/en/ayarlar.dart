@@ -408,7 +408,6 @@ const Map<String, String> enAyarlar = {
   '3. Adres: makinenin sabit IP\'si ya da alan adı. Evin dışından ulaşılamıyorsa Tailscale kullan:': '3. Address: the machine\'s static IP or domain. If it isn\'t reachable from outside your home, use Tailscale:',
   '• Makinede Tailscale\'i kur ve aç:':
       '• Install and start Tailscale on the machine:',
-  '• Telefona Play Store\'dan Tailscale uygulamasını kur, aynı hesapla gir. Termux\'a ayrıca bir şey kurmak gerekmez: Tailscale Android\'de VPN olarak çalışır, Termux\'un bağlantıları da onun üzerinden gider.': '• Install the Tailscale app on the phone from the Play Store and sign in with the same account. Nothing extra is needed in Termux: Tailscale runs as a VPN on Android, so Termux\'s connections go through it too.',
   '• Adres olarak makinenin Tailscale adını (tailscale status) ya da 100.x.y.z adresini yaz.': '• As the address, enter the machine\'s Tailscale name (tailscale status) or its 100.x.y.z address.',
   '4. Kaydettikten sonra "Dene" ile bağlantıyı sına. Asistan\'da bu makineyi seçince LifeOS (ve kuruluysa LifeOS Folio) araçları bağlanır.': '4. After saving, check the connection with "Test". When you pick this machine in Assistant, the LifeOS tools (and LifeOS Folio, if installed) are connected.',
   'Arka planda çalışma': 'Background running',
@@ -519,16 +518,10 @@ const Map<String, String> enAyarlar = {
   '{ad} artık {ts} adresiyle bağlanıyor.': '{ad} now connects via {ts}.',
   'Atölye\'ye "bilinmeyen uygulamaları yükleme" izni ver, sonra yeniden dene.':
       'Allow Atölye to "install unknown apps", then try again.',
-  'Bu telefonda Tailscale': 'Tailscale on this phone',
   'Sunuculara evin ya da ofisin dışından ulaşmak için. Tailscale telefonda VPN olarak çalışır; köprü de onun üzerinden bağlanır. Sunucuları aynı hesapla bağlamak için sunucu satırındaki "Tailscale"i kullan.': 'To reach your servers from outside home or the office. Tailscale runs as a VPN on the phone and the bridge connects through it. To join servers with the same account, use "Tailscale" in the server row.',
   'Bakılıyor…': 'Checking…',
-  'Kurulu. Açıp hesabınla gir ve bağlan.':
-      'Installed. Open it, sign in with your account and connect.',
   'Kurulu değil.': 'Not installed.',
-  'Tailscale\'i aç': 'Open Tailscale',
-  'Play Store': 'Play Store',
   '• En kolayı: sunucuyu kaydedip "Dene" de, sonra Tailscale satırında "Kur ve bağla". Ya da makinede elle kur ve aç:': '• Easiest: save the server, tap "Test", then "Install and connect" in the Tailscale row. Or install and start it by hand on the machine:',
-  '• Telefona Tailscale uygulamasını kur (aşağıdaki "Bu telefonda Tailscale" bölümünden), aynı hesapla gir. Termux\'a ayrıca bir şey kurmak gerekmez: Tailscale Android\'de VPN olarak çalışır, Termux\'un bağlantıları da onun üzerinden gider.': '• Install the Tailscale app on the phone (from the "Tailscale on this phone" section below) and sign in with the same account. Nothing else is needed in Termux: Tailscale runs as a VPN on Android and Termux\'s connections go through it too.',
   'bu makine': 'this machine',
   '{m} makinesinde Tailscale': 'Tailscale on {m}',
   'Köprünün çalıştığı bu makineyi Tailscale ağına kat: sabit IP ya da port yönlendirmesi olmadan her yerden ulaşılır. Kurulumu köprü yapar; sudo parolası gerekirse sorulur.': 'Add the machine running this bridge to your Tailscale network: it becomes reachable from anywhere without a static IP or port forwarding. The bridge does the installation; it asks for the sudo password if needed.',
@@ -597,11 +590,10 @@ const Map<String, String> enAyarlar = {
   "{ad} makinesine Tailscale'den ulaşılamadı: Tailscale bu telefonda ve makinede açık mı?": "Couldn't reach {ad} over Tailscale: is Tailscale on, on this phone and on the machine?",
   "Makinenin Tailscale adı alınamadı (MagicDNS açık mı?)":
       "Couldn't get the machine's Tailscale name (is MagicDNS on?)",
-  "Köprü Tailscale'de dinliyor ama bu telefondan ulaşılamadı: telefonda Tailscale açık mı?": "The bridge is listening on Tailscale but this phone can't reach it: is Tailscale on on the phone?",
   "Bu profil yalnız Tailscale'den bağlanıyor; kapatmak yerine profili sil.": "This profile only connects over Tailscale; delete the profile instead of turning it off.",
   "Tailscale'i olan bir makineye bağlı değilsin; adresi elle yaz.":
       "You're not connected to a machine with Tailscale; type the address.",
-  "{a} adresindeki köprüye ulaşılamadı. O makinede Atölye › Ayarlar › Tailscale bölümünden \"Tailscale'den bağlanmaya izin ver\"i aç; telefonda Tailscale açık olmalı.": "Couldn't reach the bridge at {a}. On that machine, turn on \"Allow connecting over Tailscale\" in Atölye › Settings › Tailscale; Tailscale must be on on the phone.",
+  "{a} adresindeki köprüye ulaşılamadı. O makinede Atölye'yi aç ve güncelle.": "Couldn't reach the bridge at {a}. Open and update Atölye on that machine.",
   "Köprü eşleşmeyi tanımadı: köprüyü güncelle.":
       "The bridge doesn't know pairing: update the bridge.",
   "Tailscale'den bağlanmaya izin ver": "Allow connecting over Tailscale",
@@ -613,11 +605,33 @@ const Map<String, String> enAyarlar = {
       "{ad}: connect directly over Tailscale",
   "{ad}: SSH tüneline dön": "{ad}: back to the SSH tunnel",
   "Tailscale'den makine ekle": "Add a machine from Tailscale",
-  "SSH gerekmez. Seçtiğin makinede Atölye köprüsü çalışmalı ve Ayarlar'daki \"Tailscale'den bağlanmaya izin ver\" açık olmalı.": "No SSH needed. The Atölye bridge must be running on the machine you pick, with \"Allow connecting over Tailscale\" on in its Settings.",
   "(listeyi veren)": "(listing machine)",
   "çevrimdışı": "offline",
-  "ya da Tailscale adı (ör. ofis.tail123.ts.net)":
-      "or a Tailscale name (e.g. office.tail123.ts.net)",
+  "{a} makinesindeki Atölye'ye ulaşılamadı. O makinede Atölye açık ve güncel olmalı.": "Couldn't reach Atölye on {a}. Atölye must be open and up to date on that machine.",
+  'Tarayıcıda bir kez giriş yap; bilgisayarların burada listelenir. Ad yazman ya da başka uygulama açman gerekmez.': 'Sign in once in the browser and your computers will be listed here. No typing, no other app needed.',
+  'İlk seferde yaklaşık 40 MB iner.': 'Downloads about 40 MB the first time.',
+  "Tailscale'e gir": 'Sign in to Tailscale',
+  'Hazırlanıyor… %{y}': 'Getting ready… {y}%',
+  'Hazırlanıyor…': 'Getting ready…',
+  "Tarayıcıda Tailscale'e gir; liste kendiliğinden gelecek.":
+      'Sign in to Tailscale in the browser; the list will appear by itself.',
+  'Tarayıcıyı yeniden aç': 'Open the browser again',
+  'Bu cihaz hesapta onay bekliyor. Tailscale yönetim sayfasından onayla.': 'This device is waiting for approval. Approve it in the Tailscale admin page.',
+  'Bilgisayarların aranıyor…': 'Looking for your computers…',
+  "Bu Tailscale hesabında başka bilgisayar yok. Bilgisayarında aynı hesapla girdiğinden emin ol.": "There are no other computers on this Tailscale account. Make sure your computer is signed in with the same account.",
+  'Atölye açık': 'Atölye is open',
+  '{a} bu cihazın Tailscale ağında bulunamadı.':
+      "Couldn't find {a} on this device's Tailscale network.",
+  'Başka hesapla gir': 'Use a different account',
+  'çevrimiçi': 'online',
+  "Atölye'ye ulaşılamıyor; o makinede açık ve güncel olmalı":
+      "Can't reach Atölye; it must be open and up to date there",
+  'Listede yok mu? Adını yaz': 'Not in the list? Type its name',
+  "Bir bilgisayara dokun, bağlansın.": 'Tap a computer to connect.',
+  'Makinenin Tailscale adı (ör. ofis)':
+      "The machine's Tailscale name (e.g. office)",
+  "Bu bilgisayarda Tailscale'e girilmemiş. Girince makinelerin burada listelenir.": "This computer isn't signed in to Tailscale. Once it is, your machines will be listed here.",
+  "{a} bu cihazın Tailscale ağında yok (bu cihaz: {b}). Adı doğruysa iki cihaz ayrı Tailscale hesabıyla girmiştir; Tailscale'de aynı hesapla gir.": "{a} isn't on this device's Tailscale network (this device: {b}). If the name is right, the two devices are signed in with different Tailscale accounts; use the same account in Tailscale.",
   "Termux'a adb kuruluyor (bir iki dakika)…":
       "Installing adb in Termux (a minute or two)…",
   "Eşleştiriliyor…": "Pairing…",
@@ -639,10 +653,7 @@ const Map<String, String> enAyarlar = {
   "{m} ajanlarına aç": "Open to {m} agents",
   "Ajanlara kapat": "Close to agents",
   "{a} makinesine ulaşılıyor ama güvenlik duvarı {p} portunu engelliyor. O makinede Atölye › Ayarlar › Tailscale bölümünde \"Duvarda aç\"a dokun ya da orada şunu çalıştır:\nsudo firewall-cmd --permanent --zone=public --add-rich-rule='rule family=ipv4 source address=100.64.0.0/10 port port={p} protocol=tcp accept' && sudo firewall-cmd --reload": "{a} is reachable but its firewall blocks port {p}. On that machine, tap \"Open in firewall\" in Atölye › Settings › Tailscale, or run this there:\nsudo firewall-cmd --permanent --zone=public --add-rich-rule='rule family=ipv4 source address=100.64.0.0/10 port port={p} protocol=tcp accept' && sudo firewall-cmd --reload",
-  "{a} makinesine ulaşılıyor ama köprü Tailscale adresinde dinlemiyor. O makinede Atölye açık mı? Ayarlar › Tailscale'de \"Tailscale'den bağlanmaya izin ver\" açık olmalı.": "{a} is reachable but the bridge isn't listening on its Tailscale address. Is Atölye running there? \"Allow connecting over Tailscale\" must be on in Settings › Tailscale.",
-  "{a} adı çözülemedi: telefonda Tailscale açık mı, MagicDNS açık mı?":
-      "Couldn't resolve {a}: is Tailscale on on the phone, and is MagicDNS on?",
-  "{a} makinesine ulaşılamadı: telefonda Tailscale açık mı, makine açık mı?": "Couldn't reach {a}: is Tailscale on on the phone, and is the machine on?",
+  "{a} makinesine ulaşılıyor ama Atölye yanıt vermiyor. O makinede Atölye'yi aç ve güncelle.": "{a} is reachable but Atölye isn't responding. Open and update Atölye on that machine.",
   "Güvenlik duvarı açılmadı.": "The firewall wasn't opened.",
   "Güvenlik duvarı {p} portunu engelliyor; telefon Tailscale'den bağlanamaz.":
       "The firewall blocks port {p}; the phone can't connect over Tailscale.",
@@ -772,8 +783,7 @@ const Map<String, String> enAyarlar = {
   "ilk-projem": "my-first-project",
   "{m} bu cihazı tanımadı: Ayarlar'dan yeniden bağlan.":
       "{m} didn't recognize this device: reconnect from Settings.",
-  '{m} adresinde Atölye köprüsü değil başka bir program yanıt veriyor. Anahtar gönderilmedi, yeniden deneniyor.':
-      'Something other than the Atölye bridge is answering at {m}. The key wasn\'t sent; retrying.',
+  '{m} adresinde Atölye köprüsü değil başka bir program yanıt veriyor. Anahtar gönderilmedi, yeniden deneniyor.': 'Something other than the Atölye bridge is answering at {m}. The key wasn\'t sent; retrying.',
   "{m} ile bağlantı yok. Kendiliğinden yeniden deneniyor.":
       "No connection to {m}. Retrying by itself.",
   "Komut çalıştırabilsin, dosyalarıma erişebilsin":
@@ -940,4 +950,28 @@ const Map<String, String> enAyarlar = {
   'Terminal': 'Terminal',
   'Siyah': 'Black',
   'Gece mavisi': 'Midnight blue',
+  "Bu cihazda Tailscale": "Tailscale on this device",
+  "Bilgisayarlarına evin ya da ofisin dışından ulaşmak için. Termux'ta köprüyle birlikte çalışır; Tailscale uygulamasını kurman gerekmez.": "To reach your computers from outside your home or office. It runs in Termux together with the bridge; you don't need the Tailscale app.",
+  "• Bu telefonda aşağıdaki \"Bu cihazda Tailscale\" bölümünden aynı hesapla gir. Ayrı uygulama kurman gerekmez.": "• On this phone, sign in with the same account in \"Tailscale on this device\" below. You don't need a separate app.",
+  "{ad} makinesine Tailscale'den ulaşılamadı: bu cihazda Tailscale'e girilmiş mi, makine açık mı?": "Couldn't reach {ad} over Tailscale: is this device signed in to Tailscale, and is the machine on?",
+  "{a} adı bulunamadı: bu cihazda Tailscale'e girilmiş mi?":
+      "Couldn't find {a}: is this device signed in to Tailscale?",
+  "{a} makinesine ulaşılamadı: bu cihazda Tailscale'e girilmiş mi, makine açık mı?": "Couldn't reach {a}: is this device signed in to Tailscale, and is the machine on?",
+  "Köprü Tailscale'de dinliyor ama bu telefondan ulaşılamadı: bu cihazda Tailscale'e girilmiş mi?": "The bridge is listening on Tailscale but this phone couldn't reach it: is this device signed in to Tailscale?",
+  "Bu cihazda Tailscale'e girilmemiş. Girip yeniden dene.":
+      "This device isn't signed in to Tailscale. Sign in and try again.",
+  "Bu cihazın köprüsüne ulaşılamadı. Köprü açılınca yeniden dene.":
+      "Couldn't reach this device's bridge. Try again once it's running.",
+  "Bu cihazın köprüsüne ulaşılamadı.": "Couldn't reach this device's bridge.",
+  "Tarayıcıda Tailscale'e gir; gerisi kendiliğinden ilerler.":
+      "Sign in to Tailscale in the browser; the rest happens by itself.",
+  "Girildi; bilgisayarlarına her yerden ulaşırsın.":
+      "Signed in; you can reach your computers from anywhere.",
+  "Giriş yapılmadı.": "Not signed in.",
+  "Giriş yapılmadı. İlk seferde yaklaşık 40 MB iner.":
+      "Not signed in. The first time downloads about 40 MB.",
+  "Bilgisayar ekle": "Add a computer",
+  "Çıkış yap": "Sign out",
+  "Tailscale (isteğe bağlı)": "Tailscale (optional)",
+  "Bilgisayarlarına telefondan, her yerden bağlanmak için. Bilgisayarındaki Tailscale hesabıyla gir; ayrı uygulama kurman gerekmez.": "To connect to your computers from your phone, anywhere. Sign in with the Tailscale account on your computer; you don't need a separate app.",
 };

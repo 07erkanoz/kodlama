@@ -37,7 +37,7 @@ async def calis(ad: str, ajan: str, kurulum: str, dosyalar: dict[str, str], paro
     (b / ajan).unlink(missing_ok=True)
     (b / ajan).symlink_to(d / kurulum)
     for i in ("bash", "sh", "curl", "uname", "mkdir", "id", "readlink", "head", "cut", "env", "printf", "base64", "cat",
-              "mktemp", "tar", "install", "mv", "rm"):
+              "mktemp", "tar", "install", "mv", "rm", "grep", "du", "tail", "tr", "sleep", "ss", "find"):
         if not (b / i).exists() and i not in dosyalar and (g := k.shutil.which(i, path="/usr/bin:/bin")):
             (b / i).symlink_to(g)
     ortak = {"sudo": f'''if [ "$1" = -n ]; then exit 1; fi
@@ -90,7 +90,7 @@ async def main():
     assert son["kod"] == 1 and not son.get("parola"), son
 
     # ev klasöründeki kurulum resmi betikle güncellenir; betiğe parola geçmez
-    ev = {"curl": 'echo \'echo "P=[${ATOLYE_P:-}${P:-}]"\''}
+    ev = {"curl": 'while [ "$1" != -o ]; do shift; done; echo \'echo "P=[${ATOLYE_P:-}${P:-}]"\' > "$2"'}
     son, kayit, ol = await calis("evde", "claude", "ev/.local/share/claude/1", ev, "d0gru-p")
     assert son["kod"] == 0 and any(e.get("metin") == "P=[]" for e in ol) and "sudo" not in kayit, (son, ol)
 

@@ -23,13 +23,13 @@ import '../servis/bildirim.dart';
 import '../servis/guncelleme.dart';
 import '../servis/indirme.dart';
 import '../servis/masaustu_kopru.dart';
-import '../servis/tailscale.dart';
 import '../servis/termux.dart';
 import 'giris_penceresi.dart';
 import 'gorev_kuyrugu.dart';
 import 'hafiza_sayfasi.dart';
 import 'kurulum_paneli.dart';
 import 'mcp_ekrani.dart';
+import 'tailscale_ekle.dart';
 import 'terminal_sayfasi.dart';
 import 'widget_ayarlari.dart';
 import 'zamanlanmis_isler.dart';
@@ -774,8 +774,17 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
                     ),
                   if (_k('baglanti') && _kopruTs?['destek'] == true)
                     _kopruTailscaleBolumu(t),
-                  if (_k('baglanti') && TailscaleUygulama.destekleniyor)
-                    const _TailscaleTelefonBolumu(),
+                  if (_k('baglanti') && Termux.destekleniyor)
+                    _Bolum(
+                      simge: Icons.hub_outlined,
+                      baslik: tx('Bu cihazda Tailscale'),
+                      aciklama: tx(
+                        "Bilgisayarlarına evin ya da ofisin dışından ulaşmak için. "
+                        "Termux'ta köprüyle birlikte çalışır; Tailscale "
+                        'uygulamasını kurman gerekmez.',
+                      ),
+                      child: TailscaleCihazSatiri(calisma: c, ekle: true),
+                    ),
                   if (_k('otomasyon')) _IstemlerBolumu(calisma: c),
                   if (_k('ajanlar') && c.yetenek('proje_izni'))
                     _ProjeIzinleriBolumu(calisma: c),
@@ -3167,160 +3176,6 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
   }
 }
 
-/// Bu telefondaki Tailscale uygulaması: kurulu mu; Atölye içinden indirip
-/// kurma, Play Store'dan kurma ve açma. Tailscale Android'de VPN olarak çalışır,
-/// Termux'taki köprü de sunuculara onun üzerinden ulaşır.
-class _TailscaleTelefonBolumu extends StatefulWidget {
-  const _TailscaleTelefonBolumu();
-
-  @override
-  State<_TailscaleTelefonBolumu> createState() =>
-      _TailscaleTelefonBolumuState();
-}
-
-class _TailscaleTelefonBolumuState extends State<_TailscaleTelefonBolumu> {
-  bool? _kurulu;
-  TailscaleIndirici? _indirici;
-  String? _hata;
-
-  /// Kurulum ekranından ya da Tailscale'den dönünce durum tazelenir.
-  late final _yasam = AppLifecycleListener(onResume: _bak);
-
-  @override
-  void initState() {
-    super.initState();
-    _yasam;
-    _bak();
-  }
-
-  @override
-  void dispose() {
-    _yasam.dispose();
-    super.dispose();
-  }
-
-  Future<void> _bak() async {
-    final k = await TailscaleUygulama.kurulu();
-    if (mounted) setState(() => _kurulu = k);
-  }
-
-  Future<void> _indirVeKur() async {
-    if (!await Termux.kurulumIzniVar()) {
-      await Termux.kurulumIzniAc();
-      if (mounted) {
-        setState(
-          () => _hata = tx(
-            'Atölye\'ye "bilinmeyen uygulamaları yükleme" izni ver, sonra yeniden dene.',
-          ),
-        );
-      }
-      return;
-    }
-    final i = TailscaleIndirici();
-    setState(() {
-      _indirici = i;
-      _hata = null;
-    });
-    try {
-      final yol = await i.indir();
-      await Termux.apkKur(yol);
-    } catch (e) {
-      if (mounted) setState(() => _hata = '$e');
-    } finally {
-      if (mounted) setState(() => _indirici = null);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    final kucuk = t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant);
-    final i = _indirici;
-    return _Bolum(
-      simge: Icons.hub_outlined,
-      baslik: tx('Bu telefonda Tailscale'),
-      aciklama: tx(
-        'Sunuculara evin ya da ofisin dışından ulaşmak için. Tailscale telefonda VPN '
-        'olarak çalışır; köprü de onun üzerinden bağlanır. Sunucuları aynı '
-        'hesapla bağlamak için sunucu satırındaki "Tailscale"i kullan.',
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                _kurulu == true ? Icons.check_circle : Icons.info_outline,
-                size: 18,
-                color: _kurulu == true
-                    ? const Color(0xFF22C55E)
-                    : r.onSurfaceVariant,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _kurulu == null
-                      ? tx('Bakılıyor…')
-                      : _kurulu!
-                      ? tx('Kurulu. Açıp hesabınla gir ve bağlan.')
-                      : tx('Kurulu değil.'),
-                ),
-              ),
-            ],
-          ),
-          if (i != null) ...[
-            const SizedBox(height: 10),
-            ValueListenableBuilder<double?>(
-              valueListenable: i.ilerleme,
-              builder: (_, v, _) => LinearProgressIndicator(value: v),
-            ),
-            const SizedBox(height: 4),
-            ValueListenableBuilder<String>(
-              valueListenable: i.durum,
-              builder: (_, d, _) => Text(d, style: kucuk),
-            ),
-          ],
-          if (_hata != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              _hata!,
-              style: t.textTheme.bodySmall?.copyWith(color: r.error),
-            ),
-          ],
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              if (_kurulu == true)
-                FilledButton.icon(
-                  onPressed: () async {
-                    if (!await TailscaleUygulama.ac()) await _bak();
-                  },
-                  icon: const Icon(Icons.open_in_new, size: 18),
-                  label: Text(tx('Tailscale\'i aç')),
-                )
-              else ...[
-                FilledButton.icon(
-                  onPressed: i != null ? null : _indirVeKur,
-                  icon: const Icon(Icons.download_outlined, size: 18),
-                  label: Text(tx('İndir ve kur')),
-                ),
-                OutlinedButton.icon(
-                  onPressed: i != null ? null : TailscaleUygulama.magazadaAc,
-                  icon: const Icon(Icons.shop_outlined, size: 18),
-                  label: Text(tx('Play Store')),
-                ),
-              ],
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _Bolum extends StatelessWidget {
   const _Bolum({
     required this.simge,
@@ -3481,10 +3336,8 @@ class _BaglantiRehberi extends StatelessWidget {
         komut('sudo tailscale up'),
         Text(
           tx(
-            '• Telefona Tailscale uygulamasını kur (aşağıdaki "Bu telefonda Tailscale" '
-            'bölümünden), aynı hesapla gir. Termux\'a ayrıca bir şey kurmak gerekmez: '
-            'Tailscale Android\'de VPN olarak çalışır, Termux\'un bağlantıları da '
-            'onun üzerinden gider.',
+            '• Bu telefonda aşağıdaki "Bu cihazda Tailscale" bölümünden aynı hesapla gir. '
+            'Ayrı uygulama kurman gerekmez.',
           ),
           style: kucuk,
         ),
@@ -4667,18 +4520,10 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
     }
   }
 
-  Future<void> _tailscaleEkle() async {
-    final adres = await showDialog<String>(
-      context: context,
-      builder: (_) => _TailscaleSecPenceresi(calisma: c),
-    );
-    if (adres == null || adres.trim().isEmpty) return;
-    if (!await (Kilit.ornek?.dogrula(tx('Yeni makine ekle')) ??
-        Future.value(true))) {
-      return;
-    }
-    await _tsIsle(() => c.tailscaleProfilEkle(adres));
-  }
+  Future<void> _tailscaleEkle() => showDialog<void>(
+    context: context,
+    builder: (_) => TailscaleEklePenceresi(calisma: c),
+  );
 
   Calisma get c => widget.calisma;
 
@@ -5696,130 +5541,6 @@ class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
       );
     },
   );
-}
-
-/// Tailscale ağındaki bilgisayarlardan biri: listesi Tailscale'i olan bir
-/// köprüden gelir (yoksa adres elle yazılır). Seçilen makinenin Tailscale
-/// adresi döner.
-class _TailscaleSecPenceresi extends StatefulWidget {
-  const _TailscaleSecPenceresi({required this.calisma});
-  final Calisma calisma;
-
-  @override
-  State<_TailscaleSecPenceresi> createState() => _TailscaleSecPenceresiState();
-}
-
-class _TailscaleSecPenceresiState extends State<_TailscaleSecPenceresi> {
-  List<Map<String, dynamic>>? _liste;
-  String? _hata;
-  final _elle = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    widget.calisma.tailscaleMakineleri().then(
-      (l) {
-        if (mounted) setState(() => _liste = l);
-      },
-      onError: (Object e) {
-        if (mounted) setState(() => _hata = '$e');
-      },
-    );
-  }
-
-  @override
-  void dispose() {
-    _elle.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    return AlertDialog(
-      title: Text(tx("Tailscale'den makine ekle")),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              tx(
-                "SSH gerekmez. Seçtiğin makinede Atölye köprüsü çalışmalı ve "
-                "Ayarlar'daki \"Tailscale'den bağlanmaya izin ver\" açık olmalı.",
-              ),
-              style: t.textTheme.bodySmall,
-            ),
-            const SizedBox(height: 10),
-            if (_liste == null && _hata == null)
-              const LinearProgressIndicator()
-            else if (_hata != null)
-              Text(
-                _hata!,
-                style: t.textTheme.bodySmall?.copyWith(color: r.error),
-              )
-            else
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 320),
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final m in _liste!)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        enabled: m['cevrimici'] == true && m['adres'] != null,
-                        leading: Icon(
-                          (m['os'] as String? ?? '') == 'windows'
-                              ? Icons.desktop_windows_outlined
-                              : Icons.computer,
-                          color: m['cevrimici'] == true
-                              ? const Color(0xFF22C55E)
-                              : r.onSurfaceVariant,
-                        ),
-                        title: Text(
-                          [
-                            m['ad'] as String? ?? '',
-                            if (m['kendi'] == true) tx('(listeyi veren)'),
-                          ].join(' '),
-                        ),
-                        subtitle: Text(
-                          [
-                            m['adres'] ?? m['ip'] ?? '',
-                            if (m['cevrimici'] != true) tx('çevrimdışı'),
-                          ].join(' · '),
-                        ),
-                        onTap: () => Navigator.pop(context, m['adres']),
-                      ),
-                  ],
-                ),
-              ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _elle,
-              decoration: InputDecoration(
-                labelText: tx('ya da Tailscale adı (ör. ofis.tail123.ts.net)'),
-                isDense: true,
-                border: const OutlineInputBorder(),
-              ),
-              onSubmitted: (v) => Navigator.pop(context, v),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(tx('Vazgeç')),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, _elle.text),
-          child: Text(tx('Bağlan')),
-        ),
-      ],
-    );
-  }
 }
 
 /// sudo parolası penceresi; parola yalnız o işte kullanılır, kaydedilmez.

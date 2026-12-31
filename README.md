@@ -155,8 +155,8 @@ bilerek koyduğu bir güvenlik kapısıdır; aşılmaz.
   değişen seçim o oturumda saklanır (köprü) ve yeni oturumların varsayılanı olur (uygulama).
 - **Sunucuya bağlanma:** Ayarlar › Sunucu ekle içindeki "Nasıl bağlanır?" SSH (sabit IP ya da
   alan adı, telefonun anahtarını `authorized_keys`'e ekleme) ve isteğe bağlı Tailscale adımlarını
-  gösterir. Telefonda Tailscale Android uygulaması VPN olarak çalışır; Termux'a ayrıca bir şey
-  kurulmaz.
+  gösterir. "Tailscale'den ekle" telefonda köprünün kendi Tailscale'ini (resmî paket, root'suz)
+  indirip tarayıcıda giriş açar; Tailscale uygulaması kurulu olmasa da bilgisayarlar listelenir.
 - **Sesli konuşma görünümü:** Ayarlar › Sesli konuşma › Görünüm: Sade ya da LifeOS Yankı'nın
   figürleri (Yankı, Ağ, Dalga). Figür sesin gerçek yüksekliğiyle oynar (WebRTC `audioLevel`,
   saniyede on kez); panelde dokununca tam ekran açılır.

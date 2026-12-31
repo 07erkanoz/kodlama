@@ -14,6 +14,7 @@ import '../servis/masaustu_kopru.dart';
 import '../servis/yerel_token.dart';
 import 'giris_penceresi.dart';
 import 'kurulum_paneli.dart';
+import 'tailscale_ekle.dart';
 
 /// İlk açılış sihirbazı. Hiçbir şey kullanıcıya sorulmadan kurulmaz;
 /// her adım ne yapılacağını söyler ve onay bekler. Termux, Claude Code ve
@@ -738,6 +739,32 @@ class _KurulumEkraniState extends State<KurulumEkrani>
                     ),
             ),
           ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  tx('Tailscale (isteğe bağlı)'),
+                  style: t.textTheme.titleSmall,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  tx(
+                    'Bilgisayarlarına telefondan, her yerden bağlanmak için. '
+                    'Bilgisayarındaki Tailscale hesabıyla gir; ayrı uygulama '
+                    'kurman gerekmez.',
+                  ),
+                  style: t.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 10),
+                TailscaleCihazSatiri(calisma: c),
+              ],
+            ),
+          ),
+        ),
         const SizedBox(height: 16),
         FilledButton(
           onPressed: () {
