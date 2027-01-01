@@ -16,11 +16,15 @@ class Makine extends ChangeNotifier {
     required this.ad,
     required this.tunel,
     this.baglaninca,
+    this.durumGeldi,
   });
 
   /// Bağlanınca, köprünün yetenekleriyle: cihaz kaydı burada yapılır.
   final Future<void> Function(KopruIstemci i, Set<String> yetenekler)?
   baglaninca;
+
+  /// Köprünün `durum` yanıtı geldi (makinenin adı değişmiş olabilir).
+  final void Function(Map<String, dynamic> durum)? durumGeldi;
 
   /// 'yerel' ya da profil kimliği.
   final String id;
@@ -125,6 +129,7 @@ class Makine extends ChangeNotifier {
       );
       hata = null;
       yetenekler = {...((d['yetenekler'] as List?) ?? const []).cast<String>()};
+      durumGeldi?.call(d);
       unawaited(baglaninca?.call(i, yetenekler));
     } catch (e) {
       hata = '$e';

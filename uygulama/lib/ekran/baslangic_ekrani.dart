@@ -451,7 +451,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                 etiket: sunucu == null
                                     ? (c.makineListesi.length > 1
                                           ? tx('Köprünün makinesi')
-                                          : tx('Bu cihaz'))
+                                          : c.buCihazAdi)
                                     : sunucu['ad'] as String,
                                 ipucu: tx('Nerede çalışsın'),
                                 secili: _sunucu ?? '',
@@ -460,7 +460,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                     '',
                                     c.makineListesi.length > 1
                                         ? tx('Köprünün makinesi')
-                                        : tx('Bu cihaz'),
+                                        : c.buCihazAdi,
                                     Termux.destekleniyor
                                         ? tx('Termux içinde')
                                         : tx('Bu bilgisayarda'),
@@ -532,7 +532,9 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                           ajanlar: c.ajanlar,
                           secili: ajan,
                           sec: _ajanSec,
-                          kur: Termux.destekleniyor ? _ajanKur : null,
+                          kur: Termux.destekleniyor || c.kopruWindows
+                              ? _ajanKur
+                              : null,
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -1175,9 +1177,13 @@ class _AsistanKartiState extends State<_AsistanKarti> {
                           ),
                         ),
                         Text(
-                          tx(
-                            'Projeden bağımsız. Codex konuşur, ağır işleri Claude yapar; seçtiğin cihazın LifeOS araçlarını kullanır.',
-                          ),
+                          c.kopruWindows
+                              ? tx(
+                                  'Projeden bağımsız. Codex konuşur, ağır işleri Claude yapar.',
+                                )
+                              : tx(
+                                  'Projeden bağımsız. Codex konuşur, ağır işleri Claude yapar; seçtiğin cihazın LifeOS araçlarını kullanır.',
+                                ),
                           style: t.textTheme.bodySmall?.copyWith(
                             color: r.onSurfaceVariant,
                           ),

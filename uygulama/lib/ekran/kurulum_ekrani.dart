@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../arayuz/cihaz_adi.dart';
 import '../arayuz/huawei_karti.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
@@ -15,6 +16,7 @@ import '../servis/masaustu_kopru.dart';
 import '../servis/yerel_token.dart';
 import 'giris_penceresi.dart';
 import 'kurulum_paneli.dart';
+import 'masaustu_kurulum.dart';
 import 'tailscale_ekle.dart';
 
 /// İlk açılış sihirbazı. Hiçbir şey kullanıcıya sorulmadan kurulmaz;
@@ -49,6 +51,9 @@ class _KurulumEkraniState extends State<KurulumEkrani>
   String? _paketHatasi;
 
   Timer? _girisBekleme;
+
+  /// Masaüstünde köprüye bağlanıldı: bu bilgisayarın kurulum ekranına geçilir.
+  bool _masaustu = false;
 
   Calisma get c => widget.calisma;
 
@@ -279,6 +284,7 @@ class _KurulumEkraniState extends State<KurulumEkrani>
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
+    if (_masaustu) return MasaustuKurulum(calisma: c, bitti: widget.bitti);
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -289,21 +295,32 @@ class _KurulumEkraniState extends State<KurulumEkrani>
               children: [
                 Text('Atölye', style: t.textTheme.headlineMedium),
                 const SizedBox(height: 4),
-                Text(
-                  tx(
-                    'Telefonunda yerel geliştirme ortamı: Claude Code ve Codex, Termux içinde senin hesabınla çalışır.',
+                if (Termux.destekleniyor)
+                  Text(
+                    tx(
+                      'Telefonunda yerel geliştirme ortamı: Claude Code ve Codex, Termux içinde senin hesabınla çalışır.',
+                    ),
+                    style: t.textTheme.bodyMedium?.copyWith(
+                      color: t.colorScheme.onSurfaceVariant,
+                    ),
                   ),
-                  style: t.textTheme.bodyMedium?.copyWith(
-                    color: t.colorScheme.onSurfaceVariant,
-                  ),
-                ),
                 const SizedBox(height: 20),
                 if (Termux.destekleniyor) ...[
                   _AdimCubugu(adim: _adim),
                   const SizedBox(height: 20),
                 ],
                 if (!Termux.destekleniyor)
-                  _ElleBaglan(calisma: c, bitti: widget.bitti)
+                  _ElleBaglan(
+                    calisma: c,
+                    bitti: () {
+                      if (MasaustuKopru.destekleniyor) {
+                        setState(() => _masaustu = true);
+                      } else {
+                        c.ayarlar.kurulumBitti = true;
+                        widget.bitti();
+                      }
+                    },
+                  )
                 else
                   switch (_adim) {
                     0 => _hosgeldin(t),
@@ -752,7 +769,11 @@ class _KurulumEkraniState extends State<KurulumEkrani>
             'Hesabına tarayıcıda giriş yaparsın; Termux açılmaz. Atölye şifreni ya da anahtarlarını görmez. Daha önce giriş yaptıysan bu adımı atlayabilirsin: giriş bilgileri Termux\'ta saklanır, uygulama yeniden kurulsa da kaybolmaz.',
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
+        Text(tx('Bu cihazın adı'), style: t.textTheme.titleSmall),
+        const SizedBox(height: 6),
+        CihazAdiAlani(calisma: c),
+        const SizedBox(height: 16),
         for (final ad in _secili)
           Card(
             child: ListTile(
@@ -908,7 +929,6 @@ class _ElleBaglanState extends State<_ElleBaglan> {
     }
     if (!mounted) return;
     if (c.baglanti == BaglantiDurumu.bagli) {
-      c.ayarlar.kurulumBitti = true;
       widget.bitti();
     } else {
       setState(() {
@@ -922,6 +942,17 @@ class _ElleBaglanState extends State<_ElleBaglan> {
 
   @override
   Widget build(BuildContext context) {
+    // Masaüstünde her şey kendiliğinden: adres ve anahtar yalnız olmazsa çıkar.
+    if (MasaustuKopru.destekleniyor && _bekliyor && _hata == null) {
+      return Column(
+        children: [
+          const SizedBox(height: 40),
+          const CircularProgressIndicator(),
+          const SizedBox(height: 16),
+          Text(tx('Atölye bu bilgisayarda başlatılıyor…')),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

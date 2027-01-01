@@ -391,6 +391,11 @@ class Ayarlar {
   set widgetAyarlari(Map<String, Map<String, dynamic>> v) =>
       _p.setString('widgetAyarlari', jsonEncode(v));
 
+  /// Kullanıcının bu cihaza verdiği ad (aslı köprüde); vermediyse null.
+  String? get cihazAdi => _p.getString('cihazAdi');
+  set cihazAdi(String? v) =>
+      v == null ? _p.remove('cihazAdi') : _p.setString('cihazAdi', v);
+
   bool get kurulumBitti => _p.getBool('kurulumBitti') ?? false;
   set kurulumBitti(bool v) => _p.setBool('kurulumBitti', v);
 

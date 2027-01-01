@@ -8,6 +8,21 @@ class KurulumSatiri {
   final String metin;
 }
 
+/// Kurulumun tek satırı (Windows): Git, Codex, Flutter…
+class KurulumIsi {
+  KurulumIsi(this.kimlik, this.durum, this.neden);
+  final String kimlik;
+
+  /// 'sirada', 'suruyor', 'tamam', 'vardi' ya da 'hata'.
+  String durum;
+
+  /// Kurulamadıysa nedeni.
+  String? neden;
+
+  bool get hazir => durum == 'tamam' || durum == 'vardi';
+  bool get bekliyor => durum == 'sirada' || durum == 'suruyor';
+}
+
 /// Köprünün çalıştırdığı kurulum betiğinin (kur.sh) durumu. Olaylar köprüden
 /// canlı gelir; ekran açılırken `kur_durum` ile o ana kadarki hâli yüklenir.
 class KurulumDurumu extends ChangeNotifier {
@@ -24,6 +39,22 @@ class KurulumDurumu extends ChangeNotifier {
   List<String> ajanlar = [];
   String asama = '';
   final satirlar = <KurulumSatiri>[];
+
+  /// Satır satır durum; Windows köprüsü bildirir. Yeniden denenen satır
+  /// yerinde değişir.
+  List<KurulumIsi> isler = [];
+
+  void _isleriYaz(Object? liste) {
+    if (liste is! List) return;
+    isler = [
+      for (final x in liste.whereType<Map>())
+        KurulumIsi(
+          x['kimlik'] as String? ?? '',
+          x['durum'] as String? ?? 'sirada',
+          x['neden'] as String?,
+        ),
+    ];
+  }
 
   /// Sunucu kurulumunun türü: ajan kurulumu ('') ya da 'tailscale'.
   String tur = '';
@@ -73,6 +104,21 @@ class KurulumDurumu extends ChangeNotifier {
         ajanlar = ((e['ajanlar'] as List?) ?? const []).cast<String>();
         asama = e['asama'] as String? ?? '';
         tur = e['is'] as String? ?? '';
+        _isleriYaz(e['isler']);
+      case 'is':
+        final x = isler.where((x) => x.kimlik == e['kimlik']).firstOrNull;
+        final durum = e['durum'] as String? ?? 'sirada';
+        final neden = e['neden'] as String?;
+        if (x == null) {
+          isler = [
+            ...isler,
+            KurulumIsi(e['kimlik'] as String? ?? '', durum, neden),
+          ];
+        } else {
+          x
+            ..durum = durum
+            ..neden = neden;
+        }
       case 'url':
         url = e['url'] as String?;
       case 'adim':
@@ -91,6 +137,7 @@ class KurulumDurumu extends ChangeNotifier {
         kod = (e['kod'] as num?)?.toInt();
         hata = e['hata'] as String?;
         parola = e['parola'] == true;
+        _isleriYaz(e['isler']);
         final ts = e['tailscale'];
         tailscale = ts is Map ? ts.cast<String, dynamic>() : null;
       default:
@@ -117,6 +164,7 @@ class KurulumDurumu extends ChangeNotifier {
     adimlar = ((d['adimlar'] as List?) ?? const []).cast<String>();
     ajanlar = ((d['ajanlar'] as List?) ?? const []).cast<String>();
     asama = d['asama'] as String? ?? '';
+    _isleriYaz(d['isler']);
     satirlar
       ..clear()
       ..addAll(

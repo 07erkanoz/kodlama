@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:atolye/arayuz/cihaz_adi.dart';
 import 'package:atolye/dil/dil.dart';
 import 'package:atolye/ekran/kurulum_ekrani.dart';
 import 'package:atolye/ekran/tailscale_ekle.dart';
@@ -490,7 +491,13 @@ void main() {
       await t.pump();
       await t.pump();
       final dugme = find.text(tx("Tailscale'e gir"));
-      await t.scrollUntilVisible(dugme, 200);
+      // Cihazın adı da burada sorulur; o alan da kendi içinde kayar.
+      expect(find.byType(CihazAdiAlani), findsOneWidget);
+      await t.scrollUntilVisible(
+        dugme,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await t.pump();
       await kare(t, 'ts_kurulum_$dil');
       // Tek dokunuş: pencere açılır, giriş kendiliğinden başlar.
@@ -499,7 +506,13 @@ void main() {
       await t.pump(const Duration(milliseconds: 400));
       expect(c.istenen.where((x) => x == 'gir'), hasLength(1));
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
-      expect(find.byType(TextField), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        findsNothing,
+      );
       await kare(t, 'ts_kurulum_giris_$dil');
       // Tarayıcıda girildi: pencere kapanır, satır yeşile döner.
       c.ic = {'kurulu': true, 'bagli': true, 'suruyor': false};

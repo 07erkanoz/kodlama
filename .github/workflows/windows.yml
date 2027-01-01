@@ -26,6 +26,7 @@ env:
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 75
     defaults:
       run:
         shell: pwsh
@@ -141,8 +142,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           # Uygulamanın kendini güncellerken verdiği seçenekler (lib/servis/guncelleme_io.dart)
-          Start-Process "$env:RUNNER_TEMP\cikti\atolye-windows-x64-kurulum.exe" -Wait `
+          # -Wait, kurucunun açtığı Atölye'nin kapanmasını da beklerdi; yalnız kurucu beklenir.
+          $k = Start-Process "$env:RUNNER_TEMP\cikti\atolye-windows-x64-kurulum.exe" -PassThru `
             -ArgumentList "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/YENIDENAC=1"
+          if (-not $k.WaitForExit(300000)) { throw "güncelleme 5 dakikada bitmedi" }
           $uyg = $null
           for ($i = 0; $i -lt 30 -and -not $uyg; $i++) {
             Start-Sleep -Seconds 1
@@ -159,12 +162,12 @@ jobs:
           PYTHONUTF8: "1"
         run: |
           python -c "import sys; sys.path.insert(0, 'kopru'); import atolye_kopru as k; open(sys.argv[1], 'w', encoding='utf-8-sig').write(k.WINDOWS_KUR_BETIK)" "$env:RUNNER_TEMP\kur.ps1"
-          powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\kur.ps1" -Ajanlar "claude,codex,opencode,agy"
+          powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\kur.ps1" -Ajanlar "claude,codex,opencode,agy" -Araclar "node,python,java,flutter,godot,ffmpeg,imagemagick,sqlite"
           $kod = $LASTEXITCODE
           python -c "import sys; sys.path.insert(0, 'kopru'); import atolye_kopru as k, shutil, subprocess; k.kullanici_path_ekle(); eksik = 0
-          for a in ('claude', 'codex', 'opencode', 'agy'):
+          for a in ('claude', 'codex', 'opencode', 'agy', 'node', 'python', 'java', 'flutter', 'godot', 'ffmpeg', 'magick', 'sqlite3'):
               y = shutil.which(a)
-              try: r = subprocess.run([y, '--version'], capture_output=True, text=True, timeout=90) if y else None
+              try: r = subprocess.run([y, '-version' if a in ('java', 'ffmpeg', 'magick') else '--version'], capture_output=True, text=True, timeout=300) if y else None
               except Exception as e: r = None; print(a, repr(e))
               tamam = r is not None and r.returncode == 0
               eksik += not tamam

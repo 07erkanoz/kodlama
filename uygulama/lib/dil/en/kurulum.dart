@@ -330,4 +330,61 @@ const Map<String, String> enKurulum = {
   'Bir daha olmasın diye:': 'To stop it happening again:',
   'Uygulama başlatmayı aç': 'Open app launch',
   'Termux köprüyü kuruyor': 'Termux is setting up the bridge',
+  'Web sitesi': 'Websites',
+  'Android ve Flutter': 'Android and Flutter',
+  'Oyun (Godot)': 'Games (Godot)',
+  'Ses, video, resim': 'Audio, video, images',
+  'Veritabanı': 'Databases',
+  'isteğe bağlı': 'optional',
+  'Bu bilgisayarın adı': 'Name of this computer',
+  'Atölye hazır': 'Atölye is ready',
+  'İstersen bu bilgisayara bir ad ver.':
+      'Give this computer a name if you like.',
+  'Atölye\'ye başla': 'Start using Atölye',
+  'Bu bilgisayarı hazırlayalım': 'Let\'s set up this computer',
+  'Seç, tek düğmeye bas. Gerisini Atölye kurar; terminal açmazsın.': 'Choose, then press one button. Atölye installs the rest; no terminal needed.',
+  'Claude hesabın': 'Your Claude account',
+  'ChatGPT hesabın': 'Your ChatGPT account',
+  'Google hesabın': 'Your Google account',
+  'Ücretsiz modelleri girişsiz çalışır':
+      'Its free models work without signing in',
+  'Kurulu': 'Installed',
+  'Program kurmadan bağlananlar': 'Connect without installing',
+  'API anahtarınla': 'With your API key',
+  'Ne geliştireceksin?': 'What will you build?',
+  'Git, GitHub CLI ve Node.js gerekiyorsa kendiliğinden kurulur. Ötekileri sonra Ayarlar › Geliştirme araçları\'ndan ekleyebilirsin.': 'Git, GitHub CLI and Node.js are installed automatically if needed. You can add others later in Settings › Development tools.',
+  'Android Studio ve Flutter birkaç GB yer kaplar.':
+      'Android Studio and Flutter take up a few GB.',
+  'Uzaktan kullanım': 'Remote use',
+  'Telefonundan bu bilgisayara her yerden bağlan':
+      'Reach this computer from your phone, anywhere',
+  'Kuruluyor': 'Installing',
+  'Bazıları kurulamadı': 'Some items couldn\'t be installed',
+  'Kuruldu': 'Installed',
+  'Çalışırken bu pencereyi kapatabilirsin; kurulum arkada sürer.':
+      'You can close this window; installation continues in the background.',
+  'Kurulanları kullanabilirsin; kalanı yeniden dene.':
+      'You can use what was installed; try the rest again.',
+  'Hesaplarına giriş yap ve başla.': 'Sign in to your accounts and start.',
+  'Android SDK\'yı indirmesi için bir kez aç.':
+      'Open it once so it downloads the Android SDK.',
+  'Windows yönetici izni sorarsa Evet de. Bir şey kurulamazsa nedeni burada yazar, yalnız o satır yeniden denenir.': 'If Windows asks for administrator permission, choose Yes. If something can\'t be installed, the reason appears here and only that item is retried.',
+  'Kurulamadı.': 'Couldn\'t install.',
+  'Zaten vardı': 'Already there',
+  'Sırada': 'Waiting',
+  'Giriş yapıldı': 'Signed in',
+  'Giriş yapılamadı.': 'Couldn\'t sign in.',
+  'Tarayıcıda giriş yapman bekleniyor':
+      'Waiting for you to sign in in the browser',
+  'Bu cihazın adı': 'Name of this device',
+  'Atölye bu bilgisayarda başlatılıyor…': 'Starting Atölye on this computer…',
+  'Öteki cihazlarında bu adla görünür.':
+      'Your other devices show it under this name.',
+  'Makinenin adı': 'Device name',
+  'ör. Ofis bilgisayarı': 'e.g. Office PC',
+  'Boş bırakırsan kendi adına döner.':
+      'Leave empty to go back to its own name.',
+  'Köprünün çalıştığı bu makineyi Tailscale ağına kat: sabit IP ya da port yönlendirmesi olmadan her yerden ulaşılır. Kurulumu köprü yapar; Windows o bilgisayarın ekranında izin sorarsa Evet de.': 'Add the machine the bridge runs on to your Tailscale network: reach it from anywhere without a static IP or port forwarding. The bridge installs it; if Windows asks for permission on that computer\'s screen, choose Yes.',
+  'Projeden bağımsız. Codex konuşur, ağır işleri Claude yapar.':
+      'Independent of projects. Codex talks, Claude does the heavy lifting.',
 };

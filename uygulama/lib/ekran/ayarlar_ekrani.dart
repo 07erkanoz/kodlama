@@ -10,6 +10,7 @@ import '../arayuz/ajan_ayarlari.dart';
 import '../arayuz/inceleme_kartlari.dart' show ajanaYonelme;
 import '../arayuz/tam_ekran.dart';
 import '../arayuz/mesaj_kutusu.dart' show bicim;
+import '../arayuz/cihaz_adi.dart';
 import '../arayuz/ortak.dart';
 import '../arayuz/pencere.dart';
 import '../arayuz/sahne/sahne_secimi.dart';
@@ -2717,11 +2718,17 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
     return _Bolum(
       simge: Icons.hub_outlined,
       baslik: tx('{m} makinesinde Tailscale', {'m': makine}),
-      aciklama: tx(
-        'Köprünün çalıştığı bu makineyi Tailscale ağına kat: sabit IP ya da port '
-        'yönlendirmesi olmadan her yerden ulaşılır. Kurulumu köprü yapar; sudo '
-        'parolası gerekirse sorulur.',
-      ),
+      aciklama: ts['windows'] == true
+          ? tx(
+              'Köprünün çalıştığı bu makineyi Tailscale ağına kat: sabit IP ya da port '
+              'yönlendirmesi olmadan her yerden ulaşılır. Kurulumu köprü yapar; '
+              'Windows o bilgisayarın ekranında izin sorarsa Evet de.',
+            )
+          : tx(
+              'Köprünün çalıştığı bu makineyi Tailscale ağına kat: sabit IP ya da port '
+              'yönlendirmesi olmadan her yerden ulaşılır. Kurulumu köprü yapar; sudo '
+              'parolası gerekirse sorulur.',
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -4349,6 +4356,12 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
 
   Calisma get c => widget.calisma;
 
+  Widget _adDugmesi(String id, String? ad) => IconButton(
+    tooltip: tx('Adını değiştir'),
+    icon: const Icon(Icons.edit_outlined),
+    onPressed: () => makineAdiSor(context, c, id, ad),
+  );
+
   @override
   void initState() {
     super.initState();
@@ -4491,11 +4504,14 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                           ListTile(
                             contentPadding: EdgeInsets.zero,
                             leading: const Radio<String>(value: '__yerel'),
-                            title: Text(tx('Bu cihaz')),
+                            title: Text(c.buCihazAdi),
                             subtitle: Text(
-                              _buCihaz ?? tx('Bu cihazın köprüsü'),
+                              c.ayarlar.cihazAdi != null
+                                  ? tx('Bu cihaz')
+                                  : _buCihaz ?? tx('Bu cihazın köprüsü'),
                             ),
                             onTap: () => c.profilSec(null),
+                            trailing: _adDugmesi('yerel', c.ayarlar.cihazAdi),
                           ),
                           for (final p in profiller)
                             ListTile(
@@ -4542,10 +4558,20 @@ class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
                                 ],
                               ),
                               onTap: () => c.profilSec(p['id'] as String),
-                              trailing: IconButton(
-                                tooltip: tx('Profili sil'),
-                                icon: const Icon(Icons.delete_outline),
-                                onPressed: () => c.profilSil(p['id'] as String),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _adDugmesi(
+                                    p['id'] as String,
+                                    p['ad'] as String?,
+                                  ),
+                                  IconButton(
+                                    tooltip: tx('Profili sil'),
+                                    icon: const Icon(Icons.delete_outline),
+                                    onPressed: () =>
+                                        c.profilSil(p['id'] as String),
+                                  ),
+                                ],
                               ),
                             ),
                         ],

@@ -79,7 +79,7 @@ if not WINDOWS:
 SURUM = "0.76.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "proje_guveni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "izleme", "araclar", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu", "dosyalar", "kota_surdur", "dis_ajan", "ajan_araclari", "kendi_model", "sikistir_api"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "proje_guveni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "izleme", "araclar", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu", "dosyalar", "kota_surdur", "dis_ajan", "ajan_araclari", "kendi_model", "sikistir_api", "cihaz_adi"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -1810,6 +1810,7 @@ def windows_path_tazele():
                Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "nodejs",
                Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "GitHub CLI",
                Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale",
+               *sorted(Path(os.environ.get("ProgramFiles", r"C:\Program Files")).glob("PostgreSQL/*/bin"), reverse=True)[:1],
                # openssl (imza anahtarı) Git for Windows'la gelir; en sona: Windows'un find/sort'unu gölgelemesin
                Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git/usr/bin"]
     for d in [*os.environ.get("PATH", "").split(os.pathsep),
@@ -1856,63 +1857,133 @@ if WINDOWS:
     subprocess.Popen.__init__ = _popen_win
 
 
-WINDOWS_KUR_BETIK = r"""param([string]$Ajanlar = "-")
-# Atölye: Windows'ta geliştirme araçları ve ajanlar. Çıktı: "==> adım", "✓ tamam", "! uyarı".
+# Windows kurulumunun satırları: ekran her birinin durumunu ayrı gösterir, olmayanı yalnız başına yeniden dener.
+WINDOWS_ARACLARI = ("node", "python", "java", "flutter", "androidstudio", "godot", "ffmpeg", "imagemagick", "sqlite",
+                    "postgresql", "tailscale")
+
+WINDOWS_KUR_BETIK = r"""param([string]$Ajanlar = "-", [string]$Araclar = "-", [switch]$Guncelle)
+# Atölye: Windows'ta geliştirme araçları ve ajanlar. Çıktı: "==> adım", "✓ tamam", "! uyarı" ve her satırın durumu:
+# "ATOLYE_IS kimlik suruyor|tamam|vardi|hata neden".
 $ErrorActionPreference = "Continue"
 $ProgressPreference = "SilentlyContinue"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $liste = @($Ajanlar.Split(",") | Where-Object { $_ -and $_ -ne "-" })
+$aracListesi = @($Araclar.Split(",") | Where-Object { $_ -and $_ -ne "-" })
 $hata = 0
+$son = ""
 
 function Yolu-Tazele {
   $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
               [Environment]::GetEnvironmentVariable("Path", "User") + ";" +
-              "$env:USERPROFILE\.local\bin;$env:APPDATA\npm;$env:LOCALAPPDATA\agy\bin"
+              "$env:USERPROFILE\.local\bin;$env:APPDATA\npm;$env:LOCALAPPDATA\agy\bin;" +
+              "$env:LOCALAPPDATA\Microsoft\WinGet\Links;$env:ProgramFiles\Tailscale"
+}
+# Klasörü kullanıcının PATH'ine ekler; kayıttaki %DEĞİŞKEN%'leri bozmaz.
+function Yola-Ekle($klasor) {
+  $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
+  $eski = [string]$k.GetValue("Path", "", "DoNotExpandEnvironmentNames")
+  if (@($eski.Split(";")) -notcontains $klasor) {
+    $k.SetValue("Path", ($eski.TrimEnd(";") + ";" + $klasor).TrimStart(";"), "ExpandString")
+    [Environment]::SetEnvironmentVariable("ATOLYE_YOL", $null, "User")  # açık programlara değişikliği duyurur
+  }
+  $k.Close()
+  Yolu-Tazele
 }
 function Var($ad) { return [bool](Get-Command $ad -ErrorAction SilentlyContinue) }
-function Winget($kimlik, $ad) {
-  if (-not (Var "winget")) { Write-Output "! winget yok: $ad elle kurulmalı (Microsoft Store › Uygulama Yükleyicisi)"; $script:hata = 1; return }
+function Is($id, $durum, $neden) { Write-Output ("ATOLYE_IS $id $durum $neden".TrimEnd()) }
+function Oldu($id, $ad) { Write-Output "✓ $ad kuruldu"; Is $id "tamam" }
+function Olmadi($id, $ad, $neden) {
+  Write-Output "! $ad kurulamadı$(if ($neden) { ": $neden" })"
+  Is $id "hata" $neden
+  $script:hata = 1
+}
+# Komutun çıktısını aktarır, son anlamlı satırını saklar (kurulamazsa neden olarak gösterilir).
+function Aktar { process { $x = "$_".Trim(); if ($x -match "\p{L}{3}") { $script:son = $x }; "$_" } }
+# [denetle]: kuruluysa doğru döner. Kuruluysa dokunulmaz.
+function Paket($id, $ad, $kimlik, $denetle) {
+  if (& $denetle) { Write-Output "✓ $ad kurulu"; Is $id "vardi"; return }
+  Is $id "suruyor"
+  if (-not (Var "winget")) { Olmadi $id $ad "winget yok; Microsoft Store'dan Uygulama Yükleyicisi'ni güncelle"; return }
   Write-Output "==> $ad kuruluyor (winget)"
-  winget install -e --id $kimlik --accept-source-agreements --accept-package-agreements --disable-interactivity 2>&1 | ForEach-Object { "$_" }
+  $script:son = ""
+  winget install -e --id $kimlik --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity 2>&1 | Aktar
   Yolu-Tazele
+  if ($id -eq "godot" -and -not (Var "godot")) {
+    # Yönetici olmayan hesapta winget "godot" kısayolunu kuramaz: biz koyarız.
+    $g = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\GodotEngine.GodotEngine_*\Godot_v*.exe" -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -notmatch "console" } | Select-Object -First 1
+    if ($g) {
+      New-Item -ItemType Directory -Force "$env:USERPROFILE\.local\bin" | Out-Null
+      [IO.File]::WriteAllText("$env:USERPROFILE\.local\bin\godot.cmd", "@`"$($g.FullName)`" %*`r`n", [Text.Encoding]::Default)
+      Yola-Ekle "$env:USERPROFILE\.local\bin"
+    }
+  }
+  if (& $denetle) { Oldu $id $ad } else { Olmadi $id $ad $script:son }
+}
+# Flutter winget'te yok: resmî deposundan iner. Yolunda boşluk ya da Türkçe harf olursa Flutter çalışmaz.
+function Flutter-Kur {
+  if (Var "flutter") { Write-Output "✓ Flutter kurulu"; Is "flutter" "vardi"; return }
+  Is "flutter" "suruyor"
+  Write-Output "==> Flutter kuruluyor"
+  if (-not (Var "git")) { Olmadi "flutter" "Flutter" "Git kurulamadı"; return }
+  $kok = if ($env:USERPROFILE -match '^[\x21-\x7e]+$') { "$env:USERPROFILE\develop" } else { "$env:SystemDrive\develop" }
+  $script:son = ""
+  if (-not (Test-Path "$kok\flutter\bin\flutter.bat")) {
+    New-Item -ItemType Directory -Force $kok | Out-Null
+    if (Test-Path "$kok\flutter.iniyor") { Remove-Item -Recurse -Force "$kok\flutter.iniyor" }
+    git clone --progress --depth 1 -b stable https://github.com/flutter/flutter.git "$kok\flutter.iniyor" 2>&1 | Aktar
+    if ($LASTEXITCODE -ne 0) { Olmadi "flutter" "Flutter" $script:son; return }
+    Move-Item "$kok\flutter.iniyor" "$kok\flutter"
+  }
+  Yola-Ekle "$kok\flutter\bin"
+  $surum = (flutter --version 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  if ($surum -match "0\.0\.0") {  # sürüm etiketi inmemiş
+    git -C "$kok\flutter" fetch --unshallow --tags 2>&1 | Aktar
+    $surum = (flutter --version 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  }
+  Write-Output $surum
+  if ($surum -match "Flutter \d" -and $surum -notmatch "0\.0\.0") { Oldu "flutter" "Flutter" } else { Olmadi "flutter" "Flutter" $script:son }
+}
+# [kur]: ajanın resmî kurucusu. Kurulu Claude Code ve Antigravity'ye ilk kurulumda dokunulmaz; güncelleme istenirse
+# kurucusu yeniden çalışır.
+function Ajan($id, $ad, $kur, $npm) {
+  Write-Output "==> $ad kuruluyor"
+  if (-not $npm -and -not $Guncelle -and (Var $id)) { Write-Output "✓ $ad zaten kurulu"; Is $id "vardi"; return }
+  Is $id "suruyor"
+  if ($npm -and -not (Var "npm")) { Olmadi $id $ad "Node.js kurulamadı"; return }
+  $script:son = ""
+  try { & $kur 2>&1 | Aktar } catch { $script:son = "$_" }
+  Yolu-Tazele
+  if (Var $id) { Oldu $id $ad } else { Olmadi $id $ad $script:son }
 }
 
 Yolu-Tazele
-if (-not (Var "git")) { Winget "Git.Git" "Git" } else { Write-Output "✓ Git kurulu" }
-if (-not (Var "gh")) { Winget "GitHub.cli" "GitHub CLI" } else { Write-Output "✓ GitHub CLI kurulu" }
-$nodeGerek = ($liste -contains "codex") -or ($liste -contains "opencode")
-if ($nodeGerek -and -not (Var "npm")) { Winget "OpenJS.NodeJS.LTS" "Node.js" }
-
+Paket "git" "Git" "Git.Git" { Var "git" }
+Paket "gh" "GitHub CLI" "GitHub.cli" { Var "gh" }
+if (($liste -contains "codex") -or ($liste -contains "opencode") -or ($aracListesi -contains "node")) {
+  Paket "node" "Node.js" "OpenJS.NodeJS.LTS" { Var "npm" }
+}
 foreach ($a in $liste) {
   switch ($a) {
-    "claude" {
-      Write-Output "==> Claude Code kuruluyor"
-      if (Var "claude") { Write-Output "✓ Claude Code zaten kurulu"; break }
-      try { Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression } catch { Write-Output "! $_" }
-      Yolu-Tazele
-      if (Var "claude") { Write-Output "✓ Claude Code kuruldu" } else { Write-Output "! Claude Code kurulamadı"; $hata = 1 }
-    }
-    "codex" {
-      Write-Output "==> Codex kuruluyor"
-      if (-not (Var "npm")) { Write-Output "! npm yok (Node.js kurulamadı)"; $hata = 1; break }
-      npm install -g @openai/codex 2>&1 | ForEach-Object { "$_" }
-      Yolu-Tazele
-      if (Var "codex") { Write-Output "✓ Codex kuruldu" } else { Write-Output "! Codex kurulamadı"; $hata = 1 }
-    }
-    "opencode" {
-      Write-Output "==> OpenCode kuruluyor"
-      if (-not (Var "npm")) { Write-Output "! npm yok (Node.js kurulamadı)"; $hata = 1; break }
-      npm install -g opencode-ai 2>&1 | ForEach-Object { "$_" }
-      Yolu-Tazele
-      if (Var "opencode") { Write-Output "✓ OpenCode kuruldu" } else { Write-Output "! OpenCode kurulamadı"; $hata = 1 }
-    }
-    "agy" {
-      Write-Output "==> Antigravity CLI kuruluyor"
-      if (Var "agy") { Write-Output "✓ Antigravity CLI zaten kurulu"; break }
-      try { Invoke-RestMethod https://antigravity.google/cli/install.ps1 | Invoke-Expression } catch { Write-Output "! $_" }
-      Yolu-Tazele
-      if (Var "agy") { Write-Output "✓ Antigravity CLI kuruldu" } else { Write-Output "! Antigravity CLI kurulamadı"; $hata = 1 }
-    }
+    "claude" { Ajan "claude" "Claude Code" { Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression } $false }
+    "codex" { Ajan "codex" "Codex" { npm install -g "@openai/codex" } $true }
+    "opencode" { Ajan "opencode" "OpenCode" { npm install -g opencode-ai } $true }
+    "agy" { Ajan "agy" "Antigravity CLI" { Invoke-RestMethod https://antigravity.google/cli/install.ps1 | Invoke-Expression } $false }
+  }
+}
+foreach ($a in $aracListesi) {
+  switch ($a) {
+    "tailscale" { Paket $a "Tailscale" "Tailscale.Tailscale" { Var "tailscale" } }
+    # Python yokken Windows'un "python" komutu yalnız mağazayı açar: sürümüne bakılır.
+    "python" { Paket $a "Python" "Python.Python.3.12" { (Var "python") -and "$(python --version 2>&1)" -match "^Python \d" } }
+    "java" { Paket $a "Java" "Microsoft.OpenJDK.21" { Var "java" } }
+    "flutter" { Flutter-Kur }
+    "androidstudio" { Paket $a "Android Studio" "Google.AndroidStudio" { Test-Path "$env:ProgramFiles\Android\Android Studio\bin\studio64.exe" } }
+    "godot" { Paket $a "Godot" "GodotEngine.GodotEngine" { Var "godot" } }
+    "ffmpeg" { Paket $a "FFmpeg" "Gyan.FFmpeg" { Var "ffmpeg" } }
+    "imagemagick" { Paket $a "ImageMagick" "ImageMagick.ImageMagick" { Var "magick" } }
+    "sqlite" { Paket $a "SQLite" "SQLite.SQLite" { Var "sqlite3" } }
+    "postgresql" { Paket $a "PostgreSQL" "PostgreSQL.PostgreSQL.17" { Test-Path "$env:ProgramFiles\PostgreSQL\*\bin\psql.exe" } }
   }
 }
 if ($hata -eq 0) { Write-Output "✓ Kurulum tamamlandı" }
@@ -9618,7 +9689,7 @@ def yerel_tailscale_destek() -> bool:
 async def yerel_tailscale_durumu() -> dict:
     """Köprünün makinesindeki Tailscale: kurulu mu, bağlı mı, tailnet adı ve adresi."""
     windows_path_tazele()  # köprü açıkken kurulduysa da bulunsun
-    d = {"destek": yerel_tailscale_destek(), "windows": WINDOWS, "makine": socket.gethostname(), "kurulu": False,
+    d = {"destek": yerel_tailscale_destek(), "windows": WINDOWS, "makine": cihaz_adi(), "kurulu": False,
          "bagli": False, "durum": None, "ad": None, "ip": None, "bitis": None}
     yol = shutil.which("tailscale") if d["destek"] else None
     if not yol:
@@ -9909,10 +9980,32 @@ def acik_anahtar_govdesi(satir: str) -> str | None:
     return m.group(1) if m else None
 
 
-def cihaz_adi() -> str:
-    """Bu cihazın okunur adı: Android'de model (getprop), başka yerde makine adı."""
-    if os.environ.get("ATOLYE_CIHAZ"):
-        return os.environ["ATOLYE_CIHAZ"]
+CIHAZ_ADI_DOSYASI = EV / "cihaz_adi"
+
+
+def verilen_cihaz_adi() -> str | None:
+    """Kullanıcının bu cihaza verdiği ad; vermediyse None."""
+    try:
+        return " ".join(CIHAZ_ADI_DOSYASI.read_text(encoding="utf-8").split())[:40] or None
+    except (OSError, ValueError):
+        return None
+
+
+def cihaz_adi_yaz(ad: str):
+    """Cihaza ad verir; boş ad ya da cihazın kendi adı kaydı kaldırır."""
+    ad = " ".join("".join(c if c.isprintable() else " " for c in ad).split())[:40]
+    if not ad or ad == cihazin_kendi_adi():
+        CIHAZ_ADI_DOSYASI.unlink(missing_ok=True)
+    else:
+        EV.mkdir(parents=True, exist_ok=True)
+        yeni = CIHAZ_ADI_DOSYASI.with_suffix(".yeni")
+        yeni.write_text(ad, encoding="utf-8")
+        yeni.replace(CIHAZ_ADI_DOSYASI)
+
+
+@functools.lru_cache(maxsize=1)
+def cihazin_kendi_adi() -> str:
+    """Android'de model (getprop), başka yerde makine adı."""
     if TERMUX and shutil.which("getprop"):
         try:
             ad = subprocess.run(["getprop", "ro.product.model"], capture_output=True, text=True,
@@ -9922,6 +10015,11 @@ def cihaz_adi() -> str:
         except (OSError, subprocess.SubprocessError):
             pass
     return socket.gethostname()
+
+
+def cihaz_adi() -> str:
+    """Bu cihazın okunur adı: kullanıcının verdiği, yoksa kendi adı."""
+    return os.environ.get("ATOLYE_CIHAZ") or verilen_cihaz_adi() or cihazin_kendi_adi()
 
 
 async def kopru_anahtari_hazirla() -> str:
@@ -20385,6 +20483,7 @@ class Kopru:
         self._kota_gorevi: asyncio.Task | None = None
         self._codex_modelleri: tuple[float, list] | None = None
         self._kur: dict | None = None      # çalışan ya da son biten kurulum
+        self._kur_isler: dict[str, dict] = {}  # Windows: kurulan her şeyin ayrı durumu
         self._skur: dict[str, dict] = {}   # sunucu adı → çalışan ya da son biten sunucu kurulumu
         self._giris: dict | None = None    # çalışan ya da son biten giriş akışı
         # Ajan → (hata, zaman): bir oturum giriş hatasıyla düştüyse (anahtar iptal, 401…). Dosya var diye
@@ -21826,9 +21925,9 @@ class Kopru:
 
     # --- kurulum betiği
 
-    async def kur_baslat(self, betik: str, ajanlar: list[str], asama: str):
+    async def kur_baslat(self, betik: str, ajanlar: list[str], asama: str, araclar: list[str] | None = None):
         if WINDOWS:
-            return await self._windows_kur(ajanlar)
+            return await self._windows_kur(ajanlar, araclar or [])
         if not TERMUX:
             # kur.sh Termux'a özgü (pkg, $PREFIX); masaüstünde ve sunucularda ajanlar kendi yollarıyla kurulur.
             raise ValueError(_t("Bu kurulum yalnız Termux'ta çalışır; bu makinede ajanları kendi kurulum yollarıyla kur."))
@@ -21856,31 +21955,64 @@ class Kopru:
         self.yayinla({"ev": "kurulum", "tur": "basladi", "ajanlar": ajanlar, "asama": asama})
         asyncio.create_task(self._kur_oku(durum))
 
-    async def _windows_kur(self, ajanlar: list[str]):
+    async def _windows_kur(self, ajanlar: list[str], araclar: list[str]):
         """Windows: geliştirme araçları winget ile, ajanlar kendi resmi kurucularıyla (PowerShell). Çıktı kur.sh
-        ile aynı biçimde (==> adım, ✓ tamam, ! uyarı) akar."""
+        ile aynı biçimde (==> adım, ✓ tamam, ! uyarı) akar; her satırın durumu ayrıca "is" olayıyla gelir."""
         if self._kur and not self._kur["bitti"]:
             raise ValueError(_t("Bir kurulum zaten sürüyor."))
         ajanlar = [a for a in ajanlar if a in SUNUCU_AJANLARI]  # Gemini'nin kurulacak programı yok
-        EV.mkdir(parents=True, exist_ok=True)
-        surec = await asyncio.create_subprocess_exec(
-            *powershell_betigi("kur.ps1", WINDOWS_KUR_BETIK), "-Ajanlar", ",".join(ajanlar) or "-",
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT, env={**os.environ, **KOMUT_ORTAMI}, limit=16 * 1024 * 1024)
-        durum = {"surec": surec, "satirlar": deque(maxlen=300), "adim": "", "adimlar": [],
+        araclar = [a for a in WINDOWS_ARACLARI if a in araclar]
+        # Önce Tailscale: küçüktür, kalanlar inerken giriş yapılabilsin.
+        araclar.sort(key=lambda a: a != "tailscale")
+        node = ["node"] if {"codex", "opencode"} & set(ajanlar) and "node" not in araclar else []
+        for kimlik in ["git", "gh", *node, *(["node"] if "node" in araclar else []), *ajanlar,
+                       *(a for a in araclar if a != "node")]:
+            if self._kur_isler.get(kimlik, {}).get("durum") not in ("tamam", "vardi"):
+                self._kur_isler[kimlik] = {"kimlik": kimlik, "durum": "sirada", "neden": None}
+        try:
+            surec = await asyncio.create_subprocess_exec(
+                *powershell_betigi("kur.ps1", WINDOWS_KUR_BETIK), "-Ajanlar", ",".join(ajanlar) or "-",
+                "-Araclar", ",".join(araclar) or "-",
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT, env={**os.environ, **KOMUT_ORTAMI}, limit=16 * 1024 * 1024)
+        except OSError as e:
+            self._isleri_kapat(str(e))
+            raise
+        # Büyük indirmede (Android Studio) winget uzun süre hiç çıktı vermeyebilir.
+        durum = {"surec": surec, "satirlar": deque(maxlen=300), "adim": "", "adimlar": [], "sinir": 90 * 60,
                  "bitti": False, "kod": None, "ajanlar": ajanlar, "asama": "hepsi"}
         self._kur = durum
-        self.yayinla({"ev": "kurulum", "tur": "basladi", "ajanlar": ajanlar, "asama": "hepsi"})
+        self.yayinla({"ev": "kurulum", "tur": "basladi", "ajanlar": ajanlar, "asama": "hepsi",
+                      "isler": list(self._kur_isler.values())})
         asyncio.create_task(self._kur_oku(durum))
+
+    def _is_satiri(self, satir: str) -> bool:
+        """"ATOLYE_IS kimlik durum neden" satırını işler."""
+        if not satir.startswith("ATOLYE_IS "):
+            return False
+        p = satir.split(" ", 3) + ["", ""]
+        x = self._kur_isler.setdefault(p[1], {"kimlik": p[1]})
+        # Az önce biz kurduysak ikinci çalıştırmadaki "zaten vardı" onu değiştirmesin.
+        if not (p[2] == "vardi" and x.get("durum") == "tamam"):
+            x.update({"durum": p[2], "neden": p[3].strip() or None})
+            if p[2] == "tamam":
+                windows_path_tazele()  # kalanlar sürerken de kullanılabilsin
+            self.yayinla({"ev": "kurulum", "tur": "is", **x})
+        return True
+
+    def _isleri_kapat(self, neden: str):
+        for x in self._kur_isler.values():
+            if x["durum"] in ("sirada", "suruyor"):
+                x.update({"durum": "hata", "neden": neden})
 
     async def _kur_oku(self, durum: dict):
         surec = durum["surec"]
-        kalan = ""
+        kalan, sinir = "", durum.get("sinir") or SUNUCU_KUR_SURE
         while True:
             try:
-                parca = await asyncio.wait_for(surec.stdout.read(4096), SUNUCU_KUR_SURE)
+                parca = await asyncio.wait_for(surec.stdout.read(4096), sinir)
             except asyncio.TimeoutError:
-                metin = _t("Kurulum {dk} dakikadır ilerlemiyor; durduruldu.", dk=SUNUCU_KUR_SURE // 60)
+                metin = _t("Kurulum {dk} dakikadır ilerlemiyor; durduruldu.", dk=sinir // 60)
                 durum["satirlar"].append({"tur": "uyari", "metin": metin})
                 self.yayinla({"ev": "kurulum", "tur": "uyari", "metin": metin})
                 await grubu_kapat(surec)
@@ -21897,6 +22029,8 @@ class Kopru:
                 if not satir.strip():
                     continue
                 satir = satir[:400]
+                if self._is_satiri(satir):
+                    continue
                 tur = olay_turu(satir)
                 metin = satir[4:] if tur == "adim" else satir[2:] if tur in ("tamam", "uyari") else satir
                 if tur == "adim":
@@ -21907,8 +22041,9 @@ class Kopru:
         kod = await surec.wait()
         windows_path_tazele()  # yeni kurulan araçlar köprü yeniden başlamadan bulunsun
         durum["bitti"], durum["kod"] = True, kod
+        self._isleri_kapat(_t("Kurulum yarıda kesildi."))
         self.yayinla({"ev": "kurulum", "tur": "bitti", "kod": kod, "ajanlar": durum["ajanlar"],
-                      "asama": durum["asama"]})
+                      "asama": durum["asama"], "isler": list(self._kur_isler.values())})
 
     def kur_durum(self) -> dict:
         d = self._kur
@@ -21916,7 +22051,7 @@ class Kopru:
             return {"var": False}
         return {"var": True, "calisiyor": not d["bitti"], "bitti": d["bitti"], "kod": d["kod"],
                 "adim": d["adim"], "adimlar": d["adimlar"][-40:], "satirlar": list(d["satirlar"])[-120:],
-                "ajanlar": d["ajanlar"], "asama": d["asama"]}
+                "ajanlar": d["ajanlar"], "asama": d["asama"], "isler": list(self._kur_isler.values())}
 
     def kur_iptal(self):
         d = self._kur
@@ -21937,7 +22072,7 @@ class Kopru:
     async def sunucu_kur(self, ad: str, ajanlar: list[str], parola: str | None = None):
         """Ajanları kurar ya da günceller: [ad] sunucusunda, boşsa köprünün kendi makinesinde (Termux'un kendi kurulum
         betiği var). sudo gerekirse "bitti" olayı parola=True ile döner, uygulama sorup yeniden başlatır."""
-        if not ad and (TERMUX or not sys.platform.startswith("linux")):
+        if not ad and (TERMUX or not WINDOWS and not sys.platform.startswith("linux")):
             raise ValueError(_t("Bu makinede ajanlar buradan güncellenemez."))
         s = self._sunucu(ad) if ad else None
         if parola and ("\n" in parola or len(parola) > 500):
@@ -21949,7 +22084,8 @@ class Kopru:
         if d and not d["bitti"]:
             raise ValueError(_t("Bu sunucuda bir kurulum zaten sürüyor."))
         komut = sunucu_kur_komutu(ajanlar)
-        argv = [*ssh_hedef(s), "--", uzak_bash(komut)] if s else ["bash", "-c", komut]
+        argv = ([*ssh_hedef(s), "--", uzak_bash(komut)] if s else ["bash", "-c", komut] if not WINDOWS else
+                [*powershell_betigi("kur.ps1", WINDOWS_KUR_BETIK), "-Ajanlar", ",".join(ajanlar), "-Guncelle"])
         surec = await asyncio.create_subprocess_exec(
             *argv, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
@@ -22121,7 +22257,7 @@ class Kopru:
         return {"kurulu": bool(shutil.which("tailscale")), "bagli": (j or {}).get("BackendState") == "Running",
                 "acik": not TS_KAPALI.exists(), "dinliyor": self._ts_sunucu is not None,
                 "adres": (kendi.get("DNSName") or "").rstrip(".") or None, "ip": self._ts_ip, "port": self.port,
-                "makine": socket.gethostname(),
+                "makine": cihaz_adi(),
                 "duvar": await asyncio.to_thread(duvar_durumu, self.port) if self.port else None}
 
     async def ts_duvar_ac(self, parola: str | None) -> dict:
@@ -22319,7 +22455,7 @@ class Kopru:
                 satir = temiz(ham).rstrip()[:400]
                 if not satir.strip() or set(satir.strip()) <= set("#=-. %0123456789"):
                     continue  # boş ve yalnız ilerleme çubuğu olan satırlar
-                if self._tailscale_satiri(ad, durum, satir):
+                if satir.startswith("ATOLYE_IS ") or self._tailscale_satiri(ad, durum, satir):
                     continue
                 tur = olay_turu(satir)
                 metin = satir[4:] if tur == "adim" else satir[2:] if tur in ("tamam", "uyari") else satir
@@ -25382,7 +25518,8 @@ class Kopru:
             self.kotalari_tazele()
             return {"surum": SURUM, "kok": str(KOK.resolve()), "ajanlar": await self.ajanlar(),
                     "kotalar": self.kotalar, "termux": "com.termux" in os.environ.get("PREFIX", ""),
-                    "yetenekler": await asyncio.to_thread(yetenekler), "plan_akisi": plan_akisi_acik()}
+                    "yetenekler": await asyncio.to_thread(yetenekler), "plan_akisi": plan_akisi_acik(), "windows": WINDOWS,
+                    "makine": await asyncio.to_thread(cihaz_adi), "adi_verildi": verilen_cihaz_adi() is not None}
         if op == "projeler":
             return {"projeler": self.projeler()}
         if op == "proje_ac":
@@ -25839,6 +25976,12 @@ class Kopru:
         if op == "cihaz_anahtarlari":  # bu cihazın kendisi: başka makineye kaydolurken adı ve açık anahtarları
             return {"ad": cihaz_adi(), "ssh": [p.read_text().strip() for p in (
                 SSH_ANAHTAR.with_suffix(".pub"), KOPRU_ANAHTAR.with_suffix(".pub")) if p.exists()]}
+        if op == "cihaz_adi_yaz":
+            await asyncio.to_thread(cihaz_adi_yaz, str(m.get("ad") or ""))
+            ad = await asyncio.to_thread(cihaz_adi)
+            verildi = verilen_cihaz_adi() is not None
+            self.yayinla({"ev": "cihaz_adi", "ad": ad, "verildi": verildi})
+            return {"ad": ad, "verildi": verildi}
         if op == "cihaz_kaydet":
             return self.cihaz_kaydet(m, (getattr(ws, "remote_address", None) or ("",))[0])
         if op == "cihaz_listesi":
@@ -25916,7 +26059,8 @@ class Kopru:
             self.yayinla({"ev": "oturum", "oturum": o.id, "ozet": ozet})
             return {"oturum": ozet}
         if op == "kur":
-            await self.kur_baslat(m.get("betik") or "", list(m.get("ajanlar") or []), m.get("asama") or "paketler")
+            await self.kur_baslat(m.get("betik") or "", list(m.get("ajanlar") or []), m.get("asama") or "paketler",
+                                  list(m.get("araclar") or []))
             return {}
         if op == "kur_durum":
             return self.kur_durum()
@@ -26662,7 +26806,7 @@ class Kopru:
                     await ws.send(json.dumps({"no": ilk.get("no"), "hata": str(e)}))
                     return
                 await ws.send(json.dumps({"no": ilk.get("no"), "sonuc": {
-                    "token": anahtar, "cihaz": anahtar != self.token, "surum": SURUM, "makine": socket.gethostname(), "port": self.port}}))
+                    "token": anahtar, "cihaz": anahtar != self.token, "surum": SURUM, "makine": cihaz_adi(), "port": self.port}}))
                 await ws.close()
                 return
         if ilk.get("op") == "selam":
@@ -31416,6 +31560,7 @@ EN = {
     "Zamanlanmış iş çalıştırılamadı ({ad}): {e}": "Couldn't run the scheduled job ({ad}): {e}",
     "codex yanıt vermedi": "codex didn't respond",
     "Bir kurulum zaten sürüyor.": "An installation is already running.",
+    "Kurulum yarıda kesildi.": "The installation was interrupted.",
     "Bu kurulum yalnız Termux'ta çalışır; bu makinede ajanları kendi kurulum yollarıyla kur.":
         "This installation only runs in Termux; install the agents on this machine their own way.",
     "Kurulum {dk} dakikadır ilerlemiyor; durduruldu.": "The installation made no progress for {dk} minutes; it was stopped.",

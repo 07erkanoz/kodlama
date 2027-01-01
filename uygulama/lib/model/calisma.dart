@@ -414,13 +414,59 @@ class Calisma extends ChangeNotifier {
     return ayarlar.kopruProfilleri.where((p) => p['id'] == id).firstOrNull;
   }
 
-  String get profilAdi => profil?['ad'] as String? ?? tx('Bu cihaz');
+  String get profilAdi => profil?['ad'] as String? ?? buCihazAdi;
+
+  /// Bu cihazın listelerdeki adı: kullanıcının verdiği, yoksa "Bu cihaz".
+  String get buCihazAdi => ayarlar.cihazAdi ?? tx('Bu cihaz');
+
+  /// Bağlı köprünün makine adı (verilmediyse model ya da bilgisayar adı).
+  String? kopruMakineAdi;
+
+  /// Bağlı köprü Windows'ta: ajanları ve araçları kendisi kurar.
+  bool kopruWindows = false;
+
+  /// Köprünün bildirdiği ad: [id] makinesinin adı başka bir cihazdan
+  /// değiştirildiyse burada da değişir. Kullanıcının yalnız bu cihazda başka
+  /// ad verdiği profil (adı makineninkinden farklı) olduğu gibi kalır.
+  void _adiIsle(String id, Map<String, dynamic> d) {
+    final ad = d['makine'];
+    if (ad is! String || ad.isEmpty || d['adi_verildi'] is! bool) return;
+    if (id == etkinMakine) kopruMakineAdi = ad;
+    if (id == 'yerel') {
+      ayarlar.cihazAdi = d['adi_verildi'] == true ? ad : null;
+      return;
+    }
+    final p = ayarlar.kopruProfilleri.where((x) => x['id'] == id).firstOrNull;
+    if (p == null || p['makine'] == ad) return;
+    _profilGuncelle(id, {'makine': ad, if (p['ad'] == p['makine']) 'ad': ad});
+  }
+
+  /// [id] makinesine ('yerel': bu cihaz) ad verir. Ad makinenin kendisinde
+  /// durur: öteki cihazlarda da görünür. Ulaşılamayan ya da eski köprülü
+  /// profilin adı yalnız burada değişir. Boş ad, kendi adına döndürür.
+  Future<void> makineyeAdVer(String id, String ad) async {
+    ad = ad.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (id == 'yerel') {
+      final r = await yereldeIste('cihaz_adi_yaz', {'ad': ad});
+      _adiIsle(id, {'makine': r['ad'], 'adi_verildi': r['verildi']});
+      _kaydedilen.clear(); // öteki makineler yeni adı sonraki bağlanışta alır
+    } else {
+      try {
+        final r = await makineIste(id, 'cihaz_adi_yaz', {'ad': ad});
+        _profilGuncelle(id, {'ad': r['ad'], 'makine': r['ad']});
+      } on KopruHatasi {
+        if (ad.isEmpty) rethrow;
+        _profilGuncelle(id, {'ad': ad});
+      }
+    }
+    notifyListeners();
+  }
 
   /// Ayarlarda ve giriş penceresinde: işlemin hangi makinede yapılacağı.
   /// "ofis köprüsü · erkan-ofis" ya da "Bu cihaz".
   String get kopruEtiketi {
     final p = profil;
-    if (p == null) return tx('Bu cihaz');
+    if (p == null) return buCihazAdi;
     final makine = p['makine'] as String?;
     return makine == null || makine == p['ad']
         ? tx('{ad} köprüsü', {'ad': p['ad']})
@@ -720,7 +766,7 @@ class Calisma extends ChangeNotifier {
       (etkinMakine, makineAdi(etkinMakine)),
     for (final m in arkaMakineler.values)
       if (m.baglanti == BaglantiDurumu.bagli && m.yetenekler.contains(ozellik))
-        (m.id, m.ad),
+        (m.id, makineAdi(m.id)),
   ];
 
   /// Telefonun adb bağlantısı (yalnız Android): Atölye açık kaldıkça kendisi toparlar.
@@ -1095,6 +1141,8 @@ class Calisma extends ChangeNotifier {
     sunucular = [];
     kotalar = {};
     kopruSurumu = null;
+    kopruMakineAdi = null;
+    kopruWindows = false;
     kopruYetenekleri = {};
     _baglanmisti = false;
     profilHatasi = null;
@@ -1338,7 +1386,16 @@ class Calisma extends ChangeNotifier {
       case 'kurulum':
         kurulum.isle(e);
         // Kurulum bitince ajanların kurulu/sürüm bilgisi değişmiştir.
-        if (e['tur'] == 'bitti') yenile();
+        // Windows'ta biten ajana, ötekiler sürerken de giriş yapılabilir.
+        if (e['tur'] == 'bitti' ||
+            e['tur'] == 'is' &&
+                e['durum'] == 'tamam' &&
+                ajanlar.any((a) => a['ad'] == e['kimlik'])) {
+          yenile();
+        }
+      case 'cihaz_adi':
+        _adiIsle(etkinMakine, {'makine': e['ad'], 'adi_verildi': e['verildi']});
+        notifyListeners();
       case 'sunucu_yol':
         final ad = e['sunucu'];
         if (ad is String) {
@@ -1410,6 +1467,8 @@ class Calisma extends ChangeNotifier {
           .cast<String>()
           .toSet();
       planAkisi = d['plan_akisi'] == true;
+      kopruWindows = d['windows'] == true;
+      _adiIsle(etkinMakine, d);
       if (yetenek('gorev_varsayilani'))
         unawaited(_gorevVarsayilanlariniGetir());
       if (yetenek('genel_hafiza')) unawaited(genelHafizaEsitle());
@@ -1813,9 +1872,11 @@ class Calisma extends ChangeNotifier {
 
   /// Geliştirme araçlarını ve [ajanlar]ı köprü üzerinden kurar; çıktı
   /// [kurulum]da canlı akar, Termux açılmaz. Köprü eskiyse (`kur` yeteneği
-  /// yok) Termux penceresine düşer ve false döner.
+  /// yok) Termux penceresine düşer ve false döner. [araclar] yalnız
+  /// Windows'ta: kurulacak geliştirme araçları ('flutter', 'tailscale'…).
   Future<bool> kurulumuBaslat({
     required List<String> ajanlar,
+    List<String> araclar = const [],
     String asama = 'paketler',
   }) async {
     if (!yetenek('kur')) {
@@ -1830,6 +1891,7 @@ class Calisma extends ChangeNotifier {
         'betik': betik,
         'ajanlar': ajanlar,
         'asama': asama,
+        if (araclar.isNotEmpty) 'araclar': araclar,
       });
     } catch (e) {
       // Köprüde bir kurulum zaten sürüyorsa onun canlı durumuna bağlan.
@@ -2383,7 +2445,7 @@ class Calisma extends ChangeNotifier {
         ? YankiSecimi.varsayilan(ayarlar)
         : const YankiSecimi();
     if (s.yanki && geminiCalisir(istenen) && !yetenek('gemini_ajan')) {
-      final makine = profil == null ? tx('Bu cihaz') : profilAdi;
+      final makine = profilAdi;
       final eski = istemci;
       if (!await kopruyuGuncelle()) {
         return tx(
@@ -2406,7 +2468,7 @@ class Calisma extends ChangeNotifier {
           ((d['anahtarlar'] as List?) ?? const []).contains('GEMINI_API_KEY');
       if (!var_) {
         return tx('{m}: Gemini API anahtarı yok. Yankı ayarlarından ekle.', {
-          'm': profil == null ? tx('Bu cihaz') : profilAdi,
+          'm': profilAdi,
         });
       }
     }
@@ -2492,7 +2554,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bütün makineler: bu cihaz ve köprü profilleri, (kimlik, ad).
   List<(String, String)> get makineListesi => [
-    ('yerel', tx('Bu cihaz')),
+    ('yerel', buCihazAdi),
     for (final p in ayarlar.kopruProfilleri)
       // aynı köprüye çıkan ikinci profil ayrı makine gibi listelenmez
       if (ayniMakine(p) == null)
@@ -2531,7 +2593,7 @@ class Calisma extends ChangeNotifier {
   }
 
   String makineAdi(String id) {
-    if (id == 'yerel') return tx('Bu cihaz');
+    if (id == 'yerel') return buCihazAdi;
     final p = ayarlar.kopruProfilleri.where((x) => x['id'] == id).firstOrNull;
     return p?['ad'] as String? ?? p?['sunucu'] as String? ?? id;
   }
@@ -2570,6 +2632,10 @@ class Calisma extends ChangeNotifier {
                   (host: '127.0.0.1', port: ayarlar.port, token: ayarlar.token)
             // Anahtar değişmiş olabilir: her seferinde kayıtlı profilden.
             : () => makineYolu(e.key),
+        durumGeldi: (d) {
+          _adiIsle(e.key, d);
+          notifyListeners();
+        },
         baglaninca: p == null ? null : (i, y) => cihaziKaydet(e.key, i, y),
       );
       arkaMakineler[e.key] = m;
