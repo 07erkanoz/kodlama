@@ -162,6 +162,9 @@ void main() {
 
   /// "Kur"a basar; betik paketten gerçekten okunur, ekran değişene dek beklenir.
   Future<void> kur(WidgetTester t, [String metin = 'Kur']) async {
+    // Yazı tipine göre düğme ekranın altında kalabilir: sayfa kaydırılır.
+    await t.ensureVisible(find.text(metin));
+    await t.pump();
     await t.tap(find.text(metin));
     for (var i = 0; i < 50; i++) {
       await t.runAsync(
