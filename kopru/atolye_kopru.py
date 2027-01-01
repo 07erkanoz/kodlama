@@ -9568,15 +9568,57 @@ def tailscale_uzak_komut() -> str:
             'printf "%s\\n" "$P" | sudo -S -p "" env ATOLYE_KULLANICI="$U" bash -c "$B"')
 
 
+# Aynı iş Windows'ta (PowerShell). Kurucu yönetici izni ister; Windows bunu o bilgisayarın ekranında sorar.
+WINDOWS_TAILSCALE_BETIK = r"""$ErrorActionPreference = "Continue"
+$ProgressPreference = "SilentlyContinue"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+function Yolu-Tazele {
+  $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
+              [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:ProgramFiles\Tailscale"
+}
+function Var($ad) { return [bool](Get-Command $ad -ErrorAction SilentlyContinue) }
+function Durum { try { return (tailscale status --json --peers=false 2>$null | Out-String | ConvertFrom-Json) } catch { return $null } }
+Yolu-Tazele
+if (-not (Var "tailscale")) {
+  if (-not (Var "winget")) { Write-Output "! winget yok: Tailscale elle kurulmalı (tailscale.com/download)"; exit 3 }
+  Write-Output "==> Tailscale kuruluyor; Windows bu bilgisayarın ekranında izin sorarsa Evet de"
+  winget install -e --id Tailscale.Tailscale --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity 2>&1 | ForEach-Object { "$_" }
+  Yolu-Tazele
+  if (-not (Var "tailscale")) { Write-Output "! Tailscale kurulamadı"; exit 3 }
+}
+Write-Output "✓ Tailscale kurulu"
+# Yeni kurulan hizmetin açılması birkaç saniye sürer.
+for ($i = 0; $i -lt 30; $i++) { $d = Durum; if ($d -and $d.BackendState -and $d.BackendState -ne "NoState") { break }; Start-Sleep -Seconds 1 }
+if ($d.BackendState -eq "Running") { Write-Output "✓ Zaten Tailscale ağına bağlı" } else {
+  Write-Output "==> Tailscale hesabına giriş bekleniyor"
+  tailscale up --timeout=15m 2>&1 | ForEach-Object { "$_" }
+  if ($LASTEXITCODE -ne 0) { Write-Output "! Tailscale'e bağlanılamadı"; exit 4 }
+  Write-Output "✓ Tailscale ağına bağlandı"
+}
+$d = Durum
+$ip = $d.Self.TailscaleIPs | Where-Object { $_ -notmatch ":" } | Select-Object -First 1
+$bitis = if ($d.Self.KeyExpiry -is [datetime]) { $d.Self.KeyExpiry.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ") } else { $d.Self.KeyExpiry }
+Write-Output "ATOLYE_TS $($d.BackendState)|$($d.Self.DNSName)|$ip|$bitis"
+"""
+
+
+def powershell_betigi(ad: str, betik: str) -> list[str]:
+    """Betiği dosyaya yazar, çalıştıran komutu döner."""
+    EV.mkdir(parents=True, exist_ok=True)
+    (EV / ad).write_text(betik, encoding="utf-8-sig")  # BOM: PowerShell 5 UTF-8 okusun
+    return ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+            "-File", str(EV / ad)]
+
+
 def yerel_tailscale_destek() -> bool:
-    """Köprünün makinesine Tailscale buradan kurulabilir mi (Linux masaüstü/sunucu; Termux'ta
-    telefonun Tailscale uygulaması kullanılır)."""
-    return sys.platform.startswith("linux") and not TERMUX
+    """Köprünün makinesine Tailscale buradan kurulabilir mi (Linux ve Windows; Termux'ta köprü kendi kopyasını çalıştırır)."""
+    return WINDOWS or sys.platform.startswith("linux") and not TERMUX
 
 
 async def yerel_tailscale_durumu() -> dict:
     """Köprünün makinesindeki Tailscale: kurulu mu, bağlı mı, tailnet adı ve adresi."""
-    d = {"destek": yerel_tailscale_destek(), "makine": socket.gethostname(), "kurulu": False,
+    windows_path_tazele()  # köprü açıkken kurulduysa da bulunsun
+    d = {"destek": yerel_tailscale_destek(), "windows": WINDOWS, "makine": socket.gethostname(), "kurulu": False,
          "bagli": False, "durum": None, "ad": None, "ip": None, "bitis": None}
     yol = shutil.which("tailscale") if d["destek"] else None
     if not yol:
@@ -21821,11 +21863,8 @@ class Kopru:
             raise ValueError(_t("Bir kurulum zaten sürüyor."))
         ajanlar = [a for a in ajanlar if a in SUNUCU_AJANLARI]  # Gemini'nin kurulacak programı yok
         EV.mkdir(parents=True, exist_ok=True)
-        dosya = EV / "kur.ps1"
-        dosya.write_text(WINDOWS_KUR_BETIK, encoding="utf-8-sig")  # BOM: PowerShell 5 UTF-8 okusun
         surec = await asyncio.create_subprocess_exec(
-            "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-            "-File", str(dosya), "-Ajanlar", ",".join(ajanlar) or "-",
+            *powershell_betigi("kur.ps1", WINDOWS_KUR_BETIK), "-Ajanlar", ",".join(ajanlar) or "-",
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT, env={**os.environ, **KOMUT_ORTAMI}, limit=16 * 1024 * 1024)
         durum = {"surec": surec, "satirlar": deque(maxlen=300), "adim": "", "adimlar": [],
@@ -21931,7 +21970,9 @@ class Kopru:
         if ad:
             argv = ssh_hedef(self._sunucu(ad)) + ["--", uzak_bash(tailscale_uzak_komut())]
         elif not yerel_tailscale_destek():
-            raise ValueError(_t("Bu makineye Tailscale buradan kurulamaz (yalnız Linux)."))
+            raise ValueError(_t("Bu makineye Tailscale buradan kurulamaz (yalnız Linux ve Windows)."))
+        elif WINDOWS:
+            argv = powershell_betigi("tailscale-kur.ps1", WINDOWS_TAILSCALE_BETIK)
         else:
             argv = ["bash", "-c", tailscale_uzak_komut()]
         d = self._skur.get(ad)
@@ -22254,6 +22295,8 @@ class Kopru:
                 olay["hata"] = _t("Tailscale'e bağlanılamadı: giriş yapılmadı ya da süre doldu.")
         if durum.get("is") == "tailscale":
             olay.update({"is": "tailscale", "tailscale": durum.get("tailscale")})
+            if not ad:
+                windows_path_tazele()
             if kod == 0 and ad:
                 try:
                     await self.tailscale_kaydet(ad, durum.get("tailscale"), durum.get("ssh_port"))
@@ -31398,7 +31441,7 @@ EN = {
     "geçersiz güvenlik duvarı bölgesi": "invalid firewall zone",
     "Güvenlik duvarını değiştirmek için sudo parolası gerekiyor.": "Changing the firewall needs your sudo password.",
     "Güvenlik duvarı değiştirilemedi: {e}": "Couldn't change the firewall: {e}",
-    "Bu makineye Tailscale buradan kurulamaz (yalnız Linux).": "Tailscale can't be installed on this machine from here (Linux only).",
+    "Bu makineye Tailscale buradan kurulamaz (yalnız Linux ve Windows).": "Tailscale can't be installed on this machine from here (Linux and Windows only).",
     "Sunucunun Tailscale adresi bilinmiyor; önce Tailscale'i kur.": "The server's Tailscale address is unknown; set up Tailscale first.",
     "{host} adresine bu cihazdan bağlanılamadı; kayıt değiştirilmedi. Bu cihazın da Tailscale ağında olduğundan emin ol.": "Couldn't connect to {host} from this device; the entry wasn't changed. Make sure this device is on the Tailscale network too.",
     "bu ajanın sunucuda girişi yok": "this agent isn't signed in on the server",

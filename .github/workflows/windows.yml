@@ -144,6 +144,52 @@ jobs:
           $uyg | Stop-Process -Force
           Write-Output "güncelleme tamam"
 
+      # Ajanların programları, uygulamanın kullandığı betikle. Sürüm çıkarken atlanır: dışarıdan iner.
+      - name: Ajanları kur ve aç
+        if: ${{ !inputs.yukle }}
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          python -c "import sys; sys.path.insert(0, 'kopru'); import atolye_kopru as k; open(sys.argv[1], 'w', encoding='utf-8-sig').write(k.WINDOWS_KUR_BETIK)" "$env:RUNNER_TEMP\kur.ps1"
+          powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\kur.ps1" -Ajanlar "claude,codex,opencode,agy"
+          $kod = $LASTEXITCODE
+          python -c "import sys; sys.path.insert(0, 'kopru'); import atolye_kopru as k, shutil, subprocess; k.kullanici_path_ekle(); eksik = 0
+          for a in ('claude', 'codex', 'opencode', 'agy'):
+              y = shutil.which(a)
+              try: r = subprocess.run([y, '--version'], capture_output=True, text=True, timeout=90) if y else None
+              except Exception as e: r = None; print(a, repr(e))
+              tamam = r is not None and r.returncode == 0
+              eksik += not tamam
+              print('TAMAM' if tamam else 'OLMADI', a, y, ((r.stdout + r.stderr).strip()[:200] if r else ''))
+          sys.exit(eksik)"
+          if ($LASTEXITCODE -ne 0 -or $kod -ne 0) { throw "ajan kurulumu: $kod / $LASTEXITCODE" }
+
+      - name: Tailscale'i kur, giriş adresi gelsin
+        if: ${{ !inputs.yukle && !cancelled() }}
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          python -c "import sys; sys.path.insert(0, 'kopru'); import atolye_kopru as k; open(sys.argv[1], 'w', encoding='utf-8-sig').write(k.WINDOWS_TAILSCALE_BETIK)" "$env:RUNNER_TEMP\ts.ps1"
+          $cikti = "$env:RUNNER_TEMP\ts.txt"
+          $p = Start-Process powershell.exe -PassThru -NoNewWindow -RedirectStandardOutput $cikti `
+            -ArgumentList "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "$env:RUNNER_TEMP\ts.ps1"
+          $geldi = $false
+          for ($i = 0; $i -lt 120 -and -not $p.HasExited; $i++) {
+            Start-Sleep -Seconds 2
+            if ((Get-Content $cikti -Raw -ErrorAction SilentlyContinue) -match "https://login\.tailscale\.com/a/") { $geldi = $true; break }
+          }
+          (Get-Content $cikti -Encoding utf8) -replace "/a/\S+", "/a/…"
+          taskkill /T /F /PID $p.Id 2>$null | Out-Null
+          if (-not $geldi) { throw "Tailscale giriş adresi gelmedi" }
+          exit 0
+
+      - name: Kendi modelin (sahte sunucuyla)
+        if: ${{ !inputs.yukle && !cancelled() }}
+        continue-on-error: true
+        env:
+          PYTHONUTF8: "1"
+        run: python kopru/test/kendi_model_test.py
+
       - name: Kaldırmayı dene
         run: |
           $kaldir = "$env:LOCALAPPDATA\Programs\Atolye\unins000.exe"
