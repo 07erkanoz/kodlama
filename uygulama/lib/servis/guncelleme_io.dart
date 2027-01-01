@@ -28,8 +28,8 @@ Future<List<dynamic>> surumleriGetir(String depo) async {
   }
 }
 
-/// APK'yı önbelleğe indirir (yükleyici FileProvider'ın "derleme/" yolundan
-/// alır) ve [sha256] verildiyse doğrular; eşleşmezse siler ve hata verir.
+/// Kurulacak dosyayı önbelleğe indirir (Android'de yükleyici onu FileProvider'ın
+/// "derleme/" yolundan alır) ve [sha256] verildiyse doğrular; eşleşmezse siler ve hata verir.
 /// Yarım kalan indirme, uygulama kapansa da kaldığı yerden sürer; inmiş sürüm
 /// yeniden inmez.
 Future<String> surumuIndir(
@@ -38,7 +38,10 @@ Future<String> surumuIndir(
   void Function(double? oran)? ilerleme,
 }) async {
   // Sürümün kendi klasörü: adres sürüm numarasını taşır.
-  final i = Indirmeler.al('$adres', 'atolye-guncelleme.apk');
+  final i = Indirmeler.al(
+    '$adres',
+    'atolye-guncelleme.${Platform.isWindows ? 'exe' : 'apk'}',
+  );
   void dinle() => ilerleme?.call(i.oran);
   i.addListener(dinle);
   final String yol;
@@ -56,11 +59,30 @@ Future<String> surumuIndir(
     ozetci.close();
     if (ozet.events.single.toString() != sha256) {
       await File(yol).delete();
-      throw StateError(tx('İndirilen APK doğrulanamadı (SHA-256 eşleşmedi)'));
+      throw StateError(tx('indirilen dosya doğrulanamadı (SHA-256 eşleşmedi)'));
     }
   }
   await Indirmeler.eskileriniSil(i.ad, kalsin: yol);
   return yol;
+}
+
+/// Kurulum dosyası (windows/kurulum/atolye.iss) kaldırıcısını uygulamanın yanına
+/// koyar.
+final bool kurulumlaKuruldu =
+    Platform.isWindows &&
+    File('${File(Platform.resolvedExecutable).parent.path}\\unins000.exe')
+        .existsSync();
+
+/// Kurulumu başlatıp uygulamayı kapatır: açıkken dosyaları değiştirilemez.
+/// Kurulum yalnız ilerlemeyi gösterir, soru sormaz; bitince Atölye'yi açar.
+Future<void> windowsKur(String yol) async {
+  await Process.start(yol, const [
+    '/SILENT',
+    '/SUPPRESSMSGBOXES',
+    '/NORESTART',
+    '/YENIDENAC=1',
+  ], mode: ProcessStartMode.detached);
+  exit(0);
 }
 
 ByteConversionSink _ozetci(Sink<Digest> hedef) =>

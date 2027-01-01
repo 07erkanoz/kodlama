@@ -1717,6 +1717,23 @@ def _win_yasiyor(pid: int) -> bool:
         k32.CloseHandle(h)
 
 
+def win_dogum(pid: int) -> int:
+    """Çalışan sürecin başlama anı; süreç yoksa 0. Numarası başka sürece verilmiş mi bununla anlaşılır."""
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    k32.OpenProcess.restype = ctypes.c_void_p
+    h = ctypes.c_void_p(k32.OpenProcess(0x1000 | 0x00100000, False, pid))  # QUERY_LIMITED_INFORMATION | SYNCHRONIZE
+    if not h:
+        return 0
+    try:
+        t = [ctypes.c_uint64() for _ in range(4)]
+        if k32.WaitForSingleObject(h, 0) != 0x102 or not k32.GetProcessTimes(h, *map(ctypes.byref, t)):  # WAIT_TIMEOUT: sürüyor
+            return 0
+        return t[0].value
+    finally:
+        k32.CloseHandle(h)
+
+
 def win_agac_kapat(pid: int) -> bool:
     """Süreci ve çocuklarını kapatır (taskkill /T /F). Süreç yoksa False."""
     if not _win_yasiyor(pid):
@@ -2123,6 +2140,44 @@ async def grubu_kapat(p: asyncio.subprocess.Process | None, sure: float = 5.0):
             await asyncio.wait_for(p.wait(), sure)
         except asyncio.TimeoutError:
             pass
+
+
+def yerel_bash(komut: str) -> list[str]:
+    """Ajanın bash komutunu bu makinede çalıştıran komut satırı: Windows'ta Git Bash, o da yoksa PowerShell."""
+    if not WINDOWS:
+        return ["bash", "-lc", komut]
+    bash = Path(os.environ.get("ProgramFiles") or r"C:\Program Files") / "Git" / "bin" / "bash.exe"
+    return [str(bash), "-lc", komut] if bash.is_file() else [
+        "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+        "Remove-Item alias:curl, alias:wget -ErrorAction SilentlyContinue; $global:LASTEXITCODE = 0\n"
+        + komut + "\n$tamam = $?; if ($LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $tamam) { exit 1 }"]
+
+
+# Windows'ta izlenen komutun başındaki süreç (Linux'taki kısa bash betiğinin karşılığı). Çıktıyı kendisi ekler: dosyayı
+# köprü kırpsa da sona yazılır. Arkada kalan bir alt süreç boruyu açık tutsa da komut bitince beklenmez. Komutun bütün
+# süreçleri bir işe (Job) konur: baştaki süreç kapatılınca hepsi kapanır (Git Bash'in süreç ağacı kopuktur, taskkill /T
+# yetmez); komut kendisi biterse arkada bıraktığı sürer.
+WIN_IZLE = """import os,subprocess,sys,threading
+y=sys.argv[1]
+isbirak=lambda:None
+if os.name=="nt":
+    import ctypes
+    k=ctypes.WinDLL("kernel32");V=ctypes.c_void_p
+    k.CreateJobObjectW.restype=k.GetCurrentProcess.restype=V
+    j=V(k.CreateJobObjectW(None,None));b=(ctypes.c_uint32*36)()
+    def sinir(v): b[4]=v;k.SetInformationJobObject(j,9,b,144)
+    sinir(0x2000);k.AssignProcessToJobObject(j,V(k.GetCurrentProcess()))
+    isbirak=lambda:sinir(0)
+p=subprocess.Popen(sys.argv[2:],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,bufsize=0,
+    **({"creationflags":0x08000000} if os.name=="nt" else {}))
+def al():
+    while b:=p.stdout.read(65536):
+        with open(y+"/cikti","ab") as f: f.write(b)
+t=threading.Thread(target=al,daemon=True);t.start()
+k=p.wait();t.join(2)
+open(y+"/kod.yeni","w").write(str(k));os.replace(y+"/kod.yeni",y+"/kod");isbirak();os._exit(0)
+"""
 
 
 # ---------------------------------------------------------------- ekran denetimi
@@ -15757,7 +15812,7 @@ class GeminiOturum(Oturum):
         else:
             if not self.istemci:  # bağlı uygulama kullanıcının iletilen hesaplarını kullanamaz
                 env.update(await asyncio.to_thread(yerel_kimlik_ortami, self.ajan))
-            args = ["cmd", "/c", komut] if WINDOWS else [shutil.which("bash") or "sh", "-c", komut]
+            args = yerel_bash(komut) if WINDOWS else [shutil.which("bash") or "sh", "-c", komut]
         p = await asyncio.create_subprocess_exec(*args, cwd=str(self.cwd), env=env, stdin=asyncio.subprocess.DEVNULL,
                                                  stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                                                  start_new_session=True)
@@ -19664,6 +19719,12 @@ def tarayici_programlari() -> list[str]:
     if sys.platform == "darwin":
         out += [str(p) for ad in ("Google Chrome", "Chromium", "Brave Browser", "Microsoft Edge")
                 if (p := Path(f"/Applications/{ad}.app/Contents/MacOS/{ad}")).exists()]
+    if WINDOWS:  # Edge her Windows'ta vardır
+        kokler = [Path(x) for ad in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA") if (x := os.environ.get(ad))]
+        out += [str(kok / alt) for alt in (
+            "Google/Chrome/Application/chrome.exe", "Chromium/Application/chrome.exe",
+            "Microsoft/Edge/Application/msedge.exe", "BraveSoftware/Brave-Browser/Application/brave.exe")
+            for kok in kokler if (kok / alt).is_file()]
     out += map(str, sorted((Path.home() / ".cache" / "ms-playwright").glob("chromium-*/chrome-linux*/chrome"))[-1:])
     tek: dict[str, str] = {}  # aynı programın iki adı bir kez
     for p in out:
@@ -19711,7 +19772,7 @@ class Tarayici:
         if self.p is not None and self.p.returncode is None:
             return
         await self.kapat()
-        if TERMUX or WINDOWS:
+        if TERMUX:
             raise RuntimeError(_t("Görünmeyen tarayıcı bu cihazda çalışmaz; sayfayı bir bilgisayardaki ya da sunucudaki "
                                   "sohbette dene."))
         programlar = sorted(tarayici_programlari(), key=lambda p: p != self._calisan)
@@ -19744,16 +19805,32 @@ class Tarayici:
         shutil.rmtree(kok, ignore_errors=True)  # önceki köprüden kalan profil
         self._profil = kok / uuid.uuid4().hex[:8]
         self._profil.mkdir(parents=True)
+        secenekler = [
+                "--headless=new", "--remote-debugging-pipe", f"--user-data-dir={self._profil}", "--no-first-run",
+                "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking",
+                "--disable-component-update", "--mute-audio", "--hide-scrollbars", "--renderer-process-limit=4",
+                "--password-store=basic", "--use-mock-keychain", "--disable-breakpad", "--disable-crash-reporter", *(["--no-sandbox"] if not WINDOWS and os.geteuid() == 0 else []),
+                "about:blank"]
+        yaz3, oku4 = await (self._ac_windows if WINDOWS else self._ac_posix)(program, secenekler)
+        dongu = asyncio.get_running_loop()
+        tasit, protokol = await dongu.connect_write_pipe(asyncio.streams.FlowControlMixin, yaz3)
+        self._yazar = asyncio.StreamWriter(tasit, protokol, None, dongu)
+        okuyucu = asyncio.StreamReader(limit=128 * 1024 * 1024)
+        await dongu.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(okuyucu), oku4)
+        self._gorevler = [asyncio.create_task(self._oku(okuyucu)), asyncio.create_task(self._bekci())]
+        if self.p.stderr:
+            self._gorevler.append(asyncio.create_task(self._hatasini_oku(self.p.stderr)))
+        await self._cdp("Browser.getVersion", sure=30)
+        await self._cdp("Browser.setDownloadBehavior", {"behavior": "deny"})
+
+    async def _ac_posix(self, program: str, secenekler: list[str]) -> tuple:
+        """Tarayıcı DevTools'u 3 ve 4 numaralı borularla konuşur; dönen: bizim yazdığımız ve okuduğumuz uç."""
         oku3, yaz3 = os.pipe()
         oku4, yaz4 = os.pipe()
         try:
             self.p = await asyncio.create_subprocess_exec(
-                "bash", "-c", f'exec "$@" 3<&{oku3} 4>&{yaz4} {oku3}<&- {yaz4}>&-', "tarayici", program,
-                "--headless=new", "--remote-debugging-pipe", f"--user-data-dir={self._profil}", "--no-first-run",
-                "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking",
-                "--disable-component-update", "--mute-audio", "--hide-scrollbars", "--renderer-process-limit=4",
-                "--password-store=basic", "--use-mock-keychain", "--disable-breakpad", "--disable-crash-reporter", *(["--no-sandbox"] if os.geteuid() == 0 else []),
-                "about:blank", stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                "bash", "-c", f'exec "$@" 3<&{oku3} 4>&{yaz4} {oku3}<&- {yaz4}>&-', "tarayici", program, *secenekler,
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE, pass_fds=(oku3, yaz4), start_new_session=True,
                 env={**os.environ, "ATOLYE_OTURUM": "tarayici"})
         except BaseException:
@@ -19763,16 +19840,31 @@ class Tarayici:
         finally:
             os.close(oku3)
             os.close(yaz4)
-        dongu = asyncio.get_running_loop()
-        tasit, protokol = await dongu.connect_write_pipe(asyncio.streams.FlowControlMixin, os.fdopen(yaz3, "wb", 0))
-        self._yazar = asyncio.StreamWriter(tasit, protokol, None, dongu)
-        okuyucu = asyncio.StreamReader(limit=128 * 1024 * 1024)
-        await dongu.connect_read_pipe(
-            lambda: asyncio.StreamReaderProtocol(okuyucu), os.fdopen(oku4, "rb", 0))
-        self._gorevler = [asyncio.create_task(self._oku(okuyucu)), asyncio.create_task(self._bekci()),
-                          asyncio.create_task(self._hatasini_oku(self.p.stderr))]
-        await self._cdp("Browser.getVersion", sure=30)
-        await self._cdp("Browser.setDownloadBehavior", {"behavior": "deny"})
+        return os.fdopen(yaz3, "wb", 0), os.fdopen(oku4, "rb", 0)
+
+    async def _ac_windows(self, program: str, secenekler: list[str]) -> tuple:
+        """Windows'ta numaralı boru yok: tutamaçlar miras bırakılır, numaraları komut satırında söylenir."""
+        import _winapi
+        from asyncio.windows_utils import PipeHandle, pipe
+        oku3, yaz3 = pipe(overlapped=(False, True), duplex=True)
+        oku4, yaz4 = pipe(overlapped=(True, False))
+        bizim = PipeHandle(yaz3), PipeHandle(oku4)
+        try:
+            for h in (oku3, yaz4):
+                os.set_handle_inheritable(h, True)
+            bilgi = subprocess.STARTUPINFO(lpAttributeList={"handle_list": [oku3, yaz4]})
+            self.p = await asyncio.create_subprocess_exec(
+                program, f"--remote-debugging-io-pipes={oku3},{yaz4}", *secenekler, stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, startupinfo=bilgi,
+                env={**os.environ, "ATOLYE_OTURUM": "tarayici"})
+        except BaseException:
+            for h in bizim:
+                h.close()
+            raise
+        finally:
+            _winapi.CloseHandle(oku3)
+            _winapi.CloseHandle(yaz4)
+        return bizim
 
     async def _oku(self, okuyucu: asyncio.StreamReader):
         try:
@@ -26808,8 +26900,6 @@ class Kopru:
         if not komut:
             return {"metin": "\n".join(f"{x['id']} · {x['ad']} · {sure_yazi(simdi() - x['basladi'])}" for x in bu)
                     or _t("Süren izleme yok.")}
-        if WINDOWS:
-            raise RuntimeError(_t("Bu araç Windows'ta yok."))
         if len(bu) >= self.IZLEME_SINIRI:
             raise RuntimeError(_t("Bu sohbette {n} izleme sürüyor; önce birini durdur.", n=len(bu)))
         if getattr(o, "_izle_ardarda", 0) >= self.IZLEME_ARDARDA:
@@ -26829,19 +26919,30 @@ class Kopru:
         yer = EV / "izleme" / kimlik
         yer.mkdir(parents=True)
         os.chmod(yer, 0o700)
-        args = ["bash", "-lc", komut]
-        if s:  # uzaktaki süreçler durdurulurken bu imzayla bulunur
-            args = kimlikli_komut(s, "~", ["env", f"ATOLYE_OTURUM=izle-{kimlik}", *args])
+        # uzaktaki süreçler durdurulurken bu imzayla bulunur
+        args = kimlikli_komut(s, "~", ["env", f"ATOLYE_OTURUM=izle-{kimlik}", "bash", "-lc", komut]) if s else yerel_bash(komut)
         # Sonuç dosyası en son ve tek adımda yerine konur: yarısı okunmaz. Çıktı ">>" ile: büyürse köprü kırpabilir.
         betik = 'y=$1; shift; "$@" >>"$y/cikti" 2>&1 </dev/null; echo $? >"$y/kod.yeni"; mv "$y/kod.yeni" "$y/kod"'
         tam = ["bash", "-c", betik, "izle", str(yer), *args]
-        tam = [*ayri_kapsam(f"atolye-izle-{kimlik}"), *tam]
-        p = subprocess.Popen(tam, cwd=str(o.cwd), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=(yer / "cikti").open("ab"), start_new_session=True,
-                             env={**os.environ, **KOMUT_ORTAMI, "ATOLYE_OTURUM": f"izle-{kimlik}"})
+        tam = [*ayri_kapsam(f"atolye-izle-{kimlik}"), *tam] if not WINDOWS else [
+            sys.executable, "-X", "utf8", "-c", WIN_IZLE, str(yer), *win_argv(args)]
+
+        def ac(**ek):
+            with (yer / "cikti").open("ab") as hata:
+                return subprocess.Popen(tam, cwd=str(o.cwd), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=hata, start_new_session=True,
+                                        env={**os.environ, **KOMUT_ORTAMI, "ATOLYE_OTURUM": f"izle-{kimlik}"}, **ek)
+        if WINDOWS:
+            try:  # köprünün işinden (Job) çıkar: köprü güncellenip yeniden başlayınca izleme sürer
+                p = ac(creationflags=CREATE_BREAKAWAY_FROM_JOB)
+            except OSError:
+                p = ac()
+        else:
+            p = ac()
         self.__dict__.setdefault("_izle_surec", {})[kimlik] = p
         kayit = {"id": kimlik, "oturum": o.id, "ad": kisa(str(m.get("ad") or "").strip() or komut, 80), "komut": komut,
-                 "makine": makine or None, "pid": p.pid, "basladi": simdi(), "son": simdi() + dakika * 60}
+                 "makine": makine or None, "pid": p.pid, "basladi": simdi(), "son": simdi() + dakika * 60,
+                 **({"dogum": win_dogum(p.pid)} if WINDOWS else {})}
         self.izlemeler()[kimlik] = kayit
         self._izleme_yaz()
         self._izleme_olayi(o, kayit, "suruyor")
@@ -26858,6 +26959,8 @@ class Kopru:
         p = self.__dict__.get("_izle_surec", {}).get(kayit["id"])
         if p is not None:
             return p.poll() is None
+        if WINDOWS:
+            return bool(kayit.get("dogum")) and win_dogum(kayit["pid"]) == kayit["dogum"]
         return bool(_grup_uyeleri(kayit["pid"], f"izle-{kayit['id']}"))  # önceki köprünün başlattığı
 
     async def _izleme_oldur(self, kayit: dict) -> bool:
@@ -26869,6 +26972,10 @@ class Kopru:
         return uzakta
 
     async def _izleme_burada_oldur(self, kayit: dict):
+        if WINDOWS:
+            if await asyncio.to_thread(self._izleme_yasiyor, kayit):
+                await asyncio.to_thread(win_agac_kapat, kayit["pid"])
+            return
         p, bizim = self.__dict__.get("_izle_surec", {}).get(kayit["id"]), False
         procsuz = not Path("/proc/self/stat").exists()
         for sig in (signal.SIGTERM, signal.SIGKILL):
@@ -27035,13 +27142,7 @@ class Kopru:
 
     async def _zaman_kontrol(self, is_: dict) -> tuple[bool, str]:
         """Zamanlanmış işin kontrol komutu: (sorun var mı, çıktının sonu). Ajan çalışmaz, kota harcanmaz."""
-        args = ["bash", "-lc", is_["kontrol"]]
-        if WINDOWS and not is_.get("sunucu"):
-            bash = Path(os.environ.get("ProgramFiles") or r"C:\Program Files") / "Git" / "bin" / "bash.exe"
-            args = [str(bash), *args[1:]] if bash.is_file() else [
-                "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-                "Remove-Item alias:curl, alias:wget -ErrorAction SilentlyContinue; $global:LASTEXITCODE = 0\n"
-                + is_["kontrol"] + "\n$tamam = $?; if ($LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $tamam) { exit 1 }"]
+        args = ["bash", "-lc", is_["kontrol"]] if is_.get("sunucu") else yerel_bash(is_["kontrol"])
         if is_.get("sunucu"):
             s = self.sunucular().get(is_["sunucu"])
             if not s:
@@ -30075,7 +30176,6 @@ EN = {
     "«{ad}» durdurulamadı: {makine} makinesine ulaşılamadı, orada sürüyor olabilir. Yeniden başlatmadan önce denetle.":
         "«{ad}» couldn't be stopped: {makine} is unreachable and it may still be running there. Check before restarting it.",
     "«{ad}» durduruldu.": "\"{ad}\" was stopped.",
-    "Bu araç Windows'ta yok.": "This tool isn't available on Windows.",
     "Bu sohbette {n} izleme sürüyor; önce birini durdur.": "{n} watches are running in this chat; stop one first.",
     "Kullanıcı yazmadan {n} kez uyandırıldın. Durumu kullanıcıya özetle ve turunu bitir.": "You were woken up {n} times without the user writing. Sum up the situation for the user and end your turn.",
     "{makine} kayıtlı makineler arasında yok.": "{makine} isn't among the saved machines.",

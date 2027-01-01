@@ -76,8 +76,8 @@ const Map<String, String> enKurulum = {
   'Atölye\'ye "bilinmeyen uygulamaları yükle" izni ver, sonra yeniden dene.':
       'Give Atölye the "Install unknown apps" permission, then try again.',
   'Kurulamadı: {e}': 'Couldn\'t install: {e}',
-  'İndirilen APK doğrulanamadı (SHA-256 eşleşmedi)':
-      'Couldn\'t verify the downloaded APK (SHA-256 mismatch)',
+  'sürümün özeti yok, doğrulanamıyor':
+      'the release has no checksum, can\'t verify it',
   'bağlantı erken kapandı ({a} / {b})': 'connection closed early ({a} / {b})',
   'Güncelleme yalnızca Android\'de kurulabilir':
       'Updates can only be installed on Android',

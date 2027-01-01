@@ -111,18 +111,23 @@ void main() {
     }),
   );
 
-  testWidgets('sağ tıktaki Yapıştır panoda yalnız resim varken de çıkar', (
-    t,
-  ) async {
-    final (yazi, gelen) = await kutu(t);
-    panoDosyalari = [resim];
-    await sagTik(t, find.byType(EditableText));
-    await t.tap(find.text('Paste'));
-    await t.pumpAndSettle();
-    expect(gelen.single.ad, 'pano_1.png');
-    expect(yazi.text, '');
-    expect(find.text('Paste'), findsNothing);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  testWidgets(
+    'sağ tıktaki Yapıştır panoda yalnız resim varken de çıkar',
+    (t) async {
+      final (yazi, gelen) = await kutu(t);
+      panoDosyalari = [resim];
+      await sagTik(t, find.byType(EditableText));
+      await t.tap(find.text('Paste'));
+      await t.pumpAndSettle();
+      expect(gelen.single.ad, 'pano_1.png');
+      expect(yazi.text, '');
+      expect(find.text('Paste'), findsNothing);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.linux,
+      TargetPlatform.windows,
+    }),
+  );
 
   testWidgets(
     'yapıştırıp hemen Enter: mesaj resmi bekler, büyük dosya geri çevrilir',
@@ -159,7 +164,10 @@ void main() {
       expect(find.textContaining('dev.iso'), findsOneWidget);
       await t.pump(const Duration(seconds: 11));
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    variant: const TargetPlatformVariant({
+      TargetPlatform.linux,
+      TargetPlatform.windows,
+    }),
   );
 
   Future<Sohbet> sohbet(WidgetTester t) async {
@@ -196,61 +204,68 @@ void main() {
     return s;
   }
 
-  testWidgets('masaüstünde her mesaj kopyalanabilir', (t) async {
-    final s = await sohbet(t);
-    // Kendi mesajı: yanındaki düğme.
-    await t.tap(find.byTooltip('Mesajı kopyala'));
-    await t.pump();
-    expect(panoMetni, 'Şu hatayı düzelt');
-    await t.pump(const Duration(seconds: 3));
+  testWidgets(
+    'masaüstünde her mesaj kopyalanabilir',
+    (t) async {
+      final s = await sohbet(t);
+      // Kendi mesajı: yanındaki düğme.
+      await t.tap(find.byTooltip('Mesajı kopyala'));
+      await t.pump();
+      expect(panoMetni, 'Şu hatayı düzelt');
+      await t.pump(const Duration(seconds: 3));
 
-    // Sağ tık menüsü: kendi mesajında kopyalama ve yeniden gönderme işleri.
-    panoMetni = null;
-    await sagTik(t, find.text('Şu hatayı düzelt'));
-    expect(find.text('Düzenleyip gönder'), findsOneWidget);
-    expect(find.text('Yeniden gönder'), findsOneWidget);
-    await t.tap(find.text('Mesajı kopyala'));
-    await t.pumpAndSettle();
-    expect(panoMetni, 'Şu hatayı düzelt');
-
-    // Ajanın ara mesajı, yazıldığı biçimiyle.
-    await sagTik(t, find.textContaining('bakıyorum', findRichText: true));
-    await t.tap(find.text('Mesajı kopyala'));
-    await t.pumpAndSettle();
-    expect(panoMetni, 'Önce **bakıyorum**.');
-
-    // Yazı fareyle seçilip kopyalanır.
-    final yer = t.getRect(find.text('Şu hatayı düzelt'));
-    final fare = await t.startGesture(
-      yer.centerLeft + const Offset(1, 0),
-      kind: PointerDeviceKind.mouse,
-    );
-    await t.pump(const Duration(milliseconds: 700));
-    await fare.moveTo(yer.center);
-    await t.pump();
-    await fare.moveTo(yer.centerRight + const Offset(4, 0));
-    await t.pump();
-    await fare.up();
-    await t.pumpAndSettle();
-    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await t.sendKeyEvent(LogicalKeyboardKey.keyC);
-    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-    await t.pumpAndSettle();
-    expect(panoMetni, 'Şu hatayı düzelt');
-    if (Platform.environment['KARE'] case final yol?) {
+      // Sağ tık menüsü: kendi mesajında kopyalama ve yeniden gönderme işleri.
+      panoMetni = null;
       await sagTik(t, find.text('Şu hatayı düzelt'));
-      await t.runAsync(() async {
-        final r = t.renderObject<RenderRepaintBoundary>(
-          find.byType(RepaintBoundary).first,
-        );
-        final b = await (await r.toImage()).toByteData(
-          format: ui.ImageByteFormat.png,
-        );
-        File(yol).writeAsBytesSync(b!.buffer.asUint8List());
-      });
-    }
-    s.dispose();
-  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+      expect(find.text('Düzenleyip gönder'), findsOneWidget);
+      expect(find.text('Yeniden gönder'), findsOneWidget);
+      await t.tap(find.text('Mesajı kopyala'));
+      await t.pumpAndSettle();
+      expect(panoMetni, 'Şu hatayı düzelt');
+
+      // Ajanın ara mesajı, yazıldığı biçimiyle.
+      await sagTik(t, find.textContaining('bakıyorum', findRichText: true));
+      await t.tap(find.text('Mesajı kopyala'));
+      await t.pumpAndSettle();
+      expect(panoMetni, 'Önce **bakıyorum**.');
+
+      // Yazı fareyle seçilip kopyalanır.
+      final yer = t.getRect(find.text('Şu hatayı düzelt'));
+      final fare = await t.startGesture(
+        yer.centerLeft + const Offset(1, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await t.pump(const Duration(milliseconds: 700));
+      await fare.moveTo(yer.center);
+      await t.pump();
+      await fare.moveTo(yer.centerRight + const Offset(4, 0));
+      await t.pump();
+      await fare.up();
+      await t.pumpAndSettle();
+      await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await t.pumpAndSettle();
+      expect(panoMetni, 'Şu hatayı düzelt');
+      if (Platform.environment['KARE'] case final yol?) {
+        await sagTik(t, find.text('Şu hatayı düzelt'));
+        await t.runAsync(() async {
+          final r = t.renderObject<RenderRepaintBoundary>(
+            find.byType(RepaintBoundary).first,
+          );
+          final b = await (await r.toImage()).toByteData(
+            format: ui.ImageByteFormat.png,
+          );
+          File(yol).writeAsBytesSync(b!.buffer.asUint8List());
+        });
+      }
+      s.dispose();
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.linux,
+      TargetPlatform.windows,
+    }),
+  );
 
   testWidgets('telefonda balon değişmez: uzun basınca menü', (t) async {
     final s = await sohbet(t);

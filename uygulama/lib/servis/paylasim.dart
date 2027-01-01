@@ -58,8 +58,13 @@ class Paylasim {
   /// Uygulama bir paylaşımla açıldıysa onu (bir kez) döner; sonra gelenleri
   /// [gelince] ile bildirir.
   static Future<Paylasim?> dinle(void Function(Paylasim) gelince) async {
-    final linux = !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
-    if (!destekleniyor && !linux) return null;
+    final masaustu =
+        !kIsWeb &&
+        const {
+          TargetPlatform.linux,
+          TargetPlatform.windows,
+        }.contains(defaultTargetPlatform);
+    if (!destekleniyor && !masaustu) return null;
     _kanal.setMethodCallHandler((c) async {
       if (c.method == 'paylasildi') {
         final p = _coz(c.arguments);
@@ -77,7 +82,7 @@ class Paylasim {
         uzerinde?.call(c.arguments == true);
       }
     });
-    if (linux) return null;
+    if (masaustu) return null;
     try {
       return _coz(await _kanal.invokeMethod<Object?>('acilisPaylasimi'));
     } on MissingPluginException {

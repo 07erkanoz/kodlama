@@ -981,7 +981,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
                         ),
                       ),
                     ),
-                  if (_k('uygulama') && Termux.destekleniyor)
+                  if (_k('uygulama') && guncellenebilir)
                     _GuncellemeBolumu(calisma: c.ana),
                   if (_k('uygulama') && !kIsWeb) const InenlerBolumu(),
                   if (_k('uygulama')) _kopruBolumu(t),
@@ -3524,7 +3524,8 @@ class _ArkaPlanBolumuState extends State<_ArkaPlanBolumu>
 }
 
 /// Ayarlar › Uygulama: kurulu sürüm, GitHub'da yeni sürüm denetimi ve
-/// kurulumu (indirilir, SHA-256 ile doğrulanır, Android'in yükleme ekranı açılır).
+/// kurulumu (indirilir, SHA-256 ile doğrulanır; Android'in yükleme ekranı ya da
+/// Windows kurulumu açılır).
 class _GuncellemeBolumu extends StatefulWidget {
   const _GuncellemeBolumu({required this.calisma});
   final Calisma calisma;
@@ -3542,7 +3543,7 @@ class _GuncellemeBolumuState extends State<_GuncellemeBolumu> {
   @override
   void initState() {
     super.initState();
-    Termux.surum().then((v) {
+    kuruluSurum().then((v) {
       if (mounted) setState(() => _kurulu = v);
     });
   }

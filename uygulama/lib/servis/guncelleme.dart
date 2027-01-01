@@ -1,14 +1,33 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../dil/dil.dart';
 import 'guncelleme_stub.dart' if (dart.library.io) 'guncelleme_io.dart' as ag;
 import 'termux.dart';
 
 /// Atölye'nin yayımlandığı depo. `.github/workflows/apk.yml` main'e her
-/// gönderimde `apk-<N>` etiketiyle bir sürüm açar ve APK'yı
-/// `--build-number 100+N` ile derler: sürüm kodu etiketten çıkar.
+/// gönderimde `apk-<N>` etiketiyle bir sürüm açar, APK'yı ve Windows
+/// kurulumunu `--build-number 100+N` ile derler: sürüm kodu etiketten çıkar.
 const guncellemeDeposu = '07erkanoz/kodlama';
 const _kodFarki = 100;
+const _windowsKurulumu = 'atolye-windows-x64-kurulum.exe';
+const _uygulama = MethodChannel('atolye/uygulama');
+
+bool get _windows => !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
+/// Atölye burada kendini güncelleyebilir: Android'de ve Windows'a kurulum
+/// dosyasıyla kurulduysa (zip'ten açılan kopya güncellenmez).
+bool get guncellenebilir =>
+    Termux.destekleniyor || _windows && ag.kurulumlaKuruldu;
+
+/// Kurulu sürüm; bu platformda güncelleme yoksa null.
+Future<({int kod, String ad})?> kuruluSurum() async {
+  if (!_windows) return Termux.surum();
+  if (!guncellenebilir) return null;
+  final m = await _uygulama.invokeMapMethod<String, Object?>('surum');
+  if (m == null) return null;
+  return (kod: (m['kod'] as num).toInt(), ad: '${m['ad']}'.split('+').first);
+}
 
 /// GitHub'daki bir Atölye sürümü.
 class Surum {
@@ -25,6 +44,8 @@ class Surum {
   /// `apk-<numara>` etiketindeki sayı.
   final int numara;
   final String ad;
+
+  /// Bu platformda kurulacak dosya (APK ya da Windows kurulumu).
   final Uri apk;
   final int boyut;
   final DateTime? tarih;
@@ -33,23 +54,26 @@ class Surum {
   final String? sha256;
   final String notlar;
 
-  /// APK'nın Android sürüm kodu (versionCode).
+  /// Derleme numarası (Android'de versionCode).
   int get kod => numara + _kodFarki;
 }
 
 final _etiket = RegExp(r'^apk-(\d+)$');
 
-/// GitHub `releases` yanıtından APK'sı olan Atölye sürümleri, yeniden eskiye.
+/// GitHub `releases` yanıtından bu platformun dosyası olan Atölye sürümleri,
+/// yeniden eskiye.
 List<Surum> surumleriAyikla(List<dynamic> yanit) {
   final out = <Surum>[];
   for (final r in yanit.whereType<Map>()) {
     if (r['draft'] == true) continue;
     final m = _etiket.firstMatch(r['tag_name'] as String? ?? '');
     if (m == null) continue;
-    final varlik = ((r['assets'] as List?) ?? const [])
-        .whereType<Map>()
-        .where((a) => (a['name'] as String? ?? '').endsWith('.apk'))
-        .firstOrNull;
+    final varlik = ((r['assets'] as List?) ?? const []).whereType<Map>().where((
+      a,
+    ) {
+      final ad = a['name'] as String? ?? '';
+      return _windows ? ad == _windowsKurulumu : ad.endsWith('.apk');
+    }).firstOrNull;
     final adres = varlik?['browser_download_url'] as String?;
     if (adres == null) continue;
     final ozet = varlik!['digest'] as String?;
@@ -84,21 +108,32 @@ Surum? yeniSurumuBul(List<Surum> surumler, int mevcutKod) {
 /// Bulunan yeni sürüm (ana ekran ve Ayarlar dinler); yoksa null.
 final yeniSurum = ValueNotifier<Surum?>(null);
 
-/// GitHub'da yeni sürüm arar. Kurulu sürüm Android'den okunur; Android
-/// dışında null döner. Ağ hatası fırlatılır.
+/// GitHub'da yeni sürüm arar. Güncellenemeyen yerde null
+/// döner. Ağ hatası fırlatılır.
 Future<Surum?> guncellemeDenetle() async {
-  final mevcut = await Termux.surum();
+  final mevcut = await kuruluSurum();
   if (mevcut == null) return null;
   final surumler = surumleriAyikla(await ag.surumleriGetir(guncellemeDeposu));
   return yeniSurum.value = yeniSurumuBul(surumler, mevcut.kod);
 }
 
-/// İndirir, SHA-256 ile doğrular ve Android'in yükleme ekranını açar.
-/// Kurulum izni yoksa izin ekranını açar ve false döner.
+/// İndirir, SHA-256 ile doğrular ve Android'in yükleme ekranını açar. Kurulum
+/// izni yoksa izin ekranını açar ve false döner. Windows'ta uygulama kapanır,
+/// kurulum kendi başına biter ve yeni sürümü açar.
 Future<bool> guncellemeyiKur(
   Surum s, {
   void Function(double? oran)? ilerleme,
 }) async {
+  if (_windows) {
+    // İmzasız kurulum: Android'in imza denetiminin karşılığı bu özettir.
+    if (s.sha256 == null) {
+      throw StateError(tx('sürümün özeti yok, doğrulanamıyor'));
+    }
+    await ag.windowsKur(
+      await ag.surumuIndir(s.apk, s.sha256, ilerleme: ilerleme),
+    );
+    return true;
+  }
   if (!await Termux.kurulumIzniVar()) {
     await Termux.kurulumIzniAc();
     return false;

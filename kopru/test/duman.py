@@ -20,6 +20,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -258,6 +259,97 @@ def mcp_dene(ev: Path):
         p.wait(10)
 
 
+async def araclar_dene(gecici: Path):
+    """Ajanın izle ve tarayici araçları: arka plandaki komut, durdurma, köprü değişince sürme; görünmeyen tarayıcı."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    adim("Arka planda izleme")
+    ev = gecici / "ev2"
+    ev.mkdir()
+    proje = gecici / "projeler" / "deneme"
+    (ev / "oturumlar.json").write_text(json.dumps([{"id": "a", "ajan": "claude", "cwd": str(proje), "baslik": "a", "mod": "otomatik"}]))
+    eski, os.environ["ATOLYE_EV"] = os.environ.get("ATOLYE_EV"), str(ev)
+    try:
+        k = kopru_modulu()
+        k.EV = ev
+        giden, olay = [], []
+
+        async def gonder(self, metin, ekler, **_):
+            giden.append(metin)
+
+        async def onay(self, *a, **kw):
+            return "izin"
+        k.ClaudeOturum.gonder, k.ClaudeOturum.kopru_onayi = gonder, onay
+
+        def kur():
+            kp = k.Kopru("t")
+            kp.yayinla = olay.append
+            return kp
+
+        async def bekle(kosul, sure=40):
+            son = time.monotonic() + sure
+            while not kosul():
+                assert time.monotonic() < son, (giden[-1:], olay[-3:])
+                await asyncio.sleep(0.1)
+        kp = kur()
+
+        async def izle(**m):
+            return (await kp.istek(None, {"op": "yan_izle", "ana": "a", **m}))["metin"]
+        await izle(komut="echo sonuc-42; exit 3", ad="Derleme")
+        await bekle(lambda: giden)
+        assert "sonuc-42" in giden[-1] and "3" in giden[-1] and not kp.izlemeler(), giden
+        print("   ✓ komut bitti, çıktısı ve kodu ajana gitti", flush=True)
+        iz = gecici / "iz.txt"
+        yol = iz.as_posix()
+        await izle(komut=f"for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo x >> '{yol}'; sleep 1; done")
+        await bekle(iz.exists)
+        await kp.istek(None, {"op": "izleme_durdur", "id": next(iter(kp.izlemeler()))})
+        await asyncio.sleep(1.5)
+        boy = iz.stat().st_size
+        await asyncio.sleep(2.5)
+        assert iz.stat().st_size == boy, "durdurulan komut sürüyor"
+        print("   ✓ durdurulunca altındakilerle kapandı", flush=True)
+        giden.clear()
+        await izle(komut="sleep 3; echo yasadim")
+        for g in list(kp._izle_gorev.values()):
+            g.cancel()
+        await asyncio.sleep(0.2)
+        kp = kur()
+        kp.izlemeleri_surdur()
+        await bekle(lambda: giden)
+        assert "yasadim" in giden[-1], giden
+        print("   ✓ köprü yeniden başlayınca izleme sürdü", flush=True)
+
+        adim("Görünmeyen tarayıcı")
+        if not k.tarayici_programi():
+            assert not WINDOWS, "Windows'ta Edge bulunmalıydı"
+            print("   (tarayıcı yok, atlandı)", flush=True)
+            return
+
+        class Sayfa(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write("<title>Duman</title><input aria-label=Ad><button onclick=\"document.body.append('Merhaba ' + "
+                                 "document.querySelector('input').value)\">Kaydet</button>".encode())
+
+            def log_message(self, *a):
+                pass
+        http = ThreadingHTTPServer(("127.0.0.1", 0), Sayfa)
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        r = await kp.istek(None, {"op": "yan_tarayici", "ana": "a", "adimlar": [
+            {"is": "ac", "url": f"localhost:{http.server_port}"}, {"is": "yaz", "hedef": "Ad", "metin": "Çağrı"},
+            {"is": "tikla", "hedef": "Kaydet"}, {"is": "bekle", "metin": "Merhaba Çağrı"}, {"is": "goruntu"}]})
+        assert not r["hata_var"] and len(r["resimler"]) == 1, r["metin"]
+        p = k.TARAYICI.p
+        await k.TARAYICI.kapat()
+        assert p.returncode is not None
+        http.shutdown()
+        print(f"   ✓ {Path(k.tarayici_programi()).name}: sayfa açıldı, yazıldı, tıklandı, resmi alındı", flush=True)
+    finally:
+        os.environ.pop("ATOLYE_EV") if eski is None else os.environ.update(ATOLYE_EV=eski)
+
+
 async def ana(ekran: bool):
     global KOPRU
     gecici = Path(tempfile.mkdtemp(prefix="atolye-duman-"))
@@ -285,6 +377,7 @@ async def ana(ekran: bool):
         if ekran:
             ekran_dene(k)
         mcp_dene(ev)
+        await araclar_dene(gecici)
 
         adim("Kendini güncelleme")
         kaynak = KOPRU.read_text(encoding="utf-8")

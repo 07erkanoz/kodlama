@@ -29,6 +29,7 @@ std::wstring g_durum = L"Atölye";
 std::string g_sonOturum;  // son bildirimin oturumu: tıklanınca açılır
 std::unique_ptr<flutter::MethodChannel<EncodableValue>> g_bildirim;
 std::unique_ptr<flutter::MethodChannel<EncodableValue>> g_tepsi;
+std::unique_ptr<flutter::MethodChannel<EncodableValue>> g_uygulama;
 
 std::wstring Genis(const std::string& s) {
   if (s.empty()) return L"";
@@ -202,6 +203,19 @@ void MasaustuKur(flutter::BinaryMessenger* ileti, HWND pencere) {
       }
     }
     sonuc->Success();
+  });
+  g_uygulama = std::make_unique<flutter::MethodChannel<EncodableValue>>(
+      ileti, "atolye/uygulama", &codec);
+  g_uygulama->SetMethodCallHandler([](const auto& call, auto sonuc) {
+    if (call.method_name() != "surum") {
+      sonuc->NotImplemented();
+      return;
+    }
+    // Derlemede --build-number ile verilen numara (CMakeLists.txt).
+    sonuc->Success(EncodableValue(EncodableMap{
+        {EncodableValue("kod"), EncodableValue(FLUTTER_VERSION_BUILD)},
+        {EncodableValue("ad"), EncodableValue(FLUTTER_VERSION)},
+    }));
   });
 }
 

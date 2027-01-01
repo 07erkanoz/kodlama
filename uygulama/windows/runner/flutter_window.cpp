@@ -4,6 +4,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "masaustu.h"
+#include "pano.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -27,6 +28,8 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   MasaustuKur(flutter_controller_->engine()->messenger(), GetHandle());
+  PanoKur(flutter_controller_->engine()->messenger(), GetHandle(),
+          flutter_controller_->view()->GetNativeWindow());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -42,6 +45,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  PanoBirak();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -64,6 +68,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   if (std::optional<LRESULT> r = MasaustuIleti(hwnd, message, wparam, lparam)) {
+    return *r;
+  }
+  if (std::optional<LRESULT> r = PanoIleti(message, lparam)) {
     return *r;
   }
 

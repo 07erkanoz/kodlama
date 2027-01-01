@@ -16,7 +16,6 @@ import '../arayuz/yerlesim.dart';
 import '../model/calisma.dart';
 import '../model/sohbet.dart';
 import '../servis/guncelleme.dart';
-import '../servis/termux.dart';
 import 'calisma_alani.dart';
 import 'canli_masaustu.dart';
 import 'dosyalar.dart';
@@ -113,7 +112,7 @@ class _AnaEkranState extends State<AnaEkran> {
   /// GitHub'da yeni sürüm var mı (en çok üç saatte bir); varsa söyle.
   Future<void> _guncellemeyeBak() async {
     final a = calisma.ayarlar;
-    if (!Termux.destekleniyor || !a.guncellemeDenetle) return;
+    if (!guncellenebilir || !a.guncellemeDenetle) return;
     final simdi = DateTime.now().millisecondsSinceEpoch;
     if (simdi - a.sonGuncellemeDenetimi <
         const Duration(hours: 3).inMilliseconds) {

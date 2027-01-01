@@ -53,6 +53,8 @@ Name: "{autodesktop}\Atölye"; Filename: "{app}\atolye.exe"; Tasks: masaustu
 
 [Run]
 Filename: "{app}\atolye.exe"; Description: "{cm:LaunchProgram,Atölye}"; Flags: nowait postinstall skipifsilent
+; Uygulama içinden güncelleme: sessiz kurulum bitince Atölye yeniden açılır.
+Filename: "{app}\atolye.exe"; Flags: nowait skipifnotsilent; Check: YenidenAc
 
 [UninstallRun]
 ; Köprüyü (uygulamanın Python'uyla çalışan) kapat
@@ -63,6 +65,11 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -Command ""Get-Process pytho
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "AtolyeKopru"; Flags: uninsdeletevalue dontcreatekey
 
 [Code]
+function YenidenAc: Boolean;
+begin
+  Result := ExpandConstant('{param:YENIDENAC|0}') = '1';
+end;
+
 // Güncellemede çalışan köprü python.exe dosyalarını kilitler: önce kapatılır (uygulama açılınca yeniden başlatır).
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var

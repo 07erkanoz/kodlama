@@ -4,7 +4,8 @@ import 'package:flutter/services.dart';
 /// Panodan yapıştırılan dosya: uygulamanın okuyabildiği bir yolda durur.
 typedef PanoDosyasi = ({String ad, String yol, int boyut});
 
-/// Panodaki resim ve dosyalar (Android: Pano.kt, Linux: linux/runner/pano.cc).
+/// Panodaki resim ve dosyalar (Android: Pano.kt, Linux: linux/runner/pano.cc,
+/// Windows: windows/runner/pano.cpp).
 /// Flutter'ın kendi panosu yalnızca metin okur.
 abstract final class Pano {
   static const _kanal = MethodChannel('atolye/pano');
@@ -20,7 +21,12 @@ abstract final class Pano {
 
   /// Mesaj kutusunda Yapıştır (Ctrl+V, menü) resim ve dosya da alır.
   static bool get yapistirilir =>
-      _android || !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
+      _android ||
+      !kIsWeb &&
+          const {
+            TargetPlatform.linux,
+            TargetPlatform.windows,
+          }.contains(defaultTargetPlatform);
 
   /// Panoda resim varsa önbelleğe kopyalanmış hali; yoksa null.
   static Future<PanoDosyasi?> resim() async {

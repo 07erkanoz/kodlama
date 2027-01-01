@@ -7,7 +7,8 @@
 #include <optional>
 
 // Windows masaüstü: sistem tepsisi ve bildirimler (Linux'taki masaustu.cc'nin
-// karşılığı). Kanallar: "atolye/bildirim", "atolye/tepsi".
+// karşılığı). Kanallar: "atolye/bildirim", "atolye/tepsi",
+// "atolye/uygulama" (kurulu sürüm).
 void MasaustuKur(flutter::BinaryMessenger* ileti, HWND pencere);
 
 // Tepsi simgesinin iletilerini karşılar; karşıladıysa sonuç döner.
