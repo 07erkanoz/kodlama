@@ -62,6 +62,15 @@ jobs:
           $no = if ("${{ inputs.surum_no }}") { "${{ inputs.surum_no }}" } else { "${{ github.run_number }}" }
           flutter build windows --release --build-number (100 + [int]$no)
 
+      # Bu dosyalar başka makinelere gönderilir: CRLF olursa kur.sh Linux'ta çalışmaz.
+      - name: Giden dosyaların satır sonu
+        if: ${{ !cancelled() }}
+        run: |
+          $klasor = "uygulama/build/windows/x64/runner/Release/data/flutter_assets/assets/kurulum"
+          foreach ($ad in "atolye_kopru.py", "kur.sh", "termux_rehberi.md") {
+            if ([IO.File]::ReadAllText((Resolve-Path "$klasor/$ad")).Contains("`r")) { throw "CRLF: $ad" }
+          }
+
       # İndirme ve güncelleme Windows yollarıyla da denenir (klasör listesi "\" ile döner).
       - name: İndirme ve güncelleme testleri
         if: ${{ !cancelled() }}

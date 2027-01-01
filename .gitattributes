@@ -1,0 +1,5 @@
+# Uygulamanın içinde Linux ve Android'e giden dosyalar: Windows'ta derlenince
+# satır sonu değişmesin (kur.sh CRLF ile çalışmaz).
+*.sh text eol=lf
+/kopru/** text=auto eol=lf
+/uygulama/assets/kurulum/** text=auto eol=lf
