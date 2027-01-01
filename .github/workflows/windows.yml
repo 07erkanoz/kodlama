@@ -199,13 +199,19 @@ jobs:
       - name: Köprü bağımlılıkları
         run: python -m pip install --disable-pip-version-check websockets pywinpty pillow tzdata comtypes
 
+      # Aşağıda kurulan Python bunun yerine geçer: denemenin kendi betikleri bu kopyayla çalışır.
+      - name: Denemenin Python'u
+        run: |
+          Copy-Item -Recurse $env:pythonLocation "$env:RUNNER_TEMP\pyk"
+          "PYK=$env:RUNNER_TEMP\pyk\python.exe" >> $env:GITHUB_ENV
+
       # Ajanların programları, uygulamanın kullandığı betikle.
       - name: Ajanları kur ve aç
         if: ${{ !cancelled() }}
         env:
           PYTHONUTF8: "1"
         run: |
-          python -c "import sys; sys.path.insert(0, 'kopru'); import atolye_kopru as k; open(sys.argv[1], 'w', encoding='utf-8-sig').write(k.WINDOWS_KUR_BETIK)" "$env:RUNNER_TEMP\kur.ps1"
+          & $env:PYK -c "import sys; sys.path.insert(0, 'kopru'); import atolye_kopru as k; open(sys.argv[1], 'w', encoding='utf-8-sig').write(k.WINDOWS_KUR_BETIK)" "$env:RUNNER_TEMP\kur.ps1"
           # Deneme makinesinde Python ve Java hazır gelir; temiz bilgisayar gibi görünsün diye PATH'ten çıkarılır.
           foreach ($yer in "Machine", "User") {
             $yol = [Environment]::GetEnvironmentVariable("Path", $yer).Split(";") | Where-Object { $_ -notmatch "Python|Java|jdk" }
@@ -213,7 +219,7 @@ jobs:
           }
           powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\kur.ps1" -Ajanlar "claude,codex,opencode,agy" -Araclar "node,python,java,flutter,godot,ffmpeg,imagemagick,sqlite"
           $kod = $LASTEXITCODE
-          python -c "import sys; sys.path.insert(0, 'kopru'); import atolye_kopru as k, shutil, subprocess; k.kullanici_path_ekle(); eksik = 0
+          & $env:PYK -c "import sys; sys.path.insert(0, 'kopru'); import atolye_kopru as k, shutil, subprocess; k.kullanici_path_ekle(); eksik = 0
           for a in ('claude', 'codex', 'opencode', 'agy', 'node', 'python', 'java', 'flutter', 'godot', 'ffmpeg', 'magick', 'sqlite3'):
               y = shutil.which(a)
               try: r = subprocess.run([y, '-version' if a in ('java', 'ffmpeg', 'magick') else '--version'], capture_output=True, text=True, timeout=300) if y else None
@@ -239,7 +245,7 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: |
-          python -c "import sys; sys.path.insert(0, 'kopru'); import atolye_kopru as k; open(sys.argv[1], 'w', encoding='utf-8-sig').write(k.WINDOWS_TAILSCALE_BETIK)" "$env:RUNNER_TEMP\ts.ps1"
+          & $env:PYK -c "import sys; sys.path.insert(0, 'kopru'); import atolye_kopru as k; open(sys.argv[1], 'w', encoding='utf-8-sig').write(k.WINDOWS_TAILSCALE_BETIK)" "$env:RUNNER_TEMP\ts.ps1"
           $cikti = "$env:RUNNER_TEMP\ts.txt"
           $p = Start-Process powershell.exe -PassThru -NoNewWindow -RedirectStandardOutput $cikti `
             -ArgumentList "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "$env:RUNNER_TEMP\ts.ps1"
@@ -258,7 +264,7 @@ jobs:
         continue-on-error: true
         env:
           PYTHONUTF8: "1"
-        run: python kopru/test/kendi_model_test.py
+        run: '& $env:PYK kopru/test/kendi_model_test.py'
 
   yukle:
     if: inputs.yukle
