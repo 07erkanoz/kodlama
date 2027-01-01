@@ -2175,8 +2175,8 @@ def al():
     while b:=p.stdout.read(65536):
         with open(y+"/cikti","ab") as f: f.write(b)
 t=threading.Thread(target=al,daemon=True);t.start()
-k=p.wait();t.join(2)
-open(y+"/kod.yeni","w").write(str(k));os.replace(y+"/kod.yeni",y+"/kod");isbirak();os._exit(0)
+kod=p.wait();t.join(2)
+open(y+"/kod.yeni","w").write(str(kod));os.replace(y+"/kod.yeni",y+"/kod");isbirak();os._exit(0)
 """
 
 

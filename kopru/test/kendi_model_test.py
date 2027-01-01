@@ -570,6 +570,8 @@ def main():
     (ev / "token").write_text(TOKEN)
     ortam = {"PATH": "/usr/bin:/bin", "HOME": str(GECICI), "ATOLYE_EV": str(ev), "ATOLYE_TOKEN": TOKEN,
              "ATOLYE_KOK": str(GECICI / "kok"), "ATOLYE_KIMLIK_YOK": "1", "LANG": "tr_TR.UTF-8"}
+    if os.name == "nt":  # SystemRoot olmadan Windows'ta soket açılmaz
+        ortam = {**os.environ, **ortam, "PATH": os.environ["PATH"], "USERPROFILE": str(GECICI)}
     p = subprocess.Popen([sys.executable, str(DEPO / "kopru" / "atolye_kopru.py"), "--port", str(port)], env=ortam,
                          stdout=open(GECICI / "gunluk", "w"), stderr=subprocess.STDOUT)
     try:
