@@ -1889,7 +1889,7 @@ function Yola-Ekle($klasor) {
   $k.Close()
   Yolu-Tazele
 }
-function Var($ad) { return [bool](Get-Command $ad -ErrorAction SilentlyContinue) }
+function Bulunur($ad) { return [bool](Get-Command $ad -ErrorAction SilentlyContinue) }
 function Is($id, $durum, $neden) { Write-Output ("ATOLYE_IS $id $durum $neden".TrimEnd()) }
 function Oldu($id, $ad) { Write-Output "✓ $ad kuruldu"; Is $id "tamam" }
 function Olmadi($id, $ad, $neden) {
@@ -1903,12 +1903,12 @@ function Aktar { process { $x = "$_".Trim(); if ($x -match "\p{L}{3}") { $script
 function Paket($id, $ad, $kimlik, $denetle) {
   if (& $denetle) { Write-Output "✓ $ad kurulu"; Is $id "vardi"; return }
   Is $id "suruyor"
-  if (-not (Var "winget")) { Olmadi $id $ad "winget yok; Microsoft Store'dan Uygulama Yükleyicisi'ni güncelle"; return }
+  if (-not (Bulunur "winget")) { Olmadi $id $ad "winget yok; Microsoft Store'dan Uygulama Yükleyicisi'ni güncelle"; return }
   Write-Output "==> $ad kuruluyor (winget)"
   $script:son = ""
   winget install -e --id $kimlik --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity 2>&1 | Aktar
   Yolu-Tazele
-  if ($id -eq "godot" -and -not (Var "godot")) {
+  if ($id -eq "godot" -and -not (Bulunur "godot")) {
     # Yönetici olmayan hesapta winget "godot" kısayolunu kuramaz: biz koyarız.
     $g = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\GodotEngine.GodotEngine_*\Godot_v*.exe" -ErrorAction SilentlyContinue |
       Where-Object { $_.Name -notmatch "console" } | Select-Object -First 1
@@ -1922,10 +1922,10 @@ function Paket($id, $ad, $kimlik, $denetle) {
 }
 # Flutter winget'te yok: resmî deposundan iner. Yolunda boşluk ya da Türkçe harf olursa Flutter çalışmaz.
 function Flutter-Kur {
-  if (Var "flutter") { Write-Output "✓ Flutter kurulu"; Is "flutter" "vardi"; return }
+  if (Bulunur "flutter") { Write-Output "✓ Flutter kurulu"; Is "flutter" "vardi"; return }
   Is "flutter" "suruyor"
   Write-Output "==> Flutter kuruluyor"
-  if (-not (Var "git")) { Olmadi "flutter" "Flutter" "Git kurulamadı"; return }
+  if (-not (Bulunur "git")) { Olmadi "flutter" "Flutter" "Git kurulamadı"; return }
   $kok = if ($env:USERPROFILE -match '^[\x21-\x7e]+$') { "$env:USERPROFILE\develop" } else { "$env:SystemDrive\develop" }
   $script:son = ""
   if (-not (Test-Path "$kok\flutter\bin\flutter.bat")) {
@@ -1948,20 +1948,20 @@ function Flutter-Kur {
 # kurucusu yeniden çalışır.
 function Ajan($id, $ad, $kur, $npm) {
   Write-Output "==> $ad kuruluyor"
-  if (-not $npm -and -not $Guncelle -and (Var $id)) { Write-Output "✓ $ad zaten kurulu"; Is $id "vardi"; return }
+  if (-not $npm -and -not $Guncelle -and (Bulunur $id)) { Write-Output "✓ $ad zaten kurulu"; Is $id "vardi"; return }
   Is $id "suruyor"
-  if ($npm -and -not (Var "npm")) { Olmadi $id $ad "Node.js kurulamadı"; return }
+  if ($npm -and -not (Bulunur "npm")) { Olmadi $id $ad "Node.js kurulamadı"; return }
   $script:son = ""
   try { & $kur 2>&1 | Aktar } catch { $script:son = "$_" }
   Yolu-Tazele
-  if (Var $id) { Oldu $id $ad } else { Olmadi $id $ad $script:son }
+  if (Bulunur $id) { Oldu $id $ad } else { Olmadi $id $ad $script:son }
 }
 
 Yolu-Tazele
-Paket "git" "Git" "Git.Git" { Var "git" }
-Paket "gh" "GitHub CLI" "GitHub.cli" { Var "gh" }
+Paket "git" "Git" "Git.Git" { Bulunur "git" }
+Paket "gh" "GitHub CLI" "GitHub.cli" { Bulunur "gh" }
 if (($liste -contains "codex") -or ($liste -contains "opencode") -or ($aracListesi -contains "node")) {
-  Paket "node" "Node.js" "OpenJS.NodeJS.LTS" { Var "npm" }
+  Paket "node" "Node.js" "OpenJS.NodeJS.LTS" { Bulunur "npm" }
 }
 foreach ($a in $liste) {
   switch ($a) {
@@ -1973,16 +1973,16 @@ foreach ($a in $liste) {
 }
 foreach ($a in $aracListesi) {
   switch ($a) {
-    "tailscale" { Paket $a "Tailscale" "Tailscale.Tailscale" { Var "tailscale" } }
+    "tailscale" { Paket $a "Tailscale" "Tailscale.Tailscale" { Bulunur "tailscale" } }
     # Python yokken Windows'un "python" komutu yalnız mağazayı açar: sürümüne bakılır.
-    "python" { Paket $a "Python" "Python.Python.3.12" { (Var "python") -and "$(python --version 2>&1)" -match "^Python \d" } }
-    "java" { Paket $a "Java" "Microsoft.OpenJDK.21" { Var "java" } }
+    "python" { Paket $a "Python" "Python.Python.3.12" { (Bulunur "python") -and "$(python --version 2>&1)" -match "^Python \d" } }
+    "java" { Paket $a "Java" "Microsoft.OpenJDK.21" { Bulunur "java" } }
     "flutter" { Flutter-Kur }
     "androidstudio" { Paket $a "Android Studio" "Google.AndroidStudio" { Test-Path "$env:ProgramFiles\Android\Android Studio\bin\studio64.exe" } }
-    "godot" { Paket $a "Godot" "GodotEngine.GodotEngine" { Var "godot" } }
-    "ffmpeg" { Paket $a "FFmpeg" "Gyan.FFmpeg" { Var "ffmpeg" } }
-    "imagemagick" { Paket $a "ImageMagick" "ImageMagick.ImageMagick" { Var "magick" } }
-    "sqlite" { Paket $a "SQLite" "SQLite.SQLite" { Var "sqlite3" } }
+    "godot" { Paket $a "Godot" "GodotEngine.GodotEngine" { Bulunur "godot" } }
+    "ffmpeg" { Paket $a "FFmpeg" "Gyan.FFmpeg" { Bulunur "ffmpeg" } }
+    "imagemagick" { Paket $a "ImageMagick" "ImageMagick.ImageMagick" { Bulunur "magick" } }
+    "sqlite" { Paket $a "SQLite" "SQLite.SQLite" { Bulunur "sqlite3" } }
     "postgresql" { Paket $a "PostgreSQL" "PostgreSQL.PostgreSQL.17" { Test-Path "$env:ProgramFiles\PostgreSQL\*\bin\psql.exe" } }
   }
 }
@@ -9647,15 +9647,15 @@ function Yolu-Tazele {
   $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
               [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:ProgramFiles\Tailscale"
 }
-function Var($ad) { return [bool](Get-Command $ad -ErrorAction SilentlyContinue) }
+function Bulunur($ad) { return [bool](Get-Command $ad -ErrorAction SilentlyContinue) }
 function Durum { try { return (tailscale status --json --peers=false 2>$null | Out-String | ConvertFrom-Json) } catch { return $null } }
 Yolu-Tazele
-if (-not (Var "tailscale")) {
-  if (-not (Var "winget")) { Write-Output "! winget yok: Tailscale elle kurulmalı (tailscale.com/download)"; exit 3 }
+if (-not (Bulunur "tailscale")) {
+  if (-not (Bulunur "winget")) { Write-Output "! winget yok: Tailscale elle kurulmalı (tailscale.com/download)"; exit 3 }
   Write-Output "==> Tailscale kuruluyor; Windows bu bilgisayarın ekranında izin sorarsa Evet de"
   winget install -e --id Tailscale.Tailscale --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity 2>&1 | ForEach-Object { "$_" }
   Yolu-Tazele
-  if (-not (Var "tailscale")) { Write-Output "! Tailscale kurulamadı"; exit 3 }
+  if (-not (Bulunur "tailscale")) { Write-Output "! Tailscale kurulamadı"; exit 3 }
 }
 Write-Output "✓ Tailscale kurulu"
 # Yeni kurulan hizmetin açılması birkaç saniye sürer.

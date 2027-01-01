@@ -548,7 +548,8 @@ async def ana(port: int):
         await iste("kendi_kaldir", id=ol)
         y = await iste("gonder", oturum=o, metin="selam")
         assert "artık bağlı değil" in y.get("hata", ""), y
-        assert (GECICI / "ev" / "kendi-modeller.json").stat().st_mode & 0o77 == 0
+        if os.name != "nt":  # Windows'ta dosya kullanıcı klasörünün izinleriyle korunur
+            assert (GECICI / "ev" / "kendi-modeller.json").stat().st_mode & 0o77 == 0
         await iste("kendi_kaldir", id=ev)
         assert "kendi" not in [a["ad"] for a in (await iste("durum"))["ajanlar"]]
     await bekleyen_resim()

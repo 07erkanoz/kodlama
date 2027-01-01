@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Windows kurulumunun köprü tarafı (sahte betikle, her sistemde) ve cihaza ad verme."""
+import re
 import asyncio
 import os
 import sys
@@ -82,7 +83,23 @@ async def ad():
     print("✓ cihaz adı: verilir, kısaltılır, boşaltınca kendi adına döner")
 
 
+def betikler():
+    """Windows PowerShell 5.1'de ayrılmış sözcükle adlandırılan işlev betiğin tamamını açılmaz yapar."""
+    ayrilmis = """assembly base begin break catch class command configuration continue data define do dynamicparam else
+        elseif end enum exit filter finally for foreach from function hidden if in inlinescript interface module namespace
+        parallel param private process public return sequence static switch throw trap try type until using var while
+        workflow""".split()
+    bulunan = [(ad, v) for ad, v in vars(K).items()
+               if ad.startswith("WINDOWS_") and isinstance(v, str) and "function " in v]
+    assert any(ad == "WINDOWS_KUR_BETIK" for ad, _ in bulunan)
+    for ad, v in bulunan:
+        for islev in re.findall(r"^function ([\w-]+)", v, re.M):
+            assert islev.lower() not in ayrilmis, (ad, islev)
+    print("✓ Windows betikleri: ayrılmış sözcük yok")
+
+
 async def main():
+    betikler()
     await kurulum()
     await ad()
 
