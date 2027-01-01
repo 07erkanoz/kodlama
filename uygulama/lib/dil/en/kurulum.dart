@@ -393,4 +393,10 @@ const Map<String, String> enKurulum = {
   'Yeni kurulan ajan varsa hesabına giriş yap.':
       'Sign in to any newly installed agent.',
   'Bu bilgisayarda kurulu diller ve araçlar. Eksik olanı seçersin, Atölye kurar; Windows yönetici izni sorarsa Evet de.': 'Languages and tools installed on this computer. Choose what is missing and Atölye installs it; if Windows asks for administrator permission, choose Yes.',
+  'Güncelleme hazır': 'Update ready',
+  'Çalışan iş bitince kurulacak.':
+      'It will be installed when the running task finishes.',
+  'Güncelleme hazır. Çalışan iş bitince kurulacak.':
+      'Update ready. It will be installed when the running task finishes.',
+  'Şimdi kur': 'Install now',
 };

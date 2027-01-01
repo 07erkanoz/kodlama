@@ -80,6 +80,12 @@ async def ad():
     assert len((await k.istek(None, {"op": "cihaz_adi_yaz", "ad": "a" * 99}))["ad"]) == 40
     assert (await k.istek(None, {"op": "cihaz_adi_yaz", "ad": " "}))["ad"] == kendi
     assert K.verilen_cihaz_adi() is None and not K.CIHAZ_ADI_DOSYASI.exists()
+    # Güncellemeden önce sorulan: yarıda kalacak iş var mı.
+    assert d["kesilecek_is"] is False
+    k.izlemeler()["x"] = {"id": "x"}
+    assert k.kesilecek_is() is True
+    k.izlemeler().clear()
+    assert k.kesilecek_is() is False
     print("✓ cihaz adı: verilir, kısaltılır, boşaltınca kendi adına döner")
 
 

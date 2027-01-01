@@ -52,6 +52,9 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
   String? _acilanAdres;
   bool _tsBitti = false;
 
+  /// Ad alanı ekranda: kullanıcı yazarken ekran kendiliğinden kapanmasın.
+  bool _adSoruluyor = false;
+
   Calisma get c => widget.calisma;
 
   /// "Ne geliştireceksin?" seçimi → kurulacak araçlar.
@@ -84,12 +87,18 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
   }
 
   Future<void> _yukle() async {
-    await c.yenile();
+    if (widget.ekle || c.kopruSurumu == null) await c.yenile();
+    // Köprü ilk soruda yanıt vermediyse kurulum atlanmaz, yeniden sorulur.
+    while (mounted && c.kopruSurumu == null) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (mounted && c.kopruSurumu == null) await c.yenile();
+    }
     if (!mounted) return;
     // Ad daha önce verildiyse ya da köprü ad bilmiyorsa sorulacak bir şey yok.
     if (!widget.ekle &&
         !c.kopruWindows &&
-        (!c.yetenek('cihaz_adi') || c.ayarlar.cihazAdi != null)) {
+        (!c.yetenek('cihaz_adi') ||
+            c.ayarlar.cihazAdi != null && !_adSoruluyor)) {
       _bitir();
       return;
     }
@@ -190,10 +199,23 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
                         ? 1120
                         : 620,
                   ),
-                  child: c.kopruSurumu == null && c.hata == null
-                      ? const Padding(
-                          padding: EdgeInsets.all(60),
-                          child: Center(child: CircularProgressIndicator()),
+                  child: c.kopruSurumu == null
+                      ? Padding(
+                          padding: const EdgeInsets.all(60),
+                          child: Column(
+                            children: [
+                              const CircularProgressIndicator(),
+                              if (c.hata != null) ...[
+                                const SizedBox(height: 20),
+                                Text(c.hata!, textAlign: TextAlign.center),
+                                const SizedBox(height: 10),
+                                TextButton(
+                                  onPressed: _bitir,
+                                  child: Text(tx('Şimdi değil')),
+                                ),
+                              ],
+                            ],
+                          ),
                         )
                       : !c.kopruWindows
                       ? _yalnizAd(r)
@@ -267,16 +289,19 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
         : kolon([...sol, ...sag]);
   }
 
-  Widget _adBolumu(ColorScheme r) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      _altBaslik(r, tx('Bu bilgisayarın adı')),
-      ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: CihazAdiAlani(calisma: c),
-      ),
-    ],
-  );
+  Widget _adBolumu(ColorScheme r) {
+    _adSoruluyor = true;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _altBaslik(r, tx('Bu bilgisayarın adı')),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: CihazAdiAlani(calisma: c),
+        ),
+      ],
+    );
+  }
 
   ButtonStyle get _buyuk => FilledButton.styleFrom(
     padding: const EdgeInsets.symmetric(horizontal: 44, vertical: 20),

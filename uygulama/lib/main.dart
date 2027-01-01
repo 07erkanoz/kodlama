@@ -9,6 +9,7 @@ import 'dil/dil.dart';
 import 'arayuz/tam_ekran.dart';
 import 'arayuz/tema.dart';
 import 'arayuz/kilit_kapisi.dart';
+import 'servis/guncelleme.dart';
 import 'servis/kilit.dart';
 import 'ekran/ana_ekran.dart';
 import 'ekran/uygulama_izni.dart';
@@ -51,6 +52,9 @@ Future<void> main() async {
   // Paylaş menüsünden gelenler (kurulum bitmişse).
   if (ayarlar.kurulumBitti) PaylasimYoneticisi(calisma, gezgin);
   GirisYoneticisi(calisma, gezgin);
+  // Windows'ta güncelleme köprüyü de kapatır: çalışan iş varken beklenir.
+  guncellemeMesgul = () async =>
+      (await calisma.yereldeIste('durum'))['kesilecek_is'] == true;
   Tarayici.kurdur = (adres) =>
       TarayiciKurPenceresi.goster(gezgin.currentState, adres);
   runApp(AtolyeUygulamasi(calisma: calisma, gezgin: gezgin, kilit: kilit));

@@ -188,9 +188,14 @@ class Indirmeler {
 
   // --- temizleme (Ayarlar › Uygulama)
 
+  /// Windows'ta yollar "/" ile kurulur ama klasör listesi "\" ile döner:
+  /// karşılaştırmadan önce eşitlenir (Linux'ta "\" adın parçası olabilir).
+  static String _ayni(String yol) =>
+      Platform.isWindows ? yol.replaceAll('\\', '/') : yol;
+
   static Future<Indirme?> _sahibi(String klasor) async {
     for (final i in [..._hepsi.values]) {
-      if ((await _yer(i)).klasor.path == klasor) return i;
+      if (_ayni((await _yer(i)).klasor.path) == _ayni(klasor)) return i;
     }
     return null;
   }
@@ -298,7 +303,7 @@ class Indirmeler {
     try {
       await sil([
         for (final d in await liste())
-          if (d.ad == ad && !kalsin.startsWith('${d.yol}/')) d,
+          if (d.ad == ad && !_ayni(kalsin).startsWith('${_ayni(d.yol)}/')) d,
       ]);
     } catch (_) {}
   }

@@ -129,9 +129,9 @@ Future<bool> guncellemeyiKur(
     if (s.sha256 == null) {
       throw StateError(tx('sürümün özeti yok, doğrulanamıyor'));
     }
-    await ag.windowsKur(
-      await ag.surumuIndir(s.apk, s.sha256, ilerleme: ilerleme),
-    );
+    final yol = await ag.surumuIndir(s.apk, s.sha256, ilerleme: ilerleme);
+    await _isBitsin();
+    await ag.windowsKur(yol);
     return true;
   }
   if (!await Termux.kurulumIzniVar()) {
@@ -143,11 +143,49 @@ Future<bool> guncellemeyiKur(
   return true;
 }
 
+/// Bu bilgisayarın köprüsünde kesilecek bir iş (çalışan ajan, izleme, kurulum)
+/// var mı; Calisma bağlar. Windows'ta güncelleme köprüyü de kapatır.
+Future<bool> Function()? guncellemeMesgul;
+bool _simdi = false;
+
+/// İndirilen sürüm beklemeden kurulsun.
+void guncellemeyiSimdiKur() => _simdi = true;
+
+/// Kurulumdan önce çalışan işin bitmesini bekler.
+Future<void> _isBitsin() async {
+  _simdi = false;
+  while (!_simdi) {
+    try {
+      if (!(await guncellemeMesgul?.call() ?? false)) return;
+    } catch (_) {
+      return; // köprü kapalı: kesilecek iş yok
+    }
+    guncellemeIndirmesi.value = const IndirmeDurumu(
+      calisiyor: true,
+      bekliyor: true,
+    );
+    for (var i = 0; i < 10 && !_simdi; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+  }
+}
+
+@visibleForTesting
+Future<void> guncellemeBekle() => _isBitsin();
+
 /// Süren bir güncelleme indirmesinin durumu: ana ekrandaki şerit de Ayarlar
 /// da aynı indirmeyi gösterir (biri başlatınca öteki ilerlemeyi görür).
 class IndirmeDurumu {
-  const IndirmeDurumu({this.calisiyor = false, this.oran, this.hata});
+  const IndirmeDurumu({
+    this.calisiyor = false,
+    this.bekliyor = false,
+    this.oran,
+    this.hata,
+  });
   final bool calisiyor;
+
+  /// İndi; kurulum için çalışan işin bitmesi bekleniyor.
+  final bool bekliyor;
 
   /// 0..1; boyut bilinmiyorsa null.
   final double? oran;

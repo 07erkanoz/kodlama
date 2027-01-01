@@ -62,6 +62,12 @@ jobs:
           $no = if ("${{ inputs.surum_no }}") { "${{ inputs.surum_no }}" } else { "${{ github.run_number }}" }
           flutter build windows --release --build-number (100 + [int]$no)
 
+      # İndirme ve güncelleme Windows yollarıyla da denenir (klasör listesi "\" ile döner).
+      - name: İndirme ve güncelleme testleri
+        if: ${{ !cancelled() }}
+        working-directory: uygulama
+        run: flutter test test/indirme_test.dart test/guncelleme_test.dart
+
       - name: Gömülü Python
         if: ${{ !cancelled() }}
         run: |
@@ -200,6 +206,11 @@ jobs:
           PYTHONUTF8: "1"
         run: |
           python -c "import sys; sys.path.insert(0, 'kopru'); import atolye_kopru as k; open(sys.argv[1], 'w', encoding='utf-8-sig').write(k.WINDOWS_KUR_BETIK)" "$env:RUNNER_TEMP\kur.ps1"
+          # Deneme makinesinde Python ve Java hazır gelir; temiz bilgisayar gibi görünsün diye PATH'ten çıkarılır.
+          foreach ($yer in "Machine", "User") {
+            $yol = [Environment]::GetEnvironmentVariable("Path", $yer).Split(";") | Where-Object { $_ -notmatch "Python|Java|jdk" }
+            [Environment]::SetEnvironmentVariable("Path", ($yol -join ";"), $yer)
+          }
           powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\kur.ps1" -Ajanlar "claude,codex,opencode,agy" -Araclar "node,python,java,flutter,godot,ffmpeg,imagemagick,sqlite"
           $kod = $LASTEXITCODE
           python -c "import sys; sys.path.insert(0, 'kopru'); import atolye_kopru as k, shutil, subprocess; k.kullanici_path_ekle(); eksik = 0
@@ -212,6 +223,12 @@ jobs:
               print('TAMAM' if tamam else 'OLMADI', a, y, ((r.stdout + r.stderr).strip()[:200] if r else ''))
           sys.exit(eksik)"
           if ($LASTEXITCODE -ne 0 -or $kod -ne 0) { throw "ajan kurulumu: $kod / $LASTEXITCODE" }
+          # Eski kopya dururken güncelleme düşerse "kuruldu" denmemeli (ulaşılamayan npm deposu).
+          $env:npm_config_registry = "http://127.0.0.1:9/"; $env:npm_config_fetch_retries = "0"
+          $cikti = powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\kur.ps1" -Ajanlar "codex" -Guncelle
+          if (-not ($cikti -match "^ATOLYE_IS codex hata")) { $cikti; throw "düşen güncelleme başarılı sayıldı" }
+          $cikti -match "^(ATOLYE_IS codex|!)"
+          exit 0
 
       - name: Tailscale'i kur, giriş adresi gelsin
         if: ${{ !cancelled() }}

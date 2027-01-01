@@ -3674,7 +3674,12 @@ class _GuncellemeBolumuState extends State<_GuncellemeBolumu> {
                           color: r.onSurfaceVariant,
                         ),
                       ),
-                      if (kuruluyor) ...[
+                      if (ind.bekliyor)
+                        Text(
+                          tx('Güncelleme hazır. Çalışan iş bitince kurulacak.'),
+                          style: t.textTheme.bodySmall,
+                        )
+                      else if (kuruluyor) ...[
                         const SizedBox(height: 10),
                         LinearProgressIndicator(value: ind.oran),
                         if (ind.oran != null)
@@ -3714,7 +3719,9 @@ class _GuncellemeBolumuState extends State<_GuncellemeBolumu> {
                 children: [
                   if (yeni != null)
                     FilledButton.icon(
-                      onPressed: kuruluyor
+                      onPressed: ind.bekliyor
+                          ? guncellemeyiSimdiKur
+                          : kuruluyor
                           ? null
                           : () {
                               setState(() => _hata = null);
@@ -3722,7 +3729,11 @@ class _GuncellemeBolumuState extends State<_GuncellemeBolumu> {
                             },
                       icon: const Icon(Icons.download_rounded, size: 18),
                       label: Text(
-                        kuruluyor ? tx('İndiriliyor…') : tx('İndir ve kur'),
+                        ind.bekliyor
+                            ? tx('Şimdi kur')
+                            : kuruluyor
+                            ? tx('İndiriliyor…')
+                            : tx('İndir ve kur'),
                       ),
                     ),
                   OutlinedButton.icon(

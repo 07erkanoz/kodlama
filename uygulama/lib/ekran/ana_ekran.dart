@@ -695,7 +695,9 @@ class _GuncellemeSeridi extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          durum.calisiyor
+                          durum.bekliyor
+                              ? tx('Güncelleme hazır')
+                              : durum.calisiyor
                               ? tx('Güncelleme indiriliyor')
                               : tx('Yeni sürüm var: {ad}', {'ad': surum.ad}),
                           style: t.textTheme.titleSmall?.copyWith(
@@ -704,7 +706,9 @@ class _GuncellemeSeridi extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          durum.calisiyor
+                          durum.bekliyor
+                              ? tx('Çalışan iş bitince kurulacak.')
+                              : durum.calisiyor
                               ? [
                                   if (oran != null)
                                     tx('%{n}', {
@@ -728,6 +732,11 @@ class _GuncellemeSeridi extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (durum.bekliyor)
+                    FilledButton(
+                      onPressed: guncellemeyiSimdiKur,
+                      child: Text(tx('Şimdi kur')),
+                    ),
                   if (!durum.calisiyor) ...[
                     TextButton(onPressed: kapat, child: Text(tx('Sonra'))),
                     FilledButton(
@@ -741,7 +750,7 @@ class _GuncellemeSeridi extends StatelessWidget {
                   ],
                 ],
               ),
-              if (durum.calisiyor) ...[
+              if (durum.calisiyor && !durum.bekliyor) ...[
                 const SizedBox(height: 8),
                 Padding(
                   padding: const EdgeInsets.only(right: 8),

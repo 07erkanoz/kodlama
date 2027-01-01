@@ -23,6 +23,7 @@ class _Kopru extends KopruIstemci {
   final istekler = <(String, Map<String, dynamic>)>[];
   final kurulu = <String>{}, girisli = <String>{};
   String ad = 'DESKTOP-7Q2K';
+  int dusen = 0;
   bool verildi = false, tsBagli = false;
 
   List<(String, Map<String, dynamic>)> op(String ad) => [
@@ -42,6 +43,7 @@ class _Kopru extends KopruIstemci {
     istekler.add((op, alanlar));
     switch (op) {
       case 'durum':
+        if (dusen-- > 0) throw KopruHatasi('bağlantı koptu');
         return {
           'surum': Calisma.gerekenKopruSurumu,
           'yetenekler': ['kur', 'giris', 'cihaz_adi'],
@@ -92,6 +94,7 @@ void main() {
     bool windows = true,
     double yazi = 1,
     bool ekle = false,
+    int dusen = 0,
   }) async {
     await t.runAsync(() async {
       for (final (aile, yol) in [
@@ -112,7 +115,7 @@ void main() {
     addTearDown(() => Dil.ayarla('tr'));
     SharedPreferences.setMockInitialValues({});
     final c = Calisma(await Ayarlar.yukle());
-    final k = _Kopru(windows: windows);
+    final k = _Kopru(windows: windows)..dusen = dusen;
     c.istemci = k;
     final bitti = <int>[];
     t.view.physicalSize = boyut;
@@ -307,6 +310,18 @@ void main() {
     await t.pump();
     await t.tap(find.text('Tamam'));
     expect(bitti, [1]);
+    expect(c.ayarlar.kurulumBitti, isFalse);
+  });
+
+  testWidgets('ilk soru yanıtsız kalırsa kurulum atlanmaz', (t) async {
+    final (c, _, bitti) = await ac(t, dusen: 2);
+    expect(find.text('Kur'), findsNothing);
+    expect(find.text('Şimdi değil'), findsOneWidget);
+    for (var i = 0; i < 6; i++) {
+      await t.pump(const Duration(seconds: 1));
+    }
+    expect(find.text('Kur'), findsOneWidget);
+    expect(bitti, isEmpty);
     expect(c.ayarlar.kurulumBitti, isFalse);
   });
 

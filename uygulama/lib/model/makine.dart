@@ -28,7 +28,7 @@ class Makine extends ChangeNotifier {
 
   /// 'yerel' ya da profil kimliği.
   final String id;
-  final String ad;
+  String ad;
 
   /// Bağlanılacak port ve anahtar: yerelde doğrudan, profilde bu cihazın
   /// köprüsünün açtığı tünelin ucu.
@@ -153,6 +153,8 @@ class Makine extends ChangeNotifier {
         onaylar.remove(oid);
       case 'kota':
         kotalar = {...kotalar, e['ajan'] as String: e['pencereler'] as List};
+      case 'cihaz_adi':
+        durumGeldi?.call({'makine': e['ad'], 'adi_verildi': e['verildi']});
       case 'durum' when oid != null:
         final i = oturumlar.indexWhere((o) => o['id'] == oid);
         if (i >= 0) oturumlar[i] = {...oturumlar[i], 'durum': e['durum']};

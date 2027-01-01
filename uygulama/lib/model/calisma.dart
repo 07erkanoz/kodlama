@@ -242,7 +242,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.76.0';
+  static const gerekenKopruSurumu = '0.77.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -429,6 +429,11 @@ class Calisma extends ChangeNotifier {
   /// değiştirildiyse burada da değişir. Kullanıcının yalnız bu cihazda başka
   /// ad verdiği profil (adı makineninkinden farklı) olduğu gibi kalır.
   void _adiIsle(String id, Map<String, dynamic> d) {
+    _adiYaz(id, d);
+    arkaMakineler[id]?.ad = makineAdi(id);
+  }
+
+  void _adiYaz(String id, Map<String, dynamic> d) {
     final ad = d['makine'];
     if (ad is! String || ad.isEmpty || d['adi_verildi'] is! bool) return;
     if (id == etkinMakine) kopruMakineAdi = ad;
@@ -458,6 +463,7 @@ class Calisma extends ChangeNotifier {
         if (ad.isEmpty) rethrow;
         _profilGuncelle(id, {'ad': ad});
       }
+      arkaMakineler[id]?.ad = makineAdi(id);
     }
     notifyListeners();
   }
@@ -1462,6 +1468,8 @@ class Calisma extends ChangeNotifier {
         x.ignore(); // hata beklenen yerde görülür
       }
       final d = await istekler[0];
+      // Beklerken başka makineye geçildi: bu yanıt artık onun değil.
+      if (!identical(i, istemci)) return;
       kopruSurumu = d['surum'] as String?;
       kopruYetenekleri = ((d['yetenekler'] as List?) ?? const [])
           .cast<String>()

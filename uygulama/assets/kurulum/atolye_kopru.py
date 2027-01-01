@@ -76,7 +76,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.76.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.77.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "proje_guveni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "izleme", "araclar", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu", "dosyalar", "kota_surdur", "dis_ajan", "ajan_araclari", "kendi_model", "sikistir_api", "cihaz_adi"]
@@ -1811,6 +1811,7 @@ def windows_path_tazele():
                Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "GitHub CLI",
                Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale",
                *sorted(Path(os.environ.get("ProgramFiles", r"C:\Program Files")).glob("PostgreSQL/*/bin"), reverse=True)[:1],
+               *[d / alt for d in sorted((yerel / "Programs/Python").glob("Python3*"), reverse=True)[:1] for alt in ("", "Scripts")],
                # openssl (imza anahtarı) Git for Windows'la gelir; en sona: Windows'un find/sort'unu gölgelemesin
                Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git/usr/bin"]
     for d in [*os.environ.get("PATH", "").split(os.pathsep),
@@ -1819,6 +1820,8 @@ def windows_path_tazele():
               *map(str, bilinen)]:
         if d and d not in yollar and (d in os.environ.get("PATH", "") or Path(d).is_dir()):
             yollar.append(d)
+    # Mağazanın "python" kısayolu gerçek Python'u gölgelemesin.
+    yollar.sort(key=lambda d: "\\microsoft\\windowsapps" in d.lower().replace("/", "\\"))
     os.environ["PATH"] = os.pathsep.join(yollar)
 
 
@@ -1873,10 +1876,13 @@ $hata = 0
 $son = ""
 
 function Yolu-Tazele {
-  $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
-              [Environment]::GetEnvironmentVariable("Path", "User") + ";" +
-              "$env:USERPROFILE\.local\bin;$env:APPDATA\npm;$env:LOCALAPPDATA\agy\bin;" +
-              "$env:LOCALAPPDATA\Microsoft\WinGet\Links;$env:ProgramFiles\Tailscale"
+  $y = ([Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
+        [Environment]::GetEnvironmentVariable("Path", "User") + ";" +
+        "$env:USERPROFILE\.local\bin;$env:APPDATA\npm;$env:LOCALAPPDATA\agy\bin;" +
+        "$env:LOCALAPPDATA\Microsoft\WinGet\Links;$env:ProgramFiles\Tailscale").Split(";")
+  # Mağazanın "python" kısayolu gerçek Python'u gölgelemesin: WindowsApps en sona.
+  $env:Path = (@($y | Where-Object { $_ -and $_ -notlike "*\Microsoft\WindowsApps*" }) +
+               "$env:LOCALAPPDATA\Microsoft\WindowsApps") -join ";"
 }
 # Klasörü kullanıcının PATH'ine ekler; kayıttaki %DEĞİŞKEN%'leri bozmaz.
 function Yola-Ekle($klasor) {
@@ -1893,12 +1899,18 @@ function Bulunur($ad) { return [bool](Get-Command $ad -ErrorAction SilentlyConti
 function Is($id, $durum, $neden) { Write-Output ("ATOLYE_IS $id $durum $neden".TrimEnd()) }
 function Oldu($id, $ad) { Write-Output "✓ $ad kuruldu"; Is $id "tamam" }
 function Olmadi($id, $ad, $neden) {
-  Write-Output "! $ad kurulamadı$(if ($neden) { ": $neden" })"
+  Write-Output "! $ad $(if ($Guncelle) { "güncellenemedi" } else { "kurulamadı" })$(if ($neden) { ": $neden" })"
   Is $id "hata" $neden
   $script:hata = 1
 }
 # Komutun çıktısını aktarır, son anlamlı satırını saklar (kurulamazsa neden olarak gösterilir).
-function Aktar { process { $x = "$_".Trim(); if ($x -match "\p{L}{3}") { $script:son = $x }; "$_" } }
+function Aktar {
+  process {
+    $x = "$_".Trim()
+    if ($x -match "\p{L}{3}" -and $x -notmatch "^(\+|At line:|npm (error|ERR!) A complete log)") { $script:son = $x }
+    "$_"
+  }
+}
 # [denetle]: kuruluysa doğru döner. Kuruluysa dokunulmaz.
 function Paket($id, $ad, $kimlik, $denetle) {
   if (& $denetle) { Write-Output "✓ $ad kurulu"; Is $id "vardi"; return }
@@ -1914,9 +1926,17 @@ function Paket($id, $ad, $kimlik, $denetle) {
       Where-Object { $_.Name -notmatch "console" } | Select-Object -First 1
     if ($g) {
       New-Item -ItemType Directory -Force "$env:USERPROFILE\.local\bin" | Out-Null
-      [IO.File]::WriteAllText("$env:USERPROFILE\.local\bin\godot.cmd", "@`"$($g.FullName)`" %*`r`n", [Text.Encoding]::Default)
+      # Yol değişkenle yazılır: kullanıcı adındaki Türkçe harf cmd'de bozulmasın.
+      $yol = $g.FullName.Replace($env:LOCALAPPDATA, "%LOCALAPPDATA%")
+      [IO.File]::WriteAllText("$env:USERPROFILE\.local\bin\godot.cmd", "@`"$yol`" %*`r`n", [Text.Encoding]::ASCII)
       Yola-Ekle "$env:USERPROFILE\.local\bin"
     }
+  }
+  if ($id -eq "python" -and -not (& $denetle)) {
+    # Kurucu PATH'e eklemediyse biz ekleriz.
+    $g = Get-Item "$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe", "$env:ProgramFiles\Python3*\python.exe" -ErrorAction SilentlyContinue |
+      Select-Object -Last 1
+    if ($g) { Yola-Ekle $g.DirectoryName; Yola-Ekle "$($g.DirectoryName)\Scripts" }
   }
   if (& $denetle) { Oldu $id $ad } else { Olmadi $id $ad $script:son }
 }
@@ -1945,16 +1965,23 @@ function Flutter-Kur {
   if ($surum -match "Flutter \d" -and $surum -notmatch "0\.0\.0") { Oldu "flutter" "Flutter" } else { Olmadi "flutter" "Flutter" $script:son }
 }
 # [kur]: ajanın resmî kurucusu. Kurulu Claude Code ve Antigravity'ye ilk kurulumda dokunulmaz; güncelleme istenirse
-# kurucusu yeniden çalışır.
+# kurucusu yeniden çalışır. Eski kopya dururken güncelleme başarısızsa "kuruldu" denmez: çıkış kodu esastır.
 function Ajan($id, $ad, $kur, $npm) {
   Write-Output "==> $ad kuruluyor"
   if (-not $npm -and -not $Guncelle -and (Bulunur $id)) { Write-Output "✓ $ad zaten kurulu"; Is $id "vardi"; return }
   Is $id "suruyor"
   if ($npm -and -not (Bulunur "npm")) { Olmadi $id $ad "Node.js kurulamadı"; return }
   $script:son = ""
-  try { & $kur 2>&1 | Aktar } catch { $script:son = "$_" }
+  $global:LASTEXITCODE = 0
+  $olmadi = $false
+  try { & $kur 2>&1 | Aktar } catch { $script:son = "$_"; $olmadi = $true }
+  if ($LASTEXITCODE -ne 0) { $olmadi = $true }
   Yolu-Tazele
-  if (Bulunur $id) { Oldu $id $ad } else { Olmadi $id $ad $script:son }
+  if (-not $olmadi -and (Bulunur $id)) { Oldu $id $ad } else { Olmadi $id $ad $script:son }
+}
+# Kurucular "exit" diyebilir: ayrı süreçte çalışır ki bu betik yarıda kesilmesin.
+function Kurucu($adres) {
+  powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "`$ProgressPreference = 'SilentlyContinue'; `$ErrorActionPreference = 'Stop'; `$b = Invoke-RestMethod '$adres'; `$ErrorActionPreference = 'Continue'; Invoke-Expression `$b; exit 0"
 }
 
 Yolu-Tazele
@@ -1965,10 +1992,10 @@ if (($liste -contains "codex") -or ($liste -contains "opencode") -or ($aracListe
 }
 foreach ($a in $liste) {
   switch ($a) {
-    "claude" { Ajan "claude" "Claude Code" { Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression } $false }
+    "claude" { Ajan "claude" "Claude Code" { Kurucu "https://claude.ai/install.ps1" } $false }
     "codex" { Ajan "codex" "Codex" { npm install -g "@openai/codex" } $true }
     "opencode" { Ajan "opencode" "OpenCode" { npm install -g opencode-ai } $true }
-    "agy" { Ajan "agy" "Antigravity CLI" { Invoke-RestMethod https://antigravity.google/cli/install.ps1 | Invoke-Expression } $false }
+    "agy" { Ajan "agy" "Antigravity CLI" { Kurucu "https://antigravity.google/cli/install.ps1" } $false }
   }
 }
 foreach ($a in $aracListesi) {
@@ -21994,7 +22021,7 @@ class Kopru:
         x = self._kur_isler.setdefault(p[1], {"kimlik": p[1]})
         # Az önce biz kurduysak ikinci çalıştırmadaki "zaten vardı" onu değiştirmesin.
         if not (p[2] == "vardi" and x.get("durum") == "tamam"):
-            x.update({"durum": p[2], "neden": p[3].strip() or None})
+            x.update({"durum": p[2], "neden": _t(p[3].strip()) if p[3].strip() else None})
             if p[2] == "tamam":
                 windows_path_tazele()  # kalanlar sürerken de kullanılabilsin
             self.yayinla({"ev": "kurulum", "tur": "is", **x})
@@ -22044,6 +22071,11 @@ class Kopru:
         self._isleri_kapat(_t("Kurulum yarıda kesildi."))
         self.yayinla({"ev": "kurulum", "tur": "bitti", "kod": kod, "ajanlar": durum["ajanlar"],
                       "asama": durum["asama"], "isler": list(self._kur_isler.values())})
+
+    def kesilecek_is(self) -> bool:
+        """Köprü şimdi kapanırsa yarıda kalacak bir iş var mı (Windows'ta uygulama güncellenmeden önce bakılır)."""
+        return (self.mesgul() > 0 or bool(self.izlemeler()) or bool(self._kur and not self._kur["bitti"])
+                or any(not d["bitti"] for d in self._skur.values()))
 
     def kur_durum(self) -> dict:
         d = self._kur
@@ -25519,7 +25551,8 @@ class Kopru:
             return {"surum": SURUM, "kok": str(KOK.resolve()), "ajanlar": await self.ajanlar(),
                     "kotalar": self.kotalar, "termux": "com.termux" in os.environ.get("PREFIX", ""),
                     "yetenekler": await asyncio.to_thread(yetenekler), "plan_akisi": plan_akisi_acik(), "windows": WINDOWS,
-                    "makine": await asyncio.to_thread(cihaz_adi), "adi_verildi": verilen_cihaz_adi() is not None}
+                    "makine": await asyncio.to_thread(cihaz_adi), "adi_verildi": verilen_cihaz_adi() is not None,
+                    "kesilecek_is": self.kesilecek_is()}
         if op == "projeler":
             return {"projeler": self.projeler()}
         if op == "proje_ac":
@@ -31560,6 +31593,10 @@ EN = {
     "Zamanlanmış iş çalıştırılamadı ({ad}): {e}": "Couldn't run the scheduled job ({ad}): {e}",
     "codex yanıt vermedi": "codex didn't respond",
     "Bir kurulum zaten sürüyor.": "An installation is already running.",
+    "winget yok; Microsoft Store'dan Uygulama Yükleyicisi'ni güncelle":
+        "winget is missing; update App Installer from the Microsoft Store",
+    "Git kurulamadı": "Git couldn't be installed",
+    "Node.js kurulamadı": "Node.js couldn't be installed",
     "Kurulum yarıda kesildi.": "The installation was interrupted.",
     "Bu kurulum yalnız Termux'ta çalışır; bu makinede ajanları kendi kurulum yollarıyla kur.":
         "This installation only runs in Termux; install the agents on this machine their own way.",
@@ -31572,6 +31609,10 @@ EN = {
     "SSH bağlantısı kurulamadı.": "Couldn't establish the SSH connection.",
     "Kurulum tamamlanamadı.": "The installation couldn't be completed.",
     "Tailscale kuruluyor": "Installing Tailscale",
+    "Tailscale kuruluyor; Windows bu bilgisayarın ekranında izin sorarsa Evet de":
+        "Installing Tailscale; if Windows asks for permission on this computer's screen, choose Yes",
+    "winget yok: Tailscale elle kurulmalı (tailscale.com/download)":
+        "winget is missing: install Tailscale manually (tailscale.com/download)",
     "Tailscale kurulu": "Tailscale is installed",
     "Tailscale kurulamadı": "Tailscale couldn't be installed",
     "curl ya da wget yok": "Neither curl nor wget is available",

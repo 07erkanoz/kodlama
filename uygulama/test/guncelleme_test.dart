@@ -25,6 +25,40 @@ Map<String, dynamic> _surum(
 };
 
 void main() {
+  testWidgets('Windows: çalışan iş bitmeden kurulmaz; istenirse hemen', (
+    t,
+  ) async {
+    addTearDown(() {
+      guncellemeMesgul = null;
+      guncellemeIndirmesi.value = const IndirmeDurumu();
+    });
+    var mesgul = true, bitti = 0;
+    guncellemeMesgul = () async => mesgul;
+    guncellemeBekle().then((_) => bitti++);
+    await t.pump(const Duration(seconds: 1));
+    expect(guncellemeIndirmesi.value.bekliyor, isTrue);
+    await t.pump(const Duration(seconds: 20));
+    expect(bitti, 0);
+    mesgul = false;
+    for (var i = 0; i < 12; i++) {
+      await t.pump(const Duration(milliseconds: 500));
+    }
+    expect(bitti, 1);
+
+    mesgul = true;
+    guncellemeBekle().then((_) => bitti++);
+    await t.pump(const Duration(seconds: 1));
+    guncellemeyiSimdiKur();
+    await t.pump(const Duration(seconds: 1));
+    expect(bitti, 2);
+
+    // Köprü kapalı: kesilecek iş yok.
+    guncellemeMesgul = () async => throw StateError('bağlı değil');
+    guncellemeBekle().then((_) => bitti++);
+    await t.pump();
+    expect(bitti, 3);
+  });
+
   test('yalnız APK\'lı apk-N sürümleri, yeniden eskiye', () {
     final s = surumleriAyikla([
       _surum('apk-21'),
