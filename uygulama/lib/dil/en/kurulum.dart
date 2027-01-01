@@ -387,4 +387,10 @@ const Map<String, String> enKurulum = {
   'Köprünün çalıştığı bu makineyi Tailscale ağına kat: sabit IP ya da port yönlendirmesi olmadan her yerden ulaşılır. Kurulumu köprü yapar; Windows o bilgisayarın ekranında izin sorarsa Evet de.': 'Add the machine the bridge runs on to your Tailscale network: reach it from anywhere without a static IP or port forwarding. The bridge installs it; if Windows asks for permission on that computer\'s screen, choose Yes.',
   'Projeden bağımsız. Codex konuşur, ağır işleri Claude yapar.':
       'Independent of projects. Codex talks, Claude does the heavy lifting.',
+  'Ajan ve araç ekle': 'Add agents and tools',
+  'Git, GitHub CLI ve Node.js gerekiyorsa kendiliğinden kurulur.':
+      'Git, GitHub CLI and Node.js are installed automatically if needed.',
+  'Yeni kurulan ajan varsa hesabına giriş yap.':
+      'Sign in to any newly installed agent.',
+  'Bu bilgisayarda kurulu diller ve araçlar. Eksik olanı seçersin, Atölye kurar; Windows yönetici izni sorarsa Evet de.': 'Languages and tools installed on this computer. Choose what is missing and Atölye installs it; if Windows asks for administrator permission, choose Yes.',
 };

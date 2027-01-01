@@ -30,18 +30,22 @@ class MasaustuKurulum extends StatefulWidget {
     super.key,
     required this.calisma,
     required this.bitti,
+    this.ekle = false,
   });
   final Calisma calisma;
   final VoidCallback bitti;
+
+  /// Ayarlar'dan sonradan ajan ya da araç ekleme: ad sorulmaz, hazır seçim yok.
+  final bool ekle;
 
   @override
   State<MasaustuKurulum> createState() => _MasaustuKurulumState();
 }
 
 class _MasaustuKurulumState extends State<MasaustuKurulum> {
-  final _secili = {'claude', 'codex'};
+  late final _secili = widget.ekle ? <String>{} : {'claude', 'codex'};
   final _alanlar = <String>{};
-  bool _tailscale = true;
+  late bool _tailscale = !widget.ekle;
   bool _kurulumda = false;
   bool _gonderiliyor = false;
   Map<String, dynamic>? _ts;
@@ -83,7 +87,8 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
     await c.yenile();
     if (!mounted) return;
     // Ad daha önce verildiyse ya da köprü ad bilmiyorsa sorulacak bir şey yok.
-    if (!c.kopruWindows &&
+    if (!widget.ekle &&
+        !c.kopruWindows &&
         (!c.yetenek('cihaz_adi') || c.ayarlar.cihazAdi != null)) {
       _bitir();
       return;
@@ -120,7 +125,7 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
   }
 
   void _bitir() {
-    c.ayarlar.kurulumBitti = true;
+    if (!widget.ekle) c.ayarlar.kurulumBitti = true;
     widget.bitti();
   }
 
@@ -165,6 +170,7 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
   Widget build(BuildContext context) {
     final r = Theme.of(context).colorScheme;
     return Scaffold(
+      appBar: widget.ekle ? AppBar(title: Text(tx('Ajan ve araç ekle'))) : null,
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, k) {
@@ -298,12 +304,14 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
   Widget _secim(ColorScheme r, bool iki) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      _baslik(
-        r,
-        tx('Bu bilgisayarı hazırlayalım'),
-        tx('Seç, tek düğmeye bas. Gerisini Atölye kurar; terminal açmazsın.'),
-      ),
-      _adBolumu(r),
+      if (!widget.ekle) ...[
+        _baslik(
+          r,
+          tx('Bu bilgisayarı hazırlayalım'),
+          tx('Seç, tek düğmeye bas. Gerisini Atölye kurar; terminal açmazsın.'),
+        ),
+        _adBolumu(r),
+      ],
       _kolonlar(
         iki,
         [
@@ -365,9 +373,14 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
           const SizedBox(height: 14),
           Text(
             [
-              tx(
-                'Git, GitHub CLI ve Node.js gerekiyorsa kendiliğinden kurulur. Ötekileri sonra Ayarlar › Geliştirme araçları\'ndan ekleyebilirsin.',
-              ),
+              if (widget.ekle)
+                tx(
+                  'Git, GitHub CLI ve Node.js gerekiyorsa kendiliğinden kurulur.',
+                )
+              else
+                tx(
+                  'Git, GitHub CLI ve Node.js gerekiyorsa kendiliğinden kurulur. Ötekileri sonra Ayarlar › Geliştirme araçları\'ndan ekleyebilirsin.',
+                ),
               if (_alanlar.contains('mobil'))
                 tx('Android Studio ve Flutter birkaç GB yer kaplar.'),
             ].join(' '),
@@ -396,17 +409,25 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
             children: [
               FilledButton(
                 style: _buyuk,
-                onPressed: _gonderiliyor ? null : _hepsiniKur,
+                onPressed:
+                    _gonderiliyor ||
+                        (widget.ekle &&
+                            _secili.isEmpty &&
+                            _alanlar.isEmpty &&
+                            !_tailscale)
+                    ? null
+                    : _hepsiniKur,
                 child: Text(tx('Kur')),
               ),
-              TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: r.onSurfaceVariant,
-                  textStyle: _dugmeYazisi(context, 16),
+              if (!widget.ekle)
+                TextButton(
+                  style: TextButton.styleFrom(
+                    foregroundColor: r.onSurfaceVariant,
+                    textStyle: _dugmeYazisi(context, 16),
+                  ),
+                  onPressed: _bitir,
+                  child: Text(tx('Şimdi değil')),
                 ),
-                onPressed: _bitir,
-                child: Text(tx('Şimdi değil')),
-              ),
             ],
           ),
         ],
@@ -491,6 +512,8 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
                 )
               : eksik || k.basarisiz
               ? tx('Kurulanları kullanabilirsin; kalanı yeniden dene.')
+              : widget.ekle
+              ? tx('Yeni kurulan ajan varsa hesabına giriş yap.')
               : tx('Hesaplarına giriş yap ve başla.'),
         ),
         _kolonlar(
@@ -587,7 +610,7 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
               child: FilledButton(
                 style: _buyuk,
                 onPressed: _bitir,
-                child: Text(tx('Atölye\'ye başla')),
+                child: Text(widget.ekle ? tx('Tamam') : tx('Atölye\'ye başla')),
               ),
             ),
           ],

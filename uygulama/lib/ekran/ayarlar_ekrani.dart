@@ -32,6 +32,7 @@ import 'giris_penceresi.dart';
 import 'gorev_kuyrugu.dart';
 import 'hafiza_sayfasi.dart';
 import 'kurulum_paneli.dart';
+import 'masaustu_kurulum.dart';
 import 'tailscale_ekle.dart';
 import 'terminal_sayfasi.dart';
 import 'widget_ayarlari.dart';
@@ -1489,6 +1490,10 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
               'Kurulu olmayanlara dokunup işaretle, "Seçilenleri kur" ile topluca kur. '
               'Yıldızlılar projelerine göre önerilir. Ajanlar eksik araçları kendileri de kurabilir.',
             )
+          : c.kopruWindows
+          ? tx(
+              'Bu bilgisayarda kurulu diller ve araçlar. Eksik olanı seçersin, Atölye kurar; Windows yönetici izni sorarsa Evet de.',
+            )
           : kurabilir
           ? tx(
               'Kurulu olmayanlara dokunup işaretle, "Seçilenleri kur" ile kur: komut köprünün '
@@ -1526,7 +1531,17 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
                     color: r.onSurfaceVariant,
                   ),
                 ),
-                if (kurabilir) ...[
+                if (c.kopruWindows) ...[
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilledButton.icon(
+                      onPressed: _windowsEkle,
+                      icon: const Icon(Icons.add, size: 18),
+                      label: Text(tx('Ajan ve araç ekle')),
+                    ),
+                  ),
+                ] else if (kurabilir) ...[
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
@@ -1796,6 +1811,16 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
   /// pkg, masaüstünde pacman/apt/dnf). Araç listesi bu sayfada yüklenmediyse
   /// paket yöneticisini öğrenmek için önce o istenir.
   Future<void> _ghKur() async {
+    if (c.kopruWindows) {
+      // Git ve GitHub CLI her kurulumda denetlenir, eksikse kurulur.
+      try {
+        await c.kurulumuBaslat(ajanlar: const []);
+        if (mounted) await _windowsEkle();
+      } catch (e) {
+        _bildir('$e');
+      }
+      return;
+    }
     if (_araclar == null) {
       if (Termux.destekleniyor && c.profil == null) {
         return _terminalde('pkg install -y gh', tx('Kurulum'));
@@ -1827,6 +1852,20 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
       _paketKomutu(gh?['paket'] as String? ?? 'gh'),
       tx('Kurulum'),
     );
+  }
+
+  /// Windows: ilk kurulumdaki seçim ve ilerleme ekranı, sonradan ekleme için.
+  Future<void> _windowsEkle() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (x) => MasaustuKurulum(
+          calisma: c,
+          ekle: true,
+          bitti: () => Navigator.of(x).pop(),
+        ),
+      ),
+    );
+    if (mounted) await _yukle();
   }
 
   /// Kurulum ([paketler]) ya da güncelleme (null) komutu: köprünün bildirdiği

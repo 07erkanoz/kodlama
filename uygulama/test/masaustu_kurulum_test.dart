@@ -91,6 +91,7 @@ void main() {
     bool acik = false,
     bool windows = true,
     double yazi = 1,
+    bool ekle = false,
   }) async {
     await t.runAsync(() async {
       for (final (aile, yol) in [
@@ -131,7 +132,11 @@ void main() {
             maxScaleFactor: yazi,
             child: child!,
           ),
-          home: MasaustuKurulum(calisma: c, bitti: () => bitti.add(1)),
+          home: MasaustuKurulum(
+            calisma: c,
+            bitti: () => bitti.add(1),
+            ekle: ekle,
+          ),
         ),
       ),
     );
@@ -282,6 +287,27 @@ void main() {
     await t.pump();
     await t.pump();
     expect(find.text('Bağlı'), findsOneWidget);
+  });
+
+  testWidgets('ayarlardan sonradan ekleme: ad sorulmaz, seçim boş başlar', (
+    t,
+  ) async {
+    final (c, k, bitti) = await ac(t, ekle: true);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Şimdi değil'), findsNothing);
+    final dugme = find.widgetWithText(FilledButton, 'Kur');
+    expect(t.widget<FilledButton>(dugme).onPressed, isNull);
+    await t.tap(find.text('Oyun (Godot)'));
+    await t.pump();
+    await kare(t, 'ekle');
+    await kur(t);
+    expect(k.op('kur').single.$2['ajanlar'], isEmpty);
+    expect(k.op('kur').single.$2['araclar'], ['godot']);
+    c.kurulum.isle({'tur': 'bitti', 'kod': 0});
+    await t.pump();
+    await t.tap(find.text('Tamam'));
+    expect(bitti, [1]);
+    expect(c.ayarlar.kurulumBitti, isFalse);
   });
 
   testWidgets('Linux yalnız ad sorar', (t) async {
