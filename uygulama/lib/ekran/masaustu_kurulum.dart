@@ -290,7 +290,7 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
   }
 
   Widget _adBolumu(ColorScheme r) {
-    _adSoruluyor = true;
+    if (c.ayarlar.cihazAdi == null) _adSoruluyor = true;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

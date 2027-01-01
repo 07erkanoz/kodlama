@@ -104,7 +104,25 @@ def betikler():
     print("✓ Windows betikleri: ayrılmış sözcük yok")
 
 
+def agy_guncelle():
+    """Antigravity'nin kurucusu, program kuruluysa bir şey yapmaz: kurulu olan kendi komutuyla güncellenir."""
+    import subprocess
+    ev = GECICI / "agyev"
+    (ev / ".local/bin").mkdir(parents=True)
+    agy = ev / ".local/bin/agy"
+    for kod in (0, 3):
+        agy.write_text(f'#!/bin/sh\n[ "$1" = --version ] && {{ echo 9.9; exit; }}\necho "$@" >> "$HOME/iz"\nexit {kod}\n')
+        agy.chmod(0o755)
+        r = subprocess.run(["bash", "-c", K.sunucu_kur_komutu(["agy"])], input="\n", text=True, capture_output=True,
+                           timeout=60, env={"HOME": str(ev), "PATH": "/usr/bin:/bin", "ATOLYE_BEKCI": "0.1"})
+        assert set((ev / "iz").read_text().split()) == {"update"}, r.stdout + r.stderr
+        assert (r.returncode == 0) == (kod == 0), (kod, r.returncode, r.stdout)
+    print("✓ kurulu Antigravity kendi komutuyla güncellenir, düşerse söylenir")
+
+
 async def main():
+    if sys.platform.startswith("linux"):
+        agy_guncelle()
     betikler()
     await kurulum()
     await ad()

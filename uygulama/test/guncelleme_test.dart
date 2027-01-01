@@ -52,10 +52,24 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     expect(bitti, 2);
 
-    // Köprü kapalı: kesilecek iş yok.
-    guncellemeMesgul = () async => throw StateError('bağlı değil');
+    // Bir anlık kopma beklemeyi bitirmez; köprü bir dakika yanıtsızsa kapalıdır.
+    var kopuk = true;
+    guncellemeMesgul = () async =>
+        kopuk ? throw StateError('bağlı değil') : true;
     guncellemeBekle().then((_) => bitti++);
-    await t.pump();
+    Future<void> sn(int n) async {
+      for (var i = 0; i < n * 2; i++) {
+        await t.pump(const Duration(milliseconds: 500));
+      }
+    }
+
+    await sn(20);
+    kopuk = false;
+    await sn(10);
+    kopuk = true;
+    await sn(50);
+    expect(bitti, 2);
+    await sn(20);
     expect(bitti, 3);
   });
 

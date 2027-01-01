@@ -1995,7 +1995,10 @@ foreach ($a in $liste) {
     "claude" { Ajan "claude" "Claude Code" { Kurucu "https://claude.ai/install.ps1" } $false }
     "codex" { Ajan "codex" "Codex" { npm install -g "@openai/codex" } $true }
     "opencode" { Ajan "opencode" "OpenCode" { npm install -g opencode-ai } $true }
-    "agy" { Ajan "agy" "Antigravity CLI" { Kurucu "https://antigravity.google/cli/install.ps1" } $false }
+    "agy" { Ajan "agy" "Antigravity CLI" {
+      # Kurucu, program kuruluysa hiçbir şey yapmaz: güncellemeyi kendisi yapar.
+      if (Bulunur "agy") { agy update } else { Kurucu "https://antigravity.google/cli/install.ps1" }
+    } $false }
   }
 }
 foreach ($a in $aracListesi) {
@@ -9516,7 +9519,10 @@ for ajan in $ATOLYE_AJANLAR; do
       rm -rf "$t" ;;
     agy)
       adim "Antigravity kuruluyor (resmi kurulum)"
-      if takilmadan 120 "$HOME/.local" resmi https://antigravity.google/cli/install.sh && [ -x "$HOME/.local/bin/agy" ]; then
+      # Kurucu, program kuruluysa hiçbir şey yapmaz: güncellemeyi kendisi yapar.
+      if [ -x "$HOME/.local/bin/agy" ]; then set -- "$HOME/.local/bin/agy" update
+      else set -- resmi https://antigravity.google/cli/install.sh; fi
+      if takilmadan 120 "$HOME/.local" "$@" </dev/null && [ -x "$HOME/.local/bin/agy" ]; then
         tamam "Antigravity $("$HOME/.local/bin/agy" --version 2>/dev/null | head -1)"
       else uyar "Antigravity kurulamadı"; hata=1; fi ;;
     opencode)

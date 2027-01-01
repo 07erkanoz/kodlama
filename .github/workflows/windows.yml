@@ -223,6 +223,10 @@ jobs:
               print('TAMAM' if tamam else 'OLMADI', a, y, ((r.stdout + r.stderr).strip()[:200] if r else ''))
           sys.exit(eksik)"
           if ($LASTEXITCODE -ne 0 -or $kod -ne 0) { throw "ajan kurulumu: $kod / $LASTEXITCODE" }
+          # Kurulu ajanların gerçekten güncellenmesi.
+          $cikti = powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\kur.ps1" -Ajanlar "claude,agy" -Guncelle
+          $cikti
+          if (($cikti -match "^ATOLYE_IS (claude|agy) tamam").Count -ne 2) { throw "güncelleme başarısız" }
           # Eski kopya dururken güncelleme düşerse "kuruldu" denmemeli (ulaşılamayan npm deposu).
           $env:npm_config_registry = "http://127.0.0.1:9/"; $env:npm_config_fetch_retries = "0"
           $cikti = powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\kur.ps1" -Ajanlar "codex" -Guncelle

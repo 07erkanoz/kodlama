@@ -154,11 +154,14 @@ void guncellemeyiSimdiKur() => _simdi = true;
 /// Kurulumdan önce çalışan işin bitmesini bekler.
 Future<void> _isBitsin() async {
   _simdi = false;
+  var yanitsiz = 0;
   while (!_simdi) {
     try {
       if (!(await guncellemeMesgul?.call() ?? false)) return;
+      yanitsiz = 0;
     } catch (_) {
-      return; // köprü kapalı: kesilecek iş yok
+      // Bir anlık kopmada iş sürüyor olabilir; uzun süre yanıt yoksa köprü kapalıdır.
+      if (++yanitsiz > 12) return;
     }
     guncellemeIndirmesi.value = const IndirmeDurumu(
       calisiyor: true,
