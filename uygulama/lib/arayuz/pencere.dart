@@ -476,7 +476,7 @@ class _KotaOzeti extends StatelessWidget {
                 child: LinearProgressIndicator(
                   value: enCok / 100,
                   color: renk == r.onSurfaceVariant ? r.primary : renk,
-                  backgroundColor: r.outlineVariant.withValues(alpha: .5),
+                  backgroundColor: r.outlineVariant,
                 ),
               ),
             ),

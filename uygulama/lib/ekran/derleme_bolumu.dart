@@ -242,7 +242,7 @@ class _DerlemeBolumuState extends State<DerlemeBolumu> {
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: r.tertiaryContainer.withValues(alpha: .5),
+                  color: r.tertiary.withValues(alpha: .14),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Column(

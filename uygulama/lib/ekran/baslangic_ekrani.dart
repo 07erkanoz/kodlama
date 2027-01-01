@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../arayuz/tema.dart';
 import '../arayuz/huawei_karti.dart';
 import '../arayuz/gemini_anahtari.dart';
 import '../arayuz/uzak_klasor_secici.dart';
@@ -246,22 +247,19 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
     return parca.isEmpty ? '/' : parca.last;
   }
 
-  /// Telefonda yer (cihaz + klasör) bir satırda, ajan seçici altında;
-  /// geniş ekranda hepsi tek satır.
-  Widget _yerVeAjan({
-    required bool dar,
-    required List<Widget> yer,
-    required Widget ajan,
-  }) => dar
-      ? Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(children: yer),
-            const SizedBox(height: 8),
-            Align(alignment: Alignment.centerLeft, child: ajan),
-          ],
-        )
-      : Row(children: [...yer, const SizedBox(width: 10), ajan]);
+  /// Yer (cihaz + klasör) ve ajan seçici sığarsa tek satırda.
+  /// Yan yana sığmazlarsa (Fold'un açık ekranı, beş ajan, büyük yazı) ajanlar
+  /// alt satıra iner: makine ve proje adları ezilmez.
+  Widget _yerVeAjan({required List<Widget> yer, required Widget ajan}) => Wrap(
+    alignment: WrapAlignment.spaceBetween,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 10,
+    runSpacing: 8,
+    children: [
+      Row(mainAxisSize: MainAxisSize.min, children: yer),
+      ajan,
+    ],
+  );
 
   Future<void> _uzakKlasorSec() async {
     final s = _seciliSunucu;
@@ -403,7 +401,6 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                         const SizedBox(height: 16),
                       ],
                       _yerVeAjan(
-                        dar: dar,
                         yer: [
                           // Birden çok köprü: hangi makinenin Atölye'sinde.
                           if (c.makineListesi.length > 1) ...[
@@ -482,50 +479,47 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                             ),
                             const SizedBox(width: 6),
                           ],
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: sunucu != null
-                                  ? ActionChip(
-                                      avatar: const Icon(
-                                        Icons.folder_outlined,
-                                        size: 15,
-                                      ),
-                                      tooltip: _uzakKlasorFor(sunucu),
-                                      label: Text(
-                                        _klasorAdi(_uzakKlasorFor(sunucu)),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      onPressed: _uzakKlasorSec,
-                                    )
-                                  : SecimCipi<String>(
-                                      simge: const Icon(Icons.folder_outlined),
-                                      etiket: projeAdi,
-                                      ipucu: tx('Proje'),
-                                      secili: proje,
-                                      secenekler: [
-                                        for (final p in c.projeler)
-                                          (
-                                            p['yol'] as String,
-                                            p['ad'] as String,
-                                            goreliZaman(p['degisme'] as num?),
-                                            true,
-                                          ),
-                                        ('+', tx('+ Yeni proje…'), null, true),
+                          Flexible(
+                            child: sunucu != null
+                                ? ActionChip(
+                                    avatar: const Icon(
+                                      Icons.folder_outlined,
+                                      size: 15,
+                                    ),
+                                    tooltip: _uzakKlasorFor(sunucu),
+                                    label: Text(
+                                      _klasorAdi(_uzakKlasorFor(sunucu)),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    onPressed: _uzakKlasorSec,
+                                  )
+                                : SecimCipi<String>(
+                                    simge: const Icon(Icons.folder_outlined),
+                                    etiket: projeAdi,
+                                    ipucu: tx('Proje'),
+                                    secili: proje,
+                                    secenekler: [
+                                      for (final p in c.projeler)
                                         (
-                                          'klon',
-                                          tx('⇣ GitHub\'dan klonla…'),
-                                          null,
+                                          p['yol'] as String,
+                                          p['ad'] as String,
+                                          goreliZaman(p['degisme'] as num?),
                                           true,
                                         ),
-                                      ],
-                                      secildi: (v) => v == '+'
-                                          ? _yeniProje()
-                                          : v == 'klon'
-                                          ? _klonla()
-                                          : setState(() => _proje = v),
-                                    ),
-                            ),
+                                      ('+', tx('+ Yeni proje…'), null, true),
+                                      (
+                                        'klon',
+                                        tx('⇣ GitHub\'dan klonla…'),
+                                        null,
+                                        true,
+                                      ),
+                                    ],
+                                    secildi: (v) => v == '+'
+                                        ? _yeniProje()
+                                        : v == 'klon'
+                                        ? _klonla()
+                                        : setState(() => _proje = v),
+                                  ),
                           ),
                         ],
                         ajan: _AjanSecici(
@@ -1032,9 +1026,14 @@ class _AjanSecici extends StatelessWidget {
                       height: 30,
                       padding: const EdgeInsets.fromLTRB(5, 0, 10, 0),
                       decoration: BoxDecoration(
-                        color: on ? r.surface : null,
+                        color: !on
+                            ? null
+                            : Tema.saydam == 0
+                            ? r.surface
+                            : r.secondaryContainer,
                         borderRadius: BorderRadius.circular(8),
-                        boxShadow: on
+                        // Saydam zeminde gölge düğmenin içinden görünür.
+                        boxShadow: on && Tema.saydam == 0
                             ? [
                                 BoxShadow(
                                   color: Colors.black.withValues(alpha: .08),
@@ -1152,8 +1151,11 @@ class _AsistanKartiState extends State<_AsistanKarti> {
     final gecmis = c.asistanOturumlari;
     final gorunen = _hepsi ? gecmis : gecmis.take(3).toList();
     return Material(
-      color: r.secondaryContainer.withValues(alpha: .55),
-      borderRadius: BorderRadius.circular(16),
+      color: r.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: r.outlineVariant),
+      ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

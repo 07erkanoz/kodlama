@@ -155,30 +155,33 @@ class _C extends Calisma {
     istemci = k;
   }
   Sohbet? s;
+  bool asistanVar = false;
   @override
   Sohbet? get secili => s;
   @override
-  bool yetenek(String ad) => const {
-    'ara',
-    'kota_oku',
-    'kullanim',
-    'sohbet_duzeni',
-    'plan_akisi',
-    'gorev_ajani',
-    'gorev_varsayilani',
-    'kendi_model',
-    'cihaz_anahtari',
-    'komsu',
-    'zamanlanmis',
-    'proje_izni',
-    'genel_hafiza',
-    'tailscale_yerel',
-    'ts_dogrudan',
-    'ajan_guncelle',
-    'araclar',
-    'bildirim',
-    'kopru_profili',
-  }.contains(ad);
+  bool yetenek(String ad) =>
+      ad == 'asistan' && asistanVar ||
+      const {
+        'ara',
+        'kota_oku',
+        'kullanim',
+        'sohbet_duzeni',
+        'plan_akisi',
+        'gorev_ajani',
+        'gorev_varsayilani',
+        'kendi_model',
+        'cihaz_anahtari',
+        'komsu',
+        'zamanlanmis',
+        'proje_izni',
+        'genel_hafiza',
+        'tailscale_yerel',
+        'ts_dogrudan',
+        'ajan_guncelle',
+        'araclar',
+        'bildirim',
+        'kopru_profili',
+      }.contains(ad);
   @override
   Future<bool> kopruyuGuncelle() async => false;
   @override
@@ -209,6 +212,37 @@ Future<void> _font(String ad, String yol) async {
   await (FontLoader(
     ad,
   )..addFont(Future.value(ByteData.sublistView(f.readAsBytesSync())))).load();
+}
+
+/// Yeni sohbet ekranındaki Asistan geçmişi.
+void _asistanEkle(_C c) {
+  final en = Dil.ingilizce;
+  final simdi = DateTime.now().millisecondsSinceEpoch / 1000;
+  c.asistanVar = true;
+  c.ajanlar = [
+    for (final a in ['claude', 'codex', 'agy', 'opencode', 'gemini'])
+      {'ad': a, 'kurulu': a != 'gemini', 'giris': true},
+  ];
+  c.oturumlar = [
+    ...c.oturumlar,
+    for (final (i, b) in [
+      en ? 'Can you review the project?' : 'Projeyi bir inceler misin?',
+      en
+          ? 'The app crashes on the phone when it opens, can you look?'
+          : 'Telefonda uygulama açılırken çöküyor, bakar mısın?',
+      tx('Asistan'),
+      tx('Asistan'),
+    ].indexed)
+      {
+        'id': 'as$i',
+        'baslik': b,
+        'ajan': 'codex',
+        'cwd': '/p/asistan',
+        'durum': 'bos',
+        'asistan': true,
+        'guncelleme': simdi - (i + 1) * 90000,
+      },
+  ];
 }
 
 Future<_C> _kur({bool sohbet = true}) async {
@@ -453,6 +487,11 @@ void main() {
     ('k_panel_en', false, Size(884, 900), 'en', 1.0),
     ('w_koyu', true, Size(1320, 820), 'tr', 1.0),
     ('w_acik', false, Size(1320, 820), 'en', 1.0),
+    ('y_koyu', true, Size(1320, 900), 'tr', 1.0),
+    ('y_acik_en', false, Size(1320, 900), 'en', 1.0),
+    ('y_telefon', true, Size(390, 860), 'tr', 1.0),
+    ('y_fold_acik', false, Size(884, 1000), 'tr', 1.0),
+    ('y_buyuk_en', true, Size(344, 1000), 'en', 1.4),
     ('s_liste', true, Size(390, 1130), 'tr', 1.0),
     ('s_liste_en', false, Size(390, 1130), 'en', 1.0),
     ('s_liste_buyuk', false, Size(360, 1130), 'en', 1.4),
@@ -486,7 +525,8 @@ void main() {
       (t) async {
         Dil.ayarla(dil);
         boyut(t, b, yazi);
-        final c = await _kur();
+        final c = await _kur(sohbet: !ad.startsWith('y_'));
+        if (ad.startsWith('y_')) _asistanEkle(c);
         if (ad.contains('duz')) c.ayarlar.mica = false;
         if (ad == 'm_tarih') c.ayarlar.projeyeGoreGrupla = false;
         if (ozelPencereCubugu && _dizin != null) {
@@ -722,6 +762,36 @@ void main() {
     expect(t.takeException(), isNull);
     await _bitir(t, c);
   });
+
+  for (final koyu in [true, false]) {
+    testWidgets('yeni sohbet: Asistan kutusu okunur (koyu: $koyu)', (t) async {
+      Tema.saydam = 1;
+      boyut(t, const Size(390, 900));
+      final c = await _kur(sohbet: false);
+      _asistanEkle(c);
+      await t.pumpWidget(_uygulama(c, AnaEkran(calisma: c), koyu: koyu));
+      await _bekle(t);
+      final yazi = find.text('Asistan geçmişi');
+      final kutu = t.widget<Material>(
+        find
+            .ancestor(
+              of: yazi,
+              matching: find.byWidgetPredicate(
+                (w) => w is Material && w.type == MaterialType.canvas,
+              ),
+            )
+            .first,
+      );
+      final r = Theme.of(t.element(yazi)).colorScheme;
+      for (final arka in Mica.ornek.renkler(koyu)) {
+        final a = Color.alphaBlend(kutu.color!, arka).computeLuminance();
+        final y = r.onSurfaceVariant.computeLuminance();
+        final (acik, koyusu) = a > y ? (a, y) : (y, a);
+        expect((acik + .05) / (koyusu + .05), greaterThan(4.5));
+      }
+      await _bitir(t, c);
+    });
+  }
 
   testWidgets('mica rengi: hazır renk, kendi rengin, yeniden duvar kâğıdı', (
     t,

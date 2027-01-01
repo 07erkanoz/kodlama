@@ -595,7 +595,7 @@ class SecimCipi<T> extends StatelessWidget {
         height: 34,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
-          color: r.surface,
+          color: r.surfaceContainerLow,
           border: Border.all(color: r.outlineVariant),
           borderRadius: BorderRadius.circular(10),
         ),

@@ -423,7 +423,9 @@ class _MarkdownState extends State<Markdown> {
             border: TableBorder(
               horizontalInside: BorderSide(color: scheme.outlineVariant),
               verticalInside: BorderSide(
-                color: scheme.outlineVariant.withValues(alpha: .5),
+                color: scheme.outlineVariant.withValues(
+                  alpha: scheme.outlineVariant.a * .5,
+                ),
               ),
             ),
             children: [
