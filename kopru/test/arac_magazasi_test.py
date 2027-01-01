@@ -69,6 +69,9 @@ if ben == "npx":
     gir("firebase"); yaz(G + "/.config/configstore/firebase-tools.json", {"tokens": {"refresh_token": "x"}}); sys.exit()
 assert a[0] == "mcp", a
 if ben in ("agy", "opencode"):   # kendi ayar biçimleri
+    if ben == "opencode" and os.path.exists(G + "/opencode_kipi"):
+        kip = open(G + "/opencode_kipi").read()   # eski: "tamam" der ama yazmaz
+        print(kip); sys.exit(0 if kip == "eski" else 1)
     yol = G + ("/.gemini/config/mcp_config.json" if ben == "agy" else "/.config/opencode/opencode.json")
     d = oku(yol); s = d.setdefault("mcpServers" if ben == "agy" else "mcp", {}); k = a[2:]
     if a[1] == "remove" and ben == "agy": del s[a[2]]; yaz(yol, d); sys.exit()
@@ -457,6 +460,38 @@ async def butun_ajanlar():
         assert k.ajanin_mcpleri("gemini")["yerel"]["command"] == "npx"
         await t.m.sil("yerel")
         assert (await t.m.liste())["araclar"] == [] and k.gemini_mcp_listesi() == []
+        # OpenCode'un eski sürümü hatasız dönüp hiçbir şey yazmaz: ayarına köprü yazar, yorumlar yerinde kalır
+        kip = G / "opencode_kipi"
+        kip.write_text("eski")
+        oc.write_text('{\n  // benim notum\n  "model": "x"\n}\n')
+        await k.mcp_islem("mcp_ekle", {"ajan": "opencode", "ad": "sessiz", "url": f"{yer}/acik"})
+        t.olaylar.clear()
+        await t.m.ekle({"ad": "sessiz2", "komut": ["npx", "a"]})
+        o = await t.bekle("hazir", "hata")
+        assert o["durum"] == "hazir", o
+        assert "// benim notum" in oc.read_text(), oc.read_text()
+        d = k.jsonc_degeri(oc.read_text())[0]
+        assert d == {"model": "x", "mcp": {"sessiz": {"type": "remote", "url": f"{yer}/acik"},
+                                           "sessiz2": {"type": "local", "command": ["npx", "a"]}}}, d
+        await t.m.sil("sessiz")
+        await t.m.sil("sessiz2")
+        # bir ajana eklenemezse ötekilerde kalır, kime eklenemediği söylenir; tek ajan seçildiyse düz hata
+        kip.write_text("bozuk")
+        oc.write_text("{}")
+        t.olaylar.clear()
+        await t.m.ekle({"ad": "kismi", "komut": ["npx", "k"]})
+        o = await t.bekle("hazir", "hata")
+        assert o["durum"] == "hata" and "OpenCode" in o["hata"] and "Eklendi" in o["hata"], o
+        a, = (await t.m.liste())["araclar"]
+        assert [x for x, v in a["ajanlar"].items() if not v.get("miras")] == [x for x in hepsi if x != "opencode"], a
+        await t.m.sil("kismi")
+        t.olaylar.clear()
+        await t.m.ekle({"ad": "tekli", "komut": ["npx", "k"], "ajanlar": ["opencode"]})
+        o = await t.bekle("hazir", "hata")
+        assert o["durum"] == "hata" and "Eklendi" not in o["hata"], o
+        assert (await t.m.liste())["araclar"] == []
+        kip.unlink()
+        t.m.isler.clear()
         # "Şuna da ekle": ortam değişkeni ve başlık köprüde taşınır, değerleri uygulamaya gitmez
         t.olaylar.clear()
         await k.mcp_islem("mcp_ekle", {"ajan": "gemini", "ad": "ozel", "komut": ["npx", "o"], "ortam": {"ANAHTAR": "gizli-1"}})
@@ -517,6 +552,28 @@ async def butun_ajanlar():
         await t.m.ekle({"ad": "hesapli", "url": f"{yer}/mcp", "ajanlar": ucu})
         o = await t.bekle("hazir", "giris", "hata")
         assert o["durum"] == "hazir" and o["toplam"] == 0 and "hesapli" in json.loads(oc.read_text())["mcp"], o
+        # hesabı açık araçta da bir ajanın hatası ötekileri geri almaz, sıradakiler denenir
+        await t.m.sil("hesapli", ["agy", "opencode"])
+        kip.write_text("bozuk")
+        t.olaylar.clear()
+        await t.m.ekle({"ad": "hesapli", "url": f"{yer}/mcp", "ajanlar": ucu})
+        o = await t.bekle("hazir", "giris", "hata")
+        assert o["durum"] == "hata" and "Eklendi" in o["hata"] and "OpenCode" in o["hata"], o
+        assert list(await t.durumlar("hesapli")) == ["agy", "gemini"]
+        kip.unlink()
+        # ayarı okunamayan ajan ötekilere eklemeyi durdurmaz; ayarına da dokunulmaz
+        sakla = oc.read_text()
+        oc.write_text('{"mcp": ')
+        t.olaylar.clear()
+        await t.m.ekle({"ad": "okunmaz", "komut": ["npx", "o"], "ajanlar": ucu})
+        o = await t.bekle("hazir", "hata")
+        assert o["durum"] == "hata" and "Eklendi" in o["hata"] and "OpenCode" in o["hata"], o
+        assert oc.read_text() == '{"mcp": ' and list(await t.durumlar("okunmaz")) == ["agy", "gemini"]
+        oc.write_text(sakla)
+        await t.m.sil("okunmaz")
+        t.olaylar.clear()
+        await t.m.ekle({"ad": "hesapli", "url": f"{yer}/mcp", "ajanlar": ucu})
+        assert (await t.bekle("hazir", "giris", "hata"))["durum"] == "hazir"
         # modeli kaldırılmış "kendi" ajanı listede yok ama aracı duruyor: ortak hesap silinmez
         k.gemini_mcp_yaz("hesapli", {"url": f"{yer}/mcp"}, "kendi")
         await t.m.sil("hesapli")
@@ -546,7 +603,7 @@ async def butun_ajanlar():
         try:
             raise AssertionError(await selam("4"))
         except RuntimeError as e:
-            assert "Araçlar" in str(e), e
+            assert "Araç mağazası" in str(e), e
         assert (await t.durumlar("hesapli")) == dict.fromkeys(ucu, "giris")
         await m.kapat()
         # elle eklenmiş hesapsız kayıt girişten sonra ortak hesaba geçer; ret ve kapalı kayıt anlaşılır söylenir

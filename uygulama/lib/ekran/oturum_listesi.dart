@@ -488,7 +488,28 @@ class _OturumListesiState extends State<OturumListesi> {
                     label: Text(tx('Yeni oturum')),
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 4),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(
+                      alignment: Alignment.centerLeft,
+                      foregroundColor: r.onSurface,
+                      iconColor: r.primary,
+                    ),
+                    onPressed: () {
+                      secildi?.call();
+                      magazaAc(context, c);
+                    },
+                    icon: const Icon(Icons.storefront_outlined, size: 18),
+                    label: Text(
+                      tx('Araç mağazası'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
                 Expanded(
                   child: c.oturumlar.isEmpty
                       ? Center(

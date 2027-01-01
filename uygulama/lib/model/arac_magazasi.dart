@@ -10,6 +10,30 @@ import '../servis/donus_dinleyici.dart';
 import '../servis/kopru_istemci.dart';
 import 'calisma.dart';
 
+/// Aracın parası: bedava mı, bedava planı mı var, satıştan pay mı alıyor.
+enum AracUcreti { ucretsiz, plan, komisyon, ucretli }
+
+/// 1.1.2027: çoğu firmaların fiyat sayfasından; birkaçı (ödeme araçları,
+/// Excalidraw) bilinen hâliyle. Emin olunmayan burada yoktur, etiketsizdir.
+const _ucretler = {
+  AracUcreti.ucretsiz:
+      'polyhaven godot threejs dart excalidraw deepwiki mslearn firebase',
+  AracUcreti.plan:
+      'elevenlabs huggingface figma framer webflow miro notion linear todoist '
+      'clickup airtable monday sentry expo posthog mixpanel grafana supabase '
+      'vercel cloudflare netlify neon railway appwrite prisma context7 exa '
+      'tavily firecrawl',
+  AracUcreti.komisyon:
+      'iyzico paytr shopier stripe paddle revenuecat polar paypal',
+  AracUcreti.ucretli:
+      'tripo meshy fal replicate recraft runway planetscale atlassian '
+      'browserstack',
+};
+final _ucreti = {
+  for (final e in _ucretler.entries)
+    for (final ad in e.value.split(' ')) ad: e.key,
+};
+
 /// Mağazadaki hazır bir araç: üreticisinin kendi resmî MCP sunucusu ya da
 /// resmî belgeleri.
 class HazirArac {
@@ -49,6 +73,10 @@ class HazirArac {
   static String? _sade(String? u) =>
       u?.toLowerCase().replaceFirst(RegExp(r'/+$'), '');
   final String? _harf;
+  AracUcreti? get ucret => _ucreti[ad];
+
+  /// Parasız başlanabilir mi ("Ücretsiz" süzgeci).
+  bool get bedava => ucret == AracUcreti.ucretsiz || ucret == AracUcreti.plan;
   String get harf => _harf ?? baslik[0];
 }
 
@@ -148,7 +176,7 @@ List<HazirArac> get hazirAraclar => [
   HazirArac(
     'fal',
     'fal',
-    tx('Yüzlerce görsel, video, ses ve 3B model; ücretli'),
+    tx('Yüzlerce görsel, video, ses ve 3B model'),
     0xFF6D3BD1,
     tur: 'medya',
     url: 'https://mcp.fal.ai/mcp',
@@ -156,7 +184,7 @@ List<HazirArac> get hazirAraclar => [
   HazirArac(
     'replicate',
     'Replicate',
-    tx('Açık yapay zekâ modellerini çalıştırır; ücretli'),
+    tx('Açık yapay zekâ modellerini çalıştırır'),
     0xFFB4431F,
     tur: 'medya',
     url: 'https://mcp.replicate.com/mcp',

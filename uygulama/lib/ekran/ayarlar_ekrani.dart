@@ -207,7 +207,16 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
   Future<void> _kategoriAc(String kimlik) async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => AyarlarEkrani(calisma: c.ana, kategori: kimlik),
+        builder: (_) => switch (kimlik) {
+          // Ara sayfa açılmaz: mağaza ve uygulamalar tek dokunuşta.
+          'magaza' when c.yetenek('araclar') => AraclarEkrani(calisma: c),
+          // Telefonda başka makine seçiliyken iki liste var (telefon, makine).
+          'uygulamalar'
+              when c.yetenek('dis_istemci') &&
+                  (c.profil == null || !Termux.destekleniyor) =>
+            UygulamalarEkrani(calisma: c),
+          _ => AyarlarEkrani(calisma: c.ana, kategori: kimlik),
+        },
       ),
     );
     if (mounted) await _yukle();
@@ -579,6 +588,22 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (_k('ajanlar')) _ajanlarBolumu(t),
+                  if (_k('magaza') && !c.yetenek('araclar') ||
+                      _k('uygulamalar') && !c.yetenek('dis_istemci'))
+                    _eskiKopruBolumu(t, kategori),
+                  if (_k('magaza') && c.yetenek('araclar'))
+                    _Bolum(
+                      simge: kategori.simge,
+                      baslik: kategori.ad,
+                      aciklama: kategori.aciklama,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FilledButton(
+                          onPressed: () => _kategoriAc('magaza'),
+                          child: Text(tx('Aç')),
+                        ),
+                      ),
+                    ),
                   if (_k('ajanlar') && c.yetenek('genel_hafiza'))
                     _Bolum(
                       simge: Icons.psychology_outlined,
@@ -791,7 +816,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
                     _ProjeIzinleriBolumu(calisma: c),
                   // Telefonda önce telefonun kendi uygulamaları (hangi makine
                   // seçili olursa olsun), sonra seçili makineninkiler.
-                  if (_k('ajanlar'))
+                  if (_k('uygulamalar'))
                     for (final m in {
                       if (Termux.destekleniyor) 'yerel',
                       c.profil?['id'] as String? ?? 'yerel',
@@ -1066,22 +1091,6 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
           if (c.sunucuKurulum[''] case final k?
               when k.basladi && k.tur != 'tailscale')
             _sunucuKurulumDurumu(t, '', k),
-          if (c.yetenek('araclar'))
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => AraclarEkrani(calisma: c),
-                    ),
-                  ),
-                  icon: const Icon(Icons.extension_outlined, size: 18),
-                  label: Text(tx('Araçlar')),
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -1368,6 +1377,83 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
     ),
   );
 
+  /// Bağlı köprü bu sayfayı henüz bilmiyor: neden ve tek dokunuşla çözümü.
+  Widget _eskiKopruBolumu(ThemeData t, AyarKategorisi k) {
+    final calisan = c.oturumlar.any((o) => o['durum'] == 'calisiyor');
+    final biliniyor =
+        c.baglanti == BaglantiDurumu.bagli && c.kopruSurumu != null;
+    return _Bolum(
+      simge: k.simge,
+      baslik: k.ad,
+      aciklama: k.aciklama,
+      child: !biliniyor
+          ? Text(tx('Köprüye bağlı değil'))
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  tx(
+                    'Bu sayfa köprünün yeni sürümüyle gelir: {m} üzerindeki köprü {s}, gereken {g}.',
+                    {
+                      'm': c.kopruEtiketi,
+                      's': c.kopruSurumu,
+                      'g': Calisma.gerekenKopruSurumu,
+                    },
+                  ),
+                ),
+                if (calisan) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    tx(
+                      'Şu an bir sohbet çalışıyor; bitince kendiliğinden güncellenir. Şimdi güncellersen çalışan iş kesilebilir.',
+                    ),
+                    style: t.textTheme.bodySmall?.copyWith(
+                      color: t.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                _kopruGuncelleDugmesi(
+                  eski: true,
+                  termux: Termux.destekleniyor && c.profil == null,
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _kopruGuncelleDugmesi({
+    required bool eski,
+    required bool termux,
+  }) => (eski ? FilledButton.icon : OutlinedButton.icon)(
+    onPressed: c.kopruGuncelleniyor
+        ? null
+        : () async {
+            final calisan = c.oturumlar.any((o) => o['durum'] == 'calisiyor');
+            final tamam = await c.kopruyuGuncelle();
+            _bildir(
+              tamam
+                  ? tx('Köprü güncellendi.')
+                  : termux
+                  ? tx('Köprü güncellenemedi; "Araçları yeniden kur"u dene.')
+                  : calisan && c.hata == null
+                  ? tx(
+                      'Yeni köprü hazır; çalışan iş bitince kendiliğinden açılır.',
+                    )
+                  : tx('Köprü güncellenemedi: {e}', {'e': c.hata ?? '?'}),
+            );
+            await _yukle();
+          },
+    icon: c.kopruGuncelleniyor
+        ? const SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : const Icon(Icons.system_update, size: 18),
+    label: Text(tx('Köprüyü güncelle')),
+  );
+
   Widget _kopruBolumu(ThemeData t) {
     final r = t.colorScheme;
     final surum = c.kopruSurumu;
@@ -1422,33 +1508,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                (eski ? FilledButton.icon : OutlinedButton.icon)(
-                  onPressed: c.kopruGuncelleniyor
-                      ? null
-                      : () async {
-                          final tamam = await c.kopruyuGuncelle();
-                          _bildir(
-                            tamam
-                                ? tx('Köprü güncellendi.')
-                                : termux
-                                ? tx(
-                                    'Köprü güncellenemedi; "Araçları yeniden kur"u dene.',
-                                  )
-                                : tx('Köprü güncellenemedi: {e}', {
-                                    'e': c.hata ?? '?',
-                                  }),
-                          );
-                          await _yukle();
-                        },
-                  icon: c.kopruGuncelleniyor
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.system_update, size: 18),
-                  label: Text(tx('Köprüyü güncelle')),
-                ),
+                _kopruGuncelleDugmesi(eski: eski, termux: termux),
                 if (termux) ...[
                   OutlinedButton.icon(
                     onPressed: () =>
@@ -4305,6 +4365,17 @@ class _ProjeIzinleriBolumuState extends State<_ProjeIzinleriBolumu> {
   }
 }
 
+/// Araç mağazasını açar; bağlı köprü onu henüz bilmiyorsa nedenini ve
+/// güncelleme düğmesini gösteren sayfayı.
+Future<void> magazaAc(BuildContext context, Calisma c) =>
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => c.yetenek('araclar')
+            ? AraclarEkrani(calisma: c)
+            : AyarlarEkrani(calisma: c, kategori: 'magaza'),
+      ),
+    );
+
 /// Ayarlar ana sayfasındaki kategoriler; her biri kendi sayfasında açılır.
 typedef AyarKategorisi = ({
   String kimlik,
@@ -4320,6 +4391,18 @@ List<AyarKategorisi> get ayarKategorileri => [
     ad: tx('Ajanlar ve izinler'),
     aciklama: tx('Kurulum, giriş, proje izinleri'),
     simge: Icons.smart_toy_outlined,
+  ),
+  (
+    kimlik: 'magaza',
+    ad: tx('Araç mağazası'),
+    aciklama: tx('Ajanlara tek dokunuşla eklenen araçlar'),
+    simge: Icons.storefront_outlined,
+  ),
+  (
+    kimlik: 'uygulamalar',
+    ad: tx('Bağlı uygulamalar'),
+    aciklama: tx('Kendi uygulamanı ajanlara bağla'),
+    simge: Icons.apps_outlined,
   ),
   (
     kimlik: 'ses',

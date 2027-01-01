@@ -81,8 +81,7 @@ const Map<String, String> enAyarlar = {
       'Posters, slides and social media images',
   'Ajanlar için web araması': 'Web search for agents',
   'Alan adı, Workers ve depolama': 'Domains, Workers and storage',
-  'Açık yapay zekâ modellerini çalıştırır; ücretli':
-      'Runs open AI models; paid',
+  'Açık yapay zekâ modellerini çalıştırır': 'Runs open AI models',
   'Belge ve arama': 'Docs and search',
   'Bu adla araç yok. Kendi aracını aşağıdan ekleyebilirsin.':
       'No tool by that name. You can add your own below.',
@@ -128,8 +127,8 @@ const Map<String, String> enAyarlar = {
   'Yapılacaklar listen': 'Your to-do list',
   'Yazıdan ya da resimden 3B model; kendi kredini kullanır':
       '3D models from text or pictures; uses your credits',
-  'Yüzlerce görsel, video, ses ve 3B model; ücretli':
-      'Hundreds of image, video, audio and 3D models; paid',
+  'Yüzlerce görsel, video, ses ve 3B model':
+      'Hundreds of image, video, audio and 3D models',
   '{n} araç daha': '{n} more tools',
   'Çalışan uygulamanın hataları, paket arama':
       'Errors of the running app, package search',
@@ -579,6 +578,39 @@ const Map<String, String> enAyarlar = {
   'Kip: {x}': 'Mode: {x}',
   'Kayıt yok': 'Nothing saved',
   'Ajanlar ve izinler': 'Agents and permissions',
+  'Araç mağazası': 'Tool store',
+  'Ücretsiz': 'Free',
+  'Ücretsiz planı var': 'Has a free plan',
+  'Satıştan komisyon': 'Fee per sale',
+  'Ücretli': 'Paid',
+  'Ajanlarına yeni beceriler ekle': 'Give your agents new skills',
+  'Her araç bir eklentidir (MCP). Ekleyince ajanların onu sohbette kendisi kullanır. Eklenen yer: {m}.': 'Each tool is a plugin (MCP). Once added, your agents use it in chat by themselves. Added on: {m}.',
+  'Ekle\'ye bas': 'Tap Add',
+  'Araç kurulu bütün ajanlarına birden eklenir.':
+      'The tool is added to all your installed agents at once.',
+  'Gerekirse hesabına gir': 'Sign in if asked',
+  'Giriş sayfası kendiliğinden açılır; anahtar kopyalamazsın.':
+      'The sign-in page opens by itself; no keys to copy.',
+  'Sohbette iste': 'Ask in chat',
+  'Örnek: "Poly Haven\'dan ahşap doku bul, projeye ekle."':
+      'Example: "Find a wood texture on Poly Haven and add it to the project."',
+  'Kendi uygulaman da ajanlarını kullansın': 'Let your own app use your agents',
+  'Yazdığın uygulama soru sorar, ajanların yanıtlar. API anahtarı almazsın; kendi hesabın kullanılır.': 'Your app asks, your agents answer. You need no API key; your own account is used.',
+  'Projeni seç': 'Pick your project',
+  'Ne yapsın istediğini yaz; bağlantı kodunu ajan ekler.':
+      'Write what it should do; an agent adds the connection code.',
+  'Uygulama ilk bağlandığında Atölye sana sorar.':
+      'When the app first connects, Atölye asks you.',
+  'Modelini değiştir': 'Change its model',
+  'Listede uygulamaya dokun; ajanını ve modelini seç.':
+      'Tap the app in the list; pick its agent and model.',
+  'Nasıl çalışır?': 'How does it work?',
+  'Ajanlara tek dokunuşla eklenen araçlar':
+      'Tools you add to agents with one tap',
+  'Kendi uygulamanı ajanlara bağla': 'Connect your own app to the agents',
+  'Bu sayfa köprünün yeni sürümüyle gelir: {m} üzerindeki köprü {s}, gereken {g}.': 'This page comes with the new bridge version: the bridge on {m} is {s}, {g} is needed.',
+  'Şu an bir sohbet çalışıyor; bitince kendiliğinden güncellenir. Şimdi güncellersen çalışan iş kesilebilir.': 'A chat is running; the bridge updates itself when it finishes. Updating now may interrupt the running work.',
+  'Yeni köprü hazır; çalışan iş bitince kendiliğinden açılır.': 'The new bridge is ready; it starts by itself when the running work finishes.',
   'Kurulum, giriş, proje izinleri': 'Install, sign-in, project permissions',
   'Ses, dil, sesle onay': 'Voice, language, voice approval',
   'GitHub, SSH ve sunucular': 'GitHub, SSH and servers',
@@ -866,7 +898,7 @@ const Map<String, String> enAyarlar = {
       "The phone's adb connection was lost. Tap \"Connect the phone\".",
   "{ad} Atölye'ye bağlanmak istiyor": "{ad} wants to connect to Atölye",
   "İzin vermek için dokun.": "Tap to allow.",
-  "{m} üzerindeki ajanlara ({ajanlar}) senin hesabınla soru sorabilecek. Yalnız kendi sohbetlerini görür; projelerin, sunucuların ve sohbetlerin ona kapalıdır. İzni Ayarlar › Ajanlar › Bağlı uygulamalar'dan kaldırırsın.": "It will be able to ask the agents on {m} ({ajanlar}) with your account. It only sees its own chats; your projects, servers and chats stay closed to it. Revoke it in Settings › Agents › Connected apps.",
+  "{m} üzerindeki ajanlara ({ajanlar}) senin hesabınla soru sorabilecek. Yalnız kendi sohbetlerini görür; projelerin, sunucuların ve sohbetlerin ona kapalıdır. İzni Ayarlar › Bağlı uygulamalar'dan kaldırırsın.": "It will be able to ask the agents on {m} ({ajanlar}) with your account. It only sees its own chats; your projects, servers and chats stay closed to it. Revoke it in Settings › Connected apps.",
   "İsteyen program: {p}": "Requesting program: {p}",
   "İsteyen program belirlenemedi.":
       "The requesting program could not be identified.",
@@ -1201,13 +1233,11 @@ const Map<String, String> enAyarlar = {
   'Düşünmeden, hemen yanıtlar.': 'Answers right away without thinking.',
   'Yanıttan önce düşünür.': 'Thinks before answering.',
   'Modeller yükleniyor…': 'Loading models…',
-  'Model adında boşluk olmaz; harf, rakam ve . _ : @ + - / kullan.':
-      'Model names can\'t contain spaces; use letters, digits and . _ : @ + - /.',
+  'Model adında boşluk olmaz; harf, rakam ve . _ : @ + - / kullan.': 'Model names can\'t contain spaces; use letters, digits and . _ : @ + - /.',
   'Bağlı model yok': 'No model connected',
   'Ayarlar › Ajanlar › Kendi modelin sayfasından ekle.':
       'Add one in Settings › Agents › Your own model.',
-  'Kodu projene yazacak bir ajan gerekiyor: önce Ayarlar › Ajanlar\'dan birine giriş yap.':
-      'An agent is needed to write the code into your project: sign in to one in Settings › Agents first.',
+  'Kodu projene yazacak bir ajan gerekiyor: önce Ayarlar › Ajanlar\'dan birine giriş yap.': 'An agent is needed to write the code into your project: sign in to one in Settings › Agents first.',
   'İşi bağladığın model yapar: Ollama, DeepSeek ya da sunucun.':
       'The model you connected does the work: Ollama, DeepSeek or your server.',
 };

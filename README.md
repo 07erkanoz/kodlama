@@ -123,7 +123,7 @@ bilerek koyduğu bir güvenlik kapısıdır; aşılmaz.
 - **Terminal:** oturum menüsündeki "Terminal" proje klasöründe gerçek bir kabuk açar (köprüde PTY,
   arayüzde xterm'in `uygulama/paketler/xterm` altındaki düzeltilmiş kopyası). Sayfadan çıkınca kabuk yaşamaya devam eder; Esc, Tab, Ctrl+C, oklar gibi
   tuşlar alttaki çubuktadır.
-- **Araçlar:** Ayarlar › Ajanlar › Araçlar; türlerine ayrılmış hazır araçları (Tripo 3D, Sentry,
+- **Araç mağazası:** yan menüde ya da Ayarlar › Araç mağazası; türlerine ayrılmış hazır araçları (Tripo 3D, Sentry,
   Figma, Notion, Supabase, Context7…) ya da kendi MCP sunucunu tek dokunuşla bütün ajanlara ekler. İşi CLI'ların
   kendi `mcp` komutları yapar. Hesap gerekiyorsa giriş sayfası açılır; onaydan sonraki
   `localhost` dönüşünü uygulama yakalayıp köprüye iletir, kod yapıştırılmaz.

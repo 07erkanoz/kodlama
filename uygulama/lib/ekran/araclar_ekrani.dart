@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../arayuz/ayar_parcalari.dart';
 import '../arayuz/ortak.dart';
 import '../dil/dil.dart';
 import '../model/arac_magazasi.dart';
@@ -57,6 +58,9 @@ class _AraclarEkraniState extends State<AraclarEkrani>
     // Tarayıcıdan dönüldü; arada bağlantı koptuysa son durum köprüden alınır.
     if (state == AppLifecycleState.resumed && m.isler.isNotEmpty) m.yukle();
   }
+
+  /// Türlerin yanındaki "Ücretsiz" süzgeci.
+  static const _bedava = 'ucretsiz';
 
   /// Seçili tür; null ise hepsi, her türden birkaç araçla.
   String? _tur;
@@ -189,6 +193,7 @@ class _AraclarEkraniState extends State<AraclarEkrani>
     required String aciklama,
     required Widget sag,
     List<Widget> alt = const [],
+    AracUcreti? ucret,
   }) {
     final r = Theme.of(context).colorScheme;
     return Padding(
@@ -219,13 +224,20 @@ class _AraclarEkraniState extends State<AraclarEkrani>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  baslik,
-                  style: const TextStyle(
-                    fontSize: 14.5,
-                    letterSpacing: 0,
-                    fontWeight: FontWeight.w500,
-                  ),
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      baslik,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        letterSpacing: 0,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    if (ucret != null) _ucretEtiketi(ucret),
+                  ],
                 ),
                 Text(
                   aciklama,
@@ -244,6 +256,37 @@ class _AraclarEkraniState extends State<AraclarEkrani>
           const SizedBox(width: 8),
           sag,
         ],
+      ),
+    );
+  }
+
+  Widget _ucretEtiketi(AracUcreti u) {
+    final r = Theme.of(context).colorScheme;
+    final koyu = r.brightness == Brightness.dark;
+    final yesil = koyu ? const Color(0xFF6EE7A8) : const Color(0xFF12703F);
+    final (yazi, renk) = switch (u) {
+      AracUcreti.ucretsiz => (tx('Ücretsiz'), yesil),
+      AracUcreti.plan => (tx('Ücretsiz planı var'), yesil),
+      AracUcreti.komisyon => (tx('Satıştan komisyon'), r.onSurfaceVariant),
+      AracUcreti.ucretli => (tx('Ücretli'), r.onSurfaceVariant),
+    };
+    // Tam ücretsiz olan dolu, ötekiler yalnız çerçeveli.
+    final dolu = u == AracUcreti.ucretsiz;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+      decoration: BoxDecoration(
+        color: dolu ? renk.withValues(alpha: .16) : null,
+        border: Border.all(color: renk.withValues(alpha: dolu ? 0 : .4)),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        yazi,
+        style: TextStyle(
+          fontSize: 11,
+          letterSpacing: 0,
+          fontWeight: FontWeight.w600,
+          color: renk,
+        ),
       ),
     );
   }
@@ -296,6 +339,7 @@ class _AraclarEkraniState extends State<AraclarEkrani>
     renk: Color(h.renk),
     baslik: h.baslik,
     aciklama: h.aciklama,
+    ucret: h.ucret,
     alt: [
       if (m.isler[h.ad]?.hata case final e?)
         _hal(
@@ -530,7 +574,11 @@ class _AraclarEkraniState extends State<AraclarEkrani>
 
   Widget _turSecici(List<(String, String)> turler, String? tur, bool genis) {
     final l = [
-      for (final (t, ad) in [(null, tx('Tümü')), ...turler])
+      for (final (t, ad) in [
+        (null, tx('Tümü')),
+        (_bedava, tx('Ücretsiz')),
+        ...turler,
+      ])
         ChoiceChip(
           label: Text(ad),
           labelStyle: const TextStyle(fontSize: 13, letterSpacing: 0),
@@ -551,7 +599,7 @@ class _AraclarEkraniState extends State<AraclarEkrani>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(tx('Araçlar'))),
+    appBar: AppBar(title: Text(tx('Araç mağazası'))),
     body: ListenableBuilder(
       listenable: Listenable.merge([m, _ara]),
       builder: (context, _) => _govde(context),
@@ -614,6 +662,7 @@ class _AraclarEkraniState extends State<AraclarEkrani>
       final l = [
         for (final h in hazir)
           if (h.tur == t.$1 &&
+              (tur != _bedava || h.bedava) &&
               !adlar.contains(h.ad) &&
               !(oneri && onerilenler.contains(h.ad)) &&
               uyar(h))
@@ -634,7 +683,9 @@ class _AraclarEkraniState extends State<AraclarEkrani>
     final senin = [
       for (final (ad, a) in satirlar)
         if (_hazirArac(ad, a) case final h
-            when (tur == null || h?.tur == tur) &&
+            when (tur == null ||
+                    h?.tur == tur ||
+                    tur == _bedava && h?.bedava == true) &&
                 (h == null ? _uyar(ad, a?.url ?? '') : uyar(h)))
           _ekliSatiri(ad, a),
     ];
@@ -653,7 +704,7 @@ class _AraclarEkraniState extends State<AraclarEkrani>
         final gruplar = [
           if (!genis && onerilen.isNotEmpty) _grup(tx('Önerilen'), onerilen),
           for (final t in turler)
-            if (tur == null || tur == t.$1)
+            if (tur == null || tur == _bedava || tur == t.$1)
               if (kalan(t) case final l when l.isNotEmpty) _grup(t.$2, l),
           if (sonda) _grup(tx('Önerilen'), onerilen),
         ];
@@ -691,6 +742,40 @@ class _AraclarEkraniState extends State<AraclarEkrani>
               ),
               const SizedBox(height: 10),
               _turSecici(turler, tur, genis),
+              if (oneri && m.ajanlar.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: TanitimKarti(
+                    simge: Icons.extension_outlined,
+                    acik: araclar.isEmpty,
+                    baslik: tx('Ajanlarına yeni beceriler ekle'),
+                    metin: tx(
+                      'Her araç bir eklentidir (MCP). Ekleyince ajanların onu '
+                      'sohbette kendisi kullanır. Eklenen yer: {m}.',
+                      {'m': widget.calisma.kopruEtiketi},
+                    ),
+                    adimlar: [
+                      (
+                        tx('Ekle\'ye bas'),
+                        tx('Araç kurulu bütün ajanlarına birden eklenir.'),
+                      ),
+                      (
+                        tx('Gerekirse hesabına gir'),
+                        tx(
+                          'Giriş sayfası kendiliğinden açılır; anahtar '
+                          'kopyalamazsın.',
+                        ),
+                      ),
+                      (
+                        tx('Sohbette iste'),
+                        tx(
+                          'Örnek: "Poly Haven\'dan ahşap doku bul, projeye '
+                          'ekle."',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               if (m.ajanlar.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 14),
@@ -735,7 +820,7 @@ class _AraclarEkraniState extends State<AraclarEkrani>
                     style: not,
                   ),
                 ),
-              if (!genis || tur != null)
+              if (!genis || tur != null && tur != _bedava)
                 ...gruplar
               else
                 for (var i = 0; i < gruplar.length; i += 2)

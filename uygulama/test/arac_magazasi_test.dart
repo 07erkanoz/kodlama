@@ -6,6 +6,7 @@ import 'package:atolye/arayuz/arac_kartlari.dart';
 import 'package:atolye/arayuz/tema.dart';
 import 'package:atolye/dil/dil.dart';
 import 'package:atolye/ekran/araclar_ekrani.dart';
+import 'package:atolye/ekran/ayarlar_ekrani.dart';
 import 'package:atolye/model/arac_magazasi.dart';
 import 'package:atolye/model/calisma.dart';
 import 'package:atolye/model/sohbet.dart';
@@ -25,6 +26,7 @@ class SahteKopru extends KopruIstemci {
   String? ret; // arac_ekle bu hatayla reddedilir
   List<Map<String, dynamic>> araclar = [], isler = [];
   List<String> ajanlar = ['claude', 'codex'];
+  Map<String, dynamic> durumYaniti = {};
 
   List<String> get isimler => [for (final (op, _) in istenen) op];
 
@@ -35,6 +37,7 @@ class SahteKopru extends KopruIstemci {
   ]) async {
     istenen.add((op, params));
     if (op == 'arac_ekle' && ret != null) throw Exception(ret);
+    if (op == 'durum') return durumYaniti;
     return op == 'arac_liste'
         ? {'araclar': araclar, 'ajanlar': ajanlar, 'isler': isler, 'hata': null}
         : {};
@@ -49,6 +52,10 @@ class SahteCalisma extends Calisma {
   final akis = StreamController<Map<String, dynamic>>.broadcast(sync: true);
   @override
   Stream<Map<String, dynamic>> get olaylar => akis.stream;
+
+  /// Gerçeği bu bilgisayarda çalışan köprüyü yeniden başlatırdı.
+  @override
+  Future<bool> kopruyuGuncelle() async => false;
 }
 
 Future<SahteCalisma> kur() async {
@@ -441,6 +448,14 @@ void main() {
         expect([h.url, h.komut, h.belge].nonNulls, hasLength(1), reason: h.ad);
         if (h.url case final u?) expect(u, startsWith('https://'));
       }
+      // Fiyatı sayfasından kesin anlaşılmayan iki araç etiketsizdir.
+      expect(
+        {
+          for (final h in l)
+            if (h.ucret == null) h.ad,
+        },
+        {'scenario', 'canva'},
+      );
       Dil.ayarla('en');
       final en = {for (final h in hazirAraclar) h.ad: h.aciklama};
       for (final h in l) {
@@ -493,6 +508,60 @@ void main() {
       expect(find.text('Sırada: önce açık girişi bitir.'), findsOneWidget);
       expect(find.text('Vazgeç'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('ücretsiz süzgeci ve nasıl çalıştığı', (t) async {
+      await ac(t);
+      expect(find.text('Ajanlarına yeni beceriler ekle'), findsOneWidget);
+      expect(find.text('Sohbette iste'), findsOneWidget);
+      expect(find.text('Ücretli'), findsWidgets);
+      await t.tap(find.widgetWithText(ChoiceChip, 'Ücretsiz'));
+      await t.pumpAndSettle();
+      expect(find.text('Ücretli'), findsNothing);
+      expect(find.text('Satıştan komisyon'), findsNothing);
+      expect(find.text('Tripo 3D'), findsNothing);
+      expect(find.text('Poly Haven'), findsOneWidget);
+      expect(
+        find.text('Ekle'),
+        findsNWidgets(hazirAraclar.where((h) => h.bedava).length),
+      );
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('ayarlarda kendi satırı; eski köprüde nedeni yazar', (t) async {
+      t.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(400, 1400);
+      addTearDown(t.view.reset);
+      final c = await kur();
+      c.kopru.durumYaniti = {'surum': '0.75.0', 'yetenekler': <String>[]};
+      c.istemci.durum.value = BaglantiDurumu.bagli;
+      await t.pumpWidget(
+        MaterialApp(
+          theme: Tema.koyu(),
+          home: AyarlarEkrani(calisma: c),
+        ),
+      );
+      expect(find.text('Bağlı uygulamalar'), findsOneWidget);
+      await t.tap(find.text('Araç mağazası'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('köprü 0.75.0'), findsOneWidget);
+      expect(find.text('Köprüyü güncelle'), findsOneWidget);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      c.kopru.durumYaniti = {
+        'surum': Calisma.gerekenKopruSurumu,
+        'yetenekler': ['araclar'],
+      };
+      await c.yenile();
+      await t.pump();
+      await t.tap(find.text('Araç mağazası'));
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.byType(AraclarEkrani), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 30));
     });
 
     testWidgets('ekle, giriş, hazır, kaldır', (t) async {

@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../dil/dil.dart';
 import 'ortak.dart';
 
 const ayarGrisi = TextStyle(fontSize: 12.5, letterSpacing: 0);
@@ -202,3 +203,128 @@ Widget ayarAnahtari(bool acik, ValueChanged<bool>? degisti) => SizedBox(
 );
 
 Widget get ayarOku => const Icon(Icons.chevron_right_rounded, size: 20);
+
+/// Sayfanın ne işe yaradığını üç adımda anlatan kart. [acik] değilse yalnız
+/// başlığı durur, dokununca açılır.
+class TanitimKarti extends StatefulWidget {
+  const TanitimKarti({
+    super.key,
+    required this.simge,
+    required this.baslik,
+    required this.metin,
+    required this.adimlar,
+    this.acik = true,
+  });
+  final IconData simge;
+  final String baslik;
+  final String metin;
+  final List<(String, String)> adimlar;
+  final bool acik;
+
+  @override
+  State<TanitimKarti> createState() => _TanitimKartiState();
+}
+
+class _TanitimKartiState extends State<TanitimKarti> {
+  late bool _acik = widget.acik;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = Theme.of(context).colorScheme;
+    final gri = ayarGrisi.copyWith(color: r.onSurfaceVariant, height: 1.35);
+    const kalin = TextStyle(
+      fontSize: 13.5,
+      letterSpacing: 0,
+      fontWeight: FontWeight.w600,
+    );
+    Widget adim(int i, (String, String) a) => Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 22,
+          height: 22,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: r.primaryContainer,
+            shape: BoxShape.circle,
+          ),
+          child: Text(
+            '$i',
+            textScaler: TextScaler.noScaling,
+            style: TextStyle(
+              fontSize: 12,
+              letterSpacing: 0,
+              fontWeight: FontWeight.w700,
+              color: r.onPrimaryContainer,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(a.$1, style: kalin),
+              Text(a.$2, style: gri),
+            ],
+          ),
+        ),
+      ],
+    );
+    return Material(
+      color: r.surfaceContainer,
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => setState(() => _acik = !_acik),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(widget.simge, size: 20, color: r.primary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _acik ? widget.baslik : tx('Nasıl çalışır?'),
+                      style: kalin.copyWith(fontSize: _acik ? 15 : 13.5),
+                    ),
+                  ),
+                  Icon(
+                    _acik
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    size: 20,
+                    color: r.onSurfaceVariant,
+                  ),
+                ],
+              ),
+              if (_acik) ...[
+                const SizedBox(height: 6),
+                Text(widget.metin, style: gri),
+                const SizedBox(height: 12),
+                LayoutBuilder(
+                  builder: (context, k) {
+                    final l = [
+                      for (final (i, a) in widget.adimlar.indexed)
+                        adim(i + 1, a),
+                    ];
+                    return k.maxWidth < 620
+                        ? Column(spacing: 10, children: l)
+                        : Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 16,
+                            children: [for (final x in l) Expanded(child: x)],
+                          );
+                  },
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

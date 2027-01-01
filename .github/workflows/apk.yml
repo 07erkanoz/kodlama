@@ -185,9 +185,9 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name atolye-linux-x64 --dir "$RUNNER_TEMP"
           gh release upload "apk-$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/atolye-linux-x64.tar.gz" --repo "$GITHUB_REPOSITORY"
 
-  # Windows derlemesi şimdilik kapalı (uzun sürüyor; kullanıcı 2026-12-19'da istedi). Açmak için bu if'i kaldır.
+  # Windows kurulumu: gerçek Windows'ta derlenir, kurulup denenir, aynı sürüme (apk-N) eklenir. APK'yı ve Linux paketini
+  # bekletmez; düşerse yalnız Windows dosyası eksik kalır.
   windows:
-    if: ${{ false }}
     needs: imzala
     permissions:
       contents: write

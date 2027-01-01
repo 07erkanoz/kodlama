@@ -6179,6 +6179,34 @@ def jsonc_sil(s: str, ust: str, ad: str) -> str:
     return s[:bas] + s[son:]
 
 
+def jsonc_ekle(s: str, ust: str, ad: str, deger) -> str:
+    """Kökteki [ust] nesnesinin başına [ad] alanını koyar ([ust] yoksa açar); dosyanın geri kalanı aynı kalır."""
+    s = jsonc_sil(s if s.strip() else "{}", ust, ad)
+    kok, _, yerler = jsonc_degeri(s)
+    if not isinstance(kok, dict) or not isinstance(kok.get(ust, {}), dict):
+        raise ValueError("nesne bekleniyordu")
+    i = jsonc_bosluk(s, 0)
+    dolu, yazi, girinti = kok, {ust: {ad: deger}}, "  "
+    if ust in yerler:
+        _, i = json.JSONDecoder().raw_decode(s, jsonc_bosluk(s, yerler[ust][0]))
+        i = jsonc_bosluk(s, jsonc_bosluk(s, i) + 1)
+        dolu, yazi, girinti = kok[ust], {ad: deger}, "    "
+    alan = json.dumps(yazi, ensure_ascii=False, indent=2)[1:-1].strip().replace("\n", "\n" + girinti[2:])
+    return f"{s[:i + 1]}\n{girinti}{alan}{',' if dolu else chr(10) + girinti[2:]}{s[i + 1:]}"
+
+
+def opencode_mcp_yaz(ad: str, m: dict):
+    """Aracı OpenCode'un ayarına yazar: bazı sürümlerin ekleme komutu hata vermeden hiçbir şey yapmıyor."""
+    tanim = {"type": "remote", "url": m["url"], "headers": m.get("basliklar") or {}} if m.get("url") else \
+        {"type": "local", "command": m["komut"], "environment": m.get("ortam") or {}}
+    f = next(reversed(opencode_ayar_dosyalari()), None) or \
+        Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "opencode" / "opencode.json"
+    f = f.resolve()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    saglam_yaz(f, jsonc_ekle(f.read_text(encoding="utf-8") if f.is_file() else "", "mcp", ad,
+                             {k: v for k, v in tanim.items() if v}))
+
+
 def opencode_ayar_dosyalari() -> list[Path]:
     ev = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "opencode"
     return [f for ad in ("config.json", "opencode.json", "opencode.jsonc") if (f := ev / ad).is_file()]
@@ -6304,7 +6332,11 @@ async def mcp_islem(op: str, m: dict) -> dict:
             args += ["--url", url, *(x for k, v in (m.get("basliklar") or {}).items() for x in ("--header", f"{k}={v}"))]
         else:
             args += [*(x for e in ortam for x in ("--env", e)), "--", *komut]
-        cwd = cwd or Path.home()  # proje klasöründe projenin ayarına yazardı
+        sonuc = _sonuc(*await calistir(args, cwd or Path.home(), 60, iptalde_kapat=True), "eklendi")
+        if not cwd and not any(x["ad"] == ad for x in opencode_mcp_listesi()):
+            opencode_mcp_yaz(ad, {"url": url, "komut": komut, "basliklar": m.get("basliklar"),
+                                  "ortam": dict(e.split("=", 1) for e in ortam)})
+        return sonuc
     else:
         args = ["codex", "mcp", "add", ad]
         if url:
@@ -6343,7 +6375,7 @@ async def _codex_adres_ekle(args: list[str], cwd) -> dict:
 
 # ---------------------------------------------------------------- araç mağazası
 #
-# Uygulamanın "Araçlar" sayfası: bir araç kurulu bütün ajanlara birlikte eklenir, hesap istiyorsa girişi de burada
+# Uygulamanın "Araç mağazası" sayfası: bir araç kurulu bütün ajanlara birlikte eklenir, hesap istiyorsa girişi de burada
 # yürür. Claude ve Codex kendi girişini yapar; girişi köprüden yürütülemeyen ötekiler (Antigravity, OpenCode, Gemini)
 # tek bir girişi paylaşır (aşağıda, ortak hesap). CLI'lar girişte yerel bir kapıda dönüş bekler (http://localhost:KAPI/callback). Adresi kullanıcının cihazında
 # uygulama açar; tarayıcı köprünün makinesinde değilse dönüşü uygulama yakalar, donus() onu bekleyen CLI'a verir.
@@ -6725,7 +6757,7 @@ def uzak_mcp(ev: Path, adres: str):
                 if deneme == 1 and anahtar and (yeni := ortak_erisim(adres, anahtar, ev)):
                     anahtar = yeni
                     continue
-                raise RuntimeError(_t("Bu aracın hesabı bağlı değil. Atölye'de Araçlar sayfasından gir."))
+                raise RuntimeError(_t("Bu aracın hesabı bağlı değil. Atölye'de Araç mağazası sayfasından gir."))
 
     def yanitlar(r):
         """Yanıttaki iletiler: tek JSON, dizi ya da olay akışı."""
@@ -6921,11 +6953,13 @@ class AracMagazasi:
         async with self._sira.setdefault(ad, asyncio.Lock()):
             return await is_(*a)
 
-    async def _ajan_listesi(self, ad: str, ajanlar, denetle: bool = False) -> dict[str, dict]:
+    async def _ajan_listesi(self, ad: str, ajanlar, denetle: bool = False, okunamayan: dict | None = None) -> dict[str, dict]:
         """[ajanlar]dan her biri → [ad] aracının kendi ayarındaki kaydı ({imza, url, komut, durum}); birinin listesi
-        okunamadıysa hata (yok sanılıp yanlış silinmesin)."""
+        okunamadıysa hata (yok sanılıp yanlış silinmesin) ya da verildiyse [okunamayan]a ajan → neden."""
         y = await self.liste(denetle, ajanlar)
-        if y["hata"]:
+        if okunamayan is not None:
+            okunamayan.update(y["hatalar"])
+        elif y["hata"]:
             raise RuntimeError(y["hata"])
         return {ajan: {"imza": a["imza"], "url": a["url"], "komut": a["komut"], "durum": v["durum"]}
                 for a in y["araclar"] if a["ad"] == ad for ajan, v in a["ajanlar"].items() if not v.get("miras")}
@@ -6942,7 +6976,11 @@ class AracMagazasi:
     async def _ekle(self, d: dict, ajanlar: list[str], m: dict):
         ad, kalan = d["ad"], []
         try:
-            var = await self._ajan_listesi(ad, ajanlar)
+            # Bir ajana eklenemezse ötekiler yine eklenir; hiçbirine eklenemezse işlem hatadır.
+            olmayan: dict[str, str] = {}
+            var = await self._ajan_listesi(ad, ajanlar, okunamayan=olmayan)
+            if not (ajanlar := [a for a in ajanlar if a not in olmayan]):
+                raise RuntimeError("\n".join(olmayan.values()))
             # Anahtarlar yalnız yeni eklenene taşınır; ekli olan kendi hesabıyla girer.
             if m.get("tasi") and not m.get("ortam") and not m.get("basliklar") and any(a not in var for a in ajanlar):
                 m = {**m, **await self._ayarini_bul(ad, d["imza"])}
@@ -6968,12 +7006,22 @@ class AracMagazasi:
                     raise
             for a in ajanlar:
                 if a not in var and a not in sonra:
-                    await ekle(a, m)
+                    try:
+                        await ekle(a, m)
+                    except Exception as e:
+                        olmayan[a] = str(e)
             # Giriş yarıda kalırsa: hesabı açılmamış ajanlar.
-            simdiki = [a for a in ajanlar if a not in sonra]
-            kayit = await self._ajan_listesi(ad, simdiki, denetle=True) if simdiki else {}
-            if eksik := [ajanin_adi(a) for a in simdiki if a not in kayit]:
-                raise RuntimeError(_t("{ajan}: eklenemedi.", ajan=", ".join(eksik)))
+            simdiki = [a for a in ajanlar if a not in sonra and a not in olmayan]
+            okunamayan: dict[str, str] = {}
+            kayit = await self._ajan_listesi(ad, simdiki, denetle=True, okunamayan=okunamayan) if simdiki else {}
+            for a in [a for a in simdiki if a not in kayit]:  # listesi okunamayanın kaydı yerinde bırakılır
+                olmayan[a] = okunamayan.get(a) or _t("{ajan}: eklenemedi.", ajan=ajanin_adi(a))
+                simdiki.remove(a)
+                if a in d["yeni"]:
+                    d["yeni"].remove(a)
+            if olmayan and not simdiki and not sonra:
+                raise RuntimeError("\n".join(olmayan.values()))
+            ajanlar = [a for a in ajanlar if a not in olmayan]
             # Ortak hesabın sitesinden kaldırıldığı şimdi anlaşıldı: kayıtları yerinde, yalnız giriş yenilenir.
             kapanan = [a for a in simdiki if url and a in var and a in ORTAK_AJANLAR and kayit[a]["durum"] == "giris"
                        and not _firebase_mi(kayit[a]["komut"])]
@@ -7000,13 +7048,21 @@ class AracMagazasi:
                 for a in sonra:
                     yeni = {**m, "basliklar": None, **({} if a in KOPRU_AJANLARI else
                                                        {"url": None, "komut": ortak_arac_komutu(url)})}
-                    if a not in var:
-                        await ekle(a, yeni)
-                        continue
-                    # Kendi ayarında hesapsız duran kayıt ortak hesaba geçer. Kullanıcının kaydıdır: geri alınırken silinmez.
-                    await self._yerine_koy(a, ad, {**yeni, "cwd": None}, {**m, "basliklar": None, "cwd": None})
+                    try:
+                        if a not in var:
+                            await ekle(a, yeni)
+                        else:  # Kendi ayarında hesapsız duran kayıt ortak hesaba geçer. Kullanıcının kaydıdır: geri alınırken silinmez.
+                            await self._yerine_koy(a, ad, {**yeni, "cwd": None}, {**m, "basliklar": None, "cwd": None})
+                    except Exception as e:
+                        olmayan[a] = str(e)
+                if not simdiki and all(a in olmayan for a in sonra):
+                    raise RuntimeError("\n".join(olmayan.values()))
                 d["yeni"] = []
-            if "hata" in durumlar.values():
+            if olmayan:
+                self._bildir(d, "hata", url=None, kapi=None, yol=None, hata=_t(
+                    "Eklendi; şuna eklenemedi: {ajan}. {neden}", ajan=", ".join(map(ajanin_adi, olmayan)),
+                    neden=kisa(next(iter(olmayan.values())), 250)))
+            elif "hata" in durumlar.values():
                 self._bildir(d, "hata", hata=_t("Eklendi ama sunucusuna ulaşılamadı."))
             else:
                 self._bildir(d, "hazir", url=None, kapi=None, yol=None)
@@ -30310,8 +30366,8 @@ EN = {
         "Signed in. You can go back to Atölye.",
     "Giriş tamamlanmadı.":
         "The sign-in wasn't completed.",
-    "Bu aracın hesabı bağlı değil. Atölye'de Araçlar sayfasından gir.":
-        "This tool's account isn't connected. Sign in from the Tools page in Atölye.",
+    "Bu aracın hesabı bağlı değil. Atölye'de Araç mağazası sayfasından gir.":
+        "This tool's account isn't connected. Sign in from the Tool store page in Atölye.",
     "böyle bir makine yok":
         "there is no such machine",
     "{ajan} yanıt vermedi":
@@ -30362,6 +30418,7 @@ EN = {
     "Önce bir ajan kurulmalı.": "Install an agent first.",
     "{ajan} sürümü bu girişi bilmiyor; Ayarlar'dan güncelle.": "This {ajan} version doesn't know this sign-in; update it in Settings.",
     "Bu adres bu girişe ait değil.": "This address doesn't belong to this sign-in.",
+    "Eklendi; şuna eklenemedi: {ajan}. {neden}": "Added, but not to: {ajan}. {neden}",
     "Eklendi ama sunucusuna ulaşılamadı.": "Added, but its server couldn't be reached.",
     "{s} sa {d} dk": "{s} h {d} min",
     "{n} sn": "{n} s",

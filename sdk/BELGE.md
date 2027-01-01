@@ -10,7 +10,7 @@ bütün modellerine Atölye üzerinden soru sorar; istersen ajanlar da uygulaman
 
 1. Uygulamanda "Atölye'ye bağla"ya basar.
 2. Atölye izin sorar: uygulamanın adı, ne için kullandığı, hangi modelin yanıtlayacağı.
-3. İzin verirse uygulaman ona özel bir anahtar alır. Atölye › Ayarlar › Ajanlar › Bağlı uygulamalar'dan ajanını,
+3. İzin verirse uygulaman ona özel bir anahtar alır. Atölye › Ayarlar › Bağlı uygulamalar'dan ajanını,
    modelini ve makinesini değiştirir, ajanlara açtığın araçları açıp kapatır ya da izni kaldırır.
 
 Kullanıcı aynı sayfadaki "Uygulamanı bağla" ile bu belgedeki işi bir ajana da yaptırabilir.

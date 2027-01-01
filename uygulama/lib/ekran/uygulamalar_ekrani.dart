@@ -463,6 +463,32 @@ class _UygulamalarEkraniState extends State<UygulamalarEkrani> {
               onRefresh: _yukle,
               child: ayarSayfasi(context, [
                 const SizedBox(height: 14),
+                TanitimKarti(
+                  simge: Icons.apps_outlined,
+                  acik: l.isEmpty,
+                  baslik: tx('Kendi uygulaman da ajanlarını kullansın'),
+                  metin: tx(
+                    'Yazdığın uygulama soru sorar, ajanların yanıtlar. API '
+                    'anahtarı almazsın; kendi hesabın kullanılır.',
+                  ),
+                  adimlar: [
+                    (
+                      tx('Projeni seç'),
+                      tx(
+                        'Ne yapsın istediğini yaz; bağlantı kodunu ajan ekler.',
+                      ),
+                    ),
+                    (
+                      tx('İzin ver'),
+                      tx('Uygulama ilk bağlandığında Atölye sana sorar.'),
+                    ),
+                    (
+                      tx('Modelini değiştir'),
+                      tx('Listede uygulamaya dokun; ajanını ve modelini seç.'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
                 if (_hata case final e?)
                   ayarNotu(
                     context,

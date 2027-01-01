@@ -112,8 +112,8 @@ static void my_application_activate(GApplication* application) {
   // köşe denendi: Flutter'ın Linux çizimi köşeleri saydam bırakmıyor.)
   gtk_window_set_title(window, "Atölye");
   GtkWidget* bos = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-  gtk_widget_set_size_request(bos, -1, 0);
-  gtk_widget_show(bos);
+  // Gösterilmez: GTK görünen başlığa en az 1 piksel verir, üstte ince bir çizgi
+  // kalıyordu.
   gtk_window_set_titlebar(window, bos);
   GdkScreen* ekran = gtk_window_get_screen(window);
   g_autoptr(GtkCssProvider) css = gtk_css_provider_new();
