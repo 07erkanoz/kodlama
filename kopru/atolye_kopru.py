@@ -19658,16 +19658,21 @@ TARAYICI_JS = r"""
 """
 
 
-def tarayici_programi() -> str | None:
-    for ad in TARAYICI_ADLARI:
-        if p := shutil.which(ad):
-            return p
+def tarayici_programlari() -> list[str]:
+    """Kurulu tarayıcılar, denenecek sırayla."""
+    out = [p for ad in TARAYICI_ADLARI if (p := shutil.which(ad))]
     if sys.platform == "darwin":
-        for ad in ("Google Chrome", "Chromium", "Brave Browser", "Microsoft Edge"):
-            if (p := Path(f"/Applications/{ad}.app/Contents/MacOS/{ad}")).exists():
-                return str(p)
-    adaylar = sorted((Path.home() / ".cache" / "ms-playwright").glob("chromium-*/chrome-linux*/chrome"))
-    return str(adaylar[-1]) if adaylar else None
+        out += [str(p) for ad in ("Google Chrome", "Chromium", "Brave Browser", "Microsoft Edge")
+                if (p := Path(f"/Applications/{ad}.app/Contents/MacOS/{ad}")).exists()]
+    out += map(str, sorted((Path.home() / ".cache" / "ms-playwright").glob("chromium-*/chrome-linux*/chrome"))[-1:])
+    tek: dict[str, str] = {}  # aynı programın iki adı bir kez
+    for p in out:
+        tek.setdefault(os.path.realpath(p), p)
+    return list(tek.values())
+
+
+def tarayici_programi() -> str | None:
+    return next(iter(tarayici_programlari()), None)
 
 
 class TarayiciSekmesi:
@@ -19699,6 +19704,8 @@ class Tarayici:
         self._gorevler: list[asyncio.Task] = []
         self._yazar: asyncio.StreamWriter | None = None
         self._profil: Path | None = None
+        self._calisan = ""  # açıldığı görülen program
+        self._soyledigi = ""  # stderr'inin sonu: açılmazsa nedeni burada
 
     async def _baslat(self):
         if self.p is not None and self.p.returncode is None:
@@ -19707,10 +19714,32 @@ class Tarayici:
         if TERMUX or WINDOWS:
             raise RuntimeError(_t("Görünmeyen tarayıcı bu cihazda çalışmaz; sayfayı bir bilgisayardaki ya da sunucudaki "
                                   "sohbette dene."))
-        program = tarayici_programi()
-        if not program:
+        programlar = sorted(tarayici_programlari(), key=lambda p: p != self._calisan)
+        if not programlar:
             raise RuntimeError(_t("Bu bilgisayarda Chrome ya da Chromium yok. Kullanıcı isterse kullaniciya_calistir ile "
                                   "chromium paketini kurdur."))
+        # Kurulu olan açılmayabilir (Ubuntu'da paketsiz Chromium'un korumalı alanı kapalı, snap gizli klasörü göremez):
+        # sıradaki denenir.
+        sorun = ""
+        for program in programlar:
+            try:
+                await self._programi_ac(program)
+                self._calisan = program
+                return
+            except (RuntimeError, OSError) as e:
+                if self._gorevler:  # son sözü de okunsun
+                    await asyncio.wait({self._gorevler[-1]}, timeout=0.5)
+                neden = next((x for x in self._soyledigi.splitlines() if "FATAL" in x or "rror" in x), self._soyledigi)
+                sorun = sorun or f"{program}: {kisa(neden.strip() or str(e), 400)}"
+                await self.kapat()
+        raise RuntimeError(_t("Tarayıcı açılamadı: {neden}", neden=sorun))
+
+    async def _hatasini_oku(self, akis: asyncio.StreamReader):
+        while parca := await akis.read(4096):
+            self._soyledigi = (self._soyledigi + parca.decode(errors="replace"))[-4000:]
+
+    async def _programi_ac(self, program: str):
+        self._soyledigi = ""
         kok = EV / "tarayici"
         shutil.rmtree(kok, ignore_errors=True)  # önceki köprüden kalan profil
         self._profil = kok / uuid.uuid4().hex[:8]
@@ -19725,7 +19754,7 @@ class Tarayici:
                 "--disable-component-update", "--mute-audio", "--hide-scrollbars", "--renderer-process-limit=4",
                 "--password-store=basic", "--use-mock-keychain", "--disable-breakpad", "--disable-crash-reporter", *(["--no-sandbox"] if os.geteuid() == 0 else []),
                 "about:blank", stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL, pass_fds=(oku3, yaz4), start_new_session=True,
+                stderr=asyncio.subprocess.PIPE, pass_fds=(oku3, yaz4), start_new_session=True,
                 env={**os.environ, "ATOLYE_OTURUM": "tarayici"})
         except BaseException:
             os.close(yaz3)
@@ -19740,7 +19769,8 @@ class Tarayici:
         okuyucu = asyncio.StreamReader(limit=128 * 1024 * 1024)
         await dongu.connect_read_pipe(
             lambda: asyncio.StreamReaderProtocol(okuyucu), os.fdopen(oku4, "rb", 0))
-        self._gorevler = [asyncio.create_task(self._oku(okuyucu)), asyncio.create_task(self._bekci())]
+        self._gorevler = [asyncio.create_task(self._oku(okuyucu)), asyncio.create_task(self._bekci()),
+                          asyncio.create_task(self._hatasini_oku(self.p.stderr))]
         await self._cdp("Browser.getVersion", sure=30)
         await self._cdp("Browser.setDownloadBehavior", {"behavior": "deny"})
 
@@ -30033,6 +30063,7 @@ EN = {
     "tarih ile aralık birlikte verilmez": "a date and an interval can't be given together",
     "bu tarih geçti": "this date has passed",
     "Görünmeyen tarayıcı bu cihazda çalışmaz; sayfayı bir bilgisayardaki ya da sunucudaki sohbette dene.": "The invisible browser doesn't run on this device; try the page in a chat on a computer or server.",
+    "Tarayıcı açılamadı: {neden}": "The browser could not start: {neden}",
     "Bu bilgisayarda Chrome ya da Chromium yok. Kullanıcı isterse kullaniciya_calistir ile chromium paketini kurdur.": "This computer has no Chrome or Chromium. If the user wants it, have the chromium package installed with kullaniciya_calistir.",
     "tarayıcı kapandı": "the browser closed",
     "hedef ver: öğe numarası, görünen yazısı ya da CSS seçicisi": "give hedef: an element number, its visible text or a CSS selector",

@@ -481,6 +481,22 @@ async def tarayici():
     p = k.TARAYICI.p
     await k.TARAYICI.kapat()
     assert p.returncode is not None and not any((EV / "tarayici").iterdir())
+    # ilk bulunan açılmıyorsa sıradaki denenir, çalışan hatırlanır; hiçbiri açılmazsa nedeni söylenir
+    asil_, bozuk = k.tarayici_programlari, EV / "bozuk-chromium"
+    bozuk.write_text("#!/bin/sh\necho x >> " + str(EV / "denendi") + "\necho 'FATAL: No usable sandbox!' >&2\nexit 1\n")
+    bozuk.chmod(0o755)
+    k.tarayici_programlari = lambda: [str(bozuk), *asil_()]
+    k.TARAYICI._calisan = ""
+    try:
+        for _ in range(2):
+            assert not (await dene({"is": "ac", "url": adres}))["hata_var"]
+            await k.TARAYICI.kapat()
+        assert (EV / "denendi").read_text() == "x\n"
+        k.tarayici_programlari = lambda: [str(bozuk)]
+        await hata(dene({"is": "ac", "url": adres}), "No usable sandbox")
+        assert not any((EV / "tarayici").iterdir())
+    finally:
+        k.tarayici_programlari = asil_
     http.shutdown()
     print(f"tarayıcı: tamam (ilk açılış {ilk:.1f} sn)")
 
