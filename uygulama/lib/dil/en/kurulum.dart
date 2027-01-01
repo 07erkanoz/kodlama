@@ -293,7 +293,7 @@ const Map<String, String> enKurulum = {
   'Ara': 'Search',
   'GitHub depoları alınamadı. Ayarlar → GitHub\'dan giriş yap.\n{h}':
       'Couldn\'t load GitHub repositories. Sign in via Settings → GitHub.\n{h}',
-  'Geliştirme araçları': 'Development tools',
+  'Geliştirme araçları': 'Developer tools',
   'Köprünün makinesinde kurulu diller ve araçlar. Eksik olanları ajanlar kendileri kurabilir ya da sistemin paket yöneticisiyle kurabilirsin. Yıldızlılar projelerine göre önerilir.': 'Languages and tools installed on the bridge\'s machine. Agents can install missing ones themselves, or you can install them with the system\'s package manager. Starred ones are suggested for your projects.',
   'Ajanları çalıştıran küçük servis.': 'A small service that runs the agents.',
   'Diller, derleyiciler ve araçlar': 'Languages, compilers and tools',
@@ -352,7 +352,7 @@ const Map<String, String> enKurulum = {
   'Program kurmadan bağlananlar': 'Connect without installing',
   'API anahtarınla': 'With your API key',
   'Ne geliştireceksin?': 'What will you build?',
-  'Git, GitHub CLI ve Node.js gerekiyorsa kendiliğinden kurulur. Ötekileri sonra Ayarlar › Geliştirme araçları\'ndan ekleyebilirsin.': 'Git, GitHub CLI and Node.js are installed automatically if needed. You can add others later in Settings › Development tools.',
+  'Git, GitHub CLI ve Node.js gerekiyorsa kendiliğinden kurulur. Ötekileri sonra Ayarlar › Geliştirme araçları\'ndan ekleyebilirsin.': 'Git, GitHub CLI and Node.js are installed automatically if needed. You can add others later in Settings › Developer tools.',
   'Android Studio ve Flutter birkaç GB yer kaplar.':
       'Android Studio and Flutter take up a few GB.',
   'Uzaktan kullanım': 'Remote use',

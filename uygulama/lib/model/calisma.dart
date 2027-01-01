@@ -242,7 +242,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.77.0';
+  static const gerekenKopruSurumu = '0.78.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -2270,7 +2270,65 @@ class Calisma extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> oturumSil(String id) async {
+  void micaDegistir(bool acik) {
+    ayarlar.mica = acik;
+    notifyListeners();
+  }
+
+  /// [kaydet] false: kaydırma çubuğu sürüklenirken yalnız ekranda görünür.
+  void saydamlikDegistir(int yuzde, {bool kaydet = true}) {
+    _saydamlik = kaydet ? null : yuzde;
+    if (kaydet) ayarlar.saydamlik = yuzde;
+    notifyListeners();
+  }
+
+  int? _saydamlik;
+  int get saydamlik => _saydamlik ?? ayarlar.saydamlik;
+
+  /// Temaya verilen saydamlık: mica kapalıyken 0.
+  double get zeminSaydamligi => ayarlar.mica ? saydamlik / 100 : 0;
+
+  /// Sohbetin adını ve sabitlenmesini değiştirebilen köprüler (0.78.0+).
+  bool sohbetDuzenlenir(String makine) => makine == etkinMakine
+      ? yetenek('sohbet_duzeni')
+      : arkaMakineler[makine]?.yetenekler.contains('sohbet_duzeni') ?? false;
+
+  /// Sohbetin adı ya da sabitlenmesi: sohbet hangi makinedeyse onun
+  /// köprüsünde saklanır, bağlanan her cihazda aynı görünür.
+  Future<void> sohbetDuzenle(
+    String makine,
+    String id, {
+    String? baslik,
+    bool? sabit,
+  }) async {
+    final y = await _makineKoprusu(makine).iste('oturum_duzenle', {
+      'oturum': id,
+      'baslik': ?baslik,
+      'sabit': ?sabit,
+    });
+    final ozet = (y['oturum'] as Map).cast<String, dynamic>();
+    final liste = makine == etkinMakine
+        ? oturumlar
+        : arkaMakineler[makine]?.oturumlar;
+    final i = liste?.indexWhere((o) => o['id'] == id) ?? -1;
+    if (i >= 0) liste![i] = ozet;
+    notifyListeners();
+  }
+
+  KopruIstemci _makineKoprusu(String makine) => makine == etkinMakine
+      ? istemci
+      : arkaMakineler[makine]?.istemci ??
+            (throw StateError(
+              tx('{ad}: bağlı değil', {'ad': makineAdi(makine)}),
+            ));
+
+  Future<void> oturumSil(String id, {String? makine}) async {
+    if (makine != null && makine != etkinMakine) {
+      await _makineKoprusu(makine).iste('oturum_sil', {'oturum': id});
+      arkaMakineler[makine]?.oturumlar.removeWhere((o) => o['id'] == id);
+      notifyListeners();
+      return;
+    }
     await istemci.iste('oturum_sil', {'oturum': id});
     oturumlar.removeWhere((o) => o['id'] == id);
     if (secili?.id == id) secili = null;
@@ -2783,6 +2841,19 @@ class Calisma extends ChangeNotifier {
       ((v as Map?) ?? const {}).map(
         (k, x) => MapEntry(k as String, (x as Map).cast<String, dynamic>()),
       );
+
+  /// İş verilirken ajan söylenmemişse kullanılacak ajan; null: işi veren
+  /// sohbetin kendi ajanı.
+  String? get gorevAjani => gorevVarsayilanlari['*']?['ajan'] as String?;
+
+  Future<void> gorevAjaniSec(String? ajan) async {
+    final r = await istemci.iste('gorev_varsayilani', {
+      'ajan': '*',
+      'secim': ajan ?? '',
+    });
+    gorevVarsayilanlari = _gorevHaritasi(r['varsayilanlar']);
+    notifyListeners();
+  }
 
   /// Bir ajanın görev varsayılanını kaydeder (ikisi de boşsa siler).
   Future<void> gorevVarsayilaniSec(

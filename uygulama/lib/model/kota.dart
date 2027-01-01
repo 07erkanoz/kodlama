@@ -68,11 +68,3 @@ Kotalar guncelKota(Kotalar kotalar, Iterable<Kotalar> digerleri) => {
         )
         .reduce((a, b) => kotaOkundu(b) > kotaOkundu(a) ? b : a),
 };
-
-/// [diger] makinenin yalnız başka bir hesaba ait kotaları (aynı hesap ikinci
-/// kez listelenmez). Hesabı bilinmeyen (eski köprü) ayrı gösterilir.
-Kotalar farkliHesaplar(Kotalar kotalar, Kotalar diger) => {
-  for (final e in diger.entries)
-    if (_hesap(e.value) == null || _hesap(e.value) != _hesap(kotalar[e.key]))
-      e.key: e.value,
-};

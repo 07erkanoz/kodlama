@@ -646,6 +646,26 @@ async def butun_ajanlar():
     print("✓ bütün ajanlar: kendi ayarlarına eklenir, hesap isteyende üçüne tek giriş, aracı yeniler ve iletir")
 
 
+async def bos_ayar():
+    """Antigravity aracı hiç eklenmemişken mcp_config.json'u boş oluşturuyor: "araç yok" demektir, hata değil."""
+    f = G / ".gemini" / "config" / "mcp_config.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    eski = f.read_bytes() if f.exists() else None
+    try:
+        for bos in (b"", b"\n  \n", b"\xef\xbb\xbf", b"{}"):
+            f.write_bytes(bos)
+            assert k.agy_mcp_listesi() == [], bos
+            assert await k.ajan_mcp_gizlisi("agy", "x") == {"ortam": {}, "basliklar": {}}
+        f.write_bytes(b'{"mcpServers": {')  # gerçekten bozuksa söylenir
+        try:
+            raise AssertionError(k.agy_mcp_listesi())
+        except RuntimeError as e:
+            assert "mcp_config.json" in str(e) and "okunamadı" in str(e), e
+    finally:
+        f.unlink() if eski is None else f.write_bytes(eski)
+    print("✓ boş ayar dosyası araç yok demek, bozuk dosya söyleniyor")
+
+
 async def belge_araci():
     """Ödeme firmalarının belgeleri: dizinde arama, sayfayı okuma; başka siteye gidilmez."""
     assert k.belge_dizini("## TR\n- [Ön Hazırlık](https://docs.iyzico.com/on-hazirlik.md): x\n") == [
@@ -674,6 +694,42 @@ async def belge_araci():
             raise AssertionError(k.poly_dosyalari(tur, bos, "1k"))
         except RuntimeError as e:
             assert "indirilecek dosyası yok" in str(e)
+    # ambientCG: istenen boyun zip'i; hareketli ve başka biçimler atlanır
+    def cg(*l):
+        return [{"attributes": x, "extension": u, "url": x} for x, _, u in (y.partition(".") for y in l)]
+    hepsi = cg("1K-JPG.zip", "2K-JPG.zip", "4K-JPG.zip", "2K-PNG.zip", "1K-JPG-ANIMATED.zip", "1K.obj")
+    assert [k.cg_dosyasi(hepsi, b)["url"] for b in ("1k", "2k", "16k")] == ["1K-JPG", "2K-JPG", "4K-JPG"]
+    assert k.cg_dosyasi(cg("2K.zip", "4K.zip"), "1k")["url"] == "2K"
+    assert k.cg_dosyasi(cg("LQ-1K-JPG.zip", "SQ-1K-JPG.zip", "HQ-1K-JPG.zip", "SQ-1K-PNG.zip"), "1k")["url"] == "SQ-1K-JPG"
+    # Oyun paketleri: motorun açtığı dosyalar, deponun kök klasörü olmadan
+    assert [k.paket_yolu("d-HEAD/" + x) for x in (
+        "addons/kaykit_x/Assets/gltf/a.glb", "addons/kaykit_x/Assets/fbx/a.fbx", "scenes/main.tscn", ".gitignore",
+        "screenshots/a.png", "LICENSE.md")] == ["Assets/gltf/a.glb", "", "scenes/main.tscn", "", "", "LICENSE.md"]
+    assert all(k.EN.get(v[1]) for v in k.OYUN_PAKETLERI.values())
+    # Arşiv: kısayol açılmaz, klasör dışına çıkan ad ve beklenenden büyük paket reddedilir
+    import zipfile
+    yer = Path(tempfile.mkdtemp())
+
+    def arsiv(*dosyalar, **ek):
+        with zipfile.ZipFile(yer / "a.zip", "w") as z:
+            for ad, govde, kip in dosyalar:
+                b = zipfile.ZipInfo(ad)
+                b.external_attr = kip << 16
+                z.writestr(b, govde)
+        (hedef := Path(tempfile.mkdtemp(dir=yer))).mkdir(exist_ok=True)
+        return k.arsivi_ac(yer / "a.zip", hedef, lambda: None, **ek), hedef
+    adlar, hedef = arsiv(("x/a.txt", "a", 0o100644), ("x/k", "/etc/passwd", 0o120777))
+    assert adlar == ["x/a.txt"] and [x.name for x in (hedef / "x").iterdir()] == ["a.txt"]
+    for kotu in ("../a", "/etc/a", "x/../../a", "c:a"):
+        try:
+            raise AssertionError(arsiv((kotu, "a", 0o100644)))
+        except RuntimeError as e:
+            assert "dosya adı" in str(e), e
+    try:
+        raise AssertionError(arsiv(("a", "x" * 50, 0o100644), en_cok=40))
+    except RuntimeError as e:
+        assert "büyük" in str(e), e
+    shutil.rmtree(yer)
     t = Deneme()
     await t.m.ekle({"ad": "iyzico", "belge": "iyzico"})
     assert (await t.bekle("hazir", "hata"))["durum"] == "hazir"
@@ -700,7 +756,8 @@ async def belge_araci():
     if os.environ.get("ARAC_AG"):  # gerçek siteler
         ev = Path(tempfile.mkdtemp())
         for site, sorgu in (("iyzico", "iade"), ("paytr", "iade"), ("shopier", "oauth"), ("godot", "move_and_slide"),
-                            ("threejs", "GLTFLoader"), ("threejs", "installation"), ("polyhaven", "wooden chair")):
+                            ("threejs", "GLTFLoader"), ("threejs", "installation"), ("babylonjs", "physics"), ("playcanvas", "physics"),
+                            ("polyhaven", "wooden chair"), ("ambientcg", "brick"), ("oyunpaketleri", "şövalye")):
             q = await asyncio.create_subprocess_exec(*komut[:-1], site, stdin=-1, stdout=-1, limit=8 << 20,
                                                      env={**os.environ, "HOME": str(ev)})
 
@@ -715,6 +772,18 @@ async def belge_araci():
                 for kotu in ("assets", "/etc/x", str(ev / ".ssh"), str(ev / "proje/assets")):  # sonuncusu: zaten var
                     assert (await cagir("varlik_indir", kimlik=kimlik, klasor=kotu))[1], kotu
                 assert [x.name for x in (ev / "proje/assets").iterdir()] == [kimlik]
+            elif site in ("ambientcg", "oyunpaketleri"):
+                on = "varlik" if site == "ambientcg" else "paket"
+                kimlik = (await cagir(f"{on}_ara", sorgu=sorgu))[0].split(" · ")[0]
+                if on == "varlik":
+                    metin, hata = await cagir("varlik_gor", kimlik=kimlik)
+                    assert not hata, metin
+                metin, hata = await cagir(f"{on}_indir", kimlik=kimlik, klasor=str(ev / site))
+                print(site, metin[:400])
+                assert not hata and len(list((ev / site).iterdir())) == 1, metin
+                assert list((ev / site).rglob("*_NormalGL.jpg" if on == "varlik" else "Knight.glb"))
+                assert not list((ev / site).rglob(".indirilen.zip"))
+                assert (await cagir(f"{on}_indir", kimlik=kimlik, klasor=str(ev / site)))[1]  # zaten var
             else:
                 adres = (await cagir("belge_ara", sorgu=sorgu))[0].splitlines()[0].rsplit(" · ", 1)[1]
                 metin, hata = await cagir("belge_oku", adres=adres)
@@ -823,13 +892,14 @@ async def belge_indirme():
         k._yeni_ada, k.os.chmod = asil_yer, asil_mod
         assert not any(yer.iterdir()) and not any(x["id"] == 8 for x in ciktilar)
         # zorla kapatılmış köprüden kalan eski yarım klasör sonraki indirmede silinir, yenisine dokunulmaz
-        for ad, yas in (("eski", 9000), ("yeni", 60)):
+        for ad, yas in (("eski0001", 9000), ("yeni0001", 60), ("yedeklerim", 9000)):
             (yer / f".atolye-iniyor-{ad}").mkdir()
             os.utime(yer / f".atolye-iniyor-{ad}", (time.time() - yas,) * 2)
         indir(6)
         assert not (await yanit(6))["isError"] and (yer / "Sandalye/Sandalye_1k.gltf").stat().st_size == len(govde)
-        assert {x.name for x in yer.iterdir()} == {"Sandalye", ".atolye-iniyor-yeni"}
-        (yer / ".atolye-iniyor-yeni").rmdir()
+        assert {x.name for x in yer.iterdir()} == {"Sandalye", ".atolye-iniyor-yeni0001", ".atolye-iniyor-yedeklerim"}
+        for ad in ("yeni0001", "yedeklerim"):
+            (yer / f".atolye-iniyor-{ad}").rmdir()
         yolla(7, "tools/list")
         salt = {x["name"]: x["annotations"]["readOnlyHint"] for x in (await yanit(7))["tools"]}
         assert salt == {"varlik_ara": True, "varlik_gor": True, "varlik_indir": False}
@@ -1077,7 +1147,7 @@ async def gercek():
 async def ana():
     if GERCEK:
         return await gercek()
-    for x in (girissiz_ve_ozel, girisli, sirali_giris, hesabi_istege_bagli, butun_ajanlar, belge_araci, belge_indirme, guvenli_donus, korunan_kayit, degisirken_vazgecme, yarida,
+    for x in (girissiz_ve_ozel, girisli, sirali_giris, hesabi_istege_bagli, butun_ajanlar, bos_ayar, belge_araci, belge_indirme, guvenli_donus, korunan_kayit, degisirken_vazgecme, yarida,
               crashlytics):
         await x()
 

@@ -162,6 +162,7 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
 
     init {
         Pano(b, haberci)
+        Duvar(b, haberci)
         EkranKanali(b, haberci, ::ac)
         Kilit.kanal(b, haberci)
         LauncherKapisi.bagla(b, motor)

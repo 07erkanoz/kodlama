@@ -1,93 +1,192 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
+
+import 'mica.dart';
+
+/// Pencerenin katmanları. Mica varken [kenar] ve [icerik] arkadaki zemini
+/// geçirir; [cekmece] ve [kat] hep opaktır.
+@immutable
+class Zemin extends ThemeExtension<Zemin> {
+  const Zemin({
+    required this.kenar,
+    required this.icerik,
+    required this.cekmece,
+    required this.kat,
+  });
+
+  /// Başlık çubuğu ve sol menü.
+  final Color kenar;
+
+  /// Sohbet ve sayfalar.
+  final Color icerik;
+
+  /// Dar ekranda açılan çekmece.
+  final Color cekmece;
+
+  /// Üstte açılanlar: pencere, menü, alttan açılan panel.
+  final Color kat;
+
+  static Zemin of(BuildContext context) =>
+      Theme.of(context).extension<Zemin>() ??
+      Tema._zemin(Theme.of(context).brightness == Brightness.dark, 0);
+
+  @override
+  Zemin copyWith() => this;
+
+  @override
+  Zemin lerp(Zemin? o, double t) => o == null
+      ? this
+      : Zemin(
+          kenar: Color.lerp(kenar, o.kenar, t)!,
+          icerik: Color.lerp(icerik, o.icerik, t)!,
+          cekmece: Color.lerp(cekmece, o.cekmece, t)!,
+          kat: Color.lerp(kat, o.kat, t)!,
+        );
+}
 
 /// Atölye'nin teması: nötr gri yüzeyler, tek bir vurgu rengi (indigo).
 /// Renk tohumundan üretilen pastel tonlar yerine elle seçilmiş renkler;
 /// bir geliştirme aracında içerik öne çıksın, arayüz geri planda kalsın.
 abstract final class Tema {
-  static const _koyu = ColorScheme(
-    brightness: Brightness.dark,
-    primary: Color(0xFF8B8CF8),
-    onPrimary: Color(0xFF0E0E12),
-    primaryContainer: Color(0xFF25254A),
-    onPrimaryContainer: Color(0xFFDCDCFF),
-    secondary: Color(0xFFA1A1AA),
-    onSecondary: Color(0xFF0E0E12),
-    secondaryContainer: Color(0xFF2A2A31),
-    onSecondaryContainer: Color(0xFFE4E4E7),
-    tertiary: Color(0xFF5EEAD4),
-    onTertiary: Color(0xFF0E0E12),
-    error: Color(0xFFF87171),
-    onError: Color(0xFF0E0E12),
-    errorContainer: Color(0xFF3A1D1F),
-    onErrorContainer: Color(0xFFFECACA),
-    surface: Color(0xFF111114),
-    onSurface: Color(0xFFE6E6E9),
-    onSurfaceVariant: Color(0xFFA1A1AA),
-    surfaceContainerLowest: Color(0xFF0B0B0D),
-    surfaceContainerLow: Color(0xFF16161A),
-    surfaceContainer: Color(0xFF1B1B20),
-    surfaceContainerHigh: Color(0xFF222228),
-    surfaceContainerHighest: Color(0xFF2A2A31),
-    outline: Color(0xFF52525B),
-    outlineVariant: Color(0xFF2B2B32),
-    inverseSurface: Color(0xFFE6E6E9),
-    onInverseSurface: Color(0xFF16161A),
-    inversePrimary: Color(0xFF4F46E5),
-    shadow: Color(0xFF000000),
-    scrim: Color(0xFF000000),
-    surfaceTint: Colors.transparent,
-  );
+  /// Zeminin saydamlığı: 0 düz zemin, 1 en saydam ([Mica]).
+  static double saydam = 0;
 
-  static const _acik = ColorScheme(
-    brightness: Brightness.light,
-    primary: Color(0xFF4F46E5),
-    onPrimary: Color(0xFFFFFFFF),
-    primaryContainer: Color(0xFFEEF0FF),
-    onPrimaryContainer: Color(0xFF26236B),
-    secondary: Color(0xFF52525B),
-    onSecondary: Color(0xFFFFFFFF),
-    secondaryContainer: Color(0xFFEDEDF0),
-    onSecondaryContainer: Color(0xFF18181B),
-    tertiary: Color(0xFF0F766E),
-    onTertiary: Color(0xFFFFFFFF),
-    error: Color(0xFFDC2626),
-    onError: Color(0xFFFFFFFF),
-    errorContainer: Color(0xFFFEF2F2),
-    onErrorContainer: Color(0xFF7F1D1D),
-    surface: Color(0xFFFFFFFF),
-    onSurface: Color(0xFF18181B),
-    onSurfaceVariant: Color(0xFF5B5B64),
-    surfaceContainerLowest: Color(0xFFFFFFFF),
-    surfaceContainerLow: Color(0xFFF7F7F8),
-    surfaceContainer: Color(0xFFF2F2F4),
-    surfaceContainerHigh: Color(0xFFECECEF),
-    surfaceContainerHighest: Color(0xFFE4E4E7),
-    outline: Color(0xFFA1A1AA),
-    outlineVariant: Color(0xFFE4E4E7),
-    inverseSurface: Color(0xFF18181B),
-    onInverseSurface: Color(0xFFF7F7F8),
-    inversePrimary: Color(0xFF8B8CF8),
-    shadow: Color(0xFF000000),
-    scrim: Color(0xFF000000),
-    surfaceTint: Colors.transparent,
-  );
+  /// Sayfaların üstünde kalan başlık çubuğunun boyu (Linux): mica çubukla
+  /// sayfada aynı resmin devamı olsun.
+  static double ustPay = 0;
 
-  static ThemeData koyu() => _kur(_koyu);
-  static ThemeData acik() => _kur(_acik);
+  static ColorScheme _renkler(bool koyu, double s) {
+    Color k(int renk, [double a = 1]) => Color(renk).withValues(alpha: a);
+    final duz = s == 0;
+    // Kartlar: saydamlık arttıkça arkadan renk alır, yazı hep okunur kalır.
+    final kart = duz ? 1.0 : (koyu ? .62 - .22 * s : .78 - .2 * s);
+    return koyu
+        ? ColorScheme(
+            brightness: Brightness.dark,
+            primary: k(0xFFA5A3FF),
+            onPrimary: k(0xFF0E0E12),
+            primaryContainer: k(0xFF35336B),
+            onPrimaryContainer: k(0xFFE4E3FF),
+            secondary: k(0xFFA1A1AA),
+            onSecondary: k(0xFF0E0E12),
+            secondaryContainer: duz ? k(0xFF2A2C35) : k(0xFFFFFFFF, .12),
+            onSecondaryContainer: k(0xFFF1F1F4),
+            tertiary: k(0xFF5EEAD4),
+            onTertiary: k(0xFF0E0E12),
+            error: k(0xFFF87171),
+            onError: k(0xFF0E0E12),
+            errorContainer: k(0xFF3A1D1F),
+            onErrorContainer: k(0xFFFECACA),
+            surface: k(0xFF15161B),
+            onSurface: k(0xFFF1F1F4),
+            onSurfaceVariant: k(0xFFB4B6C2),
+            surfaceContainerLowest: k(0xFF101116, duz ? 1 : .55),
+            surfaceContainerLow: k(0xFF22242C, kart),
+            surfaceContainer: k(0xFF282A33, kart),
+            surfaceContainerHigh: k(0xFF2F323C, duz ? 1 : kart + .15),
+            surfaceContainerHighest: k(0xFF3A3D49, duz ? 1 : kart + .15),
+            outline: k(0xFF858895),
+            outlineVariant: duz ? k(0xFF30323C) : k(0xFFFFFFFF, .10),
+            inverseSurface: k(0xFFE6E6E9),
+            onInverseSurface: k(0xFF16161A),
+            inversePrimary: k(0xFF4B45D6),
+            shadow: k(0xFF000000),
+            scrim: k(0xFF000000),
+            surfaceTint: Colors.transparent,
+          )
+        : ColorScheme(
+            brightness: Brightness.light,
+            primary: k(0xFF4B45D6),
+            onPrimary: k(0xFFFFFFFF),
+            primaryContainer: k(0xFFE2E1FF),
+            onPrimaryContainer: k(0xFF241F78),
+            secondary: k(0xFF52525B),
+            onSecondary: k(0xFFFFFFFF),
+            secondaryContainer: duz ? k(0xFFEAEBF2) : k(0xFFFFFFFF, .75),
+            onSecondaryContainer: k(0xFF17181D),
+            tertiary: k(0xFF0F766E),
+            onTertiary: k(0xFFFFFFFF),
+            error: k(0xFFDC2626),
+            onError: k(0xFFFFFFFF),
+            errorContainer: k(0xFFFEF2F2),
+            onErrorContainer: k(0xFF7F1D1D),
+            surface: k(0xFFFCFCFE),
+            onSurface: k(0xFF17181D),
+            onSurfaceVariant: k(0xFF50525E),
+            surfaceContainerLowest: k(0xFFFFFFFF, duz ? 1 : .8),
+            surfaceContainerLow: k(0xFFFFFFFF, kart),
+            surfaceContainer: k(0xFFF3F3F8, kart),
+            surfaceContainerHigh: k(0xFFEAEBF2, duz ? 1 : kart + .1),
+            surfaceContainerHighest: k(0xFFE0E1EB, duz ? 1 : kart + .1),
+            outline: k(0xFF7C7F8D),
+            outlineVariant: duz ? k(0xFFE3E4EC) : k(0xFF1A1C2C, .10),
+            inverseSurface: k(0xFF18181B),
+            onInverseSurface: k(0xFFF7F7F8),
+            inversePrimary: k(0xFFA5A3FF),
+            shadow: k(0xFF000000),
+            scrim: k(0xFF000000),
+            surfaceTint: Colors.transparent,
+          );
+  }
 
-  static ThemeData _kur(ColorScheme r) {
+  static Zemin _zemin(bool koyu, double s) => s == 0
+      ? Zemin(
+          kenar: koyu ? const Color(0xFF1B1C22) : const Color(0xFFF1F2F7),
+          icerik: koyu ? const Color(0xFF15161B) : const Color(0xFFFCFCFE),
+          cekmece: koyu ? const Color(0xFF1B1C22) : const Color(0xFFF1F2F7),
+          kat: koyu ? const Color(0xFF22242C) : const Color(0xFFFFFFFF),
+        )
+      : Zemin(
+          kenar: (koyu ? const Color(0xFF17181E) : const Color(0xFFF1F2F8))
+              .withValues(alpha: (koyu ? .82 : .84) - .78 * s),
+          icerik: (koyu ? const Color(0xFF15161B) : const Color(0xFFFDFDFF))
+              .withValues(alpha: (koyu ? .94 : .93) - .62 * s),
+          cekmece: koyu ? const Color(0xFF1E2635) : const Color(0xFFE6EDF8),
+          kat: koyu ? const Color(0xFF2B2D37) : const Color(0xFFFFFFFF),
+        );
+
+  /// Tema her bildirimde yeniden istenir; aynı nesne verilmezse ekranın
+  /// tamamı boşuna yeniden kurulurdu.
+  static final _kurulu = <(bool, double), ThemeData>{};
+  static ThemeData _al(bool koyu) {
+    final a = (koyu, saydam);
+    final t = _kurulu[a];
+    if (t != null) return t;
+    if (_kurulu.length > 8)
+      _kurulu.clear(); // saydamlık kaydırılırken birikmesin
+    return _kurulu[a] = _kur(_renkler(koyu, saydam), _zemin(koyu, saydam));
+  }
+
+  static ThemeData koyu() => _al(true);
+  static ThemeData acik() => _al(false);
+
+  static ThemeData _kur(ColorScheme r, Zemin z) {
     final yuvarlak = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(10),
     );
     return ThemeData(
       colorScheme: r,
-      scaffoldBackgroundColor: r.surface,
-      canvasColor: r.surface,
+      extensions: [z],
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: MicaGecisi(
+            PredictiveBackPageTransitionsBuilder(),
+          ),
+          TargetPlatform.linux: MicaGecisi(ZoomPageTransitionsBuilder()),
+          TargetPlatform.windows: MicaGecisi(ZoomPageTransitionsBuilder()),
+          TargetPlatform.macOS: MicaGecisi(CupertinoPageTransitionsBuilder()),
+          TargetPlatform.iOS: MicaGecisi(CupertinoPageTransitionsBuilder()),
+        },
+      ),
+      // Sayfanın içerik katmanı: mica varken arkasındaki zemini geçirir.
+      scaffoldBackgroundColor: z.icerik,
+      canvasColor: z.kat,
       splashFactory: InkSparkle.splashFactory,
       visualDensity: VisualDensity.standard,
       dividerTheme: DividerThemeData(color: r.outlineVariant, space: 1),
       appBarTheme: AppBarTheme(
-        backgroundColor: r.surface,
+        backgroundColor: Colors.transparent,
         foregroundColor: r.onSurface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
@@ -101,7 +200,7 @@ abstract final class Tema {
         ),
       ),
       drawerTheme: DrawerThemeData(
-        backgroundColor: r.surfaceContainerLow,
+        backgroundColor: z.cekmece,
         surfaceTintColor: Colors.transparent,
         shape: const RoundedRectangleBorder(),
         endShape: const RoundedRectangleBorder(),
@@ -117,18 +216,39 @@ abstract final class Tema {
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: r.surfaceContainerLow,
+        backgroundColor: z.kat,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: BorderSide(color: r.outlineVariant),
         ),
       ),
+      // Başka bir şeyin üstünde açılanlar saydam olmaz: alttaki yazı karışmasın.
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: z.kat,
+        modalBackgroundColor: z.kat,
+        surfaceTintColor: Colors.transparent,
+      ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(z.kat),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        ),
+      ),
+      datePickerTheme: DatePickerThemeData(
+        backgroundColor: z.kat,
+        surfaceTintColor: Colors.transparent,
+      ),
+      timePickerTheme: TimePickerThemeData(backgroundColor: z.kat),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: r.primary,
+        foregroundColor: r.onPrimary,
+      ),
       popupMenuTheme: PopupMenuThemeData(
-        color: r.surfaceContainerHigh,
+        color: z.kat,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
           side: BorderSide(color: r.outlineVariant),
         ),
       ),
@@ -157,7 +277,16 @@ abstract final class Tema {
         backgroundColor: r.surfaceContainer,
         side: BorderSide(color: r.outlineVariant),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        labelStyle: TextStyle(fontSize: 12.5, color: r.onSurface),
+        // Yazı tipi temadan gelmezse çip başka tiple çizilir.
+        labelStyle: Typography.material2021(platform: defaultTargetPlatform)
+            .black
+            .labelLarge
+            ?.copyWith(
+              fontSize: 12.5,
+              letterSpacing: 0,
+              fontWeight: FontWeight.w400,
+              color: r.onSurface,
+            ),
         iconTheme: IconThemeData(color: r.onSurfaceVariant, size: 16),
       ),
       inputDecorationTheme: InputDecorationTheme(

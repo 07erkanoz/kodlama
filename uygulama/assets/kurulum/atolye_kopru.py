@@ -76,10 +76,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.77.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.78.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "proje_guveni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "izleme", "araclar", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu", "dosyalar", "kota_surdur", "dis_ajan", "ajan_araclari", "kendi_model", "sikistir_api", "cihaz_adi"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "proje_guveni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "izleme", "araclar", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu", "dosyalar", "kota_surdur", "dis_ajan", "ajan_araclari", "kendi_model", "sikistir_api", "cihaz_adi", "sohbet_duzeni", "gorev_ajani", "oyun_araclari"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -4888,8 +4888,10 @@ def ekran_mcp(ev: Path, port: int, oturum: str, telefon: bool = False):
 BELGE_SITELERI = {"iyzico": "https://docs.iyzico.com/llms.txt", "paytr": "https://dev.paytr.com/sitemap.xml",
                   "shopier": "https://developer.shopier.com/llms.txt",
                   "godot": "https://docs.godotengine.org/en/stable/objects.inv",
-                  "threejs": "https://threejs.org/docs/search.json"}
-MAGAZA_ARACLARI = (*BELGE_SITELERI, "polyhaven")
+                  "threejs": "https://threejs.org/docs/search.json",
+                  "babylonjs": "https://doc.babylonjs.com/sitemap.xml",
+                  "playcanvas": "https://developer.playcanvas.com/sitemap.xml"}
+MAGAZA_ARACLARI = (*BELGE_SITELERI, "polyhaven", "ambientcg", "oyunpaketleri")
 BELGE_BOYU = 40_000
 
 
@@ -5077,6 +5079,11 @@ def belge_mcp(site: str):
                 dizin.extend(godot_dizini(ham) if site == "godot"
                              else threejs_dizini(ham, al("https://threejs.org/manual/list.json")) if site == "threejs"
                              else belge_dizini(ham.decode("utf-8", "replace")))
+                if site in ("babylonjs", "playcanvas"):  # genel sayfa ayrıntıdan önce
+                    dizin.sort(key=lambda x: x[1].count("/"))
+                if site == "playcanvas":  # metin olarak yalnız kılavuz verilir
+                    dizin[:] = [("PlayCanvas rules for AI agents", "https://developer.playcanvas.com/llms.txt"), *(
+                        x for x in dizin if re.match(r"https://[^/]+/user-manual/(?!api/)", x[1]))]
         sorgu = str(a.get("sorgu") or "")
         bulunan = _ara(sorgu, dizin, lambda x: (x[0], urllib.parse.unquote(x[1])))
         if sorgu.strip() and not bulunan and len(dizin) > 400:
@@ -5114,17 +5121,106 @@ def poly_dosyalari(tur: str, dosyalar: dict, boy: str) -> dict[str, dict]:
     return {x["url"].rsplit("/", 1)[-1]: x for x in secilen}
 
 
+def inen_ad(yol: str) -> str:
+    """Adlar sunucudan ya da arşivden gelir: indirilen klasörün dışına çıkamaz."""
+    if not yol or yol.startswith("/") or "\\" in yol or ":" in yol or "\0" in yol or ".." in yol.split("/"):
+        raise RuntimeError(_t("beklenmeyen dosya adı"))
+    return yol
+
+
+def varlik_yeri(ham, ad: str) -> tuple[Path, Path]:
+    """İndirilecek klasör ve içindeki yeni klasör; ikisi de ev klasöründe ve görünür olmalı, üzerine yazılmaz."""
+    klasor = Path(os.path.expanduser(str(ham or "")))
+    if not klasor.is_absolute():
+        raise RuntimeError(_t("klasor tam yol olmalı (projenin içinde, ör. …/assets/modeller)"))
+    klasor = Path(os.path.realpath(klasor))  # denetlenen yer neresiyse oraya yazılır
+    hedef, ev = klasor / ad, Path(os.path.realpath(Path.home()))
+    if not klasor.is_relative_to(ev) or any(p.startswith(".") for p in klasor.relative_to(ev).parts):
+        raise RuntimeError(_t("Yalnız ev klasöründeki görünür bir klasöre indirilir."))
+    if os.path.lexists(hedef):
+        raise RuntimeError(_t("{yol} zaten var.", yol=hedef))
+    return klasor, hedef
+
+
+@contextlib.contextmanager
+def varlik_klasoru(ham, ad: str, yarimlar: dict, dur):
+    """(geçici klasör, hedef, denetle): içi dolunca yerine konur; hata, süre ya da vazgeçmede geride dosya kalmaz."""
+    klasor, hedef = varlik_yeri(ham, ad)
+    son = time.monotonic() + 1800
+    klasor.mkdir(parents=True, exist_ok=True)
+    for eski in klasor.glob(".atolye-iniyor-*"):  # zorla kapatılan köprüden kalan; süren indirme bu kadar sürmez
+        with contextlib.suppress(OSError):
+            if re.fullmatch(r"\.atolye-iniyor-[a-z0-9_]{8}", eski.name) and time.time() - eski.lstat().st_mtime > 7200:
+                shutil.rmtree(eski, ignore_errors=True)  # kısayolu izlemez
+    gecici = Path(tempfile.mkdtemp(prefix=".atolye-iniyor-", dir=klasor))  # yarım kalan indirme ortada durmaz
+    yarimlar[gecici] = None
+
+    def surer():
+        if dur.is_set():
+            raise RuntimeError(_t("Durduruldu."))
+        if time.monotonic() > son:
+            raise RuntimeError(_t("Süre doldu."))
+    try:
+        yield gecici, hedef, surer
+        os.chmod(gecici, 0o755)
+        surer()
+        try:
+            _yeni_ada(gecici, hedef)  # bu arada açılmış bir klasörün yerine geçmez
+        except FileExistsError:
+            raise RuntimeError(_t("{yol} zaten var.", yol=hedef)) from None
+    except BaseException:
+        shutil.rmtree(gecici, ignore_errors=True)
+        raise
+    finally:
+        yarimlar.pop(gecici, None)
+
+
+def dosya_indir(ac, adres: str, yol: Path, yarimlar: dict, gecici: Path, surer) -> tuple[str, int]:
+    """Dosyayı indirir; (md5, boyu)."""
+    ozeti, boyu = hashlib.md5(usedforsecurity=False), 0
+    yol.parent.mkdir(parents=True, exist_ok=True)
+    with ac(adres) as r, yol.open("wb") as f:
+        yarimlar[gecici] = f
+        while parca := r.read(1 << 18):
+            surer()
+            ozeti.update(parca)
+            boyu += len(parca)
+            f.write(parca)
+    return ozeti.hexdigest(), boyu
+
+
+def arsivi_ac(arsiv: Path, yer: Path, surer, sec=lambda yol: yol, en_cok: int = 4_000_000_000) -> list[str]:
+    """Zip'i açar; [sec] her dosyanın yeni yolunu (boşsa: alma) verir. Kısayol ve klasör dışına çıkan ad açılmaz."""
+    import zipfile
+    adlar, toplam = [], 0
+    with zipfile.ZipFile(arsiv) as z:
+        for b in z.infolist():
+            if b.is_dir() or stat.S_ISLNK(b.external_attr >> 16) or not (yol := sec(inen_ad(b.filename))):
+                continue
+            hedef = yer / inen_ad(yol)
+            hedef.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(b) as r, hedef.open("xb") as f:
+                while parca := r.read(1 << 18):
+                    surer()
+                    if (toplam := toplam + len(parca)) > en_cok:
+                        raise RuntimeError(_t("Paket beklenenden büyük; indirilmedi."))
+                    f.write(parca)
+            adlar.append(yol)
+    return adlar
+
+
+def yarimlari_topla(yarimlar: dict):
+    for g, f in list(yarimlar.items()):
+        with contextlib.suppress(Exception):
+            f.close()  # Windows açık dosyayı silmez
+        shutil.rmtree(g, ignore_errors=True)
+
+
 def polyhaven_mcp():
     ac = sinirli_acici("api.polyhaven.com", "dl.polyhaven.org", "cdn.polyhaven.com")
     varliklar: dict[str, dict] = {}
     kilit = threading.Lock()
     yarimlar: dict = {}  # süren indirmeler: geçici klasör → açık dosya
-
-    def topla():
-        for g, f in list(yarimlar.items()):
-            with contextlib.suppress(Exception):
-                f.close()  # Windows açık dosyayı silmez
-            shutil.rmtree(g, ignore_errors=True)
 
     def api(yol: str) -> dict:
         with ac("https://api.polyhaven.com/" + yol) as r:
@@ -5149,58 +5245,16 @@ def polyhaven_mcp():
         boy = str(a.get("boy") or "1k")
         if not re.fullmatch(r"(1|2|4|8|16)k", boy):
             raise RuntimeError(_t("boy: 1k, 2k, 4k, 8k ya da 16k"))
-        klasor = Path(os.path.expanduser(str(a.get("klasor") or "")))
-        if not klasor.is_absolute():
-            raise RuntimeError(_t("klasor tam yol olmalı (projenin içinde, ör. …/assets/modeller)"))
-        klasor = Path(os.path.realpath(klasor))  # denetlenen yer neresiyse oraya yazılır
-        hedef, ev = klasor / k, Path(os.path.realpath(Path.home()))
-        if not klasor.is_relative_to(ev) or any(p.startswith(".") for p in klasor.relative_to(ev).parts):
-            raise RuntimeError(_t("Yalnız ev klasöründeki görünür bir klasöre indirilir."))
-        if os.path.lexists(hedef):
-            raise RuntimeError(_t("{yol} zaten var.", yol=hedef))
-        son = time.monotonic() + 1800
+        varlik_yeri(a.get("klasor"), k)  # yer uygun değilse ağa hiç çıkılmaz
         dosyalar = poly_dosyalari(POLY_TURLER[v["type"]], api("files/" + urllib.parse.quote(k, safe="")), boy)
-        for yol in dosyalar:  # adlar sunucudan gelir: klasörün dışına çıkamaz
-            if yol.startswith("/") or "\\" in yol or ":" in yol or ".." in yol.split("/"):
-                raise RuntimeError(_t("beklenmeyen dosya adı"))
-        klasor.mkdir(parents=True, exist_ok=True)
-        for eski in klasor.glob(".atolye-iniyor-*"):  # zorla kapatılan köprüden kalan; süren indirme bu kadar sürmez
-            with contextlib.suppress(OSError):
-                if time.time() - eski.stat().st_mtime > 7200:
-                    shutil.rmtree(eski, ignore_errors=True)
-        gecici = Path(tempfile.mkdtemp(prefix=".atolye-iniyor-", dir=klasor))  # yarım kalan indirme ortada durmaz
-        yarimlar[gecici] = None
-
-        def surer():
-            if dur.is_set():
-                raise RuntimeError(_t("Durduruldu."))
-            if time.monotonic() > son:
-                raise RuntimeError(_t("Süre doldu."))
-        try:
+        for yol in dosyalar:
+            inen_ad(yol)
+        with varlik_klasoru(a.get("klasor"), k, yarimlar, dur) as (gecici, hedef, surer):
             for yol, d in dosyalar.items():
                 surer()
-                (gecici / yol).parent.mkdir(parents=True, exist_ok=True)
-                ozeti, boyu = hashlib.md5(usedforsecurity=False), 0
-                with ac(d["url"]) as r, (gecici / yol).open("wb") as f:
-                    yarimlar[gecici] = f
-                    while parca := r.read(1 << 18):
-                        surer()
-                        ozeti.update(parca)
-                        boyu += len(parca)
-                        f.write(parca)
-                if ozeti.hexdigest() != d.get("md5", ozeti.hexdigest()) or boyu != d.get("size", boyu):
+                ozeti, boyu = dosya_indir(ac, d["url"], gecici / yol, yarimlar, gecici, surer)
+                if ozeti != d.get("md5", ozeti) or boyu != d.get("size", boyu):
                     raise RuntimeError(_t("{yol} bozuk indi, yeniden dene.", yol=yol))
-            os.chmod(gecici, 0o755)
-            surer()
-            try:
-                _yeni_ada(gecici, hedef)  # bu arada açılmış bir klasörün yerine geçmez
-            except FileExistsError:
-                raise RuntimeError(_t("{yol} zaten var.", yol=hedef)) from None
-        except BaseException:
-            shutil.rmtree(gecici, ignore_errors=True)
-            raise
-        finally:
-            yarimlar.pop(gecici, None)
         return "\n".join([_t("İndi: {yol} ({mb} MB)", yol=hedef,
                              mb=round(sum(d.get("size") or 0 for d in dosyalar.values()) / 1e6, 1)),
                           *dosyalar, _t("Poly Haven · CC0: ticari işte de ücretsiz, kaynak göstermek gerekmez")])
@@ -5240,7 +5294,173 @@ def polyhaven_mcp():
          "inputSchema": {"type": "object", "properties": {**kimlik, "klasor": {
              "type": "string", "description": _t("projenin içinde tam yol; varlık burada kendi klasörüne iner")},
              "boy": {"enum": ["1k", "2k", "4k", "8k", "16k"], "description": _t("doku boyu; boşsa 1k")}},
-             "required": ["kimlik", "klasor"]}}], calis, topla)
+             "required": ["kimlik", "klasor"]}}], calis, lambda: yarimlari_topla(yarimlar))
+
+
+# ambientCG: ücretsiz (CC0) kaplama, gökyüzü, çıkartma ve model arşivi. API'si anahtar istemez.
+CG_TURLER = {"doku": "material", "gokyuzu": "hdri", "cikartma": "decal", "parca": "atlas", "model": "3d-model"}
+
+
+def cg_dosyasi(indirmeler: list[dict], boy: str) -> dict:
+    """İstenen boydaki zip (JPG; modelde orta ayrıntı); o boy yoksa en yakın küçüğü."""
+    bulunan = []
+    for x in indirmeler:
+        e = re.fullmatch(r"(?:(LQ|SQ|HQ)-)?(\d+)K(?:-(JPG|PNG))?", x.get("attributes") or "")
+        if e and x.get("extension") == "zip":
+            bulunan.append((int(e[2]), e[3] != "PNG", {"SQ": 2, "LQ": 1}.get(e[1] or "", 0), x))
+    if not bulunan:
+        raise RuntimeError(_t("Bu varlığın indirilecek dosyası yok."))
+    sinir = int(boy[:-1])
+    uyan = [b for b in bulunan if b[0] <= sinir] or [b for b in bulunan if b[0] == min(y[0] for y in bulunan)]
+    return max(uyan, key=lambda b: b[:3])[3]
+
+
+def ambientcg_mcp():
+    ac = sinirli_acici("ambientcg.com", "acg-download.struffelproductions.com", "acg-media.struffelproductions.com")
+    yarimlar: dict = {}
+
+    def sor(**prm) -> list[dict]:
+        with ac("https://ambientcg.com/api/v3/assets?" + urllib.parse.urlencode(prm)) as r:
+            return json.loads(r.read(20_000_000)).get("assets") or []
+
+    def ozet(v: dict) -> str:
+        tur = next((t for t, x in CG_TURLER.items() if x == v.get("type")), v.get("type"))
+        return f"{v['id']} · {tur} · {v.get('title') or v['id']} · {', '.join((v.get('prettyTags') or v.get('tags') or [])[:8])}"
+
+    def varlik(kimlik, neler: str) -> dict:
+        k = str(kimlik or "")
+        bulunan = sor(id=k, include=neler, limit=1) if re.fullmatch(r"[A-Za-z0-9_-]{1,80}", k) else []
+        if not bulunan or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", bulunan[0].get("id") or ""):
+            raise RuntimeError(_t("Böyle bir varlık yok; önce varlik_ara ile bul."))
+        return bulunan[0]
+
+    def indir(a: dict, dur) -> str:
+        boy = str(a.get("boy") or "1k")
+        if not re.fullmatch(r"(1|2|4|8|16)k", boy):
+            raise RuntimeError(_t("boy: 1k, 2k, 4k, 8k ya da 16k"))
+        v = varlik(a.get("kimlik"), "downloads,title,tags,type")
+        varlik_yeri(a.get("klasor"), v["id"])
+        d = cg_dosyasi(v.get("downloads") or [], boy)
+        with varlik_klasoru(a.get("klasor"), v["id"], yarimlar, dur) as (gecici, hedef, surer):
+            arsiv = gecici / ".indirilen.zip"
+            _, boyu = dosya_indir(ac, d["url"], arsiv, yarimlar, gecici, surer)
+            if boyu != d.get("size", boyu):
+                raise RuntimeError(_t("{yol} bozuk indi, yeniden dene.", yol=v["id"]))
+            adlar = arsivi_ac(arsiv, gecici, surer)
+            arsiv.unlink()
+        return "\n".join([_t("İndi: {yol} ({mb} MB)", yol=hedef, mb=round(boyu / 1e6, 1)), *adlar,
+                          _t("ambientCG · CC0: ticari işte de ücretsiz, kaynak göstermek gerekmez")])
+
+    def calis(ad: str, a: dict, dur):
+        if ad == "varlik_ara":
+            if (tur := a.get("tur")) and tur not in CG_TURLER:
+                raise RuntimeError(_t("tur: {turler}", turler=", ".join(CG_TURLER)))
+            bulunan = sor(q=str(a.get("sorgu") or ""), limit=30, include="title,tags,type",
+                          **({"type": CG_TURLER[tur]} if tur else {}))
+            return "\n".join(map(ozet, bulunan)) or _t("Bulunamadı; İngilizce ve daha kısa bir sözcük dene.")
+        if ad == "varlik_indir":
+            return indir(a, dur)
+        if ad != "varlik_gor":
+            raise RuntimeError(_t("bilinmeyen araç"))
+        v = varlik(a.get("kimlik"), "title,tags,type,thumbnails")
+        with ac(v["thumbnails"]["512-JPG-FFFFFF"]) as r:
+            resim = r.read(3_000_000)
+        return [{"type": "text", "text": f"{ozet(v)}\nhttps://ambientcg.com/view?id={v['id']}"},
+                {"type": "image", "mimeType": "image/jpeg", "data": base64.b64encode(resim).decode()}]
+    kimlik = {"kimlik": {"type": "string", "description": _t("varlik_ara sonucundaki ilk sözcük")}}
+    mcp_sunucusu("ambientcg", [
+        {"name": "varlik_ara", "description": _t(
+            "ambientCG'de ücretsiz (CC0) gerçekçi kaplama (doku), gökyüzü (HDRI), çıkartma (kir, çatlak, yazı), yaprak ve "
+            "parça takımı ile taranmış model arar. Sözcükler İngilizce; birden çok sözcüğün hepsi geçmeli: wet asphalt, moss."),
+         "annotations": {"readOnlyHint": True},
+         "inputSchema": {"type": "object", "properties": {"sorgu": {"type": "string"}, "tur": {"enum": list(CG_TURLER)}},
+                         "required": ["sorgu"]}},
+        {"name": "varlik_gor", "description": _t("Bir varlığın önizleme resmini ve ayrıntılarını getirir."),
+         "annotations": {"readOnlyHint": True},
+         "inputSchema": {"type": "object", "properties": kimlik, "required": ["kimlik"]}},
+        {"name": "varlik_indir", "description": _t(
+            "Varlığı projedeki klasöre indirip açar: kaplamalar JPG haritalarıyla (renk, normal, pürüz, gölge, yükseklik), "
+            "gökyüzü EXR, model OBJ olarak. Yanındaki .tres Godot'ta hazır malzemedir. NormalGL haritası Godot, Three.js ve Blender için, NormalDX Unreal içindir."),
+         "annotations": {"readOnlyHint": False, "destructiveHint": False},
+         "inputSchema": {"type": "object", "properties": {**kimlik, "klasor": {
+             "type": "string", "description": _t("projenin içinde tam yol; varlık burada kendi klasörüne iner")},
+             "boy": {"enum": ["1k", "2k", "4k", "8k", "16k"], "description": _t("doku boyu; boşsa 1k")}},
+             "required": ["kimlik", "klasor"]}}], calis, lambda: yarimlari_topla(yarimlar))
+
+
+# Yapımcıların kendi GitHub depolarındaki paketler: kimlik → (depo, içinde ne var). KayKit CC0, Kenney MIT.
+OYUN_PAKETLERI = {
+    "karakterler": ("KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0",
+                    "Şövalye, barbar, büyücü ve haydut: iskeletli ve animasyonlu karakterler, silahları"),
+    "iskeletler": ("KayKit-Game-Assets/KayKit-Character-Pack-Skeletons-1.0",
+                   "Düşman iskeletler: iskeletli ve animasyonlu dört karakter, silahları"),
+    "zindan": ("KayKit-Game-Assets/KayKit-Dungeon-Remastered-1.0", "Zindan: 200 kadar duvar, zemin, kapı, sandık ve eşya"),
+    "sehir": ("KayKit-Game-Assets/KayKit-City-Builder-Bits-1.0", "Şehir: binalar, yollar, arabalar, sokak eşyaları"),
+    "ortacag": ("KayKit-Game-Assets/KayKit-Medieval-Hexagon-Pack-1.0",
+                "Ortaçağ: altıgen zemin, kale, ev, ağaç, dağ; 200 kadar parça"),
+    "uzay": ("KayKit-Game-Assets/KayKit-Space-Base-Bits-1.0", "Uzay üssü: modüller, iniş araçları, kayalar"),
+    "mobilya": ("KayKit-Game-Assets/KayKit-Furniture-Bits-1.0", "Mobilya: oda döşemek için eşyalar"),
+    "restoran": ("KayKit-Game-Assets/KayKit-Restaurant-Bits-1.0", "Restoran: mutfak, yiyecek ve tabaklar"),
+    "cadilar": ("KayKit-Game-Assets/KayKit-Halloween-Bits-1.0", "Cadılar Bayramı: mezarlık, balkabağı, korkuluk"),
+    "prototip": ("KayKit-Game-Assets/KayKit-Prototype-Bits-1.0", "Deneme parçaları: kutu, hedef, rampa, manken"),
+    "oyun-fps": ("KenneyNL/Starter-Kit-FPS", "Godot 4 başlangıç oyunu: birinci şahıs nişancı, kodu ve sesleriyle"),
+    "oyun-platform": ("KenneyNL/Starter-Kit-3D-Platformer", "Godot 4 başlangıç oyunu: 3B platform, kodu ve sesleriyle"),
+    "oyun-yaris": ("KenneyNL/Starter-Kit-Racing", "Godot 4 başlangıç oyunu: araba yarışı, kodu ve sesleriyle"),
+    "oyun-sehir": ("KenneyNL/Starter-Kit-City-Builder", "Godot 4 başlangıç oyunu: şehir kurma, kodu ve sesleriyle"),
+    "oyun-sahne": ("KenneyNL/Starter-Kit-Basic-Scene", "Godot 4 başlangıç sahnesi: ışığı ve görünümü ayarlı boş 3B sahne"),
+}
+
+
+def paket_yolu(yol: str) -> str:
+    """Paketteki dosyanın projedeki yeri; motorun açmayacağı biçimler (obj, fbx) ve depo dosyaları alınmaz."""
+    yol = yol.partition("/")[2]  # arşivin kök klasörü
+    yol = re.sub(r"^addons/kaykit_[^/]+/", "", yol)
+    if re.search(r"(^|/)(obj|fbx)/|(^|/)\.git|^screenshots/|\.url$", yol, re.I):
+        return ""
+    return yol
+
+
+def oyun_paketleri_mcp():
+    ac = sinirli_acici("codeload.github.com")
+    yarimlar: dict = {}
+
+    def calis(ad: str, a: dict, dur):
+        if ad == "paket_ara":
+            bulunan = _ara(str(a.get("sorgu") or ""), list(OYUN_PAKETLERI.items()),
+                           lambda x: (x[0], f"{x[1][0]} {x[1][1]} {_t(x[1][1])}"))
+            return "\n".join(f"{k} · {_t(v[1])}" for k, v in bulunan or OYUN_PAKETLERI.items())
+        if ad != "paket_indir":
+            raise RuntimeError(_t("bilinmeyen araç"))
+        k = str(a.get("kimlik") or "")
+        if k not in OYUN_PAKETLERI:
+            raise RuntimeError(_t("Böyle bir paket yok; önce paket_ara ile bul."))
+        depo = OYUN_PAKETLERI[k][0]
+        klasor_adi = depo.partition("/")[2]
+        with varlik_klasoru(a.get("klasor"), klasor_adi, yarimlar, dur) as (gecici, hedef, surer):
+            arsiv = gecici / ".indirilen.zip"
+            _, boyu = dosya_indir(ac, f"https://codeload.github.com/{depo}/zip/HEAD", arsiv, yarimlar, gecici, surer)
+            adlar = arsivi_ac(arsiv, gecici, surer, paket_yolu, 1_000_000_000)
+            if not adlar:
+                raise RuntimeError(_t("Bu varlığın indirilecek dosyası yok."))
+            arsiv.unlink()
+        gorunen = [x for x in adlar if x.endswith((".glb", ".gltf", ".tscn", ".gd", ".godot"))]
+        return "\n".join([
+            _t("İndi: {yol} ({mb} MB)", yol=hedef, mb=round(boyu / 1e6, 1)), *gorunen[:400],
+            _t("Kenney · MIT: ticari işte de ücretsiz; LICENSE dosyasını sakla") if depo.startswith("KenneyNL/")
+            else _t("KayKit (Kay Lousberg) · CC0: ticari işte de ücretsiz, kaynak göstermek gerekmez")])
+    mcp_sunucusu("oyunpaketleri", [
+        {"name": "paket_ara", "description": _t(
+            "Ücretsiz, birbirine uyumlu 3B oyun paketleri: KayKit'in animasyonlu karakterleri ve mekânları (glTF), Kenney'nin "
+            "çalışan Godot başlangıç oyunları. Boş sorgu hepsini verir. Çizgi film tarzı, az üçgenli."),
+         "annotations": {"readOnlyHint": True},
+         "inputSchema": {"type": "object", "properties": {"sorgu": {"type": "string"}}}},
+        {"name": "paket_indir", "description": _t(
+            "Paketi projedeki klasöre indirip açar ve dosyalarını listeler. Karakterlerin animasyonları GLB dosyasının içindedir."),
+         "annotations": {"readOnlyHint": False, "destructiveHint": False},
+         "inputSchema": {"type": "object", "properties": {
+             "kimlik": {"type": "string", "description": _t("paket_ara sonucundaki ilk sözcük")},
+             "klasor": {"type": "string", "description": _t("projenin içinde tam yol; varlık burada kendi klasörüne iner")}},
+             "required": ["kimlik", "klasor"]}}], calis, lambda: yarimlari_topla(yarimlar))
 
 
 def _sonuc(kod, out, err, ok_mesaj=""):
@@ -6095,11 +6315,12 @@ async def codex_mcp_listesi() -> list[dict]:
 def _mcp_dosyasi(dosya: Path, oku=json.loads) -> dict:
     """Bir ajanın ayar dosyası; yoksa boş. Okunamayan ayar "araç yok" sayılmaz."""
     try:
-        d = oku(dosya.read_text(encoding="utf-8"))
+        metin = dosya.read_text(encoding="utf-8-sig")
+        d = oku(metin) if metin.strip() else {}  # Antigravity ilk açılışta dosyayı boş oluşturuyor
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as e:
-        raise RuntimeError(f"{dosya.name}: {e}")
+        raise RuntimeError(f"{dosya.name}: {_t('okunamadı')} ({e})")
     if not isinstance(d, dict):
         raise RuntimeError(f"{dosya.name}: {_t('okunamadı')}")
     return d
@@ -11466,6 +11687,7 @@ class Oturum:
         self.guncelleme: float = veri.get("guncelleme", self.olusturma)
         # Ajanın son yanıtının başı: oturum listesinde "ne yapıldı" özeti olarak görünür.
         self.son_metin: str = veri.get("son_metin") or ""
+        self.sabit: float = veri.get("sabit") or 0  # listede üste sabitlendiği an (0: sabit değil)
         self.durum = "bos"  # bos | calisiyor
         self._tur_hazir: tuple | None = None  # tur_hazirla'nın taraması
         self._bitiyor: asyncio.Event | None = None  # tur kapanırken (bkz. tur_bitir)
@@ -11511,6 +11733,7 @@ class Oturum:
             **({"onceki_sid": self.onceki_sid} if self.onceki_sid else {}),
             **{k: v for k in ("kota", "kota_bekle", "kota_oncesi", "ajan_gecmisi", "ajan_sidleri") if (v := getattr(self, k))},
             **({"gecis": self.gecis} if self.gecis is not None else {}),
+            **({"sabit": self.sabit} if self.sabit else {}),
         }
 
     def ajan_o_zaman(self, zaman: float | None) -> str:
@@ -25005,6 +25228,7 @@ class Kopru:
         ("rsvg-convert", "librsvg", "librsvg", "Görsel ve medya", "SVG'yi PNG'ye çevirme"),
         ("pdftoppm", "Poppler", "poppler", "Görsel ve medya", "PDF'den resim ve metin"),
         ("ffmpeg", "FFmpeg", "ffmpeg", "Görsel ve medya", "Ses ve video işleme"),
+        ("blender", "Blender", None, "Görsel ve medya", "3B model yapma ve düzenleme; ajan penceresiz çalıştırır"),
         ("sqlite3", "SQLite", "sqlite", "Veritabanı", "Dosya tabanlı veritabanı"),
         ("psql", "PostgreSQL", "postgresql", "Veritabanı", "PostgreSQL sunucu ve istemci"),
         ("mariadb", "MariaDB", "mariadb", "Veritabanı", "MySQL uyumlu veritabanı"),
@@ -25020,6 +25244,7 @@ class Kopru:
         "Kotlin": {"pacman": "kotlin", "apt": "kotlin", "dnf": None},
         "Dart": {"pacman": "dart", "apt": None, "dnf": None},
         "Flutter": {},
+        "Blender": {"pacman": "blender", "apt": "blender", "dnf": "blender"},
         "Rust": {"pacman": "rust", "apt": "rustc cargo", "dnf": "rust cargo"},
         "Go": {"pacman": "go", "apt": "golang-go", "dnf": "golang"},
         "PHP": {"pacman": "php", "apt": "php-cli", "dnf": "php-cli"},
@@ -25131,6 +25356,12 @@ class Kopru:
         except (OSError, ValueError):
             return {}
 
+    def gorev_ajani(self, oturumun: str) -> str:
+        """İş verilirken ajan söylenmediyse: kullanıcının Ayarlar'da seçtiği, seçilmemişse ya da burada
+        kullanılamıyorsa işi veren oturumun ajanı."""
+        ad = (self.gorev_varsayilanlari().get("*") or {}).get("ajan")
+        return ad if ad in SURUCULER and giris_var(ad) and (ad in ("gemini", "kendi") or shutil.which(ad)) else oturumun
+
     _surumler: dict = {}  # yol → ((gerçek yol, mtime), sürüm)
 
     async def _ajan_surumu(self, yol: str) -> str | None:
@@ -25165,7 +25396,9 @@ class Kopru:
         for ad, yol, surum in zip(adlar, yollar, surumler):
             sorun = self.giris_sorunlari.get(ad)
             out.append({"ad": ad, "kurulu": bool(yol), "surum": surum,
-                        "yeni_surum": yeni_surum(ad, surum, son, yerel=True), "giris": giris_var(ad),
+                        "yeni_surum": (y := yeni_surum(ad, surum, son, yerel=True)), "giris": giris_var(ad),
+                        # Son sürüm gerçekten sorulabildi mi (ağ yokken "güncel" denmez)
+                        "guncel": bool(y is None and surum_sayilari(surum) and son.get(ad) and not (TERMUX and ad == "codex")),
                         "hesap": giris_hesabi(ad), "giris_sorunu": sorun[0] if sorun else None})
         out.append({"ad": "gemini", "kurulu": True, "surum": None, "yeni_surum": None, "giris": giris_var("gemini"),
                     "hesap": giris_hesabi("gemini"), "giris_sorunu": None, "api": True})
@@ -25727,6 +25960,18 @@ class Kopru:
             await self.inceleme_ilet(self._oturum(m), notlar=bool(m.get("notlar")),
                                      rapor=str(m.get("rapor") or "") or None)
             return {}
+        if op == "oturum_duzenle":  # {baslik}: yeni ad, {sabit}: listede üste sabitle ya da bırak
+            o = self._oturum(m)
+            if "baslik" in m:
+                ad = " ".join(str(m["baslik"] or "").split())
+                if not ad:
+                    raise ValueError(_t("sohbetin adı boş olamaz"))
+                o.baslik = kisa(ad, 80)
+            if "sabit" in m:
+                o.sabit = (o.sabit or simdi()) if m["sabit"] else 0
+            self.oturumlari_kaydet()
+            self.yayinla({"ev": "oturum", "oturum": o.id, "ozet": o.ozet()})
+            return {"oturum": o.ozet()}
         if op == "oturum_sil":
             o = self.oturumlar.pop(m.get("oturum"), None)
             if o:
@@ -26565,7 +26810,7 @@ class Kopru:
             if o.durum == "calisiyor":
                 raise RuntimeError(_t("ajan çalışıyor; tur bitince çatalla"))
             v = {k: x for k, x in o.veri().items() if k not in (
-                "inceleyen", "raporlar", "son_cevap", "ajan_sidleri", "kota", "kota_bekle", "kota_oncesi")}
+                "inceleyen", "raporlar", "son_cevap", "ajan_sidleri", "kota", "kota_bekle", "kota_oncesi", "sabit")}
             yeni = ClaudeOturum(self, {**v, "id": uuid.uuid4().hex[:12], "baslik": kisa(_t("Çatal · ") + o.baslik, 60),
                                        "olusturma": simdi(), "guncelleme": simdi()})
             yeni._catal = True
@@ -26591,11 +26836,12 @@ class Kopru:
         if op == "gorev_varsayilanlari":
             return {"varsayilanlar": self.gorev_varsayilanlari()}
         if op == "gorev_varsayilani":
-            ajan = m.get("ajan") or ""
-            if ajan not in SURUCULER:
+            ajan = m.get("ajan") or ""  # "*": iş verilince kullanılacak ajanın kendisi
+            if ajan not in SURUCULER and (ajan != "*" or (m.get("secim") or "claude") not in SURUCULER):
                 raise ValueError(_t("bilinmeyen ajan"))
             d = self.gorev_varsayilanlari()
-            yeni = {k: (m.get(k) or "").strip() or None for k in ("model", "effort")}
+            yeni = ({"ajan": (m.get("secim") or "").strip() or None} if ajan == "*" else
+                    {k: (m.get(k) or "").strip() or None for k in ("model", "effort")})
             if any(yeni.values()):
                 d[ajan] = yeni
             else:
@@ -28253,6 +28499,8 @@ class Kopru:
         op, ana, oid = m.get("op"), self.oturumlar.get(m.get("ana") or ""), str(m.get("oturum") or "")
         if not ana:
             raise ValueError(_t("ana oturum bulunamadı"))
+        if op == "yan_ac" and not m.get("ajan"):
+            m = {**m, "ajan": self.gorev_ajani(ana.ajan)}
         if op in ("yan_ac", "yan_modeller"):
             makine = self.komsu.hangi(str(m.get("makine") or ""))
         else:
@@ -30089,7 +30337,8 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
              "effort": {"type": "string", "description": _t("Yalnız kullanıcı istediyse düşünme gücü (ör. low, "
                                                          "medium, high). Boşsa görev varsayılanı.")},
              "ajan": {"type": "string", "enum": list(AJAN_ADLARI),
-                      "description": (_t("Varsayılan: bu oturumun ajanı. agy: Antigravity (Gemini). opencode: OpenCode "
+                      "description": (_t("Yalnız kullanıcı belirli bir ajan istediyse; boşsa kullanıcının seçtiği, o da yoksa bu oturumun "
+                                      "ajanı. agy: Antigravity (Gemini). opencode: OpenCode "
                                       "(ücretsiz ve başka sağlayıcıların modelleri). Kurulu olmayan ajan seçilirse "
                                       "yan oturum hata verir."))},
              "proje": {"type": "string", "description": _t("~/projeler altındaki klasör (varsayılan: bu oturumun klasörü).")},
@@ -30395,6 +30644,32 @@ EN = {
     "Yalnız ev klasöründeki görünür bir klasöre indirilir.": "Downloads only go to a visible folder inside the home folder.",
     "{yol} zaten var.": "{yol} already exists.",
     "İndi: {yol} ({mb} MB)": "Downloaded: {yol} ({mb} MB)",
+    "ambientCG · CC0: ticari işte de ücretsiz, kaynak göstermek gerekmez": "ambientCG · CC0: free for commercial work too, no credit needed",
+    "ambientCG'de ücretsiz (CC0) gerçekçi kaplama (doku), gökyüzü (HDRI), çıkartma (kir, çatlak, yazı), yaprak ve parça takımı ile taranmış model arar. Sözcükler İngilizce; birden çok sözcüğün hepsi geçmeli: wet asphalt, moss.": "Searches ambientCG for free (CC0) realistic materials (doku), skies (gokyuzu, HDRI), decals (cikartma: dirt, cracks, markings), leaf and part sets (parca) and scanned models (model). Use English words; all words must match: wet asphalt, moss.",
+    "Varlığı projedeki klasöre indirip açar: kaplamalar JPG haritalarıyla (renk, normal, pürüz, gölge, yükseklik), gökyüzü EXR, model OBJ olarak. Yanındaki .tres Godot'ta hazır malzemedir. NormalGL haritası Godot, Three.js ve Blender için, NormalDX Unreal içindir.": "Downloads an asset into a project folder and unpacks it: materials as JPG maps (color, normal, roughness, occlusion, height), skies as EXR, models as OBJ. The .tres next to them is a ready Godot material. Use the NormalGL map for Godot, Three.js and Blender, NormalDX for Unreal.",
+    "Böyle bir paket yok; önce paket_ara ile bul.": "No such pack; find one with paket_ara first.",
+    "Ücretsiz, birbirine uyumlu 3B oyun paketleri: KayKit'in animasyonlu karakterleri ve mekânları (glTF), Kenney'nin çalışan Godot başlangıç oyunları. Boş sorgu hepsini verir. Çizgi film tarzı, az üçgenli.": "Free, matching 3D game packs: KayKit's animated characters and environments (glTF), and Kenney's working Godot starter games. An empty query lists them all. Stylized, low poly.",
+    "Paketi projedeki klasöre indirip açar ve dosyalarını listeler. Karakterlerin animasyonları GLB dosyasının içindedir.": "Downloads a pack into a project folder, unpacks it and lists its files. Character animations are inside the GLB files.",
+    "Kenney · MIT: ticari işte de ücretsiz; LICENSE dosyasını sakla": "Kenney · MIT: free for commercial work too; keep the LICENSE file",
+    "KayKit (Kay Lousberg) · CC0: ticari işte de ücretsiz, kaynak göstermek gerekmez": "KayKit (Kay Lousberg) · CC0: free for commercial work too, no credit needed",
+    "Paket beklenenden büyük; indirilmedi.": "The pack is larger than expected; not downloaded.",
+    "paket_ara sonucundaki ilk sözcük": "the first word of a paket_ara result",
+    "3B model yapma ve düzenleme; ajan penceresiz çalıştırır": "Makes and edits 3D models; agents run it without a window",
+    "Şövalye, barbar, büyücü ve haydut: iskeletli ve animasyonlu karakterler, silahları": "Knight, barbarian, mage and rogue: rigged, animated characters with their weapons",
+    "Düşman iskeletler: iskeletli ve animasyonlu dört karakter, silahları": "Enemy skeletons: four rigged, animated characters with their weapons",
+    "Zindan: 200 kadar duvar, zemin, kapı, sandık ve eşya": "Dungeon: about 200 walls, floors, doors, chests and props",
+    "Şehir: binalar, yollar, arabalar, sokak eşyaları": "City: buildings, roads, cars, street props",
+    "Ortaçağ: altıgen zemin, kale, ev, ağaç, dağ; 200 kadar parça": "Medieval: hex tiles, castle, houses, trees, mountains; about 200 parts",
+    "Uzay üssü: modüller, iniş araçları, kayalar": "Space base: modules, landers, rocks",
+    "Mobilya: oda döşemek için eşyalar": "Furniture: props for decorating rooms",
+    "Restoran: mutfak, yiyecek ve tabaklar": "Restaurant: kitchen, food and dishes",
+    "Cadılar Bayramı: mezarlık, balkabağı, korkuluk": "Halloween: graveyard, pumpkins, scarecrow",
+    "Deneme parçaları: kutu, hedef, rampa, manken": "Prototype parts: boxes, targets, ramps, dummy",
+    "Godot 4 başlangıç oyunu: birinci şahıs nişancı, kodu ve sesleriyle": "Godot 4 starter game: first-person shooter, with code and sounds",
+    "Godot 4 başlangıç oyunu: 3B platform, kodu ve sesleriyle": "Godot 4 starter game: 3D platformer, with code and sounds",
+    "Godot 4 başlangıç oyunu: araba yarışı, kodu ve sesleriyle": "Godot 4 starter game: car racing, with code and sounds",
+    "Godot 4 başlangıç oyunu: şehir kurma, kodu ve sesleriyle": "Godot 4 starter game: city builder, with code and sounds",
+    "Godot 4 başlangıç sahnesi: ışığı ve görünümü ayarlı boş 3B sahne": "Godot 4 starter scene: an empty 3D scene with lighting and look set up",
     "Poly Haven · CC0: ticari işte de ücretsiz, kaynak göstermek gerekmez": "Poly Haven · CC0: free for commercial work too, no credit needed",
     "Poly Haven'da ücretsiz (CC0) 3B model, doku ve gökyüzü (HDRI) arar. Sözcükler İngilizce: wooden chair, brick, sunset.": "Searches Poly Haven for free (CC0) 3D models, textures and skies (HDRI): wooden chair, brick, sunset. tur: gokyuzu = sky, doku = texture, model.",
     "Bir varlığın önizleme resmini ve ayrıntılarını getirir.": "Gets an asset's preview picture and details.",
@@ -31787,6 +32062,7 @@ EN = {
     "Deneme bildirimi: bildirimler çalışıyor.": "Test notification: notifications are working.",
     "bildirim gönderilemedi (sunucu ya da konu ayarını kontrol et)":
         "couldn't send the notification (check the server or topic setting)",
+    "sohbetin adı boş olamaz": "the chat name can't be empty",
     "yalnız konuşması başlamış Claude oturumları çatallanabilir":
         "only Claude sessions whose conversation has started can be forked",
     "ajan çalışıyor; tur bitince çatalla": "the agent is working; fork when the turn ends",
@@ -32036,9 +32312,11 @@ EN = {
         "gemini-4-neon, opencode/deepseek-v4.1-flash-free). If empty, the user's task default.",
     "Yalnız kullanıcı istediyse düşünme gücü (ör. low, medium, high). Boşsa görev varsayılanı.":
         "Thinking effort, only if the user asked (e.g. low, medium, high). If empty, the task default.",
-    "Varsayılan: bu oturumun ajanı. agy: Antigravity (Gemini). opencode: OpenCode (ücretsiz ve başka "
+    "Yalnız kullanıcı belirli bir ajan istediyse; boşsa kullanıcının seçtiği, o da yoksa bu oturumun ajanı. "
+    "agy: Antigravity (Gemini). opencode: OpenCode (ücretsiz ve başka "
     "sağlayıcıların modelleri). Kurulu olmayan ajan seçilirse yan oturum hata verir.":
-        "Default: this session's agent. agy: Antigravity (Gemini). opencode: OpenCode (free models and "
+        "Only if the user asked for a specific agent; if empty, the agent the user chose is used, or this session's "
+        "agent if there is none. agy: Antigravity (Gemini). opencode: OpenCode (free models and "
         "models from other providers). If an agent that isn't installed is chosen, the side session "
         "fails.",
     "~/projeler altındaki klasör (varsayılan: bu oturumun klasörü).":
@@ -32416,7 +32694,8 @@ def main():
         kabuk_mcp(sys.argv[2], Path(sys.argv[3]) if len(sys.argv) == 4 else EV)
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--belge-mcp":
-        polyhaven_mcp() if sys.argv[2] == "polyhaven" else belge_mcp(sys.argv[2])
+        {"polyhaven": polyhaven_mcp, "ambientcg": ambientcg_mcp, "oyunpaketleri": oyun_paketleri_mcp}.get(
+            sys.argv[2], lambda: belge_mcp(sys.argv[2]))()
         return
     if len(sys.argv) == 4 and sys.argv[1] == "--uzak-mcp":
         uzak_mcp(Path(sys.argv[2]), sys.argv[3])

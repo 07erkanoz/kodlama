@@ -17,7 +17,8 @@ enum AracUcreti { ucretsiz, plan, komisyon, ucretli }
 /// Excalidraw) bilinen hâliyle. Emin olunmayan burada yoktur, etiketsizdir.
 const _ucretler = {
   AracUcreti.ucretsiz:
-      'polyhaven godot threejs dart excalidraw deepwiki mslearn firebase',
+      'polyhaven ambientcg oyunpaketleri godot threejs babylonjs playcanvas '
+      'dart excalidraw deepwiki mslearn firebase',
   AracUcreti.plan:
       'elevenlabs huggingface figma framer webflow miro notion linear todoist '
       'clickup airtable monday sentry expo posthog mixpanel grafana supabase '
@@ -74,6 +75,14 @@ class HazirArac {
       u?.toLowerCase().replaceFirst(RegExp(r'/+$'), '');
   final String? _harf;
   AracUcreti? get ucret => _ucreti[ad];
+
+  /// 0.78.0 ile gelen köprü araçları: 'oyun_araclari' yeteneğini ister.
+  bool get yeniKopru => const {
+    'ambientcg',
+    'oyunpaketleri',
+    'babylonjs',
+    'playcanvas',
+  }.contains(belge);
 
   /// Parasız başlanabilir mi ("Ücretsiz" süzgeci).
   bool get bedava => ucret == AracUcreti.ucretsiz || ucret == AracUcreti.plan;
@@ -133,6 +142,22 @@ List<HazirArac> get hazirAraclar => [
     belge: 'polyhaven',
   ),
   HazirArac(
+    'ambientcg',
+    'ambientCG',
+    tx('Ücretsiz gerçekçi kaplama, gökyüzü ve çıkartma; projene indirir'),
+    0xFF8A4B1F,
+    tur: 'oyun',
+    belge: 'ambientcg',
+  ),
+  HazirArac(
+    'oyunpaketleri',
+    'KayKit + Kenney',
+    tx('Animasyonlu karakter, mekân ve Godot başlangıç oyunları'),
+    0xFF5B3FA8,
+    tur: 'oyun',
+    belge: 'oyunpaketleri',
+  ),
+  HazirArac(
     'godot',
     'Godot',
     tx('Oyun motorunun güncel belgelerini okur'),
@@ -148,6 +173,22 @@ List<HazirArac> get hazirAraclar => [
     tur: 'oyun',
     belge: 'threejs',
     harf: '3',
+  ),
+  HazirArac(
+    'babylonjs',
+    'Babylon.js',
+    tx('Web oyunu motorunun güncel belgelerini okur'),
+    0xFFA0432E,
+    tur: 'oyun',
+    belge: 'babylonjs',
+  ),
+  HazirArac(
+    'playcanvas',
+    'PlayCanvas',
+    tx('Web oyunu motorunun güncel belgelerini okur'),
+    0xFF35506B,
+    tur: 'oyun',
+    belge: 'playcanvas',
   ),
   HazirArac(
     'tripo',

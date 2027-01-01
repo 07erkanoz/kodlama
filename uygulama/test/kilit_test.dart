@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:atolye/arayuz/ayar_parcalari.dart';
 import 'package:atolye/ekran/ayarlar_ekrani.dart';
 import 'package:atolye/model/calisma.dart';
 import 'package:atolye/servis/kopru_istemci.dart';
@@ -162,7 +163,7 @@ void main() {
       );
       await t.pump(const Duration(milliseconds: 100));
       expect(find.text('Açık · parmak izi, yüz ya da PIN'), findsOneWidget);
-      await t.tap(find.text('Kilit ve parmak izi'));
+      await t.tap(find.text('Kilit'));
       await t.pump();
       await t.pump(const Duration(seconds: 1));
 
@@ -199,14 +200,37 @@ void main() {
       final c = SahteCalisma(a)..kopruYetenekleri = {'cihaz_anahtari'};
       await t.pumpWidget(
         MaterialApp(
-          home: AyarlarEkrani(calisma: c, kategori: 'baglanti'),
+          home: AyarlarEkrani(calisma: c, kategori: 'cihazlar'),
         ),
       );
       await t.pump(const Duration(milliseconds: 100));
-      expect(find.text('Bağlı cihazlar'), findsOneWidget);
-      expect(find.text('Galaxy Z Fold8 Ultra'), findsOneWidget);
-      expect(find.text('Yeniden izin ver'), findsOneWidget);
-      expect(find.text('Kaldır'), findsOneWidget, reason: 'bu cihazda yok');
+      expect(find.text('Cihazların'), findsOneWidget);
+      expect(
+        find.text('Galaxy Z Fold8 Ultra'),
+        findsNothing,
+        reason: 'bu cihaz zaten ilk satırda',
+      );
+      Future<void> menu(String ad, String is_) async {
+        final satir = find.ancestor(
+          of: find.text(ad),
+          matching: find.byType(AyarSatiri),
+        );
+        await t.tap(
+          find.descendant(
+            of: satir,
+            matching: find.byIcon(Icons.more_vert_rounded),
+          ),
+        );
+        await t.pump();
+        await t.pump(const Duration(seconds: 1));
+        expect(find.text(is_), findsOneWidget);
+        await t.tapAt(const Offset(5, 2900));
+        await t.pump();
+        await t.pump(const Duration(seconds: 1));
+      }
+
+      await menu('Eski telefon', 'Kaldır');
+      await menu('Kayıp telefon', 'Yeniden izin ver');
       await t.pumpWidget(const SizedBox());
       Kilit.ornek = null;
     },

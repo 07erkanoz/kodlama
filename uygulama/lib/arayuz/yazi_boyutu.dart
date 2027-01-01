@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../dil/dil.dart';
 import '../model/calisma.dart';
+import 'ayar_parcalari.dart';
 
 /// Sistemin yazı ölçeğini [carpan] ile çarpar.
 class _Olcek extends TextScaler {
@@ -48,10 +49,18 @@ const enKucukYazi = .8, enBuyukYazi = 2.0;
 
 /// Sohbet yazısının boyutu: − kaydırıcı +, yüzde ve (istenirse) örnek.
 class YaziBoyutuAyari extends StatelessWidget {
-  const YaziBoyutuAyari({super.key, required this.calisma, this.ornek = true});
+  const YaziBoyutuAyari({
+    super.key,
+    required this.calisma,
+    this.ornek = true,
+    this.satir = false,
+  });
 
   final Calisma calisma;
   final bool ornek;
+
+  /// Ayarlar kartının bir satırı: ad, yüzde ve kaydırıcı.
+  final bool satir;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -62,6 +71,16 @@ class YaziBoyutuAyari extends StatelessWidget {
       void sec(double v) => calisma.sohbetYazisiDegistir(
         ((v * 10).round() / 10).clamp(enKucukYazi, enBuyukYazi),
       );
+      if (satir) {
+        return AyarKaydirici(
+          ad: tx('Sohbet yazı boyutu'),
+          yuzde: (oran * 100).round(),
+          enAz: (enKucukYazi * 100).round(),
+          enCok: (enBuyukYazi * 100).round(),
+          adim: 10,
+          degisti: (v) => sec(v / 100),
+        );
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,

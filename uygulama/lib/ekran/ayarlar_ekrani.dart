@@ -5,15 +5,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../arayuz/huawei_karti.dart';
-import '../arayuz/yazi_boyutu.dart';
+import '../arayuz/ayar_parcalari.dart';
+import '../arayuz/tema.dart';
+import '../arayuz/yerlesim.dart' show IcerikYuzeyi;
+import '../model/arac_magazasi.dart' show hazirAraclar;
+import 'ayar_cihazlar.dart';
+import 'ayar_gorunum.dart';
 import '../arayuz/ajan_ayarlari.dart';
 import '../arayuz/inceleme_kartlari.dart' show ajanaYonelme;
-import '../arayuz/tam_ekran.dart';
 import '../arayuz/mesaj_kutusu.dart' show bicim;
-import '../arayuz/cihaz_adi.dart';
 import '../arayuz/ortak.dart';
 import '../arayuz/pencere.dart';
-import '../arayuz/sahne/sahne_secimi.dart';
 import '../arayuz/ssh_hatasi.dart';
 import '../arayuz/yanki/yanki_paneli.dart';
 import '../model/calisma.dart';
@@ -66,21 +68,42 @@ class AyarlarEkrani extends StatefulWidget {
   State<AyarlarEkrani> createState() => _AyarlarEkraniState();
 }
 
-/// Ayarların hangi makineyi düzenlediği üstteki düğmelerle seçilir; sohbetlerin
-/// makinesi değişmez. Seçim ayarlardan çıkana dek bütün sayfalarda geçerlidir.
-class _AyarlarEkraniState extends State<AyarlarEkrani> {
+/// Dar ekranda liste, dokununca sayfa; geniş ekranda liste solda, sayfa sağda.
+/// Telefon katlanıp açılınca açık sayfa kaybolmaz.
+///
+/// Ayarların hangi makineyi düzenlediği listenin başındaki karttan seçilir;
+/// sohbetlerin makinesi değişmez. Seçim ayarlardan çıkana dek geçerlidir.
+class _AyarlarEkraniState extends State<AyarlarEkrani>
+    with SingleTickerProviderStateMixin {
   Calisma get ana => widget.calisma.ana;
 
   /// Ayarların ilk açılan sayfası mı (kapanınca öteki makinelere açılan
   /// bağlantılar bırakılır).
   late final bool _ilk;
 
+  /// Açık sayfa; null: dar ekranda liste, geniş ekranda Görünüm.
+  late String? _sayfa = ayarKimligi(widget.kategori);
+
   /// Uygulamanın kendi ayarları: makineyle ilgisi yok.
-  bool get _makinesiz =>
-      const ['gorunum', 'ses', 'kilit'].contains(widget.kategori) ||
-      ana.makineListesi.length < 2;
+  static bool _makinesiz(String? k) =>
+      const ['gorunum', 'ses', 'kilit'].contains(k);
+
+  late final _gecis = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 200),
+    value: 1,
+  );
 
   static final _acik = Expando<int>();
+
+  // Dar ve geniş düzen arasında geçince liste ve sayfa durumunu korusun;
+  // başka sayfa ya da makine seçilince yenisi kurulsun.
+  final _listeKap = GlobalKey();
+  GlobalKey<_AyarSayfasiState> _listeKey = GlobalKey();
+  GlobalKey _sayfaKey = GlobalKey();
+  Object? _listeninki, _sayfaninki;
+
+  late final _belirme = _gecis.drive(CurveTween(curve: Curves.easeOut));
 
   @override
   void initState() {
@@ -92,6 +115,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
 
   @override
   void dispose() {
+    _gecis.dispose();
     final a = ana;
     _acik[a] = (_acik[a] ?? 1) - 1;
     // Çerçeve bitsin: alttaki sayfalar dinlemeyi bırakmadan bağlantı kapanmasın.
@@ -99,74 +123,287 @@ class _AyarlarEkraniState extends State<AyarlarEkrani> {
     super.dispose();
   }
 
+  Calisma _calismasi(String? kategori) =>
+      _makinesiz(kategori) || ana.makineListesi.length < 2
+      ? ana
+      : ana.hedefCalismasi(ana.ayarHedefi);
+
+  void _ac(String? kimlik) {
+    final c = _calismasi(kimlik);
+    // Ara sayfa açılmaz: mağaza ve uygulamalar tek dokunuşta.
+    final Widget? ekran = switch (kimlik) {
+      'magaza' when c.yetenek('araclar') => AraclarEkrani(calisma: c),
+      // Telefonda başka makine seçiliyken iki liste var (telefon, makine).
+      'uygulamalar'
+          when c.yetenek('dis_istemci') &&
+              (c.profil == null || !Termux.destekleniyor) =>
+        UygulamalarEkrani(calisma: c),
+      _ => null,
+    };
+    if (ekran != null) {
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => ekran));
+      return;
+    }
+    if (kimlik == _sayfa) return;
+    final onceki = _sayfa;
+    setState(() => _sayfa = kimlik);
+    _gecis.forward(from: 0);
+    // Listedeki özet, bırakılan sayfada ne değiştiyse onu göstersin.
+    if (onceki != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _listeKey.currentState?._yukle(onceki),
+      );
+    }
+  }
+
+  void _geri(bool genis) => !genis && widget.kategori == null && _sayfa != null
+      ? _ac(null)
+      : Navigator.of(context).maybePop();
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: ana,
-    builder: (context, _) {
-      final c = _makinesiz ? ana : ana.hedefCalismasi(ana.ayarHedefi);
-      return _AyarSayfasi(
-        key: ObjectKey(c),
-        calisma: c,
-        kategori: widget.kategori,
-        sunucuDene: widget.sunucuDene,
-        secici: _makinesiz ? null : _MakineSecici(ana: ana),
-      );
-    },
+    builder: (context, _) => LayoutBuilder(
+      builder: (context, k) {
+        final z = Zemin.of(context);
+        final genis = k.maxWidth >= 760;
+        final sayfa = _sayfa ?? (genis ? 'gorunum' : null);
+        final cokMakine = ana.makineListesi.length > 1;
+        final lc = _calismasi(null);
+        if (!identical(lc, _listeninki)) {
+          _listeninki = lc;
+          _listeKey = GlobalKey();
+        }
+        final liste = KeyedSubtree(
+          key: _listeKap,
+          child: _AyarSayfasi(
+            key: _listeKey,
+            calisma: lc,
+            genis: genis,
+            secili: genis ? sayfa : null,
+            ac: _ac,
+            geri: () => _geri(genis),
+            secici: cokMakine ? _MakineSecici(ana: ana) : null,
+          ),
+        );
+        Widget? govde;
+        if (sayfa != null) {
+          final c = _calismasi(sayfa);
+          if (_sayfaninki != (c, sayfa)) {
+            _sayfaninki = (c, sayfa);
+            _sayfaKey = GlobalKey();
+          }
+          govde = _AyarSayfasi(
+            key: _sayfaKey,
+            calisma: c,
+            kategori: sayfa,
+            genis: genis,
+            ac: _ac,
+            geri: () => _geri(genis),
+            sunucuDene: sayfa == 'sunucular' ? widget.sunucuDene : null,
+            // Geniş ekranda seçim hep solda görünür.
+            secici: cokMakine && !genis && !_makinesiz(sayfa)
+                ? _MakineSecici(ana: ana, kucuk: true)
+                : null,
+          );
+        } else {
+          _sayfaninki = null;
+        }
+        Widget belir(Widget w) => FadeTransition(opacity: _belirme, child: w);
+        return PopScope(
+          canPop: genis || widget.kategori != null || _sayfa == null,
+          onPopInvokedWithResult: (gitti, _) {
+            if (!gitti) _ac(null);
+          },
+          child: genis
+              ? Scaffold(
+                  backgroundColor: Colors.transparent,
+                  body: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: k.maxWidth < 1000 ? 300 : 330,
+                        child: Material(
+                          color: z.kenar,
+                          child: SafeArea(right: false, child: liste),
+                        ),
+                      ),
+                      Expanded(
+                        child: IcerikYuzeyi(
+                          child: Material(
+                            color: z.icerik,
+                            // Kendiliğinden gelen sayfaya dokunulduysa artık
+                            // açılan sayfadır: katlanınca da o kalır.
+                            child: Listener(
+                              onPointerDown: (_) => _sayfa ??= sayfa,
+                              child: SafeArea(
+                                left: false,
+                                child: belir(govde!),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : Scaffold(
+                  body: SafeArea(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        // Sayfa açıkken liste yerinde durur (kaydırması ve
+                        // özetleri), ama çizilmez.
+                        Offstage(
+                          offstage: govde != null,
+                          child: TickerMode(
+                            enabled: govde == null,
+                            child: govde == null ? belir(liste) : liste,
+                          ),
+                        ),
+                        if (govde != null) belir(govde),
+                      ],
+                    ),
+                  ),
+                ),
+        );
+      },
+    ),
   );
 }
 
-class _MakineSecici extends StatelessWidget implements PreferredSizeWidget {
-  const _MakineSecici({required this.ana});
+/// Ayarları gösterilen makine; dokununca öteki makineler seçilir. Sohbetlerin
+/// makinesi değişmez.
+class _MakineSecici extends StatelessWidget {
+  const _MakineSecici({required this.ana, this.kucuk = false});
   final Calisma ana;
 
-  @override
-  Size get preferredSize => const Size.fromHeight(52);
+  /// Dar ekranda sayfanın başlığının yanındaki küçük düğme.
+  final bool kucuk;
+
+  static IconData _simge(String id) => id == 'yerel' && Termux.destekleniyor
+      ? Icons.smartphone_rounded
+      : Icons.computer_rounded;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 52,
-    child: ListView(
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      children: [
-        for (final (id, ad) in ana.makineListesi)
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              avatar: Icon(
-                id != 'yerel'
-                    ? Icons.computer
-                    : Termux.destekleniyor
-                    ? Icons.smartphone
-                    : Icons.home_outlined,
-                size: 18,
-              ),
-              showCheckmark: false,
-              label: Text(ad),
-              tooltip: tx('{m} için ayarlar; sohbetlerin yerinde kalır', {
-                'm': ad,
-              }),
-              selected: id == ana.ayarHedefi,
-              onSelected: (_) => ana.ayarHedefi = id,
+  Widget build(BuildContext context) {
+    final r = Theme.of(context).colorScheme;
+    final id = ana.ayarHedefi;
+    final ad = ana.makineAdi(id);
+    return PopupMenuButton<String>(
+      tooltip: tx('Ayarları gösterilen makine'),
+      position: PopupMenuPosition.under,
+      borderRadius: BorderRadius.circular(12),
+      onSelected: (v) => ana.ayarHedefi = v,
+      itemBuilder: (_) => [
+        for (final (kimlik, ad) in ana.makineListesi)
+          PopupMenuItem(
+            value: kimlik,
+            child: Row(
+              children: [
+                Icon(_simge(kimlik), size: 19),
+                const SizedBox(width: 12),
+                Expanded(child: Text(ad)),
+                if (kimlik == id)
+                  Icon(Icons.check_rounded, size: 19, color: r.primary),
+              ],
             ),
           ),
       ],
-    ),
-  );
+      child: Container(
+        constraints: kucuk ? const BoxConstraints(maxWidth: 150) : null,
+        padding: kucuk
+            ? const EdgeInsets.fromLTRB(10, 6, 6, 6)
+            : const EdgeInsets.fromLTRB(12, 10, 8, 10),
+        decoration: BoxDecoration(
+          color: r.primary.withValues(alpha: .13),
+          borderRadius: BorderRadius.circular(kucuk ? 10 : 12),
+        ),
+        child: kucuk
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      ad,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        letterSpacing: 0,
+                        fontWeight: FontWeight.w600,
+                        color: r.primary,
+                      ),
+                    ),
+                  ),
+                  Icon(Icons.unfold_more_rounded, size: 17, color: r.primary),
+                ],
+              )
+            : Row(
+                children: [
+                  Icon(_simge(id), size: 22, color: r.primary),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          ad,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            letterSpacing: 0,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          id == 'yerel'
+                              ? tx('Bu cihazın ayarları gösteriliyor')
+                              : tx('Bu makinenin ayarları gösteriliyor'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: ayarGrisi.copyWith(color: r.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Icons.unfold_more_rounded,
+                    size: 20,
+                    color: r.onSurfaceVariant,
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
 }
 
 class _AyarSayfasi extends StatefulWidget {
   const _AyarSayfasi({
     super.key,
     required this.calisma,
+    required this.genis,
+    required this.ac,
+    required this.geri,
     this.kategori,
+    this.secili,
     this.sunucuDene,
     this.secici,
   });
   final Calisma calisma;
+
+  /// Gösterilen sayfa; null: ayarların listesi.
   final String? kategori;
+
+  /// Geniş ekranda listede işaretli sayfa.
+  final String? secili;
+  final bool genis;
+  final void Function(String kimlik) ac;
+  final VoidCallback geri;
   final String? sunucuDene;
-  final PreferredSizeWidget? secici;
+  final Widget? secici;
 
   @override
   State<_AyarSayfasi> createState() => _AyarSayfasiState();
@@ -196,117 +433,303 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
   final _kurDurumuSorulan =
       <String>{}; // köprüde kurulum durumu sorulan sunucular
   String? _calisan;
+  Map<String, dynamic>? _zaman, _cihazlar, _bildirim; // listedeki özetler
+  final _arama = TextEditingController();
 
   /// Ayarları düzenlenen makinenin çalışması.
   Calisma get c => widget.calisma;
 
-  /// Bu sayfa [kategori]'yi gösteriyor mu?
-  bool _k(String kategori) => widget.kategori == kategori;
-
-  /// Kategori sayfasını açar; dönünce özetler tazelenir (orada ne değiştiyse).
-  Future<void> _kategoriAc(String kimlik) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => switch (kimlik) {
-          // Ara sayfa açılmaz: mağaza ve uygulamalar tek dokunuşta.
-          'magaza' when c.yetenek('araclar') => AraclarEkrani(calisma: c),
-          // Telefonda başka makine seçiliyken iki liste var (telefon, makine).
-          'uygulamalar'
-              when c.yetenek('dis_istemci') &&
-                  (c.profil == null || !Termux.destekleniyor) =>
-            UygulamalarEkrani(calisma: c),
-          _ => AyarlarEkrani(calisma: c.ana, kategori: kimlik),
-        },
-      ),
-    );
-    if (mounted) await _yukle();
-  }
-
-  /// Kategorinin altında görünen kısa durum (ne kurulu, ne bekliyor).
-  String _ozet(String kimlik) {
-    final sunucular = ((_ssh?['sunucular'] as List?) ?? const []).length;
-    switch (kimlik) {
+  /// Kategorinin altında görünen kısa durum (ne hazır, ne bekliyor).
+  String _ozet(AyarKategorisi k) {
+    final bagli = c.baglanti == BaglantiDurumu.bagli;
+    switch (k.kimlik) {
       case 'ajanlar':
-        final kurulu = [
-          for (final a in c.ajanlar)
-            if (a['kurulu'] == true && (a['api'] != true || a['giris'] == true))
-              ajanAdi(a['ad'] as String),
-        ];
-        return kurulu.isEmpty ? tx('Ajan kurulu değil') : kurulu.join(', ');
-      case 'baglanti':
+        if (c.ajanlar.isEmpty) {
+          return bagli ? tx('Yükleniyor…') : tx('Köprüye bağlı değil');
+        }
+        final n = c.ajanlar.where(_hazir).length;
+        return n == 0
+            ? tx('Ajan kurulu değil')
+            : n == 1
+            ? tx('1 ajan hazır')
+            : tx('{n} ajan hazır', {'n': n});
+      case 'zaman':
+        final l = (_zaman?['isler'] as List?) ?? const [];
+        final n = l.where((x) => x is Map && x['acik'] != false).length;
+        return n == 0
+            ? k.aciklama
+            : n == 1
+            ? tx('1 iş bekliyor')
+            : tx('{n} iş bekliyor', {'n': n});
+      case 'magaza':
+        return tx('{n} araç', {'n': hazirAraclar.length});
+      case 'cihazlar':
+        final n = ((_cihazlar?['cihazlar'] as List?) ?? const [])
+            .where((x) => x is Map && (x['bagli'] == true || x['bu'] == true))
+            .length;
+        return n == 0
+            ? k.aciklama
+            : n == 1
+            ? tx('1 cihaz bağlı')
+            : tx('{n} cihaz bağlı', {'n': n});
+      case 'sunucular':
         if (_gh == null || _ssh == null) {
-          return c.baglanti == BaglantiDurumu.bagli
-              ? tx('Yükleniyor…')
-              : tx('Köprüye bağlı değil');
+          return bagli ? k.aciklama : tx('Köprüye bağlı değil');
         }
         final gh = _gh?['giris'] == true
             ? tx('GitHub bağlı')
             : tx('GitHub bağlı değil');
-        return sunucular == 1
-            ? tx('{gh} · 1 sunucu', {'gh': gh})
-            : tx('{gh} · {n} sunucu', {'gh': gh, 'n': sunucular});
+        final n = ((_ssh?['sunucular'] as List?) ?? const []).length;
+        return n == 0
+            ? gh
+            : n == 1
+            ? tx('{gh}, 1 sunucu', {'gh': gh})
+            : tx('{gh}, {n} sunucu', {'gh': gh, 'n': n});
+      case 'araclar':
+        final n = ((_araclar?['araclar'] as List?) ?? const [])
+            .where((a) => a is Map && a['surum'] != null)
+            .length;
+        return n == 0 ? k.aciklama : tx('{n} araç kurulu', {'n': n});
+      case 'gorunum':
+        final dil = Dil.ingilizce ? 'English' : 'Türkçe';
+        return c.ayarlar.mica ? 'Mica, $dil' : dil;
+      case 'bildirim':
+        final acik =
+            Bildirim.destekleniyor && c.ayarlar.arkaPlandaAcik ||
+            (_bildirim?['ayar'] as Map?)?['acik'] == true;
+        // tx('Açık') açık temadır.
+        return !acik
+            ? tx('Kapalı')
+            : Dil.ingilizce
+            ? 'On'
+            : 'Açık';
       case 'kilit':
-        final k = Kilit.ornek;
-        if (k == null || !k.acik) return tx('Kapalı');
-        return k.ayarlar.kilitParmakIzi
+        final l = Kilit.ornek;
+        if (l == null || !l.acik) return tx('Kapalı');
+        return l.ayarlar.kilitParmakIzi
             ? tx('Açık · parmak izi, yüz ya da PIN')
             : tx('Açık · yalnız PIN');
-      case 'termux':
-        final l = ((_araclar?['araclar'] as List?) ?? const []).cast<Map>();
-        if (l.isEmpty) return tx('Paketler, depolama, Ubuntu');
-        final n = l.where((a) => a['surum'] != null).length;
-        return tx('{n} / {m} araç kurulu', {'n': n, 'm': l.length});
-      case 'uygulama':
-        if (c.kopruEski) return tx('Köprü güncel değil');
+      case 'surum':
         if (yeniSurum.value != null) return tx('Yeni sürüm var');
-        return tx('Köprü {s}', {'s': c.kopruSurumu ?? '?'});
+        if (c.kopruEski) return tx('Köprü güncel değil');
+        return c.kopruSurumu == null ? k.aciklama : tx('Güncel');
     }
-    return ayarKategorileri.firstWhere((k) => k.kimlik == kimlik).aciklama;
+    return k.aciklama;
   }
+
+  static bool _hazir(Map<String, dynamic> a) =>
+      a['kurulu'] == true && a['giris'] == true && a['giris_sorunu'] == null;
+
+  Widget _basSatiri(String yazi, {bool geri = true, Widget? sag}) => Row(
+    children: [
+      if (geri)
+        IconButton(
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+          color: Theme.of(context).colorScheme.onSurface,
+          style: IconButton.styleFrom(
+            minimumSize: const Size(36, 44),
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          icon: const Icon(Icons.arrow_back_rounded, size: 22),
+          onPressed: widget.geri,
+        ),
+      if (geri) const SizedBox(width: 6),
+      // Büyük yazıda sözcük ortasından bölünmesin: tek satıra sığar.
+      Expanded(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(
+            yazi,
+            maxLines: 1,
+            style: const TextStyle(
+              fontSize: 20,
+              letterSpacing: 0,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+      if (sag != null) ...[const SizedBox(width: 8), sag],
+    ],
+  );
 
   Widget _kategoriListesi(ThemeData t) {
     final r = t.colorScheme;
-    return Scaffold(
-      appBar: AppBar(title: Text(tx('Ayarlar')), bottom: widget.secici),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
-        children: [
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: Card(
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  children: [
-                    for (final (i, k) in ayarKategorileri.indexed) ...[
-                      if (i > 0) const Divider(height: 1, indent: 64),
-                      ListTile(
-                        leading: Icon(k.simge, color: r.primary),
-                        title: Text(k.ad),
-                        subtitle: Text(
-                          _ozet(k.kimlik),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color:
-                                (k.kimlik == 'uygulama' &&
-                                    (c.kopruEski || yeniSurum.value != null))
-                                ? r.primary
-                                : null,
-                          ),
+    final genis = widget.genis;
+    Widget satir(AyarKategorisi k, {String? baslik, String? alt}) {
+      final secili = k.kimlik == widget.secili && baslik == null;
+      final yazi = alt ?? _ozet(k);
+      final vurgu =
+          baslik == null &&
+          k.kimlik == 'surum' &&
+          (c.kopruEski || yeniSurum.value != null);
+      return Semantics(
+        selected: secili,
+        child: InkWell(
+          borderRadius: genis ? BorderRadius.circular(11) : null,
+          onTap: () => widget.ac(k.kimlik),
+          child: Ink(
+            padding: genis
+                ? const EdgeInsets.fromLTRB(8, 6, 8, 6)
+                : const EdgeInsets.fromLTRB(12, 10, 8, 10),
+            decoration: !secili
+                ? null
+                : BoxDecoration(
+                    color: r.primary.withValues(
+                      alpha: t.brightness == Brightness.dark ? .22 : .14,
+                    ),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+            child: Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: k.renk,
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Icon(k.simge, size: 18, color: Colors.white),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        baslik ?? k.ad,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          letterSpacing: 0,
+                          fontWeight: secili
+                              ? FontWeight.w600
+                              : FontWeight.w500,
                         ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _kategoriAc(k.kimlik),
+                      ),
+                      Text(
+                        yazi,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          letterSpacing: 0,
+                          color: vurgu ? r.primary : r.onSurfaceVariant,
+                        ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
-              ),
+                if (!genis)
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: r.onSurfaceVariant,
+                  ),
+              ],
             ),
           ),
+        ),
+      );
+    }
+
+    final aranan = _sade(_arama.text.trim());
+    final bulunan = aranan.isEmpty
+        ? null
+        : [
+            for (final g in ayarGruplari)
+              for (final k in g.$2) ...[
+                if (_sade('${k.ad} ${k.aciklama}').contains(aranan))
+                  (k, null as String?),
+                for (final x in _ayarAdlari(k.kimlik))
+                  if (_sade(x).contains(aranan)) (k, x),
+              ],
+          ];
+    return ListView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+      children: [
+        _basSatiri(tx('Ayarlar')),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _arama,
+          onChanged: (_) => setState(() {}),
+          textInputAction: TextInputAction.search,
+          onSubmitted: (_) {
+            if (bulunan?.firstOrNull case final x?) widget.ac(x.$1.kimlik);
+          },
+          style: const TextStyle(fontSize: 14, letterSpacing: 0),
+          decoration: InputDecoration(
+            hintText: tx('Ayarlarda ara'),
+            hintStyle: TextStyle(
+              fontSize: 14,
+              letterSpacing: 0,
+              color: r.onSurfaceVariant,
+            ),
+            isDense: true,
+            filled: true,
+            fillColor: ayarDolgusu(r),
+            constraints: const BoxConstraints(minHeight: 42),
+            contentPadding: const EdgeInsets.symmetric(vertical: 11),
+            prefixIcon: Icon(
+              Icons.search_rounded,
+              size: 19,
+              color: r.onSurfaceVariant,
+            ),
+            prefixIconConstraints: const BoxConstraints(minWidth: 41),
+            suffixIcon: aranan.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: tx('Temizle'),
+                    iconSize: 18,
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => setState(_arama.clear),
+                  ),
+            suffixIconConstraints: const BoxConstraints(maxHeight: 42),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: r.outlineVariant),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: r.primary, width: 1.4),
+            ),
+          ),
+        ),
+        if (bulunan == null) ...[
+          if (widget.secici case final s?) ...[const SizedBox(height: 10), s],
+          for (final (ad, l) in ayarGruplari)
+            if (genis) ...[
+              AyarBasligi(ad),
+              for (final k in l)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: satir(k),
+                ),
+            ] else
+              AyarGrubu(ad, [for (final k in l) satir(k)]),
+        ] else if (bulunan.isEmpty)
+          ayarNotu(context, tx('Böyle bir ayar yok.'))
+        else ...[
+          const SizedBox(height: 12),
+          AyarGrubu(null, [
+            for (final (k, x) in bulunan)
+              satir(k, baslik: x ?? k.ad, alt: x == null ? k.aciklama : k.ad),
+          ]),
         ],
-      ),
+      ],
     );
+  }
+
+  /// Aramada büyük harf ve Türkçe harf farkı gözetilmez.
+  static String _sade(String s) {
+    const tr = 'çğıöşüâî', en = 'cgiosuai';
+    final k = s.replaceAll('İ', 'i').replaceAll('I', 'i').toLowerCase();
+    return [for (final h in k.split('')) tr.contains(h) ? en[tr.indexOf(h)] : h]
+        .join();
   }
 
   /// Termux'tan ya da tarayıcıdan (paket kurulumu, GitHub girişi) dönünce
@@ -320,6 +743,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
     _yasam;
     _yuklenen = c.istemci;
     _bagliydi = c.baglanti == BaglantiDurumu.bagli;
+    yeniSurum.addListener(_ciz);
     _yukle();
     final dene = widget.sunucuDene;
     if (dene != null && dene.isNotEmpty) {
@@ -338,7 +762,8 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
     final yeni = !identical(c.istemci, _yuklenen);
     if (yeni) {
       _yuklenen = c.istemci;
-      _gh = _ssh = _araclar = _kimlik = _kopruTs = null;
+      _gh = _ssh = _araclar = _kimlik = _kopruTs = _tsDinle = null;
+      _zaman = _cihazlar = _bildirim = null;
       _hatalar.clear();
       // Sunucuya özgü durumlar da öbür makinenin: aynı adlı sunucu orada başka olabilir.
       _sinanan.clear();
@@ -404,13 +829,17 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
   @override
   void dispose() {
     c.removeListener(_ciz);
+    yeniSurum.removeListener(_ciz);
+    _arama.dispose();
     _yasam.dispose();
     super.dispose();
   }
 
   /// Her bölüm ayrı yüklenir: biri yüklenemezse (ör. eski köprü bir işlemi
   /// tanımıyor) ötekiler yine görünür ve neden yüklenemediği yazılır.
-  Future<void> _yukle() async {
+  ///
+  /// [yalniz]: listede yalnız bu sayfanın özeti tazelenir.
+  Future<void> _yukle([String? yalniz]) async {
     Future<Map<String, dynamic>?> al(String op) async {
       try {
         final r = await c.istemci.iste(op);
@@ -428,6 +857,9 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
     // ekrana yansır: araç listesi (her aracın sürümü sorulur, telefonda
     // uzun sürer) sunucu ya da GitHub bilgisini bekletmez.
     final k = widget.kategori;
+    final liste = k == null;
+    // Listenin özetleri için hepsi, sayfada yalnız onunki.
+    bool gerek(String kimlik) => (k ?? yalniz ?? kimlik) == kimlik;
     Future<void> yukle(
       String op,
       void Function(Map<String, dynamic>) yaz,
@@ -437,24 +869,30 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
       if (r == null && mounted) setState(() {});
     }
 
-    final baglanti = k == null || k == 'baglanti';
     await Future.wait([
-      if (baglanti) yukle('gh_durum', (r) => _gh = r),
-      if (baglanti) yukle('ssh_durum', _sshYazildi),
-      if (k == null || k == 'termux') yukle('araclar', (r) => _araclar = r),
+      if (gerek('sunucular')) yukle('gh_durum', (r) => _gh = r),
+      if (gerek('sunucular') || k == 'cihazlar')
+        yukle('ssh_durum', _sshYazildi),
+      if (gerek('araclar')) yukle('araclar', (r) => _araclar = r),
       // Yetenekler köprünün "durum" yanıtıyla gelir: onlara bağlı bilgiler
       // ancak ondan sonra istenir (makine değişince yetenekler boş başlar).
       c.yenile().then((_) async {
         if (!mounted) return;
         await Future.wait([
-          if (baglanti && c.yetenek('kimlik_kanali'))
+          if (k == 'sunucular' && c.yetenek('kimlik_kanali'))
             yukle('kimlik_durum', (r) => _kimlik = r),
-          if (baglanti && c.yetenek('tailscale_yerel'))
+          if (k == 'cihazlar' && c.yetenek('tailscale_yerel'))
             yukle('tailscale_durum', (r) => _kopruTs = r),
-          if (baglanti && c.yetenek('ts_dogrudan'))
+          if (k == 'cihazlar' && c.yetenek('ts_dogrudan'))
             yukle('ts_dinle_durum', (r) => _tsDinle = r),
+          if (liste && gerek('zaman') && c.yetenek('zamanlanmis'))
+            yukle('zaman_liste', (r) => _zaman = r),
+          if (liste && gerek('cihazlar') && c.yetenek('cihaz_anahtari'))
+            yukle('cihaz_listesi', (r) => _cihazlar = r),
+          if (liste && gerek('bildirim') && c.yetenek('bildirim'))
+            yukle('bildirim_ayari', (r) => _bildirim = r),
         ]);
-        if (baglanti) _kurulumDurumlariniYukle();
+        if (k == 'sunucular' || k == 'cihazlar') _kurulumDurumlariniYukle();
       }),
     ]);
   }
@@ -508,7 +946,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
     return Text(
       hata == _eskiKopru
           ? tx(
-              'Telefondaki köprü bu özelliği bilmiyor; aşağıdaki Köprü bölümünden güncelle.',
+              'Köprü bu özelliği bilmiyor; Ayarlar › Güncelleme ve köprü sayfasından güncelle.',
             )
           : hata,
       style: TextStyle(color: Theme.of(context).colorScheme.error),
@@ -560,540 +998,580 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
+    final kategori = ayarKategorileri
+        .where((k) => k.kimlik == widget.kategori)
+        .firstOrNull;
+    if (kategori == null) return _kategoriListesi(t);
+    final genis = widget.genis;
+    return ListView(
+      // Köprü değişince (makine seçimi) ya da bağlantı kurulunca kendi verisini
+      // yükleyen bölümler (bilgisayar kontrolü, bağlı uygulamalar…) baştan
+      // kurulur: eski makinenin bilgisi kalmaz, yeni bağlantıda yeniden yüklenir.
+      key: ValueKey((
+        identityHashCode(c.istemci),
+        c.baglanti == BaglantiDurumu.bagli,
+      )),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: genis
+          ? const EdgeInsets.fromLTRB(24, 20, 24, 28)
+          : const EdgeInsets.fromLTRB(12, 4, 12, 28),
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _basSatiri(kategori.ad, geri: !genis, sag: widget.secici),
+                ..._bolumler(t, kategori),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _bolumler(ThemeData t, AyarKategorisi k) {
     final r = t.colorScheme;
     final gh = _gh;
     final ssh = _ssh;
     final anahtar = ssh?['anahtar'] as String?;
     final sunucular = ((ssh?['sunucular'] as List?) ?? const []).cast<Map>();
-    final kategori = ayarKategorileri
-        .where((k) => k.kimlik == widget.kategori)
-        .firstOrNull;
-    if (kategori == null) return _kategoriListesi(t);
-    return Scaffold(
-      appBar: AppBar(title: Text(kategori.ad), bottom: widget.secici),
-      body: ListView(
-        // Köprü değişince (makine seçimi) ya da bağlantı kurulunca kendi verisini
-        // yükleyen bölümler (bilgisayar kontrolü, bağlı uygulamalar…) baştan
-        // kurulur: eski makinenin bilgisi kalmaz, yeni bağlantıda yeniden yüklenir.
-        key: ValueKey((
-          identityHashCode(c.istemci),
-          c.baglanti == BaglantiDurumu.bagli,
-        )),
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
-        children: [
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 720),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (_k('ajanlar')) _ajanlarBolumu(t),
-                  if (_k('magaza') && !c.yetenek('araclar') ||
-                      _k('uygulamalar') && !c.yetenek('dis_istemci'))
-                    _eskiKopruBolumu(t, kategori),
-                  if (_k('magaza') && c.yetenek('araclar'))
-                    _Bolum(
-                      simge: kategori.simge,
-                      baslik: kategori.ad,
-                      aciklama: kategori.aciklama,
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: FilledButton(
-                          onPressed: () => _kategoriAc('magaza'),
-                          child: Text(tx('Aç')),
-                        ),
-                      ),
-                    ),
-                  if (_k('ajanlar') && c.yetenek('genel_hafiza'))
-                    _Bolum(
-                      simge: Icons.psychology_outlined,
-                      baslik: tx('Genel hafıza'),
-                      aciklama: tx(
-                        'Her projede geçerli tercihlerin. Bütün sohbetlerin ajanı '
-                        'okur; sohbette "bunu genel hafızaya yaz" da diyebilirsin.',
-                      ),
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: FilledButton.tonalIcon(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => HafizaSayfasi(calisma: c),
-                            ),
-                          ),
-                          icon: const Icon(Icons.edit_note_rounded),
-                          label: Text(tx('Gör ve düzenle')),
-                        ),
-                      ),
-                    ),
-                  if (_k('ajanlar') && c.yetenek('plan_akisi'))
-                    _PlanBolumu(calisma: c),
-                  if (_k('ses')) _sesBolumu(t),
-                  if (_k('gorunum') && Bildirim.destekleniyor)
-                    _ArkaPlanBolumu(calisma: c),
-                  if (_k('termux')) _termuxBolumu(t),
-                  if (_k('baglanti'))
-                    _Bolum(
-                      simge: Icons.hub_outlined,
-                      baslik: 'GitHub',
-                      aciklama: tx(
-                        'Depoları klonlamak, push etmek ve PR açmak için GitHub CLI (gh).',
-                      ),
-                      child: gh == null
-                          ? _bekle('gh_durum')
-                          : gh['kurulu'] != true
-                          ? _Satir(
-                              metin: tx('gh kurulu değil.'),
-                              dugme: FilledButton.tonal(
-                                onPressed: _ghKur,
-                                child: Text(tx('Kur')),
-                              ),
-                            )
-                          : gh['giris'] != true
-                          ? _Satir(
-                              metin: tx('GitHub hesabına giriş yapılmamış.'),
-                              dugme: FilledButton(
-                                onPressed: () async {
-                                  await girisPenceresi(context, c, 'gh');
-                                  if (mounted) await _yukle();
-                                },
-                                child: Text(tx('Giriş yap')),
-                              ),
-                            )
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                _Satir(
-                                  simge: Icon(
-                                    Icons.check_circle,
-                                    color: const Color(0xFF22C55E),
-                                    size: 18,
-                                  ),
-                                  metin: tx('@{k} olarak bağlı', {
-                                    'k': gh['kullanici'],
-                                  }),
-                                ),
-                                const SizedBox(height: 8),
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: OutlinedButton.icon(
-                                    onPressed:
-                                        anahtar == null || _calisan != null
-                                        ? null
-                                        : () => _yap('ghAnahtar', () async {
-                                            await c.istemci.iste(
-                                              'gh_anahtar_ekle',
-                                            );
-                                            _bildir(
-                                              tx(
-                                                'SSH anahtarı GitHub hesabına eklendi.',
-                                              ),
-                                            );
-                                          }),
-                                    icon: const Icon(Icons.key, size: 16),
-                                    label: Text(
-                                      tx('SSH anahtarını GitHub\'a ekle'),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                    ),
-                  if (_k('baglanti'))
-                    _Bolum(
-                      simge: Icons.key_outlined,
-                      baslik: tx('SSH anahtarı'),
-                      aciklama: tx(
-                        'Sunuculara ve GitHub\'a şifresiz bağlanmak için. Gizli anahtar telefondan çıkmaz.',
-                      ),
-                      child: ssh == null
-                          ? _bekle('ssh_durum')
-                          : anahtar == null
-                          ? _Satir(
-                              metin: tx('Henüz anahtar yok.'),
-                              dugme: FilledButton(
-                                onPressed: _calisan != null
-                                    ? null
-                                    : () => _yap(
-                                        'anahtar',
-                                        () => c.istemci.iste(
-                                          'ssh_anahtar_olustur',
-                                        ),
-                                      ),
-                                child: Text(tx('Anahtar oluştur')),
-                              ),
-                            )
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                KodKutusu(metin: anahtar, enFazla: 90),
-                                const SizedBox(height: 8),
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: TextButton.icon(
-                                    onPressed: () async {
-                                      await Clipboard.setData(
-                                        ClipboardData(text: anahtar),
-                                      );
-                                      _bildir(
-                                        tx(
-                                          'Açık anahtar kopyalandı. Sunucunun ~/.ssh/authorized_keys dosyasına ekle.',
-                                        ),
-                                      );
-                                    },
-                                    icon: const Icon(Icons.copy, size: 16),
-                                    label: Text(tx('Açık anahtarı kopyala')),
-                                  ),
-                                ),
-                              ],
-                            ),
-                    ),
-                  if (_k('kilit') && Kilit.destekleniyor) const _KilitBolumu(),
-                  if (_k('baglanti') && c.yetenek('cihaz_anahtari'))
-                    _CihazlarBolumu(key: ObjectKey(c.istemci), calisma: c),
-                  if (_k('baglanti')) _KopruProfilleriBolumu(calisma: c.ana),
-                  if (_k('baglanti') &&
-                      c.profil == null &&
-                      c.yetenek('kimlik_kanali'))
-                    _Bolum(
-                      simge: Icons.key_outlined,
-                      baslik: tx('Sunuculara taşınan kimlikler'),
-                      aciklama: tx(
-                        'Bu cihazın köprüsünde durur, sunuculara yazılmaz. Atölye bir sunucuda '
-                        'komut ya da ajan çalıştırırken SSH bağlantısı üzerinden yalnız o işe '
-                        'verilir; sunucunun kendi girişi varsa önce o kullanılır.',
-                      ),
-                      child: _kimlik == null
-                          ? _bekle('kimlik_durum')
-                          : _kimlikBolumu(t),
-                    ),
-                  if (_k('baglanti'))
-                    _Bolum(
-                      simge: Icons.dns_outlined,
-                      baslik: tx('Sunucular'),
-                      aciklama: c.profil == null
-                          ? tx(
-                              'Ajanı SSH ile uzak bir makinede çalıştır. Kurulu değilse ajan buradan kurulur, girişi buradan yapılır.',
-                            )
-                          : tx(
-                              'Bunlar {ad} köprüsünün sunucuları (oturumları {ad} çalıştırır). '
-                              'Bu cihaza kayıtlı sunucular için yukarıda "Bu cihaz"ı seç.',
-                              {'ad': c.profilAdi},
-                            ),
-                      sag: TextButton.icon(
-                        onPressed: () => _sunucuDuzenle(),
-                        icon: const Icon(Icons.add, size: 16),
-                        label: Text(tx('Ekle')),
-                      ),
-                      child: ssh == null
-                          ? _bekle('ssh_durum')
-                          : sunucular.isEmpty
-                          ? Text(
-                              tx('Kayıtlı sunucu yok.'),
-                              style: TextStyle(color: r.onSurfaceVariant),
-                            )
-                          : Column(
-                              children: [
-                                for (final s in sunucular)
-                                  _sunucuSatiri(t, s.cast<String, dynamic>()),
-                              ],
-                            ),
-                    ),
-                  if (_k('baglanti') && _kopruTs?['destek'] == true)
-                    _kopruTailscaleBolumu(t),
-                  if (_k('baglanti') && Termux.destekleniyor)
-                    _Bolum(
-                      simge: Icons.hub_outlined,
-                      baslik: tx('Bu cihazda Tailscale'),
-                      aciklama: tx(
-                        "Bilgisayarlarına evin ya da ofisin dışından ulaşmak için. "
-                        "Termux'ta köprüyle birlikte çalışır; Tailscale "
-                        'uygulamasını kurman gerekmez.',
-                      ),
-                      child: TailscaleCihazSatiri(calisma: c, ekle: true),
-                    ),
-                  if (_k('otomasyon')) _IstemlerBolumu(calisma: c),
-                  if (_k('ajanlar') && c.yetenek('proje_izni'))
-                    _ProjeIzinleriBolumu(calisma: c),
-                  // Telefonda önce telefonun kendi uygulamaları (hangi makine
-                  // seçili olursa olsun), sonra seçili makineninkiler.
-                  if (_k('uygulamalar'))
-                    for (final m in {
-                      if (Termux.destekleniyor) 'yerel',
-                      c.profil?['id'] as String? ?? 'yerel',
-                    })
-                      ListenableBuilder(
-                        listenable: c.ana.hedefCalismasi(m),
-                        builder: (context, _) {
-                          final y = c.ana.hedefCalismasi(m);
-                          return y.yetenek('dis_istemci')
-                              ? _BagliUygulamalarBolumu(
-                                  key: ObjectKey(y.istemci),
-                                  calisma: y,
-                                )
-                              : const SizedBox.shrink();
-                        },
-                      ),
-                  if (_k('ajanlar') && c.yetenek('ekran'))
-                    _BilgisayarKontroluBolumu(calisma: c),
-                  if (_k('ajanlar') && Termux.destekleniyor)
-                    _TelefonAdbBolumu(calisma: c.ana),
-                  if (_k('otomasyon'))
-                    _Bolum(
-                      simge: Icons.schedule_outlined,
-                      baslik: tx('Zamanlanmış işler'),
-                      aciklama: tx(
-                        'Belirlenen saatte yeni bir oturum açılır ve istem gönderilir. '
-                        'Köprü açık olmalı; telefon uyurken en çok 30 dakika gecikebilir.',
-                      ),
-                      child: ZamanlanmisIsler(calisma: c),
-                    ),
-                  if (_k('otomasyon'))
-                    _Bolum(
-                      simge: Icons.playlist_play_rounded,
-                      baslik: tx('Görev kuyruğu'),
-                      aciklama: tx(
-                        'Görevler sırayla yeni oturumlarda çalışır; telefonu kapatabilirsin '
-                        '(köprü sunucuda çalışıyorsa sürer). Kota dolarsa seçtiğin ajana geçer.',
-                      ),
-                      child: GorevKuyrugu(calisma: c),
-                    ),
-                  if (_k('otomasyon'))
-                    _Bolum(
-                      simge: Icons.notifications_outlined,
-                      baslik: tx('Bildirimler'),
-                      child: BildirimAyarlari(calisma: c),
-                    ),
-                  if (_k('gorunum'))
-                    _Bolum(
-                      simge: Icons.palette_outlined,
-                      baslik: tx('Görünüm'),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          ListenableBuilder(
-                            listenable: c,
-                            builder: (context, _) =>
-                                SegmentedButton<ThemeModeSecimi>(
-                                  segments: [
-                                    ButtonSegment(
-                                      value: ThemeModeSecimi.acik,
-                                      label: Text(tx('Açık')),
-                                      icon: const Icon(
-                                        Icons.light_mode_outlined,
-                                      ),
-                                    ),
-                                    ButtonSegment(
-                                      value: ThemeModeSecimi.sistem,
-                                      label: Text(tx('Sistem')),
-                                      icon: const Icon(
-                                        Icons.brightness_auto_outlined,
-                                      ),
-                                    ),
-                                    ButtonSegment(
-                                      value: ThemeModeSecimi.koyu,
-                                      label: Text(tx('Koyu')),
-                                      icon: const Icon(
-                                        Icons.dark_mode_outlined,
-                                      ),
-                                    ),
-                                  ],
-                                  selected: {c.tema},
-                                  onSelectionChanged: (s) =>
-                                      c.temaDegistir(s.first),
-                                ),
-                          ),
-                          const SizedBox(height: 16),
-                          YaziBoyutuAyari(calisma: c),
-                          const SizedBox(height: 16),
-                          SahneAyari(calisma: c),
-                          const SizedBox(height: 12),
-                          ListenableBuilder(
-                            listenable: c,
-                            builder: (context, _) =>
-                                DropdownButtonFormField<String>(
-                                  initialValue: c.ayarlar.dil,
-                                  isExpanded: true,
-                                  decoration: InputDecoration(
-                                    labelText: tx('Dil'),
-                                    prefixIcon: const Icon(Icons.translate),
-                                    helperText: tx(
-                                      'Arayüz ve ajanlara giden Atölye notları bu dilde olur.',
-                                    ),
-                                  ),
-                                  items: [
-                                    DropdownMenuItem(
-                                      value: 'sistem',
-                                      child: Text(
-                                        tx('Sistem dili ({dil})', {
-                                          'dil': Dil.sistemDili == 'tr'
-                                              ? 'Türkçe'
-                                              : 'English',
-                                        }),
-                                      ),
-                                    ),
-                                    const DropdownMenuItem(
-                                      value: 'tr',
-                                      child: Text('Türkçe'),
-                                    ),
-                                    const DropdownMenuItem(
-                                      value: 'en',
-                                      child: Text('English'),
-                                    ),
-                                  ],
-                                  onChanged: (v) {
-                                    if (v != null) c.dilDegistir(v);
-                                  },
-                                ),
-                          ),
-                          if (tepsiVar)
-                            StatefulBuilder(
-                              builder: (context, yenile) => SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(tx('Sistem tepsisinde kal')),
-                                subtitle: Text(
-                                  tx(
-                                    'Pencereyi kapatınca Atölye tepside çalışmaya devam eder: ajanlar, '
-                                    'onay ve bitiş bildirimleri sürer. Tepsiden "Çık" ile kapanır.',
-                                  ),
-                                ),
-                                value: c.ayarlar.tepsideKal,
-                                onChanged: (v) {
-                                  c.ayarlar.tepsideKal = v;
-                                  tepsiAyarla(v);
-                                  yenile(() {});
-                                },
-                              ),
-                            ),
-                          if (Termux.destekleniyor)
-                            ValueListenableBuilder<bool>(
-                              valueListenable: tamEkran,
-                              builder: (context, acik, _) => SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(tx('Tam ekran')),
-                                subtitle: Text(
-                                  tx(
-                                    'Saat, bildirim ve gezinme çubukları gizlenir; '
-                                    'kenardan kaydırınca bir an görünür.',
-                                  ),
-                                ),
-                                value: acik,
-                                onChanged: (v) {
-                                  c.ayarlar.tamEkran = v;
-                                  tamEkran.value = v;
-                                  sistemCubuklariniUygula();
-                                },
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  if (_k('gorunum') && Bildirim.destekleniyor)
-                    _Bolum(
-                      simge: Icons.widgets_outlined,
-                      baslik: tx('Ana ekran widget\'ı'),
-                      aciklama: tx(
-                        'Çalışan ajanlar, onaylar, sohbetler, kullanım ve kısayollar ana ekranda. '
-                        'Her widget ayrı ayarlanır: bölümler, düğmeler, renkler, yazı boyu.',
-                      ),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: FilledButton.tonalIcon(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => WidgetAyarlari(calisma: c),
-                            ),
-                          ),
-                          icon: const Icon(Icons.tune),
-                          label: Text(tx('Widget\'ı ayarla')),
-                        ),
-                      ),
-                    ),
-                  if (_k('uygulama') && guncellenebilir)
-                    _GuncellemeBolumu(calisma: c.ana),
-                  if (_k('uygulama') && !kIsWeb) const InenlerBolumu(),
-                  if (_k('uygulama')) _kopruBolumu(t),
-                ],
+    final eskiKopru = [_eskiKopruBolumu(t, k)];
+    return switch (k.kimlik) {
+      'ajanlar' => _ajanSayfasi(t),
+      'izinler' =>
+        !c.yetenek('proje_izni') && !c.yetenek('ekran')
+            ? eskiKopru
+            : [
+                if (c.yetenek('proje_izni')) _ProjeIzinleriBolumu(calisma: c),
+                if (c.yetenek('ekran')) _BilgisayarKontroluBolumu(calisma: c),
+              ],
+      'hafiza' => [
+        if (c.yetenek('genel_hafiza'))
+          AyarGrubu(
+            tx('Genel hafıza'),
+            [
+              AyarSatiri(
+                baslik: tx('Gör ve düzenle'),
+                aciklama: tx('Her projede geçerli tercihlerin'),
+                sag: ayarOku,
+                dokun: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => HafizaSayfasi(calisma: c),
+                  ),
+                ),
               ),
+            ],
+            bilgi: tx(
+              'Her projede geçerli tercihlerin. Bütün sohbetlerin ajanı '
+              'okur; sohbette "bunu genel hafızaya yaz" da diyebilirsin.',
             ),
           ),
-        ],
-      ),
+        _IstemlerBolumu(calisma: c),
+      ],
+      'zaman' => [
+        _Bolum(
+          simge: Icons.schedule_outlined,
+          baslik: tx('Saatli işler'),
+          aciklama: tx(
+            'Belirlenen saatte yeni bir oturum açılır ve istem gönderilir. '
+            'Köprü açık olmalı; telefon uyurken en çok 30 dakika gecikebilir.',
+          ),
+          child: ZamanlanmisIsler(calisma: c),
+        ),
+        _Bolum(
+          simge: Icons.playlist_play_rounded,
+          baslik: tx('Görev kuyruğu'),
+          aciklama: tx(
+            'Görevler sırayla yeni oturumlarda çalışır; telefonu kapatabilirsin '
+            '(köprü sunucuda çalışıyorsa sürer). Kota dolarsa seçtiğin ajana geçer.',
+          ),
+          child: GorevKuyrugu(calisma: c),
+        ),
+      ],
+      'ses' => [_sesBolumu(t)],
+      'magaza' when !c.yetenek('araclar') => eskiKopru,
+      'magaza' => [
+        AyarGrubu(k.aciklama, [
+          AyarSatiri(
+            baslik: tx('Mağazayı aç'),
+            sag: ayarOku,
+            dokun: () => widget.ac('magaza'),
+          ),
+        ]),
+      ],
+      // Telefonda önce telefonun kendi uygulamaları (hangi makine seçili
+      // olursa olsun), sonra seçili makineninkiler.
+      'uygulamalar' => [
+        if (!c.yetenek('dis_istemci')) ...eskiKopru,
+        for (final m in {
+          if (Termux.destekleniyor) 'yerel',
+          c.profil?['id'] as String? ?? 'yerel',
+        })
+          ListenableBuilder(
+            listenable: c.ana.hedefCalismasi(m),
+            builder: (context, _) {
+              final y = c.ana.hedefCalismasi(m);
+              return y.yetenek('dis_istemci')
+                  ? _BagliUygulamalarBolumu(
+                      key: ObjectKey(y.istemci),
+                      calisma: y,
+                    )
+                  : const SizedBox.shrink();
+            },
+          ),
+      ],
+      'cihazlar' => [CihazAyarlari(calisma: c, erisim: _erisimSatirlari(t))],
+      'sunucular' => [
+        _Bolum(
+          simge: Icons.hub_outlined,
+          baslik: 'GitHub',
+          aciklama: tx(
+            'Depoları klonlamak, push etmek ve PR açmak için GitHub CLI (gh).',
+          ),
+          child: gh == null
+              ? _bekle('gh_durum')
+              : gh['kurulu'] != true
+              ? _Satir(
+                  metin: tx('gh kurulu değil.'),
+                  dugme: FilledButton.tonal(
+                    onPressed: _ghKur,
+                    child: Text(tx('Kur')),
+                  ),
+                )
+              : gh['giris'] != true
+              ? _Satir(
+                  metin: tx('GitHub hesabına giriş yapılmamış.'),
+                  dugme: FilledButton(
+                    onPressed: () async {
+                      await girisPenceresi(context, c, 'gh');
+                      if (mounted) await _yukle();
+                    },
+                    child: Text(tx('Giriş yap')),
+                  ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _Satir(
+                      simge: Icon(
+                        Icons.check_circle,
+                        color: const Color(0xFF22C55E),
+                        size: 18,
+                      ),
+                      metin: tx('@{k} olarak bağlı', {'k': gh['kullanici']}),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: anahtar == null || _calisan != null
+                            ? null
+                            : () => _yap('ghAnahtar', () async {
+                                await c.istemci.iste('gh_anahtar_ekle');
+                                _bildir(
+                                  tx('SSH anahtarı GitHub hesabına eklendi.'),
+                                );
+                              }),
+                        icon: const Icon(Icons.key, size: 16),
+                        label: Text(tx('SSH anahtarını GitHub\'a ekle')),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        _Bolum(
+          simge: Icons.key_outlined,
+          baslik: tx('SSH anahtarı'),
+          aciklama: tx(
+            'Sunuculara ve GitHub\'a şifresiz bağlanmak için. Gizli anahtar telefondan çıkmaz.',
+          ),
+          child: ssh == null
+              ? _bekle('ssh_durum')
+              : anahtar == null
+              ? _Satir(
+                  metin: tx('Henüz anahtar yok.'),
+                  dugme: FilledButton(
+                    onPressed: _calisan != null
+                        ? null
+                        : () => _yap(
+                            'anahtar',
+                            () => c.istemci.iste('ssh_anahtar_olustur'),
+                          ),
+                    child: Text(tx('Anahtar oluştur')),
+                  ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    KodKutusu(metin: anahtar, enFazla: 90),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () async {
+                          await Clipboard.setData(ClipboardData(text: anahtar));
+                          _bildir(
+                            tx(
+                              'Açık anahtar kopyalandı. Sunucunun ~/.ssh/authorized_keys dosyasına ekle.',
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.copy, size: 16),
+                        label: Text(tx('Açık anahtarı kopyala')),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        _Bolum(
+          simge: Icons.dns_outlined,
+          baslik: tx('Sunucular'),
+          aciklama: c.profil == null
+              ? tx(
+                  'Ajanı SSH ile uzak bir makinede çalıştır. Kurulu değilse ajan buradan kurulur, girişi buradan yapılır.',
+                )
+              : tx(
+                  'Bunlar {ad} köprüsünün sunucuları (oturumları {ad} çalıştırır). '
+                  'Bu cihaza kayıtlı sunucular için yukarıda "Bu cihaz"ı seç.',
+                  {'ad': c.profilAdi},
+                ),
+          sag: TextButton.icon(
+            onPressed: () => _sunucuDuzenle(),
+            icon: const Icon(Icons.add, size: 16),
+            label: Text(tx('Ekle')),
+          ),
+          child: ssh == null
+              ? _bekle('ssh_durum')
+              : sunucular.isEmpty
+              ? Text(
+                  tx('Kayıtlı sunucu yok.'),
+                  style: TextStyle(color: r.onSurfaceVariant),
+                )
+              : Column(
+                  children: [
+                    for (final s in sunucular)
+                      _sunucuSatiri(t, s.cast<String, dynamic>()),
+                  ],
+                ),
+        ),
+        if (c.profil == null && c.yetenek('kimlik_kanali'))
+          _Bolum(
+            simge: Icons.key_outlined,
+            baslik: tx('Sunuculara taşınan kimlikler'),
+            aciklama: tx(
+              'Bu cihazın köprüsünde durur, sunuculara yazılmaz. Atölye bir sunucuda '
+              'komut ya da ajan çalıştırırken SSH bağlantısı üzerinden yalnız o işe '
+              'verilir; sunucunun kendi girişi varsa önce o kullanılır.',
+            ),
+            child: _kimlik == null ? _bekle('kimlik_durum') : _kimlikBolumu(t),
+          ),
+      ],
+      'araclar' => [_termuxBolumu(t)],
+      'gorunum' => [GorunumAyarlari(calisma: c)],
+      'bildirim' => [
+        if (Bildirim.destekleniyor) _ArkaPlanBolumu(calisma: c),
+        _Bolum(
+          simge: Icons.notifications_outlined,
+          baslik: tx('Bildirimler'),
+          child: BildirimAyarlari(calisma: c),
+        ),
+        if (Bildirim.destekleniyor)
+          AyarGrubu(
+            tx('Ana ekran widget\'ı'),
+            [
+              AyarSatiri(
+                baslik: tx('Widget\'ı ayarla'),
+                aciklama: tx('Bölümler, düğmeler, renkler, yazı boyu'),
+                sag: ayarOku,
+                dokun: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => WidgetAyarlari(calisma: c)),
+                ),
+              ),
+            ],
+            bilgi: tx(
+              'Çalışan ajanlar, onaylar, sohbetler, kullanım ve kısayollar ana ekranda. '
+              'Her widget ayrı ayarlanır: bölümler, düğmeler, renkler, yazı boyu.',
+            ),
+          ),
+      ],
+      'kilit' => const [_KilitBolumu()],
+      'surum' => [
+        if (guncellenebilir) _GuncellemeBolumu(calisma: c.ana),
+        if (!kIsWeb) const InenlerBolumu(),
+        _kopruBolumu(t),
+      ],
+      _ => const [],
+    };
+  }
+
+  /// Kurulum betiği bu cihazın Termux'una özgü: başka makinenin köprüsünde
+  /// gösterilmez.
+  bool get _termuxKurulum => Termux.destekleniyor && c.profil == null;
+
+  /// Hazır ajanlar, eklenebilenler ve çalışma biçimi.
+  List<Widget> _ajanSayfasi(ThemeData t) {
+    final r = t.colorScheme;
+    final kendi = c.ajanlar.where((a) => a['ad'] == 'kendi').firstOrNull;
+    final ajanlar = c.ajanlar.where((a) => a['ad'] != 'kendi');
+    bool eklenebilir(Map<String, dynamic> a) =>
+        a['kurulu'] != true || a['api'] == true && a['giris'] != true;
+    final hazir = ajanlar.where((a) => !eklenebilir(a));
+    final gorev = c.gorevAjani;
+    return [
+      // Köprüden ajan listesi gelmedi (bağlı değil ya da yükleniyor): durum
+      // bilinmiyor; "kurulu değil" ve Kur gösterilmez.
+      if (c.ajanlar.isEmpty)
+        AyarGrubu(tx('Ajanlar'), [
+          AyarSatiri(
+            baslik: c.kopruEtiketi,
+            aciklama: c.baglanti == BaglantiDurumu.bagli
+                ? tx('Yükleniyor…')
+                : c.profilHatasi ?? tx('Köprüye bağlı değil'),
+          ),
+        ])
+      else ...[
+        if (hazir.isNotEmpty || kendi != null)
+          AyarGrubu(tx('Hazır'), [
+            for (final a in hazir) _ajanOzeti(t, a),
+            if (kendi != null)
+              AyarSatiri(
+                simge: const AjanRozeti(ajan: 'kendi', boyut: 32),
+                baslik: tx('Kendi modelin'),
+                aciklama: kendi['hesap'] as String? ?? tx('Bağlı'),
+                sag: _hazirIsareti(),
+                dokun: () => _ajanAyrintisi('kendi'),
+              ),
+          ]),
+        if (ajanlar.any(eklenebilir) ||
+            kendi == null && c.yetenek('kendi_model'))
+          AyarGrubu(tx('Eklenebilir'), [
+            for (final a in ajanlar.where(eklenebilir)) _ajanOzeti(t, a),
+            if (kendi == null && c.yetenek('kendi_model'))
+              AyarSatiri(
+                simge: const AjanRozeti(ajan: 'kendi', boyut: 32),
+                baslik: tx('Kendi modelin'),
+                aciklama: 'Ollama, DeepSeek, OpenRouter',
+                sag: AyarDugmesi(tx('Bağla'), _kendiModelAc),
+                dokun: _kendiModelAc,
+              ),
+          ]),
+      ],
+      if (c.sunucuKurulum[''] case final k?
+          when k.basladi && k.tur != 'tailscale')
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: AyarKarti(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: _sunucuKurulumDurumu(t, '', k),
+            ),
+          ),
+        ),
+      if (c.yetenek('plan_akisi') || c.yetenek('gorev_ajani'))
+        AyarGrubu(Dil.ingilizce ? 'How they work' : 'Çalışma biçimi', [
+          if (c.yetenek('plan_akisi'))
+            AyarSatiri(
+              baslik: tx('Plan hazır olunca'),
+              sag: AyarDegeri(c.planAkisi ? tx('Bana sor') : tx('Kart yok')),
+              dokun: _planSec,
+            ),
+          if (c.yetenek('gorev_ajani'))
+            AyarSatiri(
+              baslik: tx('İş verilince kullanılacak ajan'),
+              sag: AyarDegeri(
+                gorev == null ? tx('Sohbetinki') : ajanKisaAdi(gorev),
+              ),
+              dokun: _gorevAjaniSec,
+            ),
+        ]),
+      if (c.profil != null)
+        ayarNotu(
+          context,
+          tx(
+            'Bu ajanlar {ad} makinesinde çalışır; kurulum ve giriş orada yapılır.',
+            {'ad': c.profilAdi},
+          ),
+          renk: r.onSurfaceVariant,
+        ),
+    ];
+  }
+
+  Widget _hazirIsareti() => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const AyarNoktasi(acik: true),
+      const SizedBox(width: 10),
+      ayarOku,
+    ],
+  );
+
+  void _kendiModelAc() => Navigator.of(context)
+      .push(MaterialPageRoute(builder: (_) => KendiModelinEkrani(calisma: c)));
+
+  Future<void> _ajanGiris(String ajan) async {
+    await girisPenceresi(context, c, ajan);
+    await c.yenile();
+  }
+
+  /// Ajanı kurar ya da günceller; yapılamıyorsa null.
+  VoidCallback? _ajanKurucu(Map<String, dynamic> a) {
+    final ad = a['ad'] as String;
+    if (_termuxKurulum) {
+      // Kurulum sürerken ikincisi başlatılmaz (köprü reddeder).
+      return c.kurulum.calisiyor ? null : () => ajanKur(context, c, ad);
+    }
+    if (c.yetenek('ajan_guncelle')) {
+      return c.sunucuKurulum['']?.calisiyor == true
+          ? null
+          : () => _sunucuyaKur('', [ad]);
+    }
+    return ad == 'opencode' && a['kurulu'] != true
+        ? () => opencodeKur(context, c)
+        : null;
+  }
+
+  /// Ajanın tek satırı: durumu ve yapılacak tek iş (giriş, kurulum, güncelleme).
+  Widget _ajanOzeti(ThemeData t, Map<String, dynamic> a) {
+    final ad = a['ad'] as String;
+    final api = a['api'] == true, kurulu = a['kurulu'] == true;
+    final giris = a['giris'] == true, sorun = a['giris_sorunu'] != null;
+    final yeni = a['yeni_surum'] != null;
+    return ListenableBuilder(
+      listenable: c.kurulum,
+      builder: (context, _) {
+        final kur = _ajanKurucu(a);
+        final surum = RegExp(r'\d+(\.\d+)+')
+            .firstMatch(a['surum'] as String? ?? '')
+            ?.group(0);
+        return AyarSatiri(
+          simge: AjanRozeti(ajan: ad, boyut: 32),
+          baslik: ajanAdi(ad),
+          aciklama: !kurulu
+              ? tx('Kurulu değil')
+              : api
+              ? (giris
+                    ? tx('Anahtar kayıtlı')
+                    : tx('Kendi anahtarınla çalışır'))
+              : sorun
+              ? tx('Giriş geçersiz, yeniden gir')
+              : !giris
+              ? tx('Giriş yapılmadı')
+              : yeni
+              ? tx('Yeni sürüm var')
+              : a['guncel'] == true
+              ? tx('Giriş yapıldı, güncel')
+              : [tx('Giriş yapıldı'), ?surum].join(' · '),
+          aciklamaRengi: kurulu && sorun ? t.colorScheme.error : null,
+          sag: !kurulu
+              ? AyarDugmesi(tx('Kur'), kur)
+              : api && !giris
+              ? AyarDugmesi(tx('Anahtar gir'), () => _ajanGiris(ad))
+              : sorun || !giris
+              ? AyarDugmesi(tx('Giriş yap'), () => _ajanGiris(ad))
+              : yeni
+              ? AyarDugmesi(tx('Güncelle'), kur)
+              : _hazirIsareti(),
+          dokun: () => _ajanAyrintisi(ad),
+        );
+      },
     );
   }
 
-  Widget _ajanlarBolumu(ThemeData t) {
-    final r = t.colorScheme;
-    // Kurulum betiği bu cihazın Termux'una özgü: başka makinenin köprüsünde gösterilmez.
-    final termux = Termux.destekleniyor && c.profil == null;
-    // Köprüden ajan listesi gelmedi (bağlı değil ya da yükleniyor): durum
-    // bilinmiyor; "kurulu değil" ve Kur gösterilmez.
-    final bilinmiyor = c.ajanlar.isEmpty;
-    final ajanlar = c.ajanlar.isNotEmpty
-        ? c.ajanlar
-        : const [
-            {'ad': 'claude', 'kurulu': false},
-            {'ad': 'codex', 'kurulu': false},
-          ];
-    final uzak = c.profil != null;
-    return _Bolum(
-      simge: Icons.smart_toy_outlined,
-      baslik: tx('Ajanlar'),
-      aciklama: uzak
-          ? tx(
-              'Bu ajanlar {ad} makinesinde çalışır; kurulum ve giriş orada yapılır. '
-              'Bu cihazın ajanları için yukarıda "Bu cihaz"ı seç.',
-              {'ad': c.profilAdi},
-            )
-          : tx(
-              'Bu cihazdaki ajanlar: kurulu olmayanı buradan kurabilir, kurulu olanı güncelleyebilir ya da hesabına giriş yapabilirsin.',
-            ),
-      child: Column(
-        children: [
-          // hangi makine: girişin nerede yapılacağı belli olsun
-          Container(
-            margin: const EdgeInsets.only(bottom: 6),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: r.secondaryContainer.withValues(alpha: .5),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  uzak ? Icons.dns_outlined : Icons.smartphone_rounded,
-                  size: 16,
-                  color: r.onSecondaryContainer,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    c.kopruEtiketi,
-                    style: t.textTheme.labelLarge?.copyWith(
-                      color: r.onSecondaryContainer,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          for (final a in ajanlar.where((a) => a['ad'] != 'kendi')) ...[
-            _ajanSatiri(t, a, termux: termux, bilinmiyor: bilinmiyor),
+  /// Ajanın hesabı, sürümü, düğmeleri ve iş verilince kullanacağı model.
+  Future<void> _ajanAyrintisi(String ad) => ayarAyrintisi(
+    context,
+    (b) => ListenableBuilder(
+      listenable: c,
+      builder: (b, _) {
+        final t = Theme.of(b);
+        final a = c.ajanlar.where((a) => a['ad'] == ad).firstOrNull;
+        if (a == null) return Text(tx('Köprüye bağlı değil'));
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ad == 'kendi'
+                ? _kendiModelSatiri(t)
+                : _ajanSatiri(t, a, termux: _termuxKurulum, bilinmiyor: false),
             // Başka bir ajan bu ajana iş verdiğinde ("bunu agy'ye yaptır")
             // kullanılacak model ve effort.
-            if (a['kurulu'] == true && c.yetenek('gorev_varsayilani'))
-              _gorevSatiri(t, a['ad'] as String),
+            if (ajanHazir(a) && c.yetenek('gorev_varsayilani'))
+              _gorevSatiri(t, ad),
+            if (c.sunucuKurulum[''] case final k?
+                when k.basladi &&
+                    k.tur != 'tailscale' &&
+                    k.ajanlar.contains(ad))
+              _sunucuKurulumDurumu(t, '', k),
           ],
-          if (c.yetenek('kendi_model')) ...[
-            _kendiModelSatiri(t),
-            if (kendiModelVar(c.ajanlar) && c.yetenek('gorev_varsayilani'))
-              _gorevSatiri(t, 'kendi'),
-          ],
-          if (c.sunucuKurulum[''] case final k?
-              when k.basladi && k.tur != 'tailscale')
-            _sunucuKurulumDurumu(t, '', k),
-        ],
-      ),
+        );
+      },
+    ),
+  );
+
+  Future<void> _planSec() async {
+    final v = await ayarSecimi<bool>(
+      context,
+      baslik: tx('Plan hazır olunca'),
+      secili: c.planAkisi,
+      secenekler: [
+        (
+          true,
+          tx('Bana sor'),
+          tx('Planın altında Uygula, Kaydet ve Kuyruğa böl çıkar'),
+        ),
+        (false, tx('Kart yok'), tx('Plan yalnız yazı olarak gelir')),
+      ],
     );
+    if (v == null || v == c.planAkisi) return;
+    try {
+      await c.planAkisiAyarla(v);
+    } catch (e) {
+      _bildir(tx('Kaydedilemedi: {e}', {'e': e}));
+    }
+  }
+
+  Future<void> _gorevAjaniSec() async {
+    final v = await ayarSecimi<String>(
+      context,
+      baslik: tx('İş verilince kullanılacak ajan'),
+      aciklama: tx(
+        'Bir ajana "bunu başka bir ajana yaptır" dediğinde ve ajan adı '
+        'söylemediğinde bu ajan çalışır.',
+      ),
+      secili: c.gorevAjani ?? '',
+      secenekler: [
+        ('', tx('Sohbetin kendi ajanı'), null),
+        for (final a in c.ajanlar)
+          if (ajanHazir(a))
+            (a['ad'] as String, ajanAdi(a['ad'] as String), null),
+      ],
+    );
+    if (v == null || v == (c.gorevAjani ?? '')) return;
+    try {
+      await c.gorevAjaniSec(v.isEmpty ? null : v);
+    } catch (e) {
+      _bildir(tx('Kaydedilemedi: {e}', {'e': e}));
+    }
+  }
+
+  /// Cihazlar sayfasında "Dışarıdan erişim": Tailscale ve telefonu bağlama.
+  List<Widget> _erisimSatirlari(ThemeData t) {
+    final ts = _kopruTs;
+    final kopru = ts?['destek'] == true;
+    return [
+      if (kopru) ..._kopruTailscaleSatirlari(t, ts!),
+      if (Termux.destekleniyor)
+        TailscaleCihazSatiri(
+          calisma: c,
+          satir: kopru
+              ? tx('Tailscale · {m}', {'m': c.ana.buCihazAdi})
+              : 'Tailscale',
+        ),
+      if (Termux.destekleniyor) _TelefonAdbSatiri(calisma: c.ana),
+    ];
   }
 
   /// Bir ajanın adı, durumu ve düğmeleri. Dar ekranda (telefon, büyük yazı)
@@ -1224,9 +1702,6 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
   /// Kullanıcının bağladığı modeller (Ollama, DeepSeek, kendi sunucusu).
   Widget _kendiModelSatiri(ThemeData t) {
     final a = c.ajanlar.where((a) => a['ad'] == 'kendi').firstOrNull;
-    void ac() => Navigator.of(
-      context,
-    ).push(MaterialPageRoute(builder: (_) => KendiModelinEkrani(calisma: c)));
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -1250,8 +1725,14 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
           ),
           const SizedBox(width: 4),
           a == null
-              ? FilledButton.tonal(onPressed: ac, child: Text(tx('Bağla')))
-              : TextButton(onPressed: ac, child: Text(tx('Düzenle'))),
+              ? FilledButton.tonal(
+                  onPressed: _kendiModelAc,
+                  child: Text(tx('Bağla')),
+                )
+              : TextButton(
+                  onPressed: _kendiModelAc,
+                  child: Text(tx('Düzenle')),
+                ),
         ],
       ),
     );
@@ -1544,7 +2025,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
       simge: Icons.terminal,
       baslik: termux
           ? tx('Termux ve geliştirme araçları')
-          : tx('Geliştirme araçları'),
+          : tx('Diller ve araçlar'),
       aciklama: termux
           ? tx(
               'Kurulu olmayanlara dokunup işaretle, "Seçilenleri kur" ile topluca kur. '
@@ -2803,155 +3284,121 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
     } catch (_) {}
   }
 
+  Future<void> _tsDinleAyarla(bool v) async {
+    setState(() => _tsDinleYaziliyor = true);
+    try {
+      final r = await c.istemci.iste('ts_dinle_ayar', {'acik': v});
+      if (mounted) setState(() => _tsDinle = r);
+      // Duvar engelliyorsa açılış tek dokunuşta bitsin
+      if (v && (r['duvar'] as Map?)?['engelli'] == true) await _tsDuvarAc();
+    } catch (e) {
+      _bildir('$e');
+    } finally {
+      if (mounted) setState(() => _tsDinleYaziliyor = false);
+    }
+  }
+
+  Future<void> _tsDuvarDugmesi() async {
+    setState(() => _tsDinleYaziliyor = true);
+    try {
+      await _tsDuvarAc();
+    } catch (e) {
+      _bildir('$e');
+    } finally {
+      if (mounted) setState(() => _tsDinleYaziliyor = false);
+    }
+  }
+
   /// Köprünün çalıştığı makine (ör. ofis PC'si): Tailscale'i SSH'sız, köprünün
   /// kendisi kurar. Telefon köprüsünde (Termux) görünmez; orada uygulama var.
-  Widget _kopruTailscaleBolumu(ThemeData t) {
+  List<Widget> _kopruTailscaleSatirlari(ThemeData t, Map<String, dynamic> ts) {
     final r = t.colorScheme;
-    final ts = _kopruTs!;
     final kur = c.sunucuKurulum[''];
-    final kuruluyor = kur?.calisiyor == true;
     final bagli = ts['bagli'] == true;
     final kurulu = ts['kurulu'] == true;
-    final makine = (ts['makine'] as String?) ?? tx('bu makine');
-    final tsAd = (ts['ad'] ?? ts['ip']) as String?;
-    return _Bolum(
-      simge: Icons.hub_outlined,
-      baslik: tx('{m} makinesinde Tailscale', {'m': makine}),
-      aciklama: ts['windows'] == true
-          ? tx(
-              'Köprünün çalıştığı bu makineyi Tailscale ağına kat: sabit IP ya da port '
-              'yönlendirmesi olmadan her yerden ulaşılır. Kurulumu köprü yapar; '
-              'Windows o bilgisayarın ekranında izin sorarsa Evet de.',
-            )
-          : tx(
-              'Köprünün çalıştığı bu makineyi Tailscale ağına kat: sabit IP ya da port '
-              'yönlendirmesi olmadan her yerden ulaşılır. Kurulumu köprü yapar; sudo '
-              'parolası gerekirse sorulur.',
-            ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    final dinle = _tsDinle;
+    final acik = dinle?['acik'] == true;
+    final mesgul = kur?.calisiyor == true || _calisan != null;
+    final uyari = _tsUyari(t, ts, '');
+    Widget ic(Widget w) => Padding(padding: const EdgeInsets.all(14), child: w);
+    return [
+      AyarSatiri(
+        simge: Icon(Icons.public_rounded, size: 21, color: r.onSurfaceVariant),
+        baslik: Termux.destekleniyor
+            ? tx('Tailscale · {m}', {'m': c.profilAdi})
+            : 'Tailscale',
+        aciklama: !bagli
+            ? (ts['durum'] == 'NeedsLogin'
+                  ? tx('Giriş süresi doldu.')
+                  : kurulu
+                  ? tx('Kurulu ama bağlı değil.')
+                  : ts['windows'] == true
+                  ? tx('Kurulu değil. Windows izin sorarsa Evet de.')
+                  : tx('Kurulu değil.'))
+            : dinle == null || acik
+            ? tx('Bağlı, evin dışından da çalışır')
+            : tx('Bağlı; cihazlarının buraya bağlanması kapalı'),
+        sag: !bagli
+            ? AyarDugmesi(
+                kurulu ? tx('Bağla') : tx('Kur ve bağla'),
+                mesgul ? null : () => _tailscaleKur(''),
+              )
+            : dinle == null
+            ? const AyarNoktasi(acik: true)
+            : ayarAnahtari(acik, _tsDinleYaziliyor ? null : _tsDinleAyarla),
+        dokun: () => ayarAyrintisi(
+          context,
+          (b) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                bagli ? Icons.check_circle : Icons.info_outline,
-                size: 18,
-                color: bagli ? const Color(0xFF22C55E) : r.onSurfaceVariant,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  bagli
-                      ? tx('Bağlı · {a}', {'a': tsAd ?? ''})
-                      : ts['durum'] == 'NeedsLogin'
-                      ? tx('Giriş süresi doldu.')
-                      : kurulu
-                      ? tx('Kurulu ama bağlı değil.')
-                      : tx('Kurulu değil.'),
+              ayarBasi(b, 'Tailscale'),
+              SelectableText(
+                [
+                  if (bagli)
+                    tx('Bağlı · {a}', {'a': ts['ad'] ?? ts['ip'] ?? ''}),
+                  if (dinle?['dinliyor'] == true)
+                    tx(
+                      'Açık · {a}:{p}. Telefonun bu makineye SSH olmadan bağlanır; '
+                      'yalnız senin Tailscale hesabındaki cihazlar kabul edilir.',
+                      {'a': dinle!['adres'] ?? '', 'p': dinle['port']},
+                    )
+                  else
+                    tx(
+                      'Telefonun bu makineye SSH açmadan, Tailscale üzerinden doğrudan '
+                      'bağlansın. Yalnız senin Tailscale hesabındaki cihazlar kabul edilir.',
+                    ),
+                ].join('\n\n'),
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  height: 1.45,
+                  letterSpacing: 0,
                 ),
               ),
-              if (!bagli)
-                FilledButton.tonal(
-                  onPressed: kuruluyor || _calisan != null
-                      ? null
-                      : () => _tailscaleKur(''),
-                  child: Text(kurulu ? tx('Bağla') : tx('Kur ve bağla')),
-                ),
             ],
           ),
-          ?_tsUyari(t, ts, ''),
-          if (bagli && _tsDinle != null)
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(tx("Tailscale'den bağlanmaya izin ver")),
-              subtitle: Text(
-                _tsDinle!['dinliyor'] == true
-                    ? tx(
-                        'Açık · {a}:{p}. Telefonun bu makineye SSH olmadan bağlanır; '
-                        'yalnız senin Tailscale hesabındaki cihazlar kabul edilir.',
-                        {'a': _tsDinle!['adres'] ?? '', 'p': _tsDinle!['port']},
-                      )
-                    : tx(
-                        'Telefonun bu makineye SSH açmadan, Tailscale üzerinden doğrudan '
-                        'bağlansın. Yalnız senin Tailscale hesabındaki cihazlar kabul edilir.',
-                      ),
-              ),
-              value: _tsDinle!['acik'] == true,
-              onChanged: _tsDinleYaziliyor
-                  ? null
-                  : (v) async {
-                      setState(() => _tsDinleYaziliyor = true);
-                      try {
-                        final r = await c.istemci.iste('ts_dinle_ayar', {
-                          'acik': v,
-                        });
-                        if (mounted) setState(() => _tsDinle = r);
-                        // Duvar engelliyorsa açılış tek dokunuşta bitsin
-                        if (v && (r['duvar'] as Map?)?['engelli'] == true) {
-                          await _tsDuvarAc();
-                        }
-                      } catch (e) {
-                        if (mounted) {
-                          ScaffoldMessenger.of(context)
-                              .showSnackBar(SnackBar(content: Text('$e')));
-                        }
-                      } finally {
-                        if (mounted) setState(() => _tsDinleYaziliyor = false);
-                      }
-                    },
-            ),
-          if (bagli &&
-              _tsDinle?['acik'] == true &&
-              (_tsDinle?['duvar'] as Map?)?['engelli'] == true)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.shield_outlined,
-                    size: 18,
-                    color: Color(0xFFF59E0B),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      tx(
-                        'Güvenlik duvarı {p} portunu engelliyor; telefon '
-                        'Tailscale\'den bağlanamaz.',
-                        {'p': _tsDinle!['port']},
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton.tonal(
-                    onPressed: _tsDinleYaziliyor
-                        ? null
-                        : () async {
-                            setState(() => _tsDinleYaziliyor = true);
-                            try {
-                              await _tsDuvarAc();
-                            } catch (e) {
-                              if (mounted) {
-                                ScaffoldMessenger.of(
-                                  context,
-                                ).showSnackBar(SnackBar(content: Text('$e')));
-                              }
-                            } finally {
-                              if (mounted) {
-                                setState(() => _tsDinleYaziliyor = false);
-                              }
-                            }
-                          },
-                    child: Text(tx('Duvarda aç')),
-                  ),
-                ],
-              ),
-            ),
-          if (kur != null && kur.basladi && kur.tur == 'tailscale')
-            _sunucuKurulumDurumu(t, '', kur),
-        ],
+        ),
       ),
-    );
+      if (uyari != null) ic(uyari),
+      if (bagli && acik && (dinle?['duvar'] as Map?)?['engelli'] == true)
+        AyarSatiri(
+          simge: const Icon(
+            Icons.shield_outlined,
+            size: 21,
+            color: Color(0xFFF59E0B),
+          ),
+          baslik: tx('Güvenlik duvarı engelliyor'),
+          aciklama: tx('{p} portu kapalı; telefon buraya bağlanamaz', {
+            'p': dinle!['port'],
+          }),
+          sag: AyarDugmesi(
+            tx('Duvarda aç'),
+            _tsDinleYaziliyor ? null : _tsDuvarDugmesi,
+          ),
+        ),
+      if (kur != null && kur.basladi && kur.tur == 'tailscale')
+        ic(_sunucuKurulumDurumu(t, '', kur)),
+    ];
   }
 
   /// Bu köprünün makinesinde güvenlik duvarını Tailscale ağına açar.
@@ -3324,6 +3771,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
   }
 }
 
+/// Başlığı, kartı ve (varsa) "i" ile okunan açıklamasıyla bir ayar bölümü.
 class _Bolum extends StatelessWidget {
   const _Bolum({
     required this.simge,
@@ -3339,49 +3787,33 @@ class _Bolum extends StatelessWidget {
   final Widget? sag;
 
   @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Card(
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      AyarBasligi(baslik, bilgi: aciklama, sag: sag),
+      AyarKarti(
         child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Icon(simge, size: 20, color: r.primary),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      baslik,
-                      style: t.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  ?sag,
-                ],
-              ),
-              if (aciklama != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  aciklama!,
-                  style: t.textTheme.bodySmall?.copyWith(
-                    color: r.onSurfaceVariant,
-                  ),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          child: ListTileTheme.merge(
+            // Yazı tipi temadan gelir: ListTile bu biçimi olduğu gibi kullanır.
+            titleTextStyle: Theme.of(context).textTheme.bodyLarge?.copyWith(
+              fontSize: 14.5,
+              letterSpacing: 0,
+              fontWeight: FontWeight.w500,
+              color: Theme.of(context).colorScheme.onSurface,
+            ),
+            subtitleTextStyle: Theme.of(context).textTheme.bodyMedium
+                ?.merge(ayarGrisi)
+                .copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
-              ],
-              const SizedBox(height: 14),
-              child,
-            ],
+            child: child,
           ),
         ),
       ),
-    );
-  }
+    ],
+  );
 }
 
 class _Satir extends StatelessWidget {
@@ -3484,7 +3916,7 @@ class _BaglantiRehberi extends StatelessWidget {
         komut('sudo tailscale up'),
         Text(
           tx(
-            '• Bu telefonda aşağıdaki "Bu cihazda Tailscale" bölümünden aynı hesapla gir. '
+            '• Bu telefonda Cihazlar ve köprüler › Tailscale ile aynı hesapla gir. '
             'Ayrı uygulama kurman gerekmez.',
           ),
           style: kucuk,
@@ -3558,73 +3990,58 @@ class _ArkaPlanBolumuState extends State<_ArkaPlanBolumu>
     final t = Theme.of(context);
     final r = t.colorScheme;
     final c = widget.calisma;
-    return _Bolum(
-      simge: Icons.notifications_active_outlined,
-      baslik: tx('Arka planda çalışma'),
-      aciklama: tx(
-        'Telefon kilitlense ya da başka uygulamaya geçsen de Atölye ve '
-        'ajanlar çalışmayı sürdürsün.',
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(tx('Bildirim alanında açık kal')),
-            subtitle: Text(
-              tx(
-                'Küçük, sessiz bir "Atölye açık" bildirimi durur; Android '
-                'uygulamayı arka planda kapatmaz. Ajan çalışırken ve sesli '
-                'konuşmada her zaman açıktır. Bildirimdeki "Atölye\'den çık" '
-                'ile kapatabilirsin.',
-              ),
-            ),
-            value: c.ayarlar.arkaPlandaAcik,
-            onChanged: (v) => setState(() => c.arkaPlandaAcikDegistir(v)),
+    void acik(bool v) => setState(() => c.arkaPlandaAcikDegistir(v));
+    return AyarGrubu(
+      tx('Arka planda çalışma'),
+      [
+        AyarSatiri(
+          baslik: tx('Bildirim alanında açık kal'),
+          aciklama: tx('Android Atölye\'yi arka planda kapatmaz'),
+          sag: ayarAnahtari(c.ayarlar.arkaPlandaAcik, acik),
+          dokun: () => acik(!c.ayarlar.arkaPlandaAcik),
+        ),
+        AyarSatiri(
+          baslik: tx('Atölye için pil kısıtlaması'),
+          aciklama: _muaf == null
+              ? '…'
+              : _muaf!
+              ? tx('Kısıtlama yok: arka planda kapatılmaz.')
+              : tx('Kısıtlı: Android arka planda uygulamayı durdurabilir.'),
+          aciklamaRengi: _muaf == false ? r.error : null,
+          sag: _muaf == false
+              ? AyarDugmesi(tx('Kaldır'), Bildirim.pilIzniIste)
+              : _muaf == true
+              ? const AyarNoktasi(acik: true)
+              : null,
+        ),
+        AyarSatiri(
+          baslik: tx('Termux için pil kısıtlaması'),
+          aciklama: tx('Termux\'un ayarında Pil › "Kısıtlamasız" seç'),
+          sag: AyarDugmesi(tx('Aç'), Bildirim.termuxPilAyari),
+        ),
+        if (_marka.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: BaslatmaAyari(marka: _marka),
           ),
-          const Divider(),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(
-              _muaf == true
-                  ? Icons.battery_full_rounded
-                  : Icons.battery_alert_rounded,
-              color: _muaf == true ? r.primary : r.error,
-            ),
-            title: Text(tx('Atölye için pil kısıtlaması')),
-            subtitle: Text(
-              _muaf == null
-                  ? '…'
-                  : _muaf!
-                  ? tx('Kısıtlama yok: arka planda kapatılmaz.')
-                  : tx('Kısıtlı: Android arka planda uygulamayı durdurabilir.'),
-            ),
-            trailing: _muaf == false
-                ? FilledButton.tonal(
-                    onPressed: Bildirim.pilIzniIste,
-                    child: Text(tx('Kaldır')),
-                  )
-                : null,
-          ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.terminal_rounded),
-            title: Text(tx('Termux için pil kısıtlaması')),
-            subtitle: Text(
-              tx(
-                'Köprü ve ajanlar Termux\'ta çalışır. Termux\'un ayarında '
-                'Pil > "Kısıtlamasız" seç. Kurulum betiği Termux\'ta uyanık '
-                'kalma kilidini (termux-wake-lock) de açar.',
-              ),
-            ),
-            trailing: TextButton(
-              onPressed: Bildirim.termuxPilAyari,
-              child: Text(tx('Aç')),
-            ),
-          ),
-          if (_marka.isNotEmpty) BaslatmaAyari(marka: _marka),
-        ],
-      ),
+      ],
+      bilgi: [
+        tx(
+          'Telefon kilitlense ya da başka uygulamaya geçsen de Atölye ve '
+          'ajanlar çalışmayı sürdürsün.',
+        ),
+        tx(
+          'Küçük, sessiz bir "Atölye açık" bildirimi durur; Android '
+          'uygulamayı arka planda kapatmaz. Ajan çalışırken ve sesli '
+          'konuşmada her zaman açıktır. Bildirimdeki "Atölye\'den çık" '
+          'ile kapatabilirsin.',
+        ),
+        tx(
+          'Köprü ve ajanlar Termux\'ta çalışır. Termux\'un ayarında '
+          'Pil > "Kısıtlamasız" seç. Kurulum betiği Termux\'ta uyanık '
+          'kalma kilidini (termux-wake-lock) de açar.',
+        ),
+      ].join('\n\n'),
     );
   }
 }
@@ -4376,444 +4793,208 @@ Future<void> magazaAc(BuildContext context, Calisma c) =>
       ),
     );
 
-/// Ayarlar ana sayfasındaki kategoriler; her biri kendi sayfasında açılır.
+/// Ayarların bir sayfası.
 typedef AyarKategorisi = ({
   String kimlik,
   String ad,
   String aciklama,
   IconData simge,
+  Color renk,
 });
+
+/// Sayfanın bugünkü kimliği: eski adlarla açan yerler de doğru sayfayı bulur.
+String? ayarKimligi(String? k) => switch (k) {
+  'baglanti' => 'sunucular',
+  'termux' => 'araclar',
+  'otomasyon' => 'zaman',
+  'uygulama' => 'surum',
+  _ => k,
+};
 
 /// Getter: adlar her çağrıda seçili dilde gelir.
 List<AyarKategorisi> get ayarKategorileri => [
+  for (final g in ayarGruplari) ...g.$2,
+];
+
+List<(String, List<AyarKategorisi>)> get ayarGruplari => [
   (
-    kimlik: 'ajanlar',
-    ad: tx('Ajanlar ve izinler'),
-    aciklama: tx('Kurulum, giriş, proje izinleri'),
-    simge: Icons.smart_toy_outlined,
+    tx('Ajanlar'),
+    [
+      (
+        kimlik: 'ajanlar',
+        ad: tx('Ajanlar ve hesaplar'),
+        aciklama: tx('Kurulum, giriş, güncelleme'),
+        simge: Icons.smart_toy_rounded,
+        renk: const Color(0xFF6D67F2),
+      ),
+      (
+        kimlik: 'izinler',
+        ad: tx('İzinler'),
+        aciklama: tx('Projeler, bilgisayar kontrolü'),
+        simge: Icons.verified_user_rounded,
+        renk: const Color(0xFF2FA36B),
+      ),
+      (
+        kimlik: 'hafiza',
+        ad: tx('Hafıza ve istemler'),
+        aciklama: tx('Genel hafıza, hazır istemler'),
+        simge: Icons.psychology_rounded,
+        renk: const Color(0xFFC257C9),
+      ),
+      (
+        kimlik: 'zaman',
+        ad: tx('Zamanlanmış işler'),
+        aciklama: tx('Saatli işler, görev kuyruğu'),
+        simge: Icons.schedule_rounded,
+        renk: const Color(0xFFE08A2B),
+      ),
+      (
+        kimlik: 'ses',
+        ad: tx('Yankı ve ses'),
+        aciklama: tx('Ses, dil, sesle onay'),
+        simge: Icons.graphic_eq_rounded,
+        renk: const Color(0xFF2B9CC4),
+      ),
+    ],
   ),
   (
-    kimlik: 'magaza',
-    ad: tx('Araç mağazası'),
-    aciklama: tx('Ajanlara tek dokunuşla eklenen araçlar'),
-    simge: Icons.storefront_outlined,
+    tx('Ekler'),
+    [
+      (
+        kimlik: 'magaza',
+        ad: tx('Araç mağazası'),
+        aciklama: tx('Ajanlara tek dokunuşla eklenen araçlar'),
+        simge: Icons.storefront_rounded,
+        renk: const Color(0xFF6D67F2),
+      ),
+      (
+        kimlik: 'uygulamalar',
+        ad: tx('Bağlı uygulamalar'),
+        aciklama: tx('Kendi uygulamanı bağla'),
+        simge: Icons.apps_rounded,
+        renk: const Color(0xFF2B9CC4),
+      ),
+    ],
   ),
   (
-    kimlik: 'uygulamalar',
-    ad: tx('Bağlı uygulamalar'),
-    aciklama: tx('Kendi uygulamanı ajanlara bağla'),
-    simge: Icons.apps_outlined,
+    tx('Bağlantılar'),
+    [
+      (
+        kimlik: 'cihazlar',
+        ad: tx('Cihazlar ve köprüler'),
+        aciklama: tx('Telefonların ve bilgisayarların'),
+        simge: Icons.devices_rounded,
+        renk: const Color(0xFF2FA36B),
+      ),
+      (
+        kimlik: 'sunucular',
+        ad: tx('GitHub ve sunucular'),
+        aciklama: tx('Hesap, anahtar, uzak makineler'),
+        simge: Icons.dns_rounded,
+        renk: const Color(0xFFE08A2B),
+      ),
+      (
+        kimlik: 'araclar',
+        ad: tx('Geliştirme araçları'),
+        aciklama: Termux.destekleniyor
+            ? tx('Paketler, depolama, Ubuntu')
+            : tx('Diller, derleyiciler ve araçlar'),
+        simge: Icons.terminal_rounded,
+        renk: const Color(0xFF6B7280),
+      ),
+    ],
   ),
   (
-    kimlik: 'ses',
-    ad: tx('Yankı ve sesli konuşma'),
-    aciklama: tx('Ses, dil, sesle onay'),
-    simge: Icons.graphic_eq_rounded,
-  ),
-  (
-    kimlik: 'baglanti',
-    ad: tx('GitHub, SSH ve sunucular'),
-    aciklama: tx('Hesap, anahtar, uzak makineler'),
-    simge: Icons.dns_outlined,
-  ),
-  (
-    kimlik: 'termux',
-    ad: Termux.destekleniyor
-        ? tx('Termux ve paketler')
-        : tx('Geliştirme araçları'),
-    aciklama: Termux.destekleniyor
-        ? tx('Geliştirme araçları, depolama, Ubuntu')
-        : tx('Diller, derleyiciler ve araçlar'),
-    simge: Icons.terminal,
-  ),
-  (
-    kimlik: 'otomasyon',
-    ad: tx('Hazır istemler ve zamanlanmış işler'),
-    aciklama: tx('Kısayol istemleri, saatli görevler'),
-    simge: Icons.schedule_outlined,
-  ),
-  (
-    kimlik: 'gorunum',
-    ad: tx('Görünüm, bildirim ve widget'),
-    aciklama: tx('Tema, tam ekran, arka planda çalışma, widget'),
-    simge: Icons.palette_outlined,
-  ),
-  if (Kilit.destekleniyor)
-    (
-      kimlik: 'kilit',
-      ad: tx('Kilit ve parmak izi'),
-      aciklama: tx('Atölye açılırken sorulsun mu'),
-      simge: Icons.fingerprint,
-    ),
-  (
-    kimlik: 'uygulama',
-    ad: tx('Güncelleme ve köprü'),
-    aciklama: tx('Uygulama sürümü, köprü'),
-    simge: Icons.system_update_outlined,
+    tx('Uygulama'),
+    [
+      (
+        kimlik: 'gorunum',
+        ad: tx('Görünüm ve dil'),
+        aciklama: tx('Tema, mica, yazı, dil'),
+        simge: Icons.palette_rounded,
+        renk: const Color(0xFFC257C9),
+      ),
+      (
+        kimlik: 'bildirim',
+        // Widget yalnız Android'in ana ekranında.
+        ad: Bildirim.destekleniyor
+            ? tx('Bildirim ve widget')
+            : tx('Bildirimler'),
+        aciklama: tx('Bitti, onay ve hata bildirimleri'),
+        simge: Icons.notifications_rounded,
+        renk: const Color(0xFFD9534F),
+      ),
+      if (Kilit.destekleniyor)
+        (
+          kimlik: 'kilit',
+          ad: tx('Kilit'),
+          aciklama: tx('Atölye açılırken sorulsun mu'),
+          simge: Icons.fingerprint_rounded,
+          renk: const Color(0xFF2FA36B),
+        ),
+      (
+        kimlik: 'surum',
+        ad: tx('Güncelleme ve köprü'),
+        aciklama: tx('Uygulama sürümü, köprü'),
+        simge: Icons.system_update_rounded,
+        renk: const Color(0xFF6D67F2),
+      ),
+    ],
   ),
 ];
 
-/// Köprü profilleri: başka makinelerdeki Atölye köprüleri (SSH tüneliyle) ve
-/// bu köprüye tünelle bağlanabilen cihazlar.
-class _KopruProfilleriBolumu extends StatefulWidget {
-  const _KopruProfilleriBolumu({required this.calisma});
-  final Calisma calisma;
+/// Sayfadaki ayarların adları: "Ayarlarda ara" bunları da bulur.
+List<String> _ayarAdlari(String kimlik) => switch (kimlik) {
+  'ajanlar' => [
+    'Claude Code',
+    'Codex',
+    'Antigravity',
+    'OpenCode',
+    'Gemini',
+    tx('Kendi modelin'),
+    tx('Plan hazır olunca'),
+    tx('İş verilince kullanılacak ajan'),
+  ],
+  'izinler' => [tx('Proje izinleri'), tx('Bilgisayar kontrolü')],
+  'hafiza' => [tx('Genel hafıza'), tx('Hazır istemler')],
+  'zaman' => [tx('Görev kuyruğu')],
+  'cihazlar' => [
+    tx('Cihaz ekle'),
+    'Tailscale',
+    if (Termux.destekleniyor) tx('Telefonu bilgisayara bağla'),
+    tx('Ajanlar makineler arasında çalışsın'),
+  ],
+  'sunucular' => [
+    tx('SSH anahtarı'),
+    tx('Sunucular'),
+    tx('Sunuculara taşınan kimlikler'),
+  ],
+  'gorunum' => [
+    tx('Tema'),
+    'Mica',
+    tx('Saydamlık'),
+    tx('Sohbet yazı boyutu'),
+    tx('Dil'),
+    tx('Çalışma alanı animasyonu'),
+    if (Termux.destekleniyor) tx('Tam ekran'),
+    if (tepsiVar) tx('Sistem tepsisinde kal'),
+  ],
+  'bildirim' => [
+    'ntfy',
+    if (Bildirim.destekleniyor) ...[
+      tx('Arka planda çalışma'),
+      tx('Ana ekran widget\'ı'),
+    ],
+  ],
+  'kilit' => [tx('Parmak izi ve yüzle aç')],
+  'surum' => [
+    if (guncellenebilir) tx('Uygulama güncellemesi'),
+    tx('İnen dosyalar'),
+    tx('Köprü'),
+  ],
+  _ => const [],
+};
 
-  @override
-  State<_KopruProfilleriBolumu> createState() => _KopruProfilleriBolumuState();
-}
-
-class _KopruProfilleriBolumuState extends State<_KopruProfilleriBolumu> {
-  List<Map<String, dynamic>>? _cihazlar;
-  String? _buCihaz;
-  bool _tsIs = false;
-
-  Future<void> _tsIsle(Future<void> Function() is_) async {
-    setState(() => _tsIs = true);
-    try {
-      await is_();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
-      }
-    } finally {
-      if (mounted) setState(() => _tsIs = false);
-    }
-  }
-
-  Future<void> _tailscaleEkle() => showDialog<void>(
-    context: context,
-    builder: (_) => TailscaleEklePenceresi(calisma: c),
-  );
-
-  Calisma get c => widget.calisma;
-
-  Widget _adDugmesi(String id, String? ad) => IconButton(
-    tooltip: tx('Adını değiştir'),
-    icon: const Icon(Icons.edit_outlined),
-    onPressed: () => makineAdiSor(context, c, id, ad),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    _cihazlariYukle();
-  }
-
-  Future<void> _cihazlariYukle() async {
-    try {
-      final r = await c.istemci.iste('kopru_cihazlari');
-      if (!mounted) return;
-      setState(() {
-        _cihazlar = [
-          for (final x in (r['cihazlar'] as List? ?? const []))
-            (x as Map).cast<String, dynamic>(),
-        ];
-        _buCihaz = r['bu_cihaz'] as String?;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _cihazlar = const []);
-    }
-  }
-
-  Future<void> _cihaziKaldir(Map<String, dynamic> x) async {
-    final evet = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tx('{ad} kaldırılsın mı?', {'ad': x['ad']})),
-        content: Text(
-          tx(
-            'Bu cihazın tünel anahtarı silinir; o cihaz bu köprüye bir daha bağlanamaz '
-            '(yeniden eklemek için o cihazda profili yeniden oluşturmak gerekir).',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tx('Vazgeç')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(tx('Kaldır')),
-          ),
-        ],
-      ),
-    );
-    if (evet != true) return;
-    try {
-      await c.istemci.iste('kopru_cihazi_kaldir', {'anahtar': x['anahtar']});
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(tx('Kaldırılamadı: {e}', {'e': e}))),
-        );
-      }
-    }
-    await _cihazlariYukle();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    return ListenableBuilder(
-      listenable: c,
-      builder: (context, _) {
-        final profiller = c.ayarlar.kopruProfilleri;
-        final etkin = c.profil?['id'];
-        return _Bolum(
-          simge: Icons.hub_outlined,
-          baslik: tx('Köprü profilleri'),
-          aciklama: tx(
-            'Başka bir makinedeki Atölye\'ye bağlan: oradaki oturumlar, onaylar ve bildirimler '
-            'burada görünür. Aşağıdaki sunuculardan birinde "Atölye\'sine bağlan"a dokun; '
-            'köprü orada yoksa kurulur. Bağlantı SSH tüneliyle kurulur; bu cihazın oraya '
-            'eklenen anahtarı yalnız köprüye tünel açabilir, komut çalıştıramaz. Buradaki seçim '
-            'sohbetlerini de o makineye geçirir; yalnız ayarını yapmak için üstteki makine '
-            'düğmelerini kullan.',
-          ),
-          // Profiller bu cihazın köprüsünün işi: başka makinenin profiline geçilmişken ya da
-          // profil değişirken (köprü sürümü henüz okunmadı) "eski" denmez.
-          child:
-              c.profil == null &&
-                  c.kopruSurumu != null &&
-                  !c.yetenek('kopru_profili')
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      tx(
-                        'Bu özellik köprünün {g} sürümünü istiyor; '
-                        'bağlı köprü {s}. Köprüyü güncelleyince '
-                        'profiller ve sunucuların yanındaki "Atölye\'sine bağlan" düğmesi görünür.',
-                        {
-                          'g': Calisma.gerekenKopruSurumu,
-                          's': c.kopruSurumu ?? tx('eski'),
-                        },
-                      ),
-                      style: t.textTheme.bodySmall?.copyWith(color: r.error),
-                    ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: FilledButton.icon(
-                        onPressed:
-                            c.kopruGuncelleniyor ||
-                                (!Termux.destekleniyor &&
-                                    !MasaustuKopru.destekleniyor)
-                            ? null
-                            : () async {
-                                final tamam = await c.kopruyuGuncelle();
-                                if (!context.mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      tamam
-                                          ? tx('Köprü güncellendi.')
-                                          : tx(
-                                              'Köprü güncellenemedi; Güncelleme ve köprü › "Araçları yeniden kur"u dene.',
-                                            ),
-                                    ),
-                                  ),
-                                );
-                                await _cihazlariYukle();
-                              },
-                        icon: const Icon(Icons.system_update, size: 18),
-                        label: Text(tx('Köprüyü güncelle')),
-                      ),
-                    ),
-                  ],
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    RadioGroup<String>(
-                      groupValue: etkin ?? '__yerel',
-                      onChanged: (v) =>
-                          c.profilSec(v == null || v == '__yerel' ? null : v),
-                      child: Column(
-                        children: [
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: const Radio<String>(value: '__yerel'),
-                            title: Text(c.buCihazAdi),
-                            subtitle: Text(
-                              c.ayarlar.cihazAdi != null
-                                  ? tx('Bu cihaz')
-                                  : _buCihaz ?? tx('Bu cihazın köprüsü'),
-                            ),
-                            onTap: () => c.profilSec(null),
-                            trailing: _adDugmesi('yerel', c.ayarlar.cihazAdi),
-                          ),
-                          for (final p in profiller)
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: Radio<String>(value: p['id'] as String),
-                              title: Text(p['ad'] as String),
-                              subtitle: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    [
-                                      if (p['makine'] != null) p['makine'],
-                                      if (p['ts_adres'] != null)
-                                        tx('Tailscale: {a}', {
-                                          'a': p['ts_adres'],
-                                        }),
-                                      if (p['sunucu'] != null)
-                                        tx('sunucu: {s}', {'s': p['sunucu']}),
-                                      if (p['ts_adres'] == null)
-                                        tx('port {p}', {'p': p['port']}),
-                                    ].join('  ·  '),
-                                  ),
-                                  if (c.ayniMakine(p) case final x?)
-                                    Text(
-                                      tx(
-                                        'Bu, {ad} ile aynı makine: "{s}" '
-                                        'kaydının adresi o makineye çıkıyor. Sunucunun '
-                                        'adresini kontrol et ya da bu profili sil.',
-                                        {'ad': x['ad'], 's': p['sunucu']},
-                                      ),
-                                      style: TextStyle(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .error,
-                                      ),
-                                    ),
-                                  // Tünel açılamadı gibi: neden bağlanılamadığı.
-                                  if (p['id'] == etkin &&
-                                      c.profilHatasi != null)
-                                    Text(
-                                      c.profilHatasi!,
-                                      style: TextStyle(color: r.error),
-                                    ),
-                                ],
-                              ),
-                              onTap: () => c.profilSec(p['id'] as String),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  _adDugmesi(
-                                    p['id'] as String,
-                                    p['ad'] as String?,
-                                  ),
-                                  IconButton(
-                                    tooltip: tx('Profili sil'),
-                                    icon: const Icon(Icons.delete_outline),
-                                    onPressed: () =>
-                                        c.profilSil(p['id'] as String),
-                                  ),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (profiller.isEmpty)
-                      Text(
-                        tx('Henüz profil yok.'),
-                        style: t.textTheme.bodySmall?.copyWith(
-                          color: r.onSurfaceVariant,
-                        ),
-                      ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: _tsIs ? null : _tailscaleEkle,
-                          icon: const Icon(Icons.add_link, size: 18),
-                          label: Text(tx("Tailscale'den ekle")),
-                        ),
-                        if (c.profil case final p?
-                            when c.yetenek('ts_dogrudan'))
-                          p['ts_adres'] == null
-                              ? FilledButton.tonalIcon(
-                                  onPressed: _tsIs
-                                      ? null
-                                      : () => _tsIsle(
-                                          () => c.tailscaleDogrudanAc(
-                                            parolaSor: (yanlis) =>
-                                                sudoParolasiSor(
-                                                  context,
-                                                  makine: '${p['ad']}',
-                                                  aciklama: tx(
-                                                    'Güvenlik duvarında Atölye köprüsünün portunu yalnız Tailscale '
-                                                    'ağına açmak için sudo parolan gerekiyor. Yalnız bu işte '
-                                                    'kullanılır, kaydedilmez.',
-                                                  ),
-                                                  yanlis: yanlis,
-                                                ),
-                                          ),
-                                        ),
-                                  icon: const Icon(Icons.bolt, size: 18),
-                                  label: Text(
-                                    tx("{ad}: Tailscale'den doğrudan bağlan", {
-                                      'ad': p['ad'],
-                                    }),
-                                  ),
-                                )
-                              : p['sunucu'] != null
-                              ? TextButton.icon(
-                                  onPressed: _tsIs
-                                      ? null
-                                      : () => _tsIsle(c.tailscaleDogrudanKapat),
-                                  icon: const Icon(Icons.undo, size: 18),
-                                  label: Text(
-                                    tx("{ad}: SSH tüneline dön", {
-                                      'ad': p['ad'],
-                                    }),
-                                  ),
-                                )
-                              : const SizedBox.shrink(),
-                      ],
-                    ),
-                    if (!c.yetenek('cihaz_anahtari') ||
-                        (_cihazlar?.isNotEmpty ?? false)) ...[
-                      const Divider(height: 24),
-                      Text(
-                        c.yetenek('cihaz_anahtari')
-                            ? tx('Eski biçimde eklenmiş cihazlar')
-                            : tx('Bu köprüye bağlanabilen cihazlar'),
-                        style: t.textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: 4),
-                      if (_cihazlar == null)
-                        const LinearProgressIndicator()
-                      else if (_cihazlar!.isEmpty)
-                        Text(
-                          tx('Başka cihaz eklenmemiş.'),
-                          style: t.textTheme.bodySmall?.copyWith(
-                            color: r.onSurfaceVariant,
-                          ),
-                        )
-                      else
-                        for (final x in _cihazlar!)
-                          ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: const Icon(Icons.devices_other_outlined),
-                            title: Text(x['ad'] as String? ?? '?'),
-                            subtitle: Text(
-                              tx('anahtar …{a}', {'a': x['anahtar']}),
-                            ),
-                            trailing: IconButton(
-                              tooltip: tx('Kaldır'),
-                              icon: const Icon(Icons.link_off),
-                              onPressed: () => _cihaziKaldir(x),
-                            ),
-                          ),
-                    ],
-                  ],
-                ),
-        );
-      },
-    );
-  }
-}
-
-/// Ayarlar › Uygulama: köprüden inen dosyaların kapladığı yer ve silinmesi.
 class InenlerBolumu extends StatefulWidget {
   const InenlerBolumu({super.key});
 
@@ -5030,271 +5211,50 @@ class _KilitBolumuState extends State<_KilitBolumu> {
   }
 }
 
-/// Bu makineye bağlanabilen telefon ve bilgisayarlar; kaybolan kaldırılır.
-class _CihazlarBolumu extends StatefulWidget {
-  const _CihazlarBolumu({super.key, required this.calisma});
-  final Calisma calisma;
-
-  @override
-  State<_CihazlarBolumu> createState() => _CihazlarBolumuState();
-}
-
-class _CihazlarBolumuState extends State<_CihazlarBolumu> {
-  Map<String, dynamic>? _d;
-  String? _hata;
-
-  @override
-  void initState() {
-    super.initState();
-    _yap('cihaz_listesi');
-    if (widget.calisma.yetenek('komsu')) _komsuOku();
-  }
-
-  /// Makineler arası ajan mesajları: köprünün bilgisi (`komsu_bilgi`).
-  Map<String, dynamic>? _komsu;
-
-  Future<void> _komsuOku() async {
-    try {
-      final k = await widget.calisma.istemci.iste('komsu_bilgi');
-      if (mounted) setState(() => _komsu = k);
-    } catch (_) {} // satır görünmez
-  }
-
-  Future<void> _komsuAyarla(bool acik) async {
-    if (await _yap('komsu_ayar', {'acik': acik})) {
-      await _komsuOku();
-      widget.calisma.komsulariTazele();
-    }
-  }
-
-  Future<bool> _yap(String op, [Map<String, dynamic> arg = const {}]) async {
-    try {
-      await widget.calisma.istemci.iste(op, arg);
-      final d = await widget.calisma.istemci.iste('cihaz_listesi');
-      if (mounted) {
-        setState(() {
-          _d = d;
-          _hata = null;
-        });
-      }
-      return true;
-    } catch (e) {
-      if (mounted) setState(() => _hata = '$e');
-      return false;
-    }
-  }
-
-  Future<void> _kaldir(Map<String, dynamic> x) async {
-    final evet = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tx('{ad} kaldırılsın mı?', {'ad': x['ad']})),
-        content: Text(
-          tx(
-            'Cihazın bağlantısı hemen kesilir, {m} üzerindeki anahtarları silinir ve bir daha '
-            'bağlanamaz. Telefonun kaybolduysa Tailscale hesabından da çıkar ve Claude, Codex, '
-            'GitHub hesaplarında o cihazın oturumunu kapat.',
-            {'m': widget.calisma.kopruEtiketi},
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tx('Vazgeç')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(tx('Kaldır')),
-          ),
-        ],
-      ),
-    );
-    if (evet != true) return;
-    if (!await (Kilit.ornek?.dogrula(
-          tx('{ad} kaldırılsın mı?', {'ad': x['ad']}),
-        ) ??
-        Future.value(true))) {
-      return;
-    }
-    if (await _yap('cihaz_kaldir', {'kimlik': x['kimlik']}) && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(tx('{ad} kaldırıldı.', {'ad': x['ad']}))),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final r = Theme.of(context).colorScheme;
-    final d = _d;
-    List<Map<String, dynamic>> l(String ad) => [
-      for (final x in (d?[ad] as List?) ?? const [])
-        (x as Map).cast<String, dynamic>(),
-    ];
-    return _Bolum(
-      simge: Icons.devices_outlined,
-      baslik: tx('Bağlı cihazlar'),
-      aciklama: tx(
-        '{m} makinesine bağlanabilen telefon ve bilgisayarlar. Birini kaybedersen buradan kaldır.',
-        {'m': widget.calisma.kopruEtiketi},
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_hata != null) Text(_hata!, style: TextStyle(color: r.error)),
-          if (d == null && _hata == null) const LinearProgressIndicator(),
-          if (d != null && l('cihazlar').isEmpty)
-            Text(tx('Başka cihaz eklenmemiş.')),
-          for (final x in l('cihazlar'))
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                x['tur'] == 'android' || x['tur'] == 'iOS'
-                    ? Icons.smartphone
-                    : Icons.computer,
-              ),
-              title: Text('${x['ad']}'),
-              subtitle: Text(
-                x['bu'] == true
-                    ? tx('Bu cihaz')
-                    : x['tur'] == 'kopru'
-                    ? tx('Ajanları buradaki sohbetlere yazabilir')
-                    : x['bagli'] == true
-                    ? tx('Şu an bağlı')
-                    : tx('Son görülme: {z}', {
-                        'z': goreliZaman(x['son'] as num?),
-                      }),
-              ),
-              trailing: x['bu'] == true
-                  ? null
-                  : TextButton(
-                      onPressed: () => _kaldir(x),
-                      child: Text(tx('Kaldır')),
-                    ),
-            ),
-          if (_komsu case final k?)
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              secondary: const Icon(Icons.forum_outlined),
-              title: Text(tx('Ajanlar makineler arasında çalışsın')),
-              subtitle: Text(_komsuAciklama(k)),
-              value: k['acik'] == true,
-              onChanged: _komsuAyarla,
-            ),
-          for (final x in l('engelli'))
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              leading: Icon(Icons.block, color: r.onSurfaceVariant),
-              title: Text('${x['ad']}'),
-              subtitle: Text(tx('Kaldırıldı; bağlanamaz')),
-              trailing: TextButton(
-                onPressed: () async {
-                  if (await (Kilit.ornek?.dogrula(tx('Yeniden izin ver')) ??
-                      Future.value(true))) {
-                    await _yap('cihaz_engel_kaldir', {'kimlik': x['kimlik']});
-                  }
-                },
-                child: Text(tx('Yeniden izin ver')),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-String _komsuAciklama(Map<String, dynamic> k) {
-  final adlar = [
-    for (final x in (k['komsular'] as List?) ?? const []) '${(x as Map)['ad']}',
-  ].join(', ');
-  final n = (k['bekleyen'] as num?)?.toInt() ?? 0;
-  if (k['acik'] != true) {
-    return tx(
-      'Kapalı: öteki makineler bu makinenin sohbetlerini görmez, iş veremez.',
-    );
-  }
-  return [
-    adlar.isEmpty
-        ? tx(
-            'Bir ajan öteki makinelerindeki sohbetlere sorabilir ya da istersen işi '
-            'orada başka bir ajana yaptırabilir. '
-            'Uygulama iki makineye de bağlanınca kendiliğinden tanışırlar.',
-          )
-        : tx(
-            'Buradaki ajanlar şu makinelerde de soru sorup iş yaptırabilir: {l}.',
-            {'l': adlar},
-          ),
-    if (n > 0) tx('{n} mesaj sırada bekliyor.', {'n': n}),
-  ].join(' ');
-}
-
-/// Plan akışı: isteğe bağlı, varsayılanı kapalı. Kapalıyken plan kipi eskisi
-/// gibi çalışır; açıkken plan kipinde biten turun altına plan kartı gelir.
-class _PlanBolumu extends StatefulWidget {
-  const _PlanBolumu({required this.calisma});
-  final Calisma calisma;
-
-  @override
-  State<_PlanBolumu> createState() => _PlanBolumuState();
-}
-
-class _PlanBolumuState extends State<_PlanBolumu> {
-  bool _yaziliyor = false;
-  String? _hata;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = widget.calisma;
-    return ListenableBuilder(
-      listenable: c,
-      builder: (context, _) => _Bolum(
-        simge: Icons.checklist_rounded,
-        baslik: tx('Plan akışı'),
-        aciklama: tx(
-          'Açıkken Plan kipinde biten turun altına plan kartı gelir: Uygula, '
-          'Kaydet (.atolye/plan.md) ve Kuyruğa böl. Claude\'un plan onayı da bu '
-          'karta taşınır. Çapraz incelemede "Planlar"ı seçersen plan, uygulanmadan '
-          'önce bir kez eleştirilir. Kapalıyken Plan kipi bugünkü gibi çalışır.',
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(tx('Plan kartını kullan')),
-              subtitle: Text(c.kopruEtiketi),
-              value: c.planAkisi,
-              onChanged: _yaziliyor
-                  ? null
-                  : (v) async {
-                      setState(() {
-                        _yaziliyor = true;
-                        _hata = null;
-                      });
-                      try {
-                        await c.planAkisiAyarla(v);
-                      } catch (e) {
-                        _hata = '$e';
-                      }
-                      if (mounted) setState(() => _yaziliyor = false);
-                    },
-            ),
-            if (_hata != null)
-              Text(
-                _hata!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// Telefonu adb ile bağlamak ([TelefonAdb]): tek düğme. Eşleştirme kodunu
 /// Atölye kendisi alır, IP ve port sorulmaz. Hangi makinenin ayarları açık
 /// olursa olsun görünür: telefon tektir, onu kullanacak makine burada seçilir.
+class _TelefonAdbSatiri extends StatelessWidget {
+  const _TelefonAdbSatiri({required this.calisma});
+  final Calisma calisma;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([calisma.telefonAdb, calisma]),
+    builder: (context, _) {
+      final a = calisma.telefonAdb, hedef = a.hedef;
+      void ac() =>
+          ayarAyrintisi(context, (_) => _TelefonAdbBolumu(calisma: calisma));
+      return AyarSatiri(
+        simge: Icon(
+          Icons.phonelink_rounded,
+          size: 21,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+        baslik: tx('Telefonu bilgisayara bağla'),
+        aciklama: a.kodBekleniyor
+            ? tx('Eşleştirme kodu bekleniyor')
+            : hedef == null
+            ? tx('Ajanlar uygulamanı telefonda dener')
+            : a.bagli && a.acik
+            ? tx('{m} telefonu kullanabiliyor', {'m': calisma.makineAdi(hedef)})
+            : tx('Bağlantı bekleniyor; Atölye kendisi yeniden dener'),
+        sag: hedef == null
+            ? AyarDugmesi(tx('Bağla'), ac)
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AyarNoktasi(acik: a.bagli && a.acik, bekliyor: !a.bagli),
+                  const SizedBox(width: 10),
+                  ayarOku,
+                ],
+              ),
+        dokun: ac,
+      );
+    },
+  );
+}
+
 class _TelefonAdbBolumu extends StatefulWidget {
   const _TelefonAdbBolumu({required this.calisma});
   final Calisma calisma;

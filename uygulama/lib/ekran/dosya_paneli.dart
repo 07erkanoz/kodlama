@@ -115,7 +115,7 @@ class _DosyaPaneliState extends State<DosyaPaneli>
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     return Material(
-      color: t.colorScheme.surfaceContainerLow,
+      type: MaterialType.transparency,
       child: SafeArea(
         left: false,
         child: Column(

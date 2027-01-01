@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart';
@@ -12,8 +13,10 @@ import '../ekran/oturum_listesi.dart' show BaglantiIsareti;
 import '../model/calisma.dart';
 import '../model/kota.dart';
 import '../model/widget_yoneticisi.dart';
+import 'mica.dart';
 import 'ortak.dart';
 import 'profil_secici.dart';
+import 'tema.dart';
 import '../dil/dil.dart';
 
 /// Linux masaüstünde pencerenin başlık çubuğunu uygulama çizer: GTK'nın
@@ -37,7 +40,7 @@ void _dinle() {
   });
   _kanal
       .invokeMethod<bool>('buyuk')
-      .then((v) => pencereBuyuk.value = v ?? false, onError: (_) {});
+      .then((v) => pencereBuyuk.value = v ?? false, onError: (_) => false);
 }
 
 const _tepsi = MethodChannel('atolye/tepsi');
@@ -135,14 +138,9 @@ class PencereCubugu extends StatelessWidget {
     final r = t.colorScheme;
     final onaylar = WidgetYoneticisi.ornek?.bildirim;
     return Material(
-      color: r.surfaceContainerLow,
-      child: Container(
+      color: Zemin.of(context).kenar,
+      child: SizedBox(
         height: yukseklik,
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(color: r.outlineVariant, width: .5),
-          ),
-        ),
         child: LayoutBuilder(
           builder: (context, k) {
             final genis = k.maxWidth >= 860;
@@ -189,23 +187,44 @@ class PencereCubugu extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 6),
+                              // Yer daralınca önce bağlantının yazısı
+                              // kısalır; makine seçici hep görünür.
                               Expanded(
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: ProfilSecici(
-                                    calisma: c,
-                                    menuBaglami: () => gezgin.currentContext,
-                                    yonet: () => _ac(
-                                      () => AyarlarEkrani(
-                                        calisma: c,
-                                        kategori: 'baglanti',
+                                child: LayoutBuilder(
+                                  builder: (context, yer) => Row(
+                                    children: [
+                                      Expanded(
+                                        child: Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: ProfilSecici(
+                                            calisma: c,
+                                            menuBaglami: () =>
+                                                gezgin.currentContext,
+                                            yonet: () => _ac(
+                                              () => AyarlarEkrani(
+                                                calisma: c,
+                                                kategori: 'cihazlar',
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      const SizedBox(width: 6),
+                                      ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          maxWidth: math.max(
+                                            34,
+                                            yer.maxWidth - 50,
+                                          ),
+                                        ),
+                                        child: BaglantiIsareti(
+                                          durum: c.baglanti,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 6),
-                              BaglantiIsareti(durum: c.baglanti),
                             ],
                           ),
                         ),
@@ -258,7 +277,8 @@ class PencereCubugu extends StatelessWidget {
                         ipucu: tx('Onay bekleyen oturumu aç'),
                         bas: () => _oturumaGit(bekleyen.keys.first),
                       ),
-                    if (genis && c.guncelKotalar.isNotEmpty)
+                    // Sol menü açıkken kullanım orada yazar.
+                    if (genis && !c.kenarCubugu && c.guncelKotalar.isNotEmpty)
                       _KotaOzeti(
                         kotalar: c.guncelKotalar,
                         bas: c.yetenek('kullanim')
@@ -280,7 +300,9 @@ class PencereCubugu extends StatelessWidget {
                     ValueListenableBuilder<bool>(
                       valueListenable: pencereBuyuk,
                       builder: (context, buyuk, _) => _Dugme(
-                        ipucu: buyuk ? tx('Eski boyutuna getir') : tx('Ekranı kapla'),
+                        ipucu: buyuk
+                            ? tx('Eski boyutuna getir')
+                            : tx('Ekranı kapla'),
                         simge: buyuk
                             ? Icons.filter_none_rounded
                             : Icons.crop_square_rounded,
@@ -523,8 +545,7 @@ class OzelPencere extends StatelessWidget {
                   ),
             child: ClipRRect(
               borderRadius: yaricap,
-              child: ColoredBox(
-                color: Theme.of(context).scaffoldBackgroundColor,
+              child: MicaZemin(
                 child: Overlay(
                   initialEntries: [
                     OverlayEntry(

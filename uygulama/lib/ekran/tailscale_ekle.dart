@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../servis/tarayici.dart';
 import '../arayuz/tarayici_secenekleri.dart';
+import '../arayuz/ayar_parcalari.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../servis/kilit.dart';
@@ -443,8 +444,12 @@ class TailscaleCihazSatiri extends StatefulWidget {
     super.key,
     required this.calisma,
     this.ekle = false,
+    this.satir,
   });
   final Calisma calisma;
+
+  /// Verilirse ayar kartının bu başlıklı satırı olarak çizilir.
+  final String? satir;
 
   /// Girilmişse bilgisayar ekleme ve çıkış da sunulur (ayarlar).
   final bool ekle;
@@ -508,6 +513,53 @@ class _TailscaleCihazSatiriState extends State<TailscaleCihazSatiri> {
     final t = Theme.of(context);
     final r = t.colorScheme;
     final bagli = _ic?['bagli'] == true;
+    if (widget.satir case final baslik?) {
+      return AyarSatiri(
+        simge: Icon(Icons.public_rounded, size: 21, color: r.onSurfaceVariant),
+        baslik: baslik,
+        aciklama: !_soruldu
+            ? tx('Bakılıyor…')
+            : _ic == null
+            ? tx('Bu cihazın köprüsüne ulaşılamadı.')
+            : bagli
+            ? tx('Bağlı, evin dışından da çalışır')
+            : _ic?['kurulu'] == true
+            ? tx('Giriş yapılmadı.')
+            : tx('Giriş yapılmadı. İlk seferde yaklaşık 40 MB iner.'),
+        sag: _ic == null
+            ? null
+            : bagli
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const AyarNoktasi(acik: true),
+                  SizedBox(
+                    width: 36,
+                    height: 36,
+                    child: PopupMenuButton<bool>(
+                      enabled: !_mesgul,
+                      padding: EdgeInsets.zero,
+                      tooltip: tx('{ad} seçenekleri', {'ad': 'Tailscale'}),
+                      icon: const Icon(Icons.more_vert_rounded, size: 19),
+                      onSelected: (ekle) =>
+                          ekle ? _ac(yalnizGiris: false) : _cik(),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: true,
+                          child: Text(tx('Bilgisayar ekle')),
+                        ),
+                        PopupMenuItem(
+                          value: false,
+                          child: Text(tx('Çıkış yap')),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              )
+            : AyarDugmesi(tx('Bağla'), () => _ac(yalnizGiris: true)),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

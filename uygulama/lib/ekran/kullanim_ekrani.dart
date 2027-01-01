@@ -2,11 +2,11 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import '../arayuz/kullanim.dart';
 import '../arayuz/ortak.dart';
 import '../arayuz/tema.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
-import 'oturum_listesi.dart' show KotaSinirlari;
 
 /// Kullanım: güncel kota pencereleri, son günlerin tur/jeton grafiği ve
 /// toplamlar (oturum kayıtlarından; Claude'un maliyeti API karşılığıdır).
@@ -90,7 +90,7 @@ class _KullanimEkraniState extends State<KullanimEkrani> {
               if (widget.calisma.guncelKotalar.isNotEmpty) ...[
                 Text(tx('Kullanım sınırları'), style: t.textTheme.titleSmall),
                 const SizedBox(height: 8),
-                KotaSinirlari(calisma: widget.calisma),
+                KullanimKartlari(calisma: widget.calisma),
                 const SizedBox(height: 16),
               ],
               Row(

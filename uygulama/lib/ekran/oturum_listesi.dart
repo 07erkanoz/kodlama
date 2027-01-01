@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../arayuz/ortak.dart';
+import '../arayuz/kullanim.dart';
 import '../arayuz/pencere.dart';
 import '../arayuz/profil_secici.dart';
+import '../arayuz/tema.dart';
 import '../model/calisma.dart';
-import '../model/kota.dart';
 import '../servis/kopru_istemci.dart';
 import 'calisma_alani.dart';
 import 'is_panosu.dart';
 import 'ayarlar_ekrani.dart';
-import 'kullanim_ekrani.dart';
 import 'oturum_arama.dart';
 import '../dil/dil.dart';
 import '../model/yol.dart';
@@ -55,19 +56,15 @@ class _OturumListesiState extends State<OturumListesi> {
       : _elleAcilan.contains(anahtar);
 
   void _projeAcKapa(String anahtar, bool calisiyor) {
-    final kume = calisiyor ? _elleKapatilan : _elleAcilan;
-    if (!kume.remove(anahtar)) kume.add(anahtar);
-    setState(() {});
-  }
-
-  void _grubuAcKapa(String anahtar) {
-    final acik = calisma.ayarlar.acikGruplar;
-    if (!acik.remove(anahtar)) acik.add(anahtar);
-    calisma.ayarlar.acikGruplar = acik;
+    final ac = !_projeAcik(anahtar, calisiyor);
+    // Elle açılan proje, içindeki iş bitince kapanmaz.
+    ac ? _elleAcilan.add(anahtar) : _elleAcilan.remove(anahtar);
+    ac ? _elleKapatilan.remove(anahtar) : _elleKapatilan.add(anahtar);
     setState(() {});
   }
 
   Future<void> _yenidenAdlandir(String anahtar, String ad) async {
+    final ayarlar = calisma.ayarlar;
     final kutu = TextEditingController(text: ad);
     final yeni = await showDialog<String>(
       context: context,
@@ -99,23 +96,21 @@ class _OturumListesiState extends State<OturumListesi> {
         ],
       ),
     );
-    kutu.dispose();
     if (yeni == null) return;
-    final adlar = calisma.ayarlar.grupAdlari;
+    final adlar = ayarlar.grupAdlari;
     if (yeni.trim().isEmpty) {
       adlar.remove(anahtar);
     } else {
       adlar[anahtar] = yeni.trim();
     }
-    calisma.ayarlar.grupAdlari = adlar;
-    setState(() {});
+    ayarlar.grupAdlari = adlar;
+    // Pencere açıkken ekran katlanınca menü kapanmış olabilir.
+    if (mounted) setState(() {});
   }
 
-  Future<void> _grubuSil(
-    String ad,
-    List<Map<String, dynamic>> oturumlar,
-  ) async {
-    final calisan = oturumlar.where((o) => o['durum'] == 'calisiyor').length;
+  Future<void> _grubuSil(String ad, List<_Satir> oturumlar) async {
+    final c = calisma;
+    final calisan = oturumlar.where((s) => _calisiyor(s.o)).length;
     final evet = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -154,9 +149,11 @@ class _OturumListesiState extends State<OturumListesi> {
       ),
     );
     if (evet != true) return;
-    for (final o in oturumlar) {
-      await calisma.oturumSil(o['id'] as String);
-    }
+    await _dene(() async {
+      for (final s in oturumlar) {
+        await c.oturumSil(s.id, makine: s.makine);
+      }
+    });
   }
 
   Future<void> _yeniOturum(Map<String, dynamic> ornek, String makine) async {
@@ -172,167 +169,255 @@ class _OturumListesiState extends State<OturumListesi> {
     secildi?.call();
   }
 
-  /// Projeye göre gruplar: çalışanlar, sonra en son çalışılan proje üstte;
-  /// yalnız çalışan projeler açık gelir. Her grubun içinde
-  /// sohbetler en yeniden eskiye.
-  List<Widget> _projeGruplari(
-    BuildContext context,
-    List<Map<String, dynamic>> oturumlar, {
-    String makine = 'yerel',
-    double girinti = 0,
-  }) {
-    // Anahtar makineyle başlar: iki makinede aynı adlı klasör ayrı gruptur.
-    final gruplar = <String, (String, List<Map<String, dynamic>>)>{};
-    for (final o in oturumlar) {
-      final (anahtar, ad) = _proje(o);
-      (gruplar['$makine|$anahtar'] ??= (ad, [])).$2.add(o);
+  static bool _calisiyor(Map<String, dynamic> o) => o['durum'] == 'calisiyor';
+
+  /// Bağlı olunan bütün makinelerin sohbetleri; ajanın açtığı alt oturumlar
+  /// (araştırma vb.) ana sohbetinin içinde.
+  List<_Satir> _satirlar() {
+    final c = calisma;
+    final sonuc = <_Satir>[];
+    for (final (id, ad) in c.makineListesi) {
+      final etkin = id == c.etkinMakine;
+      final m = c.arkaMakineler[id];
+      final bagli = (etkin ? c.baglanti : m?.baglanti) == BaglantiDurumu.bagli;
+      final onaylar = {
+        if (etkin)
+          for (final x in c.istemci.acikOnaylar ?? const []) x['oturum'],
+        if (!etkin)
+          for (final e in (m?.onaylar ?? const {}).entries)
+            if (e.value.isNotEmpty) e.key,
+      };
+      final liste = <_Satir>[
+        for (final o in etkin ? c.oturumlar : m?.oturumlar ?? const [])
+          if (o['asistan'] != true)
+            _Satir(
+              o,
+              makine: id,
+              makineAdi: etkin ? null : ad,
+              bagli: bagli,
+              onay: onaylar.contains(o['id']),
+            ),
+      ];
+      final kimlik = {for (final s in liste) s.id: s};
+      for (final s in liste) {
+        final ana = kimlik[s.o['ana_oturum']];
+        // Sabitlenen alt oturum üstte kendi satırıyla durur.
+        if (ana != null &&
+            ana != s &&
+            !s.sabit &&
+            ana.o['ana_oturum'] == null) {
+          ana.alt.add(s);
+        } else {
+          sonuc.add(s);
+        }
+      }
     }
-    num son(List<Map<String, dynamic>> l) => l
-        .map((o) => o['guncelleme'] as num? ?? 0)
-        .fold<num>(0, (a, b) => a > b ? a : b);
-    // Çalışan projeler en üstte, sonra en son işlem yapılan.
-    int calisanMi(List<Map<String, dynamic>> l) =>
-        l.any((o) => o['durum'] == 'calisiyor') ? 1 : 0;
-    final sirali = gruplar.entries.toList()
-      ..sort((a, b) {
-        final c = calisanMi(b.value.$2) - calisanMi(a.value.$2);
-        return c != 0 ? c : son(b.value.$2).compareTo(son(a.value.$2));
-      });
-    final adlar = calisma.ayarlar.grupAdlari;
-    final seciliId = calisma.secili?.id;
-    bool calisan(MapEntry<String, (String, List<Map<String, dynamic>>)> g) =>
-        g.value.$2.any((o) => o['durum'] == 'calisiyor');
-    return [
-      for (final g in sirali) ...[
-        _GrupBasligi(
-          girinti: girinti,
-          ad: adlar[g.key] ?? g.value.$1,
-          ipucu: g.key.substring(g.key.indexOf('|') + 1),
-          sayi: g.value.$2.length,
-          calisiyor: calisan(g),
-          acik: _projeAcik(g.key, calisan(g)),
-          onTap: () => _projeAcKapa(g.key, calisan(g)),
-          yeniOturum: () => _yeniOturum(g.value.$2.first, makine),
-          yenidenAdlandir: () =>
-              _yenidenAdlandir(g.key, adlar[g.key] ?? g.value.$1),
-          sil: () => _grubuSil(adlar[g.key] ?? g.value.$1, g.value.$2),
-        ),
-        ..._grupSatirlari(
-          context,
-          g.value.$2,
-          acik: _projeAcik(g.key, calisan(g)),
-          seciliId: seciliId,
-          makine: makine,
-          girinti: girinti,
-        ),
-      ],
-    ];
+    return sonuc
+      ..sort((a, b) => _sira(a.calisiyor, b.calisiyor, a.zaman, b.zaman));
   }
+
+  /// Çalışan önce, sonra en son işlem yapılan.
+  static int _sira(bool ac, bool bc, num az, num bz) =>
+      ac != bc ? (ac ? -1 : 1) : bz.compareTo(az);
 
   /// Alt oturumu açık ana sohbetler (yalnız bu açılışta; varsayılan kapalı).
   static final _altAcik = <String>{};
 
-  /// Bir projenin sohbetleri: ajanın açtığı alt oturumlar (araştırma vb.)
-  /// kendi ana sohbetinin altında "n alt oturum" satırına katlanır. Kapalı
-  /// grupta yalnız seçili sohbet görünür.
-  List<Widget> _grupSatirlari(
-    BuildContext context,
-    List<Map<String, dynamic>> liste, {
-    required bool acik,
-    required String? seciliId,
-    required String makine,
-    required double girinti,
-  }) {
-    final idler = {for (final o in liste) o['id']};
-    final altlar = <Object?, List<Map<String, dynamic>>>{};
-    for (final o in liste) {
-      final ana = o['ana_oturum'];
-      if (ana != null && ana != o['id'] && idler.contains(ana)) {
-        (altlar[ana] ??= []).add(o);
-      }
-    }
-    final cocuklar = {for (final l in altlar.values) ...l.map((o) => o['id'])};
-    Widget satir(Map<String, dynamic> o, {double ek = 0}) => _satir(
-      context,
-      o,
-      girinti: true,
-      makine: makine,
-      ekGirinti: girinti + ek,
-    );
+  /// Adı değiştirilen sohbet ("makine|kimlik").
+  String? _adlandirilan;
+
+  Widget _sohbet(_Satir s, {required bool projede, double girinti = 0}) =>
+      _SohbetSatiri(
+        key: ValueKey(s.anahtar),
+        satir: s,
+        projede: projede,
+        girinti: girinti,
+        secili: calisma.secili?.id == s.id,
+        adlandiriliyor: _adlandirilan == s.anahtar,
+        duzenlenir: s.bagli && calisma.sohbetDuzenlenir(s.makine),
+        ac: () {
+          if (s.makine != calisma.etkinMakine) {
+            calisma.makinedeAc(s.makine, s.o);
+          } else {
+            calisma.sec(s.o);
+          }
+          secildi?.call();
+        },
+        adlandir: () => setState(() => _adlandirilan = s.anahtar),
+        adi: (ad) {
+          setState(() => _adlandirilan = null);
+          final yeni = ad?.trim() ?? '';
+          if (yeni.isEmpty || yeni == s.o['baslik']) return;
+          _dene(() => calisma.sohbetDuzenle(s.makine, s.id, baslik: yeni));
+        },
+        sabitle: () =>
+            _dene(() => calisma.sohbetDuzenle(s.makine, s.id, sabit: !s.sabit)),
+        sil: () => _sil(context, s),
+      );
+
+  /// Sohbet ve katlanmış alt oturumları.
+  List<Widget> _sohbetler(_Satir s, {required bool projede, bool acik = true}) {
+    final seciliId = calisma.secili?.id;
+    final altAcik = _altAcik.contains(s.anahtar);
+    final altSecili = s.alt.any((x) => x.id == seciliId);
     return [
-      for (final o in liste)
-        if (!cocuklar.contains(o['id']))
-          ...() {
-            final alt = altlar[o['id']] ?? const <Map<String, dynamic>>[];
-            final altSecili = alt.any((x) => x['id'] == seciliId);
-            final altAcik = _altAcik.contains(o['id']);
-            return [
-              if (acik || o['id'] == seciliId || altSecili) satir(o),
-              if (alt.isNotEmpty && acik)
-                _AltOturumSatiri(
-                  girinti: girinti + 46,
-                  sayi: alt.length,
-                  calisiyor: alt.any((x) => x['durum'] == 'calisiyor'),
-                  acik: altAcik,
-                  onTap: () => setState(() {
-                    if (!_altAcik.remove(o['id'])) {
-                      _altAcik.add(o['id'] as String);
-                    }
-                  }),
-                ),
-              for (final x in alt)
-                if ((acik && altAcik) || x['id'] == seciliId) satir(x, ek: 24),
-            ];
-          }(),
+      if (acik || s.id == seciliId || altSecili) _sohbet(s, projede: projede),
+      if (s.alt.isNotEmpty && acik)
+        _AltOturumSatiri(
+          girinti: projede ? 46 : 40,
+          sayi: s.alt.length,
+          calisiyor: s.alt.any((x) => _calisiyor(x.o)),
+          acik: altAcik,
+          onTap: () => setState(() {
+            if (!_altAcik.remove(s.anahtar)) _altAcik.add(s.anahtar);
+          }),
+        ),
+      for (final x in s.alt)
+        if ((acik && altAcik) || x.id == seciliId)
+          _sohbet(x, projede: projede, girinti: 24),
     ];
   }
 
-  /// Birden çok makine varken: makine › proje › sohbet. Etkin makinenin
-  /// sohbetleri Calisma'dan, ötekilerinki arka plan bağlantısından gelir.
-  List<Widget> _makineGruplari(BuildContext context) {
+  Future<void> _dene(Future<void> Function() is_) async {
+    final m = mounted ? ScaffoldMessenger.maybeOf(context) : null;
+    try {
+      await is_();
+    } catch (e) {
+      m?.showSnackBar(SnackBar(content: Text(tx('Yapılamadı: {e}', {'e': e}))));
+    }
+  }
+
+  /// Projeler: çalışanlar kendiliğinden en üstte ve açık, ötekiler en son
+  /// işlem yapılandan eskiye, kapalı.
+  List<Widget> _projeler(List<_Satir> satirlar) {
+    final gruplar = <String, _Grup>{};
+    for (final s in satirlar) {
+      final (klasor, ad) = _proje(s.o);
+      // Anahtar makineyle başlar: iki makinede aynı adlı klasör ayrı gruptur.
+      final anahtar = '${s.makine}|$klasor';
+      (gruplar[anahtar] ??= _Grup(
+        anahtar,
+        calisma.ayarlar.grupAdlari[anahtar] ?? ad,
+        klasor,
+      )).satirlar.add(s);
+    }
+    final sirali = gruplar.values.toList()
+      ..sort((a, b) => _sira(a.calisiyor, b.calisiyor, a.zaman, b.zaman));
+    final calisan = [
+      for (final g in sirali)
+        if (g.calisiyor) g,
+    ];
+    final duran = [
+      for (final g in sirali)
+        if (!g.calisiyor) g,
+    ];
+    Iterable<Widget> ciz(_Grup g) {
+      final acik = _projeAcik(g.anahtar, g.calisiyor);
+      final ilk = g.satirlar.first;
+      return [
+        _ProjeBasligi(
+          key: ValueKey('proje|${g.anahtar}'),
+          ad: g.ad,
+          ipucu: g.klasor,
+          makine: ilk.makineAdi,
+          bagli: ilk.bagli,
+          sayi: g.satirlar.length,
+          acik: acik,
+          onTap: () => _projeAcKapa(g.anahtar, g.calisiyor),
+          yeniOturum: () => _yeniOturum(ilk.o, ilk.makine),
+          yenidenAdlandir: () => _yenidenAdlandir(g.anahtar, g.ad),
+          // Alt oturum kendi projesiyle silinir: ana sohbeti başka projede
+          // olsa da, ana sohbetin projesi silinirken o başka projedeyse de.
+          sil: () => _grubuSil(g.ad, [
+            for (final s in satirlar)
+              if (s.makine == ilk.makine)
+                for (final x in [...s.alt, s])
+                  if (_proje(x.o).$1 == g.klasor) x,
+          ]),
+        ),
+        for (final s in g.satirlar) ..._sohbetler(s, projede: true, acik: acik),
+      ];
+    }
+
+    return [
+      if (calisan.isNotEmpty) _Baslik(tx('Çalışıyor'), canli: true),
+      for (final g in calisan) ...ciz(g),
+      if (duran.isNotEmpty)
+        _Baslik(calisan.isEmpty ? tx('Projeler') : tx('Diğer projeler')),
+      for (final g in duran) ...ciz(g),
+    ];
+  }
+
+  List<Widget> _tarihe(List<_Satir> satirlar) {
+    final bugun = DateTime.now();
+    final gunBasi =
+        DateTime(bugun.year, bugun.month, bugun.day).millisecondsSinceEpoch /
+        1000;
+    List<Widget> bolum(
+      String ad,
+      bool Function(_Satir) al, {
+      bool canli = false,
+    }) {
+      final l = [
+        for (final s in satirlar)
+          if (al(s)) s,
+      ];
+      return [
+        if (l.isNotEmpty) _Baslik(ad, canli: canli),
+        for (final s in l) ..._sohbetler(s, projede: false),
+      ];
+    }
+
+    return [
+      ...bolum(tx('Çalışıyor'), (s) => s.calisiyor, canli: true),
+      ...bolum(tx('Bugün'), (s) => !s.calisiyor && s.zaman >= gunBasi),
+      ...bolum(tx('Önceki'), (s) => !s.calisiyor && s.zaman < gunBasi),
+    ];
+  }
+
+  /// Ulaşılamayan makineler: sohbetleri listede yoksa nedeni görünsün.
+  List<Widget> _baglanmayanlar(BuildContext context) {
+    final t = Theme.of(context);
     final c = calisma;
-    final acik = c.ayarlar.acikGruplar;
     return [
       for (final (id, ad) in c.makineListesi)
-        ...() {
-          final etkin = id == c.etkinMakine;
-          final m = c.arkaMakineler[id];
-          final oturumlar = <Map<String, dynamic>>[
-            for (final o in etkin ? c.oturumlar : m?.oturumlar ?? const [])
-              if (o['asistan'] != true) o,
-          ];
-          final baglanti = etkin ? c.baglanti : m?.baglanti;
-          // Makineler açık gelir; kapatılan "m-kapali:<id>" olarak saklanır.
-          final kapali = acik.contains('m-kapali:$id');
-          return [
-            _MakineBasligi(
-              ad: ad,
-              yerel: id == 'yerel',
-              bagli: baglanti == BaglantiDurumu.bagli,
-              hata: etkin ? c.profilHatasi : m?.hata,
-              calisiyor: oturumlar.any((o) => o['durum'] == 'calisiyor'),
-              onay: etkin ? 0 : m?.onaySayisi ?? 0,
-              acik: !kapali,
-              onTap: () => _grubuAcKapa('m-kapali:$id'),
-            ),
-            if (!kapali)
-              if (oturumlar.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(34, 2, 8, 8),
-                  child: Text(
-                    baglanti == BaglantiDurumu.bagli
-                        ? tx('Sohbet yok')
-                        : tx('Bağlanılıyor…'),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+        if (id != c.etkinMakine &&
+            c.arkaMakineler[id]?.baglanti != BaglantiDurumu.bagli)
+          Tooltip(
+            message: c.arkaMakineler[id]?.hata ?? '',
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 10, 8, 2),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.cloud_off_outlined,
+                    size: 15,
+                    color: t.colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      tx('{ad}: bağlanılıyor', {'ad': ad}),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        letterSpacing: 0,
+                        color: t.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
-                )
-              else
-                ..._projeGruplari(context, oturumlar, makine: id, girinti: 12),
-          ];
-        }(),
+                ],
+              ),
+            ),
+          ),
     ];
+  }
+
+  void _sayfa(Widget Function() w) {
+    final gezgin = Navigator.of(context);
+    secildi?.call();
+    gezgin.push(MaterialPageRoute(builder: (_) => w()));
   }
 
   @override
@@ -343,30 +428,21 @@ class _OturumListesiState extends State<OturumListesi> {
       listenable: calisma,
       builder: (context, _) {
         final c = calisma;
-        final bugun = DateTime.now();
-        final gunBasi =
-            DateTime(
-              bugun.year,
-              bugun.month,
-              bugun.day,
-            ).millisecondsSinceEpoch /
-            1000;
+        final satirlar = _satirlar();
+        final sabit = [
+          for (final s in satirlar)
+            if (s.sabit) s,
+        ]..sort((a, b) => b.sabitZamani.compareTo(a.sabitZamani));
+        final kalan = [
+          for (final s in satirlar)
+            if (!s.sabit) s,
+        ];
         // Asistan sohbetleri kendi grubunda; projelerle karışmaz.
-        final projeler = [
-          for (final o in c.oturumlar)
-            if (o['asistan'] != true) o,
-        ];
         final asistan = c.asistanOturumlari;
-        final bugunku = [
-          for (final o in projeler)
-            if ((o['guncelleme'] as num? ?? 0) >= gunBasi) o,
-        ];
-        final onceki = [
-          for (final o in projeler)
-            if ((o['guncelleme'] as num? ?? 0) < gunBasi) o,
-        ];
+        final koyu = r.brightness == Brightness.dark;
+        final bagli = c.baglanti == BaglantiDurumu.bagli;
         return Material(
-          color: r.surfaceContainerLow,
+          color: Zemin.of(context).kenar,
           child: SafeArea(
             right: false,
             child: Column(
@@ -377,19 +453,19 @@ class _OturumListesiState extends State<OturumListesi> {
                   const SizedBox(height: 12)
                 else
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
+                    padding: const EdgeInsets.fromLTRB(14, 14, 10, 12),
                     child: Row(
                       children: [
                         Container(
-                          width: 28,
-                          height: 28,
+                          width: 30,
+                          height: 30,
                           decoration: BoxDecoration(
                             color: r.primary,
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(9),
                           ),
                           child: Icon(
                             Icons.terminal_rounded,
-                            size: 17,
+                            size: 18,
                             color: r.onPrimary,
                           ),
                         ),
@@ -413,7 +489,7 @@ class _OturumListesiState extends State<OturumListesi> {
                                     MaterialPageRoute(
                                       builder: (_) => AyarlarEkrani(
                                         calisma: c,
-                                        kategori: 'baglanti',
+                                        kategori: 'cihazlar',
                                       ),
                                     ),
                                   );
@@ -422,21 +498,16 @@ class _OturumListesiState extends State<OturumListesi> {
                             ],
                           ),
                         ),
-                        if (c.yetenek('ara'))
-                          IconButton(
-                            tooltip: tx('Oturumlarda ara'),
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () {
-                              secildi?.call();
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => OturumArama(calisma: c),
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.search, size: 20),
-                          ),
-                        BaglantiIsareti(durum: c.baglanti),
+                        if (bagli)
+                          Tooltip(
+                            message: tx('Bağlı'),
+                            child: const Padding(
+                              padding: EdgeInsets.all(4),
+                              child: _Nokta(Color(0xFF22C55E)),
+                            ),
+                          )
+                        else
+                          BaglantiIsareti(durum: c.baglanti),
                       ],
                     ),
                   ),
@@ -476,47 +547,81 @@ class _OturumListesiState extends State<OturumListesi> {
                     ),
                   ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: FilledButton.icon(
-                    onPressed: c.baglanti == BaglantiDurumu.bagli
-                        ? () {
-                            c.baslangica();
-                            secildi?.call();
-                          }
-                        : null,
-                    icon: const Icon(Icons.add, size: 18),
-                    label: Text(tx('Yeni oturum')),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: bagli
+                              ? () {
+                                  c.baslangica();
+                                  secildi?.call();
+                                }
+                              : null,
+                          icon: const Icon(Icons.add_rounded, size: 19),
+                          label: Text(
+                            tx('Yeni oturum'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      if (c.yetenek('ara')) ...[
+                        const SizedBox(width: 6),
+                        _Karo(
+                          simge: Icons.search_rounded,
+                          ipucu: tx('Oturumlarda ara'),
+                          ac: () => _sayfa(() => OturumArama(calisma: c)),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 8),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: TextButton.icon(
-                    style: TextButton.styleFrom(
-                      alignment: Alignment.centerLeft,
-                      foregroundColor: r.onSurface,
-                      iconColor: r.primary,
-                    ),
-                    onPressed: () {
-                      secildi?.call();
-                      magazaAc(context, c);
-                    },
-                    icon: const Icon(Icons.storefront_outlined, size: 18),
-                    label: Text(
-                      tx('Araç mağazası'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Row(
+                    spacing: 6,
+                    children: [
+                      Expanded(
+                        child: _Karo(
+                          simge: Icons.storefront_outlined,
+                          ad: tx('Mağaza'),
+                          ipucu: tx('Araç mağazası'),
+                          ac: () {
+                            final b = Navigator.of(context).context;
+                            secildi?.call();
+                            magazaAc(b, c);
+                          },
+                        ),
+                      ),
+                      Expanded(
+                        child: _Karo(
+                          simge: Icons.view_kanban_outlined,
+                          ad: tx('İş panosu'),
+                          ipucu: tx('İş panosu'),
+                          ac: () => _sayfa(() => IsPanosu(calisma: c)),
+                        ),
+                      ),
+                      Expanded(
+                        child: _Karo(
+                          simge: Icons.smart_toy_outlined,
+                          ad: tx('Ajanlar'),
+                          ipucu: tx('Çalışma alanı: ajanları canlı izle'),
+                          ac: () => _sayfa(() => CalismaAlani(calisma: c)),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 10),
                 Expanded(
-                  child: c.oturumlar.isEmpty
+                  child: satirlar.isEmpty && asistan.isEmpty
                       ? Center(
                           child: Padding(
                             padding: const EdgeInsets.all(24),
                             child: Text(
-                              c.baglanti == BaglantiDurumu.bagli
+                              bagli
                                   ? tx('Henüz oturum yok.')
                                   : tx('Köprü bekleniyor…'),
                               style: t.textTheme.bodySmall?.copyWith(
@@ -526,92 +631,91 @@ class _OturumListesiState extends State<OturumListesi> {
                           ),
                         )
                       : ListView(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
                           children: [
+                            if (sabit.isNotEmpty) ...[
+                              _Baslik(
+                                tx('Sabitlenenler'),
+                                simge: Icons.push_pin_rounded,
+                              ),
+                              for (final s in sabit)
+                                ..._sohbetler(s, projede: false),
+                              const SizedBox(height: 8),
+                            ],
                             _GruplamaSecici(
                               projeye: c.ayarlar.projeyeGoreGrupla,
                               degisti: (v) => setState(
                                 () => c.ayarlar.projeyeGoreGrupla = v,
                               ),
                             ),
-                            if (c.ayarlar.projeyeGoreGrupla &&
-                                c.makineListesi.length > 1)
-                              ..._makineGruplari(context)
-                            else if (c.ayarlar.projeyeGoreGrupla)
-                              ..._projeGruplari(context, projeler)
-                            else ...[
-                              if (bugunku.isNotEmpty) ...[
-                                _Baslik(tx('Bugün')),
-                                for (final o in bugunku) _satir(context, o),
-                              ],
-                              if (onceki.isNotEmpty) ...[
-                                _Baslik(tx('Önceki')),
-                                for (final o in onceki) _satir(context, o),
-                              ],
-                            ],
+                            const SizedBox(height: 4),
+                            if (c.ayarlar.projeyeGoreGrupla)
+                              ..._projeler(kalan)
+                            else
+                              ..._tarihe(kalan),
                             if (asistan.isNotEmpty) ...[
                               _Baslik(tx('Asistan')),
-                              for (final o in asistan) _satir(context, o),
+                              for (final o in asistan)
+                                _sohbet(
+                                  _Satir(o, makine: c.etkinMakine),
+                                  projede: false,
+                                ),
                             ],
+                            ..._baglanmayanlar(context),
                           ],
                         ),
                 ),
-                Divider(height: 1, color: r.outlineVariant),
-                if (c.guncelKotalar.isNotEmpty) KotaPaneli(calisma: c),
+                if (c.guncelKotalar.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+                    child: KullanimOzeti(
+                      calisma: c,
+                      ac: () {
+                        final b = Navigator.of(context).context;
+                        secildi?.call();
+                        kullanimAc(b, c);
+                      },
+                    ),
+                  ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                  padding: const EdgeInsets.fromLTRB(6, 0, 8, 8),
                   child: Row(
                     children: [
-                      // Dar yan panelde (katlanır telefonun iç ekranı) taşmasın: gerekirse küçülür.
                       Expanded(
                         child: Align(
                           alignment: Alignment.centerLeft,
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: _TemaDugmesi(calisma: c),
+                          child: TextButton.icon(
+                            style: TextButton.styleFrom(
+                              foregroundColor: r.onSurface,
+                              iconColor: r.onSurfaceVariant,
+                            ),
+                            onPressed: () =>
+                                _sayfa(() => AyarlarEkrani(calisma: c)),
+                            icon: const Icon(Icons.settings_outlined, size: 19),
+                            label: Text(
+                              tx('Ayarlar'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         ),
                       ),
                       IconButton(
-                        tooltip: tx('Ayarlar · GitHub · SSH'),
-                        onPressed: () {
-                          secildi?.call();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => AyarlarEkrani(calisma: c),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.settings_outlined, size: 20),
-                      ),
-                      IconButton(
-                        tooltip: tx('İş panosu'),
-                        onPressed: () {
-                          secildi?.call();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => IsPanosu(calisma: c),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.view_list_rounded, size: 20),
-                      ),
-                      IconButton(
-                        tooltip: tx('Çalışma alanı: ajanları canlı izle'),
-                        onPressed: () {
-                          secildi?.call();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => CalismaAlani(calisma: c),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.smart_toy_outlined, size: 20),
+                        tooltip: koyu ? tx('Açık') : tx('Koyu'),
+                        onPressed: () => c.temaDegistir(
+                          koyu ? ThemeModeSecimi.acik : ThemeModeSecimi.koyu,
+                        ),
+                        icon: Icon(
+                          koyu
+                              ? Icons.dark_mode_outlined
+                              : Icons.light_mode_outlined,
+                          size: 19,
+                        ),
                       ),
                       IconButton(
                         tooltip: tx('Yenile'),
                         onPressed: c.yenile,
-                        icon: const Icon(Icons.refresh, size: 20),
+                        icon: const Icon(Icons.refresh_rounded, size: 19),
                       ),
                     ],
                   ),
@@ -624,114 +728,7 @@ class _OturumListesiState extends State<OturumListesi> {
     );
   }
 
-  Widget _satir(
-    BuildContext context,
-    Map<String, dynamic> o, {
-    bool girinti = false,
-    String? makine,
-    double ekGirinti = 0,
-  }) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    final secili = calisma.secili?.id == o['id'];
-    return Padding(
-      padding: EdgeInsets.only(bottom: 2, left: (girinti ? 10 : 0) + ekGirinti),
-      child: Material(
-        color: secili ? r.surfaceContainerHighest : Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: () {
-            if (makine != null && makine != calisma.etkinMakine) {
-              calisma.makinedeAc(makine, o);
-            } else {
-              calisma.sec(o);
-            }
-            secildi?.call();
-          },
-          onLongPress: () => _sil(context, o),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: Row(
-              children: [
-                AjanRozeti(
-                  ajan: o['ajan'] as String,
-                  boyut: 26,
-                  calisiyor: o['durum'] == 'calisiyor',
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        o['baslik'] as String? ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.textTheme.bodyMedium?.copyWith(
-                          fontWeight: secili
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: r.onSurface,
-                        ),
-                      ),
-                      // Bir ajanın açtığı yan oturum: hangi oturumdan açıldığı.
-                      if (o['ana_oturum'] != null)
-                        Text(
-                          tx('↳ {baslik} oturumundan', {
-                            'baslik':
-                                o['ana_baslik'] as String? ??
-                                tx('kapanmış bir oturum'),
-                          }),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.textTheme.bodySmall?.copyWith(
-                            color: r.primary,
-                          ),
-                        ),
-                      // Ajanın şu an çalışan alt ajanları (Claude'un Agent aracı).
-                      if ((o['alt_ajanlar'] as List?)?.isNotEmpty == true)
-                        Text(
-                          _altAjanSatiri(o['alt_ajanlar'] as List),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.textTheme.bodySmall?.copyWith(
-                            color: r.tertiary,
-                          ),
-                        ),
-                      const SizedBox(height: 1),
-                      Text(
-                        girinti
-                            ? goreliZaman(o['guncelleme'] as num?)
-                            : '${(o['cwd'] as String? ?? '').yolAdi} · ${goreliZaman(o['guncelleme'] as num?)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.textTheme.bodySmall?.copyWith(
-                          color: r.onSurfaceVariant,
-                        ),
-                      ),
-                      // Ajanın son yanıtı: ne yapıldığının kısa özeti.
-                      if ((o['son_metin'] as String? ?? '').isNotEmpty)
-                        Text(
-                          o['son_metin'] as String,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.textTheme.bodySmall?.copyWith(
-                            color: r.outline,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _sil(BuildContext context, Map<String, dynamic> o) async {
+  Future<void> _sil(BuildContext context, _Satir s) async {
     final evet = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -740,7 +737,7 @@ class _OturumListesiState extends State<OturumListesi> {
           tx(
             '"{baslik}" listeden ve Atölye kaydından silinir. '
             'Klasördeki dosyalara dokunulmaz.',
-            {'baslik': o['baslik']},
+            {'baslik': s.o['baslik']},
           ),
         ),
         actions: [
@@ -755,11 +752,129 @@ class _OturumListesiState extends State<OturumListesi> {
         ],
       ),
     );
-    if (evet == true) await calisma.oturumSil(o['id'] as String);
+    if (evet == true) {
+      await _dene(() => calisma.oturumSil(s.id, makine: s.makine));
+    }
   }
 }
 
-/// Kenar çubuğunun üstünde: sohbetleri projeye ya da tarihe göre sırala.
+/// Listedeki bir sohbet: kaydı, makinesi ve alt oturumları.
+class _Satir {
+  _Satir(
+    this.o, {
+    required this.makine,
+    this.makineAdi,
+    this.bagli = true,
+    this.onay = false,
+  });
+  final Map<String, dynamic> o;
+  final String makine;
+
+  /// Bağlı köprüden başka bir makinedeyse adı.
+  final String? makineAdi;
+  final bool bagli, onay;
+  final alt = <_Satir>[];
+
+  String get id => o['id'] as String;
+  String get anahtar => '$makine|$id';
+  num get sabitZamani => o['sabit'] as num? ?? 0;
+  bool get sabit => sabitZamani > 0;
+  bool get calisiyor =>
+      o['durum'] == 'calisiyor' || alt.any((x) => x.calisiyor);
+  num get zaman => alt.fold(
+    o['guncelleme'] as num? ?? 0,
+    (t, x) => x.zaman > t ? x.zaman : t,
+  );
+}
+
+class _Grup {
+  _Grup(this.anahtar, this.ad, this.klasor);
+  final String anahtar, ad, klasor;
+  final satirlar = <_Satir>[];
+  bool get calisiyor => satirlar.any((s) => s.calisiyor);
+  num get zaman => satirlar.fold(0, (t, s) => s.zaman > t ? s.zaman : t);
+}
+
+class _Nokta extends StatelessWidget {
+  const _Nokta(this.renk);
+  final Color renk;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 8,
+    height: 8,
+    decoration: BoxDecoration(
+      color: renk,
+      shape: BoxShape.circle,
+      boxShadow: [BoxShadow(color: renk.withValues(alpha: .5), blurRadius: 6)],
+    ),
+  );
+}
+
+/// Menünün üstündeki kutular: Mağaza, İş panosu, Ajanlar ve arama.
+class _Karo extends StatelessWidget {
+  const _Karo({
+    required this.simge,
+    required this.ipucu,
+    required this.ac,
+    this.ad,
+  });
+  final IconData simge;
+  final String ipucu;
+  final String? ad;
+  final VoidCallback ac;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = Theme.of(context).colorScheme;
+    final koyu = r.brightness == Brightness.dark;
+    return Tooltip(
+      message: ipucu,
+      waitDuration: const Duration(milliseconds: 600),
+      child: Material(
+        color: Colors.white.withValues(alpha: koyu ? .07 : .62),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: r.outlineVariant),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: ac,
+          child: ad == null
+              ? SizedBox.square(
+                  dimension: 42,
+                  child: Icon(simge, size: 19, color: r.onSurfaceVariant),
+                )
+              : Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 8,
+                    horizontal: 2,
+                  ),
+                  child: Column(
+                    children: [
+                      Icon(simge, size: 19, color: r.primary),
+                      const SizedBox(height: 4),
+                      Text(
+                        ad!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          letterSpacing: 0,
+                          fontWeight: FontWeight.w500,
+                          color: r.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Sohbetleri projeye ya da tarihe göre sırala.
 class _GruplamaSecici extends StatelessWidget {
   const _GruplamaSecici({required this.projeye, required this.degisti});
   final bool projeye;
@@ -767,37 +882,38 @@ class _GruplamaSecici extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    Widget dugme(bool deger, IconData simge, String ad) {
+    final r = Theme.of(context).colorScheme;
+    final koyu = r.brightness == Brightness.dark;
+    Widget dugme(bool deger, String ad) {
       final secili = projeye == deger;
       return Expanded(
-        child: Material(
-          color: secili ? r.secondaryContainer : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          child: InkWell(
+        child: Semantics(
+          selected: secili,
+          button: true,
+          child: Material(
+            color: !secili
+                ? Colors.transparent
+                : koyu
+                ? Colors.white.withValues(alpha: .14)
+                : Colors.white,
             borderRadius: BorderRadius.circular(8),
-            onTap: secili ? null : () => degisti(deger),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    simge,
-                    size: 15,
-                    color: secili ? r.onSecondaryContainer : r.onSurfaceVariant,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: secili ? null : () => degisti(deger),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Text(
+                  ad,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    letterSpacing: 0,
+                    fontWeight: secili ? FontWeight.w600 : FontWeight.w400,
+                    color: secili ? r.onSurface : r.onSurfaceVariant,
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    ad,
-                    style: t.textTheme.labelMedium?.copyWith(
-                      color: secili
-                          ? r.onSecondaryContainer
-                          : r.onSurfaceVariant,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -805,130 +921,337 @@ class _GruplamaSecici extends StatelessWidget {
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(2, 0, 2, 4),
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 2),
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: r.onSurface.withValues(alpha: .06),
+        borderRadius: BorderRadius.circular(11),
+      ),
       child: Row(
+        children: [dugme(true, tx('Projeler')), dugme(false, tx('Tarih'))],
+      ),
+    );
+  }
+}
+
+PopupMenuItem<String> _oge(
+  String deger,
+  IconData simge,
+  String ad, [
+  Color? renk,
+]) => PopupMenuItem(
+  value: deger,
+  child: Row(
+    children: [
+      Icon(simge, size: 19, color: renk),
+      const SizedBox(width: 12),
+      Flexible(
+        child: Text(
+          ad,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: renk),
+        ),
+      ),
+    ],
+  ),
+);
+
+/// Bir sohbet: dokununca açılır; ⋮, uzun basma ya da sağ tık menüsü adını
+/// değiştirir, üste sabitler, siler.
+class _SohbetSatiri extends StatefulWidget {
+  const _SohbetSatiri({
+    super.key,
+    required this.satir,
+    required this.projede,
+    required this.girinti,
+    required this.secili,
+    required this.adlandiriliyor,
+    required this.duzenlenir,
+    required this.ac,
+    required this.adlandir,
+    required this.adi,
+    required this.sabitle,
+    required this.sil,
+  });
+  final _Satir satir;
+
+  /// Projesinin altında: proje ve makine adı yinelenmez.
+  final bool projede;
+  final double girinti;
+  final bool secili, adlandiriliyor, duzenlenir;
+  final VoidCallback ac, adlandir, sabitle, sil;
+  final ValueChanged<String?> adi;
+
+  @override
+  State<_SohbetSatiri> createState() => _SohbetSatiriState();
+}
+
+class _SohbetSatiriState extends State<_SohbetSatiri> {
+  final _menu = GlobalKey<PopupMenuButtonState<String>>();
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget;
+    final s = w.satir;
+    final o = s.o;
+    final r = Theme.of(context).colorScheme;
+    final koyu = r.brightness == Brightness.dark;
+    final calisiyor = o['durum'] == 'calisiyor';
+    final turuncu = koyu ? const Color(0xFFF59E0B) : const Color(0xFFB45309);
+    TextStyle alt(Color renk) =>
+        TextStyle(fontSize: 12, letterSpacing: 0, color: renk);
+    Widget satir(String metin, Color renk) => Text(
+      metin,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: alt(renk),
+    );
+    final son = o['son_metin'] as String? ?? '';
+    final ana = o['ana_oturum'] != null && w.girinti == 0;
+    return Padding(
+      padding: EdgeInsets.only(
+        left: (w.projede ? 6 : 0) + w.girinti,
+        bottom: 2,
+      ),
+      child: Stack(
         children: [
-          dugme(true, Icons.folder_outlined, tx('Projeler')),
-          const SizedBox(width: 4),
-          dugme(false, Icons.schedule_outlined, tx('Tarih')),
+          Material(
+            color: w.secili
+                ? r.primary.withValues(alpha: koyu ? .20 : .13)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: w.adlandiriliyor ? null : w.ac,
+              onLongPress: () => _menu.currentState?.showButtonMenu(),
+              onSecondaryTap: () => _menu.currentState?.showButtonMenu(),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 7, 2, 7),
+                child: Row(
+                  children: [
+                    AjanRozeti(ajan: o['ajan'] as String, boyut: 26),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Tooltip(
+                        // Farede beklerken ajanın son yanıtı.
+                        message: son,
+                        triggerMode: TooltipTriggerMode.manual,
+                        waitDuration: const Duration(milliseconds: 700),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (w.adlandiriliyor)
+                              _AdKutusu(
+                                ad: o['baslik'] as String? ?? '',
+                                bitti: w.adi,
+                              )
+                            else
+                              Text(
+                                o['baslik'] as String? ?? '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  letterSpacing: 0,
+                                  fontWeight: w.secili
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: r.onSurface,
+                                ),
+                              ),
+                            // Bir ajanın açtığı, ana sohbeti listede olmayan
+                            // yan oturum: nereden açıldığı.
+                            if (ana)
+                              satir(
+                                tx('↳ {baslik} oturumundan', {
+                                  'baslik':
+                                      o['ana_baslik'] as String? ??
+                                      tx('kapanmış bir oturum'),
+                                }),
+                                r.primary,
+                              ),
+                            // Ajanın şu an çalışan alt ajanları.
+                            if ((o['alt_ajanlar'] as List?)?.isNotEmpty == true)
+                              satir(
+                                _altAjanSatiri(o['alt_ajanlar'] as List),
+                                r.tertiary,
+                              ),
+                            const SizedBox(height: 1),
+                            satir(
+                              [
+                                if (s.onay)
+                                  tx('Onay bekliyor')
+                                else if (calisiyor)
+                                  tx('Çalışıyor'),
+                                if (!w.projede) _proje(o).$2,
+                                if (!w.projede) ?s.makineAdi,
+                                goreliZaman(o['guncelleme'] as num?),
+                              ].join(' · '),
+                              s.onay
+                                  ? turuncu
+                                  : calisiyor
+                                  ? r.primary
+                                  : r.onSurfaceVariant,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (s.sabit)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Icon(
+                          Icons.push_pin_rounded,
+                          size: 15,
+                          color: r.primary,
+                        ),
+                      ),
+                    SizedBox(
+                      width: 32,
+                      height: 36,
+                      child: PopupMenuButton<String>(
+                        key: _menu,
+                        tooltip: tx('Sohbet menüsü'),
+                        padding: EdgeInsets.zero,
+                        icon: Icon(
+                          Icons.more_vert_rounded,
+                          size: 18,
+                          color: r.onSurfaceVariant.withValues(
+                            alpha: w.secili ? 1 : .7,
+                          ),
+                        ),
+                        onSelected: (v) => switch (v) {
+                          'ad' => w.adlandir(),
+                          'sabit' => w.sabitle(),
+                          _ => w.sil(),
+                        },
+                        itemBuilder: (_) => [
+                          if (w.duzenlenir) ...[
+                            _oge(
+                              'ad',
+                              Icons.edit_outlined,
+                              tx('Yeniden adlandır'),
+                            ),
+                            _oge(
+                              'sabit',
+                              Icons.push_pin_outlined,
+                              s.sabit
+                                  ? tx('Sabitlemeyi kaldır')
+                                  : tx('Üste sabitle'),
+                            ),
+                          ],
+                          _oge('sil', Icons.delete_outline, tx('Sil'), r.error),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (w.secili)
+            Positioned(
+              left: 0,
+              top: 12,
+              bottom: 12,
+              child: Container(
+                width: 3,
+                decoration: BoxDecoration(
+                  color: r.primary,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-/// Makine başlığı (Bu cihaz, Ofis PC…): bağlantı noktası, çalışan iş, bekleyen onay.
-class _MakineBasligi extends StatelessWidget {
-  const _MakineBasligi({
-    required this.ad,
-    required this.yerel,
-    required this.bagli,
-    required this.hata,
-    required this.calisiyor,
-    required this.onay,
-    required this.acik,
-    required this.onTap,
-  });
+/// Satırın içinde ad değiştirme: Enter ya da dışarı dokunmak kaydeder, Esc vazgeçer.
+class _AdKutusu extends StatefulWidget {
+  const _AdKutusu({required this.ad, required this.bitti});
   final String ad;
-  final bool yerel, bagli, calisiyor, acik;
-  final String? hata;
-  final int onay;
-  final VoidCallback onTap;
+  final ValueChanged<String?> bitti;
+
+  @override
+  State<_AdKutusu> createState() => _AdKutusuState();
+}
+
+class _AdKutusuState extends State<_AdKutusu> {
+  late final _kutu = TextEditingController(text: widget.ad)
+    ..selection = TextSelection(baseOffset: 0, extentOffset: widget.ad.length);
+  final _odak = FocusNode();
+  bool _bitti = false, _odaklandi = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _odak.addListener(() {
+      if (_odak.hasFocus) {
+        _odaklandi = true;
+      } else if (_odaklandi) {
+        _bitir(_kutu.text);
+      }
+    });
+    // Menü kapanırken odağı eski yerine verir; kutu ondan sonra odaklanır.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _odak.requestFocus();
+    });
+  }
+
+  void _bitir(String? ad) {
+    if (_bitti || !mounted) return;
+    _bitti = true;
+    widget.bitti(ad);
+  }
+
+  @override
+  void dispose() {
+    _kutu.dispose();
+    _odak.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Tooltip(
-        message: bagli
-            ? tx('{ad}: bağlı', {'ad': ad})
-            : (hata ?? tx('{ad}: bağlanılıyor', {'ad': ad})),
-        waitDuration: const Duration(milliseconds: 600),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-            child: Row(
-              children: [
-                AnimatedRotation(
-                  turns: acik ? 0 : -.25,
-                  duration: const Duration(milliseconds: 150),
-                  child: Icon(
-                    Icons.expand_more_rounded,
-                    size: 18,
-                    color: r.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Icon(
-                  yerel ? Icons.smartphone_outlined : Icons.dns_outlined,
-                  size: 17,
-                  color: bagli ? r.onSurface : r.outline,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    ad,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.textTheme.titleSmall?.copyWith(
-                      color: bagli ? r.onSurface : r.outline,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-                if (onay > 0)
-                  Container(
-                    margin: const EdgeInsets.only(right: 6),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF59E0B).withValues(alpha: .2),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      tx('{n} onay', {'n': onay}),
-                      style: t.textTheme.labelSmall?.copyWith(
-                        color: const Color(0xFFF59E0B),
-                      ),
-                    ),
-                  ),
-                if (calisiyor)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: SizedBox.square(
-                      dimension: 10,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.6,
-                        color: r.primary,
-                      ),
-                    ),
-                  ),
-                Container(
-                  width: 8,
-                  height: 8,
-                  margin: const EdgeInsets.only(right: 6),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: bagli ? const Color(0xFF22C55E) : r.outline,
-                  ),
-                ),
-              ],
-            ),
+    final r = Theme.of(context).colorScheme;
+    final kenar = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(6),
+      borderSide: BorderSide(color: r.primary, width: 1.4),
+    );
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () => _bitir(null),
+      },
+      child: TextField(
+        controller: _kutu,
+        focusNode: _odak,
+        maxLength: 80,
+        textInputAction: TextInputAction.done,
+        style: TextStyle(fontSize: 14, letterSpacing: 0, color: r.onSurface),
+        decoration: InputDecoration(
+          isDense: true,
+          counterText: '',
+          filled: true,
+          fillColor: r.surface,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 6,
+            vertical: 6,
           ),
+          border: kenar,
+          enabledBorder: kenar,
+          focusedBorder: kenar,
         ),
+        onSubmitted: _bitir,
+        onTapOutside: (_) => _bitir(_kutu.text),
       ),
     );
   }
 }
 
-/// Proje grubunun başlığı: açılır/kapanır; sohbet sayısı, çalışan varsa işaret.
 /// Ana sohbetin altındaki "3 alt oturum" satırı: dokununca alt oturumlar
 /// açılır / kapanır; biri çalışıyorsa döner.
 class _AltOturumSatiri extends StatelessWidget {
@@ -996,13 +1319,16 @@ class _AltOturumSatiri extends StatelessWidget {
   }
 }
 
-class _GrupBasligi extends StatelessWidget {
-  const _GrupBasligi({
-    this.girinti = 0,
+/// Proje başlığı: dokununca açılır/kapanır; uzun basma ya da sağ tık menüsü
+/// projede yeni oturum açar, adını değiştirir, sohbetlerini siler.
+class _ProjeBasligi extends StatefulWidget {
+  const _ProjeBasligi({
+    super.key,
     required this.ad,
     required this.ipucu,
+    required this.makine,
+    required this.bagli,
     required this.sayi,
-    required this.calisiyor,
     required this.acik,
     required this.onTap,
     required this.yeniOturum,
@@ -1010,114 +1336,138 @@ class _GrupBasligi extends StatelessWidget {
     required this.sil,
   });
   final String ad, ipucu;
+  final String? makine;
   final int sayi;
-  final bool calisiyor, acik;
-  final double girinti;
+  final bool bagli, acik;
   final VoidCallback onTap, yeniOturum, yenidenAdlandir, sil;
 
   @override
+  State<_ProjeBasligi> createState() => _ProjeBasligiState();
+}
+
+class _ProjeBasligiState extends State<_ProjeBasligi> {
+  Future<void> _menu(Offset yer) async {
+    final w = widget;
+    final ust = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final n = ust.globalToLocal(yer);
+    final v = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        n.dx,
+        n.dy,
+        ust.size.width - n.dx,
+        ust.size.height - n.dy,
+      ),
+      items: [
+        _oge('yeni', Icons.add_rounded, tx('Bu projede yeni oturum')),
+        _oge('ad', Icons.edit_outlined, tx('Yeniden adlandır')),
+        _oge(
+          'sil',
+          Icons.delete_outline,
+          tx('Sohbetleri sil'),
+          Theme.of(context).colorScheme.error,
+        ),
+      ],
+    );
+    if (!mounted) return;
+    switch (v) {
+      case 'yeni':
+        w.yeniOturum();
+      case 'ad':
+        w.yenidenAdlandir();
+      case 'sil':
+        w.sil();
+    }
+  }
+
+  Offset _yer = Offset.zero;
+
+  @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    return Padding(
-      padding: EdgeInsets.only(top: 6, bottom: 2, left: girinti),
+    final w = widget;
+    final r = Theme.of(context).colorScheme;
+    return Opacity(
+      opacity: w.bagli ? 1 : .6,
       child: Tooltip(
-        message: ipucu,
+        message: w.ipucu,
+        triggerMode: TooltipTriggerMode.manual,
         waitDuration: const Duration(milliseconds: 600),
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: onTap,
+          onTap: w.onTap,
+          onTapDown: (d) => _yer = d.globalPosition,
+          onLongPress: () => _menu(_yer),
+          onSecondaryTapDown: (d) => _yer = d.globalPosition,
+          onSecondaryTap: () => _menu(_yer),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            padding: const EdgeInsets.fromLTRB(6, 8, 6, 7),
             child: Row(
               children: [
-                AnimatedRotation(
-                  turns: acik ? 0 : -.25,
-                  duration: const Duration(milliseconds: 150),
-                  child: Icon(
-                    Icons.expand_more_rounded,
-                    size: 18,
-                    color: r.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(width: 4),
                 Icon(
-                  Icons.folder_outlined,
-                  size: 16,
-                  color: r.onSurfaceVariant,
+                  w.acik ? Icons.folder_open_rounded : Icons.folder_rounded,
+                  size: 17,
+                  color: w.acik ? r.primary : r.onSurfaceVariant,
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    ad,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.textTheme.labelLarge?.copyWith(
-                      color: r.onSurface,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                if (calisiyor)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: SizedBox.square(
-                      dimension: 10,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.6,
-                        color: r.primary,
-                      ),
-                    ),
-                  ),
-                Text(
-                  '$sayi',
-                  style: t.textTheme.labelSmall?.copyWith(
-                    color: r.onSurfaceVariant,
-                  ),
-                ),
-                SizedBox(
-                  width: 28,
-                  height: 24,
-                  child: PopupMenuButton<String>(
-                    tooltip: tx('Grup'),
-                    padding: EdgeInsets.zero,
-                    iconSize: 18,
-                    icon: Icon(Icons.more_vert, color: r.onSurfaceVariant),
-                    onSelected: (v) => switch (v) {
-                      'yeni' => yeniOturum(),
-                      'ad' => yenidenAdlandir(),
-                      _ => sil(),
-                    },
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'yeni',
-                        child: ListTile(
-                          dense: true,
-                          leading: const Icon(Icons.add),
-                          title: Text(tx('Bu projede yeni oturum')),
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'ad',
-                        child: ListTile(
-                          dense: true,
-                          leading: const Icon(Icons.edit_outlined),
-                          title: Text(tx('Yeniden adlandır')),
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'sil',
-                        child: ListTile(
-                          dense: true,
-                          leading: Icon(Icons.delete_outline, color: r.error),
-                          title: Text(
-                            tx('Sohbetleri sil'),
-                            style: TextStyle(color: r.error),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          w.ad,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            letterSpacing: 0,
+                            fontWeight: FontWeight.w600,
+                            color: r.onSurface,
                           ),
                         ),
                       ),
+                      if (w.makine case final m?) ...[
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(6),
+                              color: r.onSurface.withValues(alpha: .08),
+                            ),
+                            child: Text(
+                              m,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                letterSpacing: 0,
+                                color: r.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '${w.sayi}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    letterSpacing: 0,
+                    color: r.onSurfaceVariant,
+                  ),
+                ),
+                Icon(
+                  w.acik
+                      ? Icons.expand_more_rounded
+                      : Icons.chevron_right_rounded,
+                  size: 18,
+                  color: r.onSurfaceVariant,
                 ),
               ],
             ),
@@ -1129,21 +1479,37 @@ class _GrupBasligi extends StatelessWidget {
 }
 
 class _Baslik extends StatelessWidget {
-  const _Baslik(this.metin);
+  const _Baslik(this.metin, {this.canli = false, this.simge});
   final String metin;
+  final bool canli;
+  final IconData? simge;
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context);
+    final r = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 12, 10, 6),
-      child: Text(
-        metin.toUpperCase(),
-        style: t.textTheme.labelSmall?.copyWith(
-          color: t.colorScheme.onSurfaceVariant,
-          letterSpacing: .8,
-          fontWeight: FontWeight.w600,
-        ),
+      padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
+      child: Row(
+        children: [
+          if (canli) ...[_Nokta(r.primary), const SizedBox(width: 7)],
+          if (simge != null) ...[
+            Icon(simge, size: 13, color: r.onSurfaceVariant),
+            const SizedBox(width: 5),
+          ],
+          Expanded(
+            child: Text(
+              metin,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                letterSpacing: 0,
+                fontWeight: FontWeight.w600,
+                color: canli ? r.primary : r.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1184,263 +1550,19 @@ class BaglantiIsareti extends StatelessWidget {
             decoration: BoxDecoration(color: renk, shape: BoxShape.circle),
           ),
           const SizedBox(width: 6),
-          Text(
-            metin,
-            style: t.textTheme.labelSmall?.copyWith(
-              color: renk,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Kenar çubuğunun altındaki kullanım sınırları: başlığa dokununca açılır /
-/// kapanır (seçim kalıcı). Kapalıyken her ajanın en dolu sınırı başlıkta
-/// tek satırda görünür.
-class KotaPaneli extends StatefulWidget {
-  const KotaPaneli({super.key, required this.calisma});
-  final Calisma calisma;
-
-  @override
-  State<KotaPaneli> createState() => _KotaPaneliState();
-}
-
-class _KotaPaneliState extends State<KotaPaneli> {
-  Calisma get calisma => widget.calisma;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    final kotalar = calisma.guncelKotalar;
-    final acik = calisma.ayarlar.kotaAcik;
-    final ozet = [
-      for (final a in kotaSirasi(kotalar))
-        '${a == 'claude' ? 'Claude' : ajanAdi(a)} ${tx('%{n}', {'n': kotaYuzdesi(enDoluKota(kotalar, a)!)})}',
-    ].join(' · ');
-    final stil = t.textTheme.labelSmall?.copyWith(
-      color: r.onSurfaceVariant,
-      fontWeight: FontWeight.w600,
-    );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 2, 6, 2),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => setState(() => calisma.ayarlar.kotaAcik = !acik),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      children: [
-                        AnimatedRotation(
-                          turns: acik ? 0 : -.25,
-                          duration: const Duration(milliseconds: 150),
-                          child: Icon(
-                            Icons.expand_more_rounded,
-                            size: 16,
-                            color: r.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(tx('Kullanım sınırları'), style: stil),
-                        if (!acik && ozet.isNotEmpty) ...[
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              ozet,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.end,
-                              style: stil?.copyWith(
-                                fontWeight: FontWeight.w400,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              if (acik && calisma.yetenek('kullanim'))
-                IconButton(
-                  tooltip: tx('Kullanım ayrıntıları'),
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 16,
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => KullanimEkrani(calisma: calisma),
-                    ),
-                  ),
-                  icon: const Icon(Icons.bar_chart_rounded),
-                ),
-              if (acik && calisma.yetenek('kota_oku'))
-                IconButton(
-                  tooltip: tx('Yenile'),
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 16,
-                  onPressed: calisma.kotaOkunuyor ? null : calisma.kotaYenile,
-                  icon: const Icon(Icons.refresh_rounded),
-                ),
-            ],
-          ),
-          if (acik)
-            Padding(
-              padding: const EdgeInsets.only(left: 6),
-              child: KotaSinirlari(calisma: calisma),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Bütün sınırlar ve ne zaman okundukları: sol menü, üst çubuktaki panel ve
-/// kullanım sayfası aynı listeyi gösterir.
-class KotaSinirlari extends StatelessWidget {
-  const KotaSinirlari({super.key, required this.calisma});
-  final Calisma calisma;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: calisma,
-    builder: (context, _) {
-      final t = Theme.of(context);
-      final kotalar = calisma.guncelKotalar;
-      final ajanlar = kotaSirasi(kotalar);
-      // En eski okunan ajan: "güncel" sanılıp yanıltmasın.
-      final okundu = ajanlar
-          .map((a) => kotaOkundu(kotalar[a]))
-          .where((z) => z > 0)
-          .fold<num?>(null, (t, z) => t == null || z < t ? z : t);
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final ajan in ajanlar)
-            for (final p in kotalar[ajan]!.whereType<Map>())
-              KotaSatiri(ajan: ajan, p: p),
-          if (calisma.kotaOkunuyor || okundu != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text(
-                calisma.kotaOkunuyor
-                    ? tx('Okunuyor…')
-                    : tx('Okundu: {z}', {'z': goreliZaman(okundu)}),
-                style: t.textTheme.labelSmall?.copyWith(
-                  fontSize: 10,
-                  color: t.colorScheme.onSurfaceVariant,
-                ),
+          Flexible(
+            child: Text(
+              metin,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.textTheme.labelSmall?.copyWith(
+                color: renk,
+                fontWeight: FontWeight.w600,
               ),
             ),
-        ],
-      );
-    },
-  );
-}
-
-class KotaSatiri extends StatelessWidget {
-  const KotaSatiri({super.key, required this.ajan, required this.p});
-  final String ajan;
-  final Map p;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    final kullanim = kotaYuzdesi(p);
-    final sifir = p['sifirlanma'] as num?;
-    String? kalan;
-    if (sifir != null) {
-      final d = DateTime.fromMillisecondsSinceEpoch(sifir.toInt() * 1000)
-          .difference(DateTime.now());
-      if (!d.isNegative) {
-        kalan = d.inHours >= 24
-            ? tx('{g} g {s} sa', {'g': d.inDays, 's': d.inHours % 24})
-            : d.inHours >= 1
-            ? tx('{s} sa {d} dk', {'s': d.inHours, 'd': d.inMinutes % 60})
-            : tx('{d} dk', {'d': d.inMinutes});
-      }
-    }
-    final stil = t.textTheme.labelSmall?.copyWith(color: r.onSurfaceVariant);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8, right: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Text(
-                '${ajan == 'claude' ? 'Claude' : ajanAdi(ajan)} · ${p['ad']}',
-                style: stil,
-              ),
-              const Spacer(),
-              if (kalan != null)
-                Text('$kalan · ', style: stil?.copyWith(fontSize: 10)),
-              Text(tx('%{n}', {'n': kullanim}), style: stil),
-            ],
-          ),
-          const SizedBox(height: 4),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: kullanim / 100,
-              minHeight: 4,
-              backgroundColor: r.surfaceContainerHighest,
-              color: kullanim >= 90
-                  ? r.error
-                  : kullanim >= 70
-                  ? const Color(0xFFF59E0B)
-                  : r.primary,
-            ),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _TemaDugmesi extends StatelessWidget {
-  const _TemaDugmesi({required this.calisma});
-  final Calisma calisma;
-
-  @override
-  Widget build(BuildContext context) {
-    return SegmentedButton<ThemeModeSecimi>(
-      showSelectedIcon: false,
-      style: const ButtonStyle(
-        visualDensity: VisualDensity.compact,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
-      segments: [
-        ButtonSegment(
-          value: ThemeModeSecimi.acik,
-          icon: const Icon(Icons.light_mode_outlined, size: 16),
-          tooltip: tx('Açık'),
-        ),
-        ButtonSegment(
-          value: ThemeModeSecimi.sistem,
-          icon: const Icon(Icons.brightness_auto_outlined, size: 16),
-          tooltip: tx('Sistem'),
-        ),
-        ButtonSegment(
-          value: ThemeModeSecimi.koyu,
-          icon: const Icon(Icons.dark_mode_outlined, size: 16),
-          tooltip: tx('Koyu'),
-        ),
-      ],
-      selected: {calisma.tema},
-      onSelectionChanged: (s) => calisma.temaDegistir(s.first),
     );
   }
 }

@@ -11,6 +11,7 @@ import '../servis/kilit.dart';
 import '../arayuz/arka_onaylar.dart';
 import '../arayuz/kamera.dart';
 import '../arayuz/ortak.dart';
+import '../arayuz/tema.dart';
 import '../arayuz/pencere.dart' show ozelPencereCubugu;
 import '../arayuz/yerlesim.dart';
 import '../model/calisma.dart';
@@ -300,7 +301,10 @@ AppBar _ustCubukIci(
             ),
     ),
     actions: [
-      if (!ozelPencereCubugu && c.guncelKotalar.isNotEmpty)
+      // Yandaki menü açıkken kullanım orada yazar.
+      if (!ozelPencereCubugu &&
+          c.guncelKotalar.isNotEmpty &&
+          !(kenar && c.kenarCubugu))
         KotaDugmesi(calisma: c),
       if (uzakMasaustuVar(c))
         IconButton(
@@ -561,21 +565,25 @@ class _Orta extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = calisma;
     return Scaffold(
+      backgroundColor: Colors.transparent,
       body: IkiPanel(
         solGenislik: 268,
         solAcik: c.kenarCubugu,
         sol: OturumListesi(calisma: c),
-        sag: Scaffold(
-          // Dosya düğmesi en yakın Scaffold'un çekmecesini açar: çekmece burada
-          // olmalı (dıştaki Scaffold'da olunca düğme hiçbir şey yapmıyordu).
-          endDrawer: _dosyaCekmecesi(context, c, 380),
-          appBar: _ustCubuk(
-            context,
-            c,
-            kenar: true,
-            dosyalar: _DosyaDugmesi.cekmece,
+        sag: IcerikYuzeyi(
+          kose: c.kenarCubugu || ozelPencereCubugu,
+          child: Scaffold(
+            // Dosya düğmesi en yakın Scaffold'un çekmecesini açar: çekmece burada
+            // olmalı (dıştaki Scaffold'da olunca düğme hiçbir şey yapmıyordu).
+            endDrawer: _dosyaCekmecesi(context, c, 380),
+            appBar: _ustCubuk(
+              context,
+              c,
+              kenar: true,
+              dosyalar: _DosyaDugmesi.cekmece,
+            ),
+            body: _govde(c),
           ),
-          body: _govde(c),
         ),
       ),
     );
@@ -590,6 +598,7 @@ class _Katlanir extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = calisma;
     return Scaffold(
+      backgroundColor: Colors.transparent,
       drawer: Drawer(
         child: Builder(
           builder: (context) => OturumListesi(
@@ -603,7 +612,9 @@ class _Katlanir extends StatelessWidget {
           appBar: _ustCubuk(context, c, menu: true),
           body: _govde(c, dosyaAc: c.onizle),
         ),
-        sag: c.secili == null ? OturumListesi(calisma: c) : _sagPanel(c),
+        sag: c.secili == null
+            ? OturumListesi(calisma: c)
+            : ColoredBox(color: Zemin.of(context).icerik, child: _sagPanel(c)),
       ),
     );
   }
@@ -625,29 +636,37 @@ class _Genis extends StatelessWidget {
         ? (MediaQuery.sizeOf(context).width * .38).clamp(380.0, 680.0)
         : 320.0;
     return Scaffold(
+      backgroundColor: Colors.transparent,
       body: Row(
         children: [
           Kayan(
             genislik: c.kenarCubugu ? 280 : 0,
             child: OturumListesi(calisma: c),
           ),
-          if (c.kenarCubugu) ayrac,
           Expanded(
-            child: Scaffold(
-              appBar: _ustCubuk(
-                context,
-                c,
-                kenar: true,
-                dosyalar: _DosyaDugmesi.panel,
+            child: IcerikYuzeyi(
+              kose: c.kenarCubugu || ozelPencereCubugu,
+              child: Scaffold(
+                appBar: _ustCubuk(
+                  context,
+                  c,
+                  kenar: true,
+                  dosyalar: _DosyaDugmesi.panel,
+                ),
+                body: _govde(c, dosyaAc: c.onizle),
               ),
-              body: _govde(c, dosyaAc: c.onizle),
             ),
           ),
           if (sagAcik) ayrac,
           Kayan(
             sagda: true,
             genislik: sagAcik ? sagGenislik : 0,
-            child: c.secili == null ? const SizedBox.shrink() : _sagPanel(c),
+            child: c.secili == null
+                ? const SizedBox.shrink()
+                : ColoredBox(
+                    color: Zemin.of(context).icerik,
+                    child: _sagPanel(c),
+                  ),
           ),
         ],
       ),

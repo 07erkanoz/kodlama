@@ -76,6 +76,33 @@ async def kopru_icinde():
     a, f = kp.oturumlar["a"], kp.oturumlar["f"]
     giden, olay = [], []
     kp.yayinla = lambda e: olay.append(e)
+    # iş verilince kullanılacak ajan: seçilmemişse ya da kullanılamıyorsa oturumunki, söylenen ajan hep önde
+    istenen = []
+
+    async def yan_yap(sahip, m, ana=None):
+        istenen.append(m["ajan"])
+        return {}
+    gercek, kp.yan_yap = kp.yan_yap, yan_yap
+
+    async def is_ver(**m):
+        await kp.yan_istek({"op": "yan_ac", "ana": "a", "gorev": "x", **m})
+        return istenen[-1]
+    assert await is_ver() == "claude"
+    r = await kp.istek(None, {"op": "gorev_varsayilani", "ajan": "*", "secim": "gemini"})
+    assert r["varsayilanlar"]["*"] == {"ajan": "gemini"} and await is_ver() == "claude"  # anahtar yok
+    os.environ["GEMINI_API_KEY"] = "deneme"
+    assert await is_ver() == "gemini" and await is_ver(ajan="codex") == "codex"
+    del os.environ["GEMINI_API_KEY"]
+    r = await kp.istek(None, {"op": "gorev_varsayilani", "ajan": "claude", "model": "opus"})
+    assert set(r["varsayilanlar"]) == {"*", "claude"}
+    assert "*" not in (await kp.istek(None, {"op": "gorev_varsayilani", "ajan": "*", "secim": ""}))["varsayilanlar"]
+    for m in ({"ajan": "*", "secim": "yok"}, {"ajan": "yok"}):
+        try:
+            await kp.istek(None, {"op": "gorev_varsayilani", **m})
+            raise AssertionError(m)
+        except ValueError:
+            pass
+    kp.yan_yap = gercek
     k._gonder_hata = None
 
     async def gonder(self, metin, ekler, **_):
@@ -171,6 +198,25 @@ async def kopru_icinde():
     giden.clear()
     await kp2.bekleyen_raporlari_ilet(0)
     assert [x[0] for x in giden] == ["a"] and giden[0][1].endswith("yan rapor") and kp2.oturumlar["f"].raporlar[0]["kimden"] == "a", giden
+
+    # --- ad değiştirme ve üste sabitleme: kayda yazılır, duyurulur, son işlem zamanını değiştirmez
+    once, olay[:] = a.guncelleme, []
+    r = (await kp.istek(None, {"op": "oturum_duzenle", "oturum": "a", "baslik": "  Duruşma \n takvimi "}))["oturum"]
+    assert r["baslik"] == "Duruşma takvimi" and "sabit" not in r and a.guncelleme == once, r
+    r = (await kp.istek(None, {"op": "oturum_duzenle", "oturum": "a", "sabit": True}))["oturum"]
+    ilk = r["sabit"]
+    assert ilk > 0 and [e["ev"] for e in olay] == ["oturum"] * 2 and olay[1]["ozet"]["sabit"] == ilk, olay
+    assert (await kp.istek(None, {"op": "oturum_duzenle", "oturum": "a", "sabit": True}))["oturum"]["sabit"] == ilk, "yeri oynamaz"
+    yeniden = k.Kopru("t").oturumlar["a"]
+    assert yeniden.baslik == "Duruşma takvimi" and yeniden.sabit == ilk
+    assert "sabit" not in (await kp.istek(None, {"op": "oturum_duzenle", "oturum": "a", "sabit": False}))["oturum"]
+    try:
+        await kp.istek(None, {"op": "oturum_duzenle", "oturum": "a", "baslik": "   "})
+        raise AssertionError
+    except ValueError:
+        assert a.baslik == "Duruşma takvimi"
+    await kp.istek(None, {"op": "oturum_duzenle", "oturum": "a", "baslik": "Dava listesi"})
+    assert not giden[1:], "ad ve sabitleme ajana gitmez"
 
     # --- genel hafıza: uzak ve Yankı dahil her sohbete, bir kez; süren sohbete yalnız yeni satır
     s1 = await kp.istek(object(), {"op": "genel_hafiza", "metin": "Kısa yaz", "taban": ""})

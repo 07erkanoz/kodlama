@@ -3725,7 +3725,7 @@ class _KurulmamisAjanSatiri extends StatelessWidget {
                 MaterialPageRoute(
                   builder: (_) => AyarlarEkrani(
                     calisma: calisma,
-                    kategori: 'baglanti',
+                    kategori: 'sunucular',
                     sunucuDene: sunucu,
                   ),
                 ),

@@ -874,7 +874,6 @@ class OnizlemePaneli extends StatelessWidget {
           height: 56,
           padding: const EdgeInsets.only(left: 14, right: 4),
           decoration: BoxDecoration(
-            color: r.surface,
             border: Border(bottom: BorderSide(color: r.outlineVariant)),
           ),
           child: Row(

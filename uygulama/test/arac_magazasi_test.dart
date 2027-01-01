@@ -412,6 +412,7 @@ void main() {
       double en = 400,
       double yazi = 1,
       void Function(SahteKopru k)? hazirla,
+      Set<String> ekYetenek = const {},
     }) async {
       t.view
         ..devicePixelRatio = 1
@@ -419,6 +420,7 @@ void main() {
       addTearDown(t.view.reset);
       final c = await kur();
       hazirla?.call(c.kopru);
+      c.kopruYetenekleri = {...ekYetenek};
       final m = AracMagazasi(c, tarayici: (_) async {}, dinleyici: _Sessiz());
       await t.pumpWidget(
         MaterialApp(
@@ -435,8 +437,8 @@ void main() {
       return (c, m);
     }
 
-    // Önerilen 4 + sekiz türün her birinden 3, kalanı tek olanda 4
-    const ilkBakista = 29;
+    // Önerilen 4 + sekiz türün her birinden 3
+    const ilkBakista = 28;
 
     test('katalog: adlar tek, türler tanımlı, adresler https', () {
       final l = hazirAraclar;
@@ -623,6 +625,22 @@ void main() {
       expect(c.kopru.isimler, contains('arac_sil'));
       expect(find.text('Ekle'), findsNWidgets(ilkBakista));
       await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('yeni araçlar eski köprüde eklenmez, nedeni yazar', (t) async {
+      for (final yeni in [false, true]) {
+        final (c, _) = await ac(t, ekYetenek: {if (yeni) 'oyun_araclari'});
+        final tur = find.text('Oyun ve 3B').first;
+        await t.ensureVisible(tur);
+        await t.tap(tur);
+        await t.pumpAndSettle();
+        expect(
+          find.text('Köprüyü güncelleyince kullanılabilir.'),
+          yeni ? findsNothing : findsNWidgets(4),
+        );
+        expect(c.kopru.isimler, isNot(contains('arac_ekle')));
+        await t.pumpWidget(const SizedBox());
+      }
     });
 
     testWidgets('başarısız ekleme nedeniyle kendi yerinde durur', (t) async {

@@ -144,11 +144,6 @@ class Ayarlar {
   int get port => _p.getInt('port') ?? 8765;
   set port(int v) => _p.setInt('port', v);
 
-  /// 'sistem', 'acik' ya da 'koyu'.
-  /// Kenar çubuğundaki kullanım sınırları paneli açık mı.
-  bool get kotaAcik => _p.getBool('kotaAcik') ?? false;
-  set kotaAcik(bool v) => _p.setBool('kotaAcik', v);
-
   /// Uygulama dili: 'sistem' (cihazın dili), 'tr' ya da 'en'.
   String get dil => _p.getString('dil') ?? 'sistem';
   set dil(String v) => _p.setString('dil', v);
@@ -166,8 +161,17 @@ class Ayarlar {
       v == null ? _p.remove('sonInceleyen') : _p.setString('sonInceleyen', v);
   set sahne(String v) => _p.setString('sahne', v);
 
+  /// 'sistem', 'acik' ya da 'koyu'.
   String get tema => _p.getString('tema') ?? 'sistem';
   set tema(String v) => _p.setString('tema', v);
+
+  /// Mica: zemin duvar kâğıdından renk alır.
+  bool get mica => _p.getBool('mica') ?? true;
+  set mica(bool v) => _p.setBool('mica', v);
+
+  /// Micanın saydamlığı, yüzde (5–100).
+  int get saydamlik => (_p.getInt('saydamlik') ?? 60).clamp(5, 100);
+  set saydamlik(int v) => _p.setInt('saydamlik', v.clamp(5, 100));
 
   /// Bildirim izni bir kez soruldu mu (Android 13+; reddedilirse tekrar sorulmaz).
   bool get bildirimIzniSoruldu => _p.getBool('bildirimIzniSoruldu') ?? false;

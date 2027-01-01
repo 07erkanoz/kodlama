@@ -63,68 +63,144 @@ class HarfSimgesi extends StatelessWidget {
   );
 }
 
-class AyarGrubu extends StatelessWidget {
-  const AyarGrubu(this.baslik, this.satirlar);
-  final String? baslik;
-  final List<Widget> satirlar;
+/// Ayar kartlarının rengi: arkadaki zemini biraz geçirir.
+Color ayarDolgusu(ColorScheme r) => r.brightness == Brightness.dark
+    ? Colors.white.withValues(alpha: .055)
+    : Colors.white.withValues(alpha: .7);
+
+/// Yuvarlak köşeli ayar kartı.
+class AyarKarti extends StatelessWidget {
+  const AyarKarti({super.key, required this.child});
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final r = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (baslik != null) AyarBasligi(baslik!),
-        Material(
-          color: r.surfaceContainerLow,
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: r.outlineVariant),
-          ),
-          child: Column(
-            children: [
-              for (final (i, s) in satirlar.indexed) ...[
-                if (i > 0) const Divider(height: 1, thickness: 1),
-                s,
-              ],
-            ],
-          ),
-        ),
-      ],
+    return Material(
+      color: ayarDolgusu(r),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: r.outlineVariant),
+      ),
+      child: child,
     );
   }
 }
 
+class AyarGrubu extends StatelessWidget {
+  const AyarGrubu(this.baslik, this.satirlar, {super.key, this.bilgi});
+  final String? baslik, bilgi;
+  final List<Widget> satirlar;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (baslik != null) AyarBasligi(baslik!, bilgi: bilgi),
+      AyarKarti(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, s) in satirlar.indexed) ...[
+              if (i > 0)
+                Divider(
+                  height: 1,
+                  thickness: 1,
+                  indent: 14,
+                  endIndent: 14,
+                  color: Theme.of(context).colorScheme.onSurface
+                      .withValues(alpha: .07),
+                ),
+              s,
+            ],
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
 class AyarBasligi extends StatelessWidget {
-  const AyarBasligi(this.yazi);
+  const AyarBasligi(this.yazi, {super.key, this.sag, this.bilgi});
   final String yazi;
+  final Widget? sag;
+
+  /// Uzun açıklama: yanındaki "i" simgesine dokununca okunur.
+  final String? bilgi;
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(2, 18, 2, 7),
-    child: Text(
-      yazi,
-      style: ayarGrisi.copyWith(
-        fontWeight: FontWeight.w600,
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
+    padding: EdgeInsets.fromLTRB(
+      6,
+      bilgi == null && sag == null ? 18 : 10,
+      6,
+      bilgi == null && sag == null ? 7 : 0,
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  yazi,
+                  style: ayarGrisi.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              if (bilgi case final b?)
+                IconButton(
+                  tooltip: tx('Bilgi'),
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 16,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  icon: const Icon(Icons.info_outline_rounded),
+                  onPressed: () => ayarAyrintisi(
+                    context,
+                    (c) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ayarBasi(c, yazi),
+                        Text(
+                          b,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            height: 1.45,
+                            letterSpacing: 0,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        ?sag,
+      ],
     ),
   );
 }
 
 class AyarSatiri extends StatelessWidget {
   const AyarSatiri({
+    super.key,
     required this.baslik,
     this.aciklama,
     this.simge,
     this.sag,
     this.dokun,
+    this.aciklamaRengi,
   });
   final String baslik;
   final String? aciklama;
   final Widget? simge, sag;
   final VoidCallback? dokun;
+  final Color? aciklamaRengi;
 
   @override
   Widget build(BuildContext context) {
@@ -132,7 +208,7 @@ class AyarSatiri extends StatelessWidget {
     return InkWell(
       onTap: dokun,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        padding: const EdgeInsets.fromLTRB(14, 11, 12, 11),
         child: Row(
           children: [
             if (simge != null) ...[simge!, const SizedBox(width: 12)],
@@ -153,7 +229,9 @@ class AyarSatiri extends StatelessWidget {
                       aciklama!,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: ayarGrisi.copyWith(color: r.onSurfaceVariant),
+                      style: ayarGrisi.copyWith(
+                        color: aciklamaRengi ?? r.onSurfaceVariant,
+                      ),
                     ),
                 ],
               ),
@@ -327,4 +405,259 @@ class _TanitimKartiState extends State<TanitimKarti> {
       ),
     );
   }
+}
+
+/// Satırın sağındaki değer ve ok: dokununca seçim açılır.
+class AyarDegeri extends StatelessWidget {
+  const AyarDegeri(this.yazi, {super.key});
+  final String yazi;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 170),
+          child: Text(
+            yazi,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 14,
+              letterSpacing: 0,
+              color: r.onSurfaceVariant,
+            ),
+          ),
+        ),
+        const SizedBox(width: 2),
+        Icon(Icons.chevron_right_rounded, size: 20, color: r.onSurfaceVariant),
+      ],
+    );
+  }
+}
+
+/// Satırın sağındaki küçük düğme.
+class AyarDugmesi extends StatelessWidget {
+  const AyarDugmesi(this.yazi, this.bas, {super.key});
+  final String yazi;
+  final VoidCallback? bas;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = Theme.of(context).colorScheme;
+    return FilledButton(
+      style: FilledButton.styleFrom(
+        backgroundColor: r.primary.withValues(alpha: .14),
+        foregroundColor: r.primary,
+        minimumSize: const Size(0, 36),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      onPressed: bas,
+      child: Text(
+        yazi,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          fontSize: 13,
+          letterSpacing: 0,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+/// Adı, yüzdesi ve altında kaydırıcısı olan satır.
+class AyarKaydirici extends StatelessWidget {
+  const AyarKaydirici({
+    super.key,
+    required this.ad,
+    required this.yuzde,
+    required this.enAz,
+    required this.enCok,
+    required this.adim,
+    required this.degisti,
+    this.bitti,
+  });
+  final String ad;
+  final int yuzde, enAz, enCok, adim;
+  final ValueChanged<int>? degisti, bitti;
+
+  int _tam(double v) => (v / adim).round() * adim;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 11, 14, 8),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  ad,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    letterSpacing: 0,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              Text(
+                tx('%{n}', {'n': yuzde}),
+                style: TextStyle(
+                  fontSize: 14,
+                  letterSpacing: 0,
+                  color: r.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          SliderTheme(
+            data: const SliderThemeData(
+              trackHeight: 5,
+              overlayShape: RoundSliderOverlayShape(overlayRadius: 12),
+              tickMarkShape: RoundSliderTickMarkShape(tickMarkRadius: 0),
+            ),
+            child: SizedBox(
+              height: 36,
+              child: Slider(
+                value: yuzde.toDouble(),
+                min: enAz.toDouble(),
+                max: enCok.toDouble(),
+                divisions: (enCok - enAz) ~/ adim,
+                label: tx('%{n}', {'n': yuzde}),
+                onChanged: degisti == null
+                    ? null
+                    : (v) {
+                        if (_tam(v) != yuzde) degisti!(_tam(v));
+                      },
+                onChangeEnd: bitti == null ? null : (v) => bitti!(_tam(v)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Bir satırın ayrıntısı: dar ekranda alttan, geniş ekranda ortada açılır.
+Future<void> ayarAyrintisi(
+  BuildContext context,
+  Widget Function(BuildContext) icerik,
+) {
+  Widget sar(BuildContext b, double ust) => SafeArea(
+    top: false,
+    child: SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        18,
+        ust,
+        18,
+        18 + MediaQuery.viewInsetsOf(b).bottom,
+      ),
+      child: icerik(b),
+    ),
+  );
+  if (MediaQuery.sizeOf(context).width >= 600) {
+    return showDialog<void>(
+      context: context,
+      builder: (b) => Dialog(
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: sar(b, 18),
+        ),
+      ),
+    );
+  }
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (b) => sar(b, 0),
+  );
+}
+
+/// Seçenek listesi; seçilen değer, vazgeçilince null.
+Future<T?> ayarSecimi<T extends Object>(
+  BuildContext context, {
+  required String baslik,
+  String? aciklama,
+  required List<(T, String, String?)> secenekler,
+  required T secili,
+}) async {
+  T? sonuc;
+  await ayarAyrintisi(context, (b) {
+    final r = Theme.of(b).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ayarBasi(b, baslik),
+        if (aciklama != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              aciklama,
+              style: ayarGrisi.copyWith(color: r.onSurfaceVariant),
+            ),
+          ),
+        AyarGrubu(null, [
+          for (final (deger, ad, alt) in secenekler)
+            AyarSatiri(
+              baslik: ad,
+              aciklama: alt,
+              sag: deger == secili
+                  ? Icon(Icons.check_rounded, size: 20, color: r.primary)
+                  : const SizedBox(width: 20),
+              dokun: () {
+                sonuc = deger;
+                Navigator.pop(b);
+              },
+            ),
+        ]),
+      ],
+    );
+  });
+  return sonuc;
+}
+
+/// Ayrıntı penceresinin başlığı.
+Widget ayarBasi(BuildContext context, String yazi) => Padding(
+  padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
+  child: Text(
+    yazi,
+    style: const TextStyle(
+      fontSize: 18,
+      letterSpacing: 0,
+      fontWeight: FontWeight.w700,
+    ),
+  ),
+);
+
+/// Bağlı (yeşil), bekleyen (sarı) ya da kapalı (gri) noktası.
+class AyarNoktasi extends StatelessWidget {
+  const AyarNoktasi({super.key, required this.acik, this.bekliyor = false});
+  final bool acik, bekliyor;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 8,
+    height: 8,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: bekliyor
+          ? const Color(0xFFF59E0B)
+          : acik
+          ? const Color(0xFF22C55E)
+          : Theme.of(context).colorScheme.outline,
+    ),
+  );
 }

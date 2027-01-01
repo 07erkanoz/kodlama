@@ -181,7 +181,11 @@ class _ClaudeSohbetleriState extends State<_ClaudeSohbetleri> {
                 ),
                 title: Text(u['ad'] as String? ?? ''),
                 subtitle: Text(
-                  u['calisiyor'] == true ? tx('Açık') : tx('Kapalı'),
+                  u['calisiyor'] != true
+                      ? tx('Kapalı')
+                      : Dil.ingilizce
+                      ? 'Open' // tx('Açık') açık temadır
+                      : 'Açık',
                 ),
                 trailing: _isleyen == u['kimlik']
                     ? const SizedBox(

@@ -96,7 +96,7 @@ class _ZamanlanmisIslerState extends State<ZamanlanmisIsler> {
     final r = t.colorScheme;
     if (!c.yetenek('zamanlanmis')) {
       return Text(
-        tx('Köprüyü güncelleyince (aşağıda) kullanılabilir.'),
+        tx('Köprüyü güncelleyince kullanılabilir.'),
         style: TextStyle(color: r.onSurfaceVariant),
       );
     }

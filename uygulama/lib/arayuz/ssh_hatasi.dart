@@ -101,7 +101,7 @@ class SshHataKarti extends StatelessWidget {
                   onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) =>
-                          AyarlarEkrani(calisma: calisma, kategori: 'baglanti'),
+                          AyarlarEkrani(calisma: calisma, kategori: 'sunucular'),
                     ),
                   ),
                   icon: const Icon(Icons.key_outlined, size: 18),

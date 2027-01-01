@@ -1,6 +1,6 @@
 import 'package:atolye/ekran/kullanim_ekrani.dart';
-import 'package:atolye/ekran/oturum_listesi.dart';
 import 'package:atolye/arayuz/kota_dugmesi.dart';
+import 'package:atolye/arayuz/kullanim.dart';
 import 'package:atolye/model/calisma.dart';
 import 'package:atolye/model/kota.dart';
 import 'package:atolye/model/makine.dart';
@@ -46,18 +46,6 @@ void main() {
       ])['claude']!.single['kullanim'],
       78,
     );
-    expect(
-      farkliHesaplar(benim, {
-        'claude': [w('hafta', 80)],
-      }),
-      isEmpty,
-    );
-    expect(
-      farkliHesaplar(benim, {
-        'claude': [w('hafta', 5, hesap: 'h2')],
-      }),
-      hasLength(1),
-    );
   });
 
   testWidgets('halka, menü özeti ve ayrıntı aynı sayıyı gösterir', (t) async {
@@ -82,16 +70,17 @@ void main() {
           body: ListView(
             children: [
               KotaDugmesi(calisma: c),
-              KotaPaneli(calisma: c),
-              KotaSinirlari(calisma: c),
+              KullanimOzeti(calisma: c, ac: () {}),
+              KullanimKartlari(calisma: c),
             ],
           ),
         ),
       ),
     );
     expect(find.text('80'), findsOneWidget); // halka
-    expect(find.text('Claude %80 · Codex %29'), findsOneWidget); // menü
-    expect(find.text('%80'), findsOneWidget); // ayrıntı
+    expect(find.text('%80'), findsNWidgets(2)); // menü ve ayrıntı
+    expect(find.text('%29'), findsNWidgets(2));
+    expect(find.text('%12'), findsOneWidget); // özette yalnız en dolu sınır
     expect(find.text('%78'), findsNothing);
     expect(find.byType(KullanimEkrani), findsNothing);
     c.arkaMakineler.clear();

@@ -154,12 +154,16 @@ void main() {
     final (c, _, a) = await kur();
     a.dispose();
     await t.pumpWidget(MaterialApp(home: AyarlarEkrani(calisma: c)));
-    expect(find.byType(ChoiceChip), findsNWidgets(2));
+    expect(find.byIcon(Icons.unfold_more_rounded), findsOneWidget);
     // Bağlantı kurulmasın diye hedef çalışma başlatılmadan önce seçim denetlenir.
     expect(c.ayarHedefi, 'yerel');
+    await t.tap(find.byIcon(Icons.unfold_more_rounded));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
     await t.runAsync(() async {
-      await t.tap(find.widgetWithText(ChoiceChip, 'ofis'));
+      await t.tap(find.text('ofis').last);
       await t.pump();
+      await t.pump(const Duration(seconds: 1));
     });
     expect(c.ayarHedefi, 'p1');
     expect(c.etkinMakine, 'yerel');
@@ -167,7 +171,8 @@ void main() {
     expect(hedef, isNot(same(c)));
     expect((hedef.profilAdi, hedef.ana), ('ofis', c));
     expect(c.profil, isNull);
-    // Görünüm sayfası makineyle ilgisiz: seçici yok.
+    // Görünüm sayfası makineyle ilgisiz: telefonda seçici yok.
+    t.view.physicalSize = const Size(400, 2400);
     await t.pumpWidget(const SizedBox());
     await t.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 50)),
@@ -178,7 +183,8 @@ void main() {
         home: AyarlarEkrani(calisma: c, kategori: 'gorunum'),
       ),
     );
-    expect(find.byIcon(Icons.computer), findsNothing);
+    expect(find.text('Aydınlık'), findsOneWidget);
+    expect(find.byIcon(Icons.unfold_more_rounded), findsNothing);
     await t.pumpWidget(const SizedBox());
     await t.runAsync(() => Future<void>.delayed(const Duration(seconds: 5)));
     await t.pump(const Duration(minutes: 3));

@@ -2,6 +2,8 @@ import 'dart:ui' show DisplayFeatureState, DisplayFeatureType;
 
 import 'package:flutter/material.dart';
 
+import 'tema.dart';
+
 /// Ekran sınıfı: Material 3 pencere boyu sınıflarına göre.
 ///   dar    < 600  : telefon (dikey), kapalı katlanır telefon
 ///   orta   < 840  : açık katlanır telefon, küçük tablet, yatay telefon
@@ -58,11 +60,6 @@ class IkiPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mentese = dikeyMentese(context);
-    final ayrac = VerticalDivider(
-      width: 1,
-      thickness: 1,
-      color: Theme.of(context).colorScheme.outlineVariant,
-    );
     if (mentese != null && solAcik) {
       return Row(
         children: [
@@ -75,7 +72,6 @@ class IkiPanel extends StatelessWidget {
     return Row(
       children: [
         Kayan(genislik: solAcik ? solGenislik : 0, child: sol),
-        if (solAcik) ayrac,
         Expanded(child: sag),
       ],
     );
@@ -129,4 +125,77 @@ class _KayanState extends State<Kayan> {
       child: widget.child,
     );
   }
+}
+
+/// Sohbetin yüzeyi: sol üst köşesi yuvarlak, menü ve başlık çubuğu köşenin
+/// dışında kalan yerde sürer. Zeminin rengini içindeki sayfa çizer.
+class IcerikYuzeyi extends StatelessWidget {
+  const IcerikYuzeyi({super.key, required this.child, this.kose = true});
+  final Widget child;
+  final bool kose;
+
+  static const yaricap = Radius.circular(14);
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: kose ? _KoseDisi(Zemin.of(context).kenar) : null,
+      foregroundPainter: kose
+          ? _KoseCizgisi(Theme.of(context).colorScheme.outlineVariant)
+          : null,
+      child: ClipRRect(
+        borderRadius: kose
+            ? const BorderRadius.only(topLeft: yaricap)
+            : BorderRadius.zero,
+        child: child,
+      ),
+    );
+  }
+}
+
+class _KoseDisi extends CustomPainter {
+  _KoseDisi(this.renk);
+  final Color renk;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final y = IcerikYuzeyi.yaricap.x;
+    canvas.drawPath(
+      Path()
+        ..lineTo(y, 0)
+        ..arcToPoint(
+          Offset(0, y),
+          radius: IcerikYuzeyi.yaricap,
+          clockwise: false,
+        )
+        ..close(),
+      Paint()..color = renk,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_KoseDisi o) => o.renk != renk;
+}
+
+class _KoseCizgisi extends CustomPainter {
+  _KoseCizgisi(this.renk);
+  final Color renk;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final y = IcerikYuzeyi.yaricap.x;
+    canvas.drawPath(
+      Path()
+        ..moveTo(.5, size.height)
+        ..lineTo(.5, y)
+        ..arcToPoint(Offset(y, .5), radius: IcerikYuzeyi.yaricap)
+        ..lineTo(size.width, .5),
+      Paint()
+        ..color = renk
+        ..style = PaintingStyle.stroke,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_KoseCizgisi o) => o.renk != renk;
 }

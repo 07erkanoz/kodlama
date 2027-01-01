@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:media_kit/media_kit.dart';
@@ -7,6 +9,7 @@ import 'servis/tarayici.dart';
 import 'arayuz/pencere.dart';
 import 'dil/dil.dart';
 import 'arayuz/tam_ekran.dart';
+import 'arayuz/mica.dart';
 import 'arayuz/tema.dart';
 import 'arayuz/kilit_kapisi.dart';
 import 'servis/guncelleme.dart';
@@ -96,6 +99,12 @@ class _AtolyeUygulamasiState extends State<AtolyeUygulamasi>
     super.dispose();
   }
 
+  /// Öne gelince: duvar kâğıdı değiştiyse zemin de değişir.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(Mica.ornek.yenile());
+  }
+
   /// Cihazın dili değişti: "sistem" seçiliyse uygulama da değişir.
   @override
   void didChangeLocales(List<Locale>? locales) {
@@ -110,53 +119,62 @@ class _AtolyeUygulamasiState extends State<AtolyeUygulamasi>
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: widget.calisma,
-      builder: (context, _) => MaterialApp(
-        title: 'Atölye',
-        navigatorKey: widget.gezgin,
-        debugShowCheckedModeBanner: false,
-        locale: Locale(Dil.kod),
-        supportedLocales: const [Locale('tr'), Locale('en')],
-        localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        theme: Tema.acik(),
-        darkTheme: Tema.koyu(),
-        themeMode: switch (widget.calisma.tema) {
-          ThemeModeSecimi.acik => ThemeMode.light,
-          ThemeModeSecimi.koyu => ThemeMode.dark,
-          ThemeModeSecimi.sistem => ThemeMode.system,
-        },
-        builder: (context, child) {
-          // Linux'ta başlık çubuğunu uygulama çizer; GTK pencereleri de
-          // açık/koyu temayı izler.
-          final kilit = widget.kilit;
-          // Motor launcher sayfası için ekransız açıldı: ekran gelene dek
-          // çizecek yer yok.
-          if (Bildirim.destekleniyor && MediaQuery.sizeOf(context).isEmpty) {
-            return const SizedBox.shrink();
-          }
-          if (!ozelPencereCubugu) {
-            return kilit == null || !Kilit.destekleniyor
-                ? child!
-                : KilitKapisi(kilit: kilit, child: child!);
-          }
-          pencereTemasi(Theme.of(context).brightness == Brightness.dark);
-          return OzelPencere(
-            calisma: widget.calisma,
-            gezgin: widget.gezgin,
-            child: child!,
-          );
-        },
-        home: _kurulumBitti
-            ? AnaEkran(calisma: widget.calisma)
-            : KurulumEkrani(
-                calisma: widget.calisma,
-                bitti: () {
-                  setState(() => _kurulumBitti = true);
-                  // Paylaş menüsü ilk kurulumdan hemen sonra da çalışsın.
-                  PaylasimYoneticisi(widget.calisma, widget.gezgin);
-                  widget.calisma.baslat();
-                },
-              ),
-      ),
+      builder: (context, _) {
+        final saydam = widget.calisma.zeminSaydamligi;
+        final acildi = Tema.saydam == 0 && saydam > 0;
+        Tema.saydam = saydam;
+        Tema.ustPay = ozelPencereCubugu ? PencereCubugu.yukseklik : 0;
+        if (acildi) unawaited(Mica.ornek.yenile());
+        return _uygulama();
+      },
     );
   }
+
+  Widget _uygulama() => MaterialApp(
+    title: 'Atölye',
+    navigatorKey: widget.gezgin,
+    debugShowCheckedModeBanner: false,
+    locale: Locale(Dil.kod),
+    supportedLocales: const [Locale('tr'), Locale('en')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    theme: Tema.acik(),
+    darkTheme: Tema.koyu(),
+    themeMode: switch (widget.calisma.tema) {
+      ThemeModeSecimi.acik => ThemeMode.light,
+      ThemeModeSecimi.koyu => ThemeMode.dark,
+      ThemeModeSecimi.sistem => ThemeMode.system,
+    },
+    builder: (context, child) {
+      // Linux'ta başlık çubuğunu uygulama çizer; GTK pencereleri de
+      // açık/koyu temayı izler.
+      final kilit = widget.kilit;
+      // Motor launcher sayfası için ekransız açıldı: ekran gelene dek
+      // çizecek yer yok.
+      if (Bildirim.destekleniyor && MediaQuery.sizeOf(context).isEmpty) {
+        return const SizedBox.shrink();
+      }
+      if (!ozelPencereCubugu) {
+        return kilit == null || !Kilit.destekleniyor
+            ? child!
+            : KilitKapisi(kilit: kilit, child: child!);
+      }
+      pencereTemasi(Theme.of(context).brightness == Brightness.dark);
+      return OzelPencere(
+        calisma: widget.calisma,
+        gezgin: widget.gezgin,
+        child: child!,
+      );
+    },
+    home: _kurulumBitti
+        ? AnaEkran(calisma: widget.calisma)
+        : KurulumEkrani(
+            calisma: widget.calisma,
+            bitti: () {
+              setState(() => _kurulumBitti = true);
+              // Paylaş menüsü ilk kurulumdan hemen sonra da çalışsın.
+              PaylasimYoneticisi(widget.calisma, widget.gezgin);
+              widget.calisma.baslat();
+            },
+          ),
+  );
 }

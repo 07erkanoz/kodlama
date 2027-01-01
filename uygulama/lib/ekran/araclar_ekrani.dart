@@ -334,6 +334,10 @@ class _AraclarEkraniState extends State<AraclarEkrani>
       ? tx('bütün ajanlar')
       : a.map(ajanKisaAdi).join(', ');
 
+  /// Yeni araçları eski köprü tanımaz.
+  bool _eklenir(HazirArac h) =>
+      !h.yeniKopru || widget.calisma.yetenek('oyun_araclari');
+
   Widget _hazirSatiri(HazirArac h) => _satir(
     harf: h.harf,
     renk: Color(h.renk),
@@ -346,11 +350,17 @@ class _AraclarEkraniState extends State<AraclarEkrani>
           Icons.error_outline_rounded,
           e,
           Theme.of(context).colorScheme.error,
+        )
+      else if (!_eklenir(h))
+        _hal(
+          Icons.system_update_rounded,
+          tx('Köprüyü güncelleyince kullanılabilir.'),
+          Theme.of(context).colorScheme.onSurfaceVariant,
         ),
     ],
     sag: _dugme(
       tx('Ekle'),
-      m.ajanlar.isEmpty
+      m.ajanlar.isEmpty || !_eklenir(h)
           ? null
           : () => m.ekle(
               h.ad,
@@ -601,7 +611,7 @@ class _AraclarEkraniState extends State<AraclarEkrani>
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(tx('Araç mağazası'))),
     body: ListenableBuilder(
-      listenable: Listenable.merge([m, _ara]),
+      listenable: Listenable.merge([m, _ara, widget.calisma]),
       builder: (context, _) => _govde(context),
     ),
   );
