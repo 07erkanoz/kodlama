@@ -4,9 +4,12 @@ import 'dart:math' show Random;
 import 'dart:io' show HttpClient, Platform, Socket, SocketException;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show PlatformException, rootBundle;
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, PlatformException, rootBundle;
 
 import '../servis/ayarlar.dart';
+import '../servis/bildirim.dart';
 import '../servis/indirme_durumu.dart' show DosyaAdresi;
 import '../servis/kopru_istemci.dart';
 import '../servis/masaustu_kopru.dart';
@@ -32,6 +35,13 @@ import '../dil/dil.dart';
 import '../servis/ekran_hizmeti.dart';
 
 enum ThemeModeSecimi { sistem, acik, koyu }
+
+/// Bağlanmak isteyen uygulama; [yanit] bir kez çağrılır ([secim]: kartta
+/// değiştirilen model, yoksa null).
+typedef UygulamaIzniIstegi = ({
+  Map<String, dynamic> istek,
+  void Function(bool izin, Map<String, dynamic>? secim) yanit,
+});
 
 /// Uygulamanın tamamının durumu: köprü bağlantısı, oturumlar, seçili sohbet
 /// ve önizlenen dosya. Ekran katlanıp açıldığında ya da döndüğünde düzen
@@ -232,7 +242,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.75.0';
+  static const gerekenKopruSurumu = '0.76.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -291,6 +301,10 @@ class Calisma extends ChangeNotifier {
   }
 
   List<Map<String, dynamic>> sunucular = [];
+
+  /// "Uygulamanı bağla"nın açtığı sohbette, izin bekleyen uygulamanın isteği
+  /// ve yanıtı. Ekrandaki sohbet onunkiyse kart orada çıkar.
+  final uygulamaIzni = ValueNotifier<UygulamaIzniIstegi?>(null);
 
   /// Ajana göre seçilebilecek modeller (köprüden; her bağlanışta tazelenir:
   /// köprü güncellenmiş ya da başka bir makinenin köprüsüne geçilmiş olabilir).
@@ -426,10 +440,13 @@ class Calisma extends ChangeNotifier {
   /// Bu cihazın köprüsünü başlatır (Termux ya da masaüstü); açıksa bir şey yapmaz.
   Future<void> _yerelKopruyuBaslat() async {
     if (_ana != null) return; // köprüyü uygulamanın kendi çalışması başlatır
-    if (Termux.destekleniyor && await Termux.komutIzniVar()) {
+    if (Termux.destekleniyor && await Termux.kurulu()) {
       try {
-        await Termux.kopruyuBaslat();
+        if (await Termux.komutIzniVar()) await Termux.kopruyuBaslat();
       } catch (_) {}
+      _kopruDenetimi ??= _kopruyuDenetle().whenComplete(
+        () => _kopruDenetimi = null,
+      );
     } else if (MasaustuKopru.destekleniyor) {
       try {
         final anahtar = await MasaustuKopru.baslat(port: ayarlar.port);
@@ -439,6 +456,73 @@ class Calisma extends ChangeNotifier {
         hata = '$e';
       }
     }
+  }
+
+  /// Köprü başlatıldı ama açılmadı: cihaz, Termux'un arka planda
+  /// başlatılmasını engelliyor (Huawei). Ekranda açıklaması ve düğmesi çıkar.
+  bool kopruUyanmadi = false;
+  bool kopruBaslatiliyor = false;
+  Future<void>? _kopruDenetimi;
+  bool _termuxEkrana = false;
+
+  /// "huawei", "honor" ya da boş.
+  String cihazMarkasi = '';
+
+  Future<bool> _kopruAcildi(int sn) async {
+    for (var i = 0; i < sn && !_bitti; i++) {
+      if (await _ulasiliyor('127.0.0.1', ayarlar.port, sure: 2)) {
+        if (kopruUyanmadi) {
+          kopruUyanmadi = false;
+          notifyListeners();
+        }
+        return true;
+      }
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    return false;
+  }
+
+  /// Android, engellenen başlatma için hata vermez: köprü gerçekten açıldı mı
+  /// diye bakılır. Huawei'de bir kez kendiliğinden ekranda başlatılır.
+  Future<void> _kopruyuDenetle() async {
+    cihazMarkasi = await Termux.marka();
+    if (await _kopruAcildi(cihazMarkasi.isEmpty ? 15 : 10) || _bitti) return;
+    kopruUyanmadi = true;
+    notifyListeners();
+    if (cihazMarkasi.isEmpty ||
+        _termuxEkrana ||
+        baglanti == BaglantiDurumu.bagli || // başka makinede çalışılıyor
+        !await Termux.komutIzniVar() ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    await kopruyuEkrandaBaslat();
+  }
+
+  /// Termux'u ekrana getirip köprüyü başlatır, açılınca Atölye'ye döner.
+  /// Açılmadıysa başlatma komutunu panoya koyar ve false döner.
+  Future<bool> kopruyuEkrandaBaslat() async {
+    if (kopruBaslatiliyor || _bitti) return true;
+    _termuxEkrana = kopruBaslatiliyor = true;
+    notifyListeners();
+    try {
+      if (!await Termux.komutIzniVar() && !await Termux.komutIzniIste()) {
+        await Termux.terminaldeAc('atolye-kopru');
+        return false;
+      }
+      await Termux.kopruyuEkrandaBaslat(ayarlar.port);
+      if (await _kopruAcildi(25)) {
+        await Bildirim.oneGetir();
+        unawaited(yenidenBaglan());
+        return true;
+      }
+    } catch (_) {
+    } finally {
+      kopruBaslatiliyor = false;
+      if (!_bitti) notifyListeners();
+    }
+    await Clipboard.setData(const ClipboardData(text: 'atolye-kopru'));
+    return false;
   }
 
   /// Bu cihazın köprüsüyle iş yapar: etkin profil başka bir makinedeyken
@@ -1173,6 +1257,7 @@ class Calisma extends ChangeNotifier {
 
   void _durumDegisti() {
     if (baglanti == BaglantiDurumu.bagli) {
+      if (profil == null) kopruUyanmadi = _termuxEkrana = false;
       if (_ana == null) aktarimlar.durtukle();
       _toparlama?.cancel();
       _toparlama = null;
@@ -1612,9 +1697,24 @@ class Calisma extends ChangeNotifier {
   }
 
   /// Sihirbazın kullandığı, kurulum betiğini ve köprü dosyasını sunan yerel sunucu.
-  Future<KurulumSunucusu> kurulumSunucusu() => _sunucu();
+  Future<KurulumSunucusu> kurulumSunucusu() {
+    _kurulumAcik(true);
+    return _sunucu();
+  }
 
-  Future<void> kurulumSunucusunuDurdur() async => _kurulumSunucusu?.durdur();
+  Future<void> kurulumSunucusunuDurdur() async {
+    _kurulumAcik(false);
+    await _kurulumSunucusu?.durdur();
+  }
+
+  /// Termux köprü dosyalarını bu uygulamadan indiriyor: uygulama arka
+  /// plandayken de yanıt versin diye servis açık tutulur.
+  bool kurulumAcik = false;
+  void _kurulumAcik(bool v) {
+    if (kurulumAcik == v) return;
+    kurulumAcik = v;
+    scheduleMicrotask(() => _bitti ? null : notifyListeners());
+  }
 
   /// Telefondaki köprüyü bu uygulamanın içindeki sürümle değiştirip yeniden
   /// başlatır. Köprü yeniyse (`kopru_guncelle` yeteneği) bunu köprünün kendisi

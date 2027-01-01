@@ -1,10 +1,12 @@
-/// Atölye'nin ajanlarına (Claude Code, Codex…) kullanıcının izniyle soru sorar.
+/// Atölye'nin ajanlarına (Claude Code, Codex, Antigravity…) kullanıcının izniyle
+/// soru sorar. Ajanı, modeli ve hangi makinede çalışacağını kullanıcı Atölye'den
+/// seçer.
 ///
 /// ```dart
 /// final atolye = Atolye(
 ///   tanitim: const AtolyeTanitim(
 ///     ad: 'Notlarım', kimlik: 'com.ornek.notlarim',
-///     aciklama: 'Notlarını özetler', ajanlar: ['claude'], model: 'opus',
+///     aciklama: 'Notlarını özetler',
 ///   ),
 ///   depo: BenimGizliDepom(),
 /// );
@@ -27,9 +29,10 @@ class AtolyeTanitim {
     required this.ad,
     required this.kimlik,
     this.aciklama,
-    this.ajanlar = const ['claude', 'codex'],
+    this.ajanlar = const [],
     this.model,
     this.effort,
+    this.araclar = const [],
   });
 
   /// Uygulamanın adı. Android'de sistemin bildirdiği ad gösterilir.
@@ -40,16 +43,62 @@ class AtolyeTanitim {
 
   /// Atölye'yi ne için kullanacağı, tek cümle.
   final String? aciklama;
+
+  /// Önerilen ajanlar ('claude', 'codex', 'agy', 'opencode', 'gemini'); boşsa
+  /// kullanıcının seçtiği.
   final List<String> ajanlar;
 
-  /// Önerilen Claude modeli ve effort'u; kullanıcı Atölye'den değiştirebilir.
+  /// İlk ajan için önerilen model ve effort; kullanıcı Atölye'den değiştirebilir.
   final String? model, effort;
+
+  /// Ajanların kullanabileceği araçların ([Atolye.dinle]).
+  final List<AtolyeAraci> araclar;
 
   Map<String, String> get _ekler => {
     if (aciklama != null) 'aciklama': aciklama!,
-    'ajanlar': ajanlar.join(','),
+    if (ajanlar.isNotEmpty) 'ajanlar': ajanlar.join(','),
     if (model != null) 'model': model!,
     if (effort != null) 'effort': effort!,
+  };
+}
+
+/// Uygulamanın Atölye'deki ajanlara açtığı bir iş ("notlarda ara"). Kullanıcı
+/// Atölye'den açıp kapatır.
+class AtolyeAraci {
+  const AtolyeAraci(
+    this.ad,
+    this.aciklama,
+    this.islev, {
+    this.baslik,
+    this.sema = const {'type': 'object'},
+    this.okur = false,
+    this.siler = false,
+  });
+
+  /// Küçük harf, rakam ve _ (notlarda_ara).
+  final String ad;
+
+  /// Ajana: ne yapar, ne zaman kullanılır.
+  final String aciklama;
+
+  /// Kullanıcının Atölye'de gördüğü ad.
+  final String? baslik;
+
+  /// Girdinin JSON Schema'sı.
+  final Map<String, dynamic> sema;
+
+  /// Hiçbir şey değiştirmez / geri alınamaz (silen araç kapalı başlar).
+  final bool okur, siler;
+
+  /// Sonuç metin ya da JSON'a çevrilebilen bir değer; atılan hatayı ajan görür.
+  final FutureOr<Object?> Function(Map<String, dynamic> girdi) islev;
+
+  Map<String, dynamic> get _tanim => {
+    'name': ad,
+    'title': baslik ?? ad,
+    'description': aciklama,
+    'inputSchema': sema,
+    'annotations': {'readOnlyHint': okur, 'destructiveHint': siler},
   };
 }
 
@@ -129,10 +178,14 @@ class Atolye {
   /// Anahtarı unutur. İznin kendisi Atölye › Ayarlar › Bağlı uygulamalar'dan kaldırılır.
   Future<void> unut() => _sirayla(() => depo.yaz(null));
 
-  Future<AtolyeIzni> _androidIzni({bool uyandir = false}) async {
+  Future<AtolyeIzni> _androidIzni({
+    bool uyandir = false,
+    bool sorma = false,
+  }) async {
     final r = await _kanal.invokeMapMethod<String, dynamic>('baglan', {
       ...tanitim._ekler,
       'uyandir': uyandir,
+      'sorma': sorma,
     });
     final port = r?['port'], anahtar = r?['token'];
     if (port is int && anahtar is String && anahtar.isNotEmpty) {
@@ -264,6 +317,8 @@ class Atolye {
         'ad': tanitim.ad,
         'kimlik': tanitim.kimlik,
         ...tanitim._ekler,
+        if (tanitim.araclar.isNotEmpty)
+          'araclar': [for (final a in tanitim.araclar) a._tanim],
       }, const Duration(seconds: 130));
       return AtolyeIzni((r['port'] as int?) ?? port, r['token'] as String);
     } finally {
@@ -271,7 +326,9 @@ class Atolye {
     }
   }
 
-  Future<_Baglanti> _baglan() async {
+  /// [sorma]: izin yoksa Atölye'nin izin penceresi açılmaz. [uyandir]: kapalı
+  /// köprü Android'de başlatılır (Atölye'nin ekranı bir an öne gelir).
+  Future<_Baglanti> _baglan({bool sorma = false, bool uyandir = true}) async {
     var izin = await depo.oku();
     if (izin == null) {
       throw const AtolyeHatasi('izin_yok', 'Önce Atölye’ye bağlan.');
@@ -282,31 +339,44 @@ class Atolye {
     try {
       b = await _Baglanti.ac(izin.port);
     } on AtolyeHatasi {
+      if (Platform.isAndroid && !uyandir) rethrow;
       // Köprü kapalı ya da portu değişmiş: Android'de Atölye başlatır, izin yeniden sorulmaz.
-      izin = Platform.isAndroid
-          ? await _androidIzni(uyandir: true)
-          : AtolyeIzni(await _port(), izin.anahtar);
+      try {
+        izin = Platform.isAndroid
+            ? await _androidIzni(uyandir: true, sorma: sorma)
+            : AtolyeIzni(await _port(), izin.anahtar);
+      } on AtolyeHatasi catch (e) {
+        if (e.izinGerek) await _sil(ilk);
+        rethrow;
+      }
       b = await _Baglanti.ac(izin.port);
       yeni = true;
     }
+    b.izin = izin;
     try {
-      return await _gir(b, yeni ? await _sakla(izin, yerine: ilk) : izin);
+      if (yeni) b.izin = await _sakla(izin, yerine: ilk);
+      final giden = b.izin;
+      // Eski köprüde yeni bir bağlantı döner.
+      return (await _gir(b, giden))..izin = giden;
     } catch (e) {
       await b.kapat();
-      if (e is AtolyeHatasi && e.izinGerek) {
-        final giden = izin;
-        await _sirayla(() async {
-          if (_ayni(await depo.oku(), giden)) await depo.yaz(null);
-        });
-      }
+      if (e is AtolyeHatasi && e.izinGerek) await _sil(b.izin);
       rethrow;
     }
   }
+
+  /// Kaldırılan izni unutur; bu arada yenilendiyse yenisine dokunmaz.
+  Future<void> _sil(AtolyeIzni giden) => _sirayla(() async {
+    if (_ayni(await depo.oku(), giden)) await depo.yaz(null);
+  });
 
   Future<T> _ile<T>(Future<T> Function(_Baglanti) is_) async {
     final b = await _baglan();
     try {
       return await is_(b);
+    } on AtolyeHatasi catch (e) {
+      if (e.izinGerek) await _sil(b.izin);
+      rethrow;
     } finally {
       await b.kapat();
     }
@@ -324,16 +394,17 @@ class Atolye {
     ],
   );
 
-  /// Kısa soru: araçsız, geçmişsiz tek yanıt (yalnız claude ve codex). En hızlısı.
+  /// Kısa soru: araçsız, geçmişsiz tek yanıt. En hızlısı. [ajan] verilmezse
+  /// kullanıcının seçtiği yanıtlar.
   Future<String> tekTur(
     String metin, {
-    String ajan = 'claude',
+    String? ajan,
     String? model,
     String? effort,
     Duration sure = const Duration(minutes: 2),
   }) => _ile((b) async {
     final r = await b.iste('tek_tur', {
-      'ajan': ajan,
+      'ajan': ?ajan,
       'metin': metin,
       'model': ?model,
       'effort': ?effort,
@@ -348,7 +419,7 @@ class Atolye {
   /// verilmezse hepsi reddedilir. Her adımı kullanıcıya sor, kendiliğinden onaylama.
   Future<({String metin, String oturum})> sor(
     String metin, {
-    String ajan = 'claude',
+    String? ajan,
     String? model,
     String? effort,
     String? baslik,
@@ -359,9 +430,11 @@ class Atolye {
     Duration sessizlik = const Duration(minutes: 6),
   }) => _ile((b) async {
     var id = oturum;
+    var vazgecildi = false;
+    unawaited(iptal?.then((_) => vazgecildi = true));
     if (id == null) {
       final r = await b.iste('oturum_ac', {
-        'ajan': ajan,
+        'ajan': ?ajan,
         'mod': 'sor',
         'model': ?model,
         'effort': ?effort,
@@ -369,11 +442,16 @@ class Atolye {
       });
       id = '${(r['oturum'] as Map)['id']}';
     }
+    // Sohbet açılırken durdurulan iş hiç başlamasın.
+    await Future<void>.value();
+    if (vazgecildi) throw const AtolyeHatasi('durduruldu', 'Durduruldu.');
     final bitti = Completer<void>();
     // Yanıt anahtarına göre birikir: bir metin parça parça ya da bütün gelebilir.
     final metinler = <String, String>{};
     late Timer bekci;
+    var sorulan = 0; // kullanıcı karar verirken sessizlik sayılmaz
     void uyandi() {
+      if (sorulan > 0) return;
       bekci = Timer(sessizlik, () {
         if (!bitti.isCompleted) {
           bitti.completeError(
@@ -403,6 +481,8 @@ class Atolye {
           case 'arac':
             metinler.clear(); // araçtan önceki ara sözler yanıt değildir
           case 'onay':
+            sorulan++;
+            bekci.cancel();
             unawaited(() async {
               var evet = false;
               try {
@@ -412,6 +492,10 @@ class Atolye {
                     ) ??
                     false;
               } catch (_) {}
+              if (--sorulan == 0 && !bitti.isCompleted) {
+                bekci.cancel();
+                uyandi();
+              }
               try {
                 await b.iste('onay', {
                   'oturum': id,
@@ -429,7 +513,7 @@ class Atolye {
         }
       },
       onDone: () {
-        if (!bitti.isCompleted) bitti.completeError(_kesildi);
+        if (!bitti.isCompleted) bitti.completeError(b.kesilme);
       },
     );
     unawaited(
@@ -446,7 +530,17 @@ class Atolye {
     bitti.future.ignore();
     try {
       await b.iste('gonder', {'oturum': id, 'metin': metin});
-      await bitti.future;
+      try {
+        await bitti.future;
+      } on AtolyeHatasi catch (e) {
+        if (e.kod == 'zaman_asimi') {
+          // Bırakılan iş arkada sürmesin.
+          try {
+            await b.iste('durdur', {'oturum': id}, const Duration(seconds: 10));
+          } catch (_) {}
+        }
+        rethrow;
+      }
       return (metin: metinler.values.join('\n\n').trim(), oturum: id);
     } finally {
       bekci.cancel();
@@ -454,11 +548,80 @@ class Atolye {
     }
   });
 
+  /// Ajanların [AtolyeTanitim.araclar] çağrılarını yanıtlar; uygulama açıkken
+  /// bir kez çağır. Kopan bağlantı yeniden kurulur; kapalı köprü yalnız bir kez
+  /// başlatılır, sonra açılması beklenir. [dur] tamamlanınca biter;
+  /// izin kaldırılırsa [AtolyeHatasi] ('izin_yok').
+  Future<void> dinle({Future<void>? dur}) async {
+    var bitti = false, ilk = true;
+    _Baglanti? acik;
+    unawaited(
+      dur?.then((_) {
+        bitti = true;
+        acik?.kapat();
+      }),
+    );
+    while (!bitti) {
+      try {
+        // Kapalı köprü bir kez uyandırılır: yinelense Atölye'nin ekranı birkaç
+        // saniyede bir öne gelir, kullanıcının kapattığı köprü de açılırdı.
+        final uyandir = ilk;
+        ilk = false;
+        final b = acik = await _baglan(sorma: true, uyandir: uyandir);
+        if (bitti) return await b.kapat(); // bağlanırken durduruldu
+        final sonu = Completer<void>();
+        b.olaylar.listen((e) {
+          if (e['ev'] == 'arac_cagri') unawaited(_cagri(b, e));
+        }, onDone: sonu.complete);
+        try {
+          await b.iste('arac_bildir', {
+            'araclar': [for (final a in tanitim.araclar) a._tanim],
+          });
+          await sonu.future;
+          if (b.izinKaldirildi) throw _kaldirildi;
+        } on AtolyeHatasi catch (e) {
+          if (e.izinGerek) await _sil(b.izin);
+          rethrow;
+        } finally {
+          await b.kapat();
+        }
+      } on AtolyeHatasi catch (e) {
+        final izinsiz = e.izinGerek || e.kod == 'izin_verilmedi';
+        if (izinsiz && !bitti) rethrow;
+      }
+      if (!bitti) {
+        await Future.any<void>([
+          Future<void>.delayed(const Duration(seconds: 5)),
+          ?dur,
+        ]);
+      }
+    }
+  }
+
+  Future<void> _cagri(_Baglanti b, Map<String, dynamic> e) async {
+    Map<String, dynamic> y;
+    try {
+      final a = tanitim.araclar.firstWhere((a) => a.ad == e['arac']);
+      y = {
+        'yanit': await a.islev(
+          ((e['girdi'] as Map?) ?? const {}).cast<String, dynamic>(),
+        ),
+      };
+      jsonEncode(y);
+    } catch (h) {
+      y = {'hata_metni': '$h'};
+    }
+    try {
+      await b.iste('arac_yanit', {'cagri': e['no'], ...y});
+    } catch (_) {}
+  }
+
   /// Bir sohbeti Atölye'den siler.
   Future<void> sohbetiSil(String oturum) =>
       _ile((b) => b.iste('oturum_sil', {'oturum': oturum}));
 }
 
+const _kaldirildi = AtolyeHatasi('izin_yok', 'Atölye’deki izin kaldırılmış.');
 const _kesildi = AtolyeHatasi(
   'baglanti_kesildi',
   'Atölye ile bağlantı kesildi.',
@@ -521,11 +684,14 @@ class _Baglanti {
   int _no = 0;
 
   Stream<Map<String, dynamic>> get olaylar => _olaylar.stream;
+  bool get izinKaldirildi => _ws.closeCode == 4401;
+  AtolyeHatasi get kesilme => izinKaldirildi ? _kaldirildi : _kesildi;
+
+  /// Bu bağlantının girdiği izin.
+  late AtolyeIzni izin;
 
   void _bitti() {
-    final e = _ws.closeCode == 4401
-        ? const AtolyeHatasi('izin_yok', 'Atölye’deki izin kaldırılmış.')
-        : _kesildi;
+    final e = kesilme;
     for (final c in _bekleyen.values) {
       c.completeError(e);
     }
@@ -542,7 +708,7 @@ class _Baglanti {
     final c = _bekleyen[no] = Completer();
     if (_ws.readyState != WebSocket.open) {
       _bekleyen.remove(no);
-      return Future.error(_kesildi);
+      return Future.error(kesilme);
     }
     _ws.add(jsonEncode({'no': no, 'op': op, ...arg}));
     return c.future.timeout(

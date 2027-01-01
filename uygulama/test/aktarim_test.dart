@@ -118,7 +118,14 @@ void main() {
     final yarida = a!.liste.single.yapilan;
     expect(yarida, lessThan(v.length));
     expect(await File('${uzak.path}/b.bin').exists(), isFalse);
-    await Future<void>.delayed(const Duration(milliseconds: 600));
+    // yavaş diskte yazma uzun sürebilir
+    final kuyruk = File('${g.path}/aktarim/kuyruk.json');
+    await bekle(
+      () =>
+          kuyruk.existsSync() &&
+          kuyruk.readAsStringSync() == jsonEncode(a!.liste),
+      'kaydedilmedi',
+    );
     a!.dispose();
 
     // Uygulama yeniden açıldı: duraklatılmış durur, sürdürünce tamamlanır.

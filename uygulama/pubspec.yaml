@@ -42,6 +42,8 @@ dependencies:
   pdfrx: ^3.0.0
   file_picker: ^13.4.1
   url_launcher: ^6.3.3
+  # Giriş adresini başka bir telefonda açmak için karekod
+  qr: ^3.0.2
   media_kit: ^1.2.6
   media_kit_video: ^2.0.1
   media_kit_libs_video: ^1.0.7
@@ -59,7 +61,9 @@ dependencies:
   image_picker: ^1.2.4
   re_editor: ^0.10.0
   re_highlight: ^0.0.3
-  xterm: ^4.0.0
+  # xterm.dart 4.0.0, Atölye'nin düzeltmeleriyle (paketler/xterm/ATOLYE.md)
+  xterm:
+    path: paketler/xterm
 
 hooks:
   user_defines:

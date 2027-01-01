@@ -312,6 +312,7 @@ const Map<String, String> enSehirGorev = {
       'Listens and explains the task to {a}; low effort is enough',
   "Claude'a": 'Claude',
   '{a} ajanına': 'the {a} agent',
+  'kendi modeline': 'your own model',
   'İşi yapar: düzenler, üretir, bilgisayarı ve telefonu kullanır':
       'Does the work: edits, creates, uses the computer and the phone',
   "Gemini'nin varsayılanı": "Gemini's default",

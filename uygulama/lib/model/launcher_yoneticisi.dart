@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../arayuz/ajan_ayarlari.dart';
 import '../arayuz/tema.dart';
+import '../arayuz/ortak.dart' show kendiModelVar;
 import '../dil/dil.dart';
 import '../servis/bildirim.dart';
 import '../servis/kopru_istemci.dart';
@@ -202,6 +203,7 @@ class LauncherYoneticisi {
     'codex',
     if (c.yetenek('isci_acp')) 'agy',
     if (konusan == 'gemini' && c.yetenek('isci_gemini')) 'gemini',
+    if (kendiModelVar(c.ajanlar)) 'kendi',
   ];
 
   static Map<String, dynamic> secenek(Calisma c, {bool? geminiAnahtari}) {

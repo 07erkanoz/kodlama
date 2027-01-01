@@ -111,6 +111,7 @@ async def kuyruk():
     kp.zaman_calistir = calistir
     await kp._zaman_adim()
     await kp._zaman_adim()
+    await asyncio.gather(*kp._zaman_gorevleri)
     assert cagri == [("1", True), ("2", True)], cagri
 
 

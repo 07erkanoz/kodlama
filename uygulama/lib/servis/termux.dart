@@ -109,6 +109,41 @@ abstract final class Termux {
   /// Köprüyü arka planda başlatır (zaten çalışıyorsa bir şey yapmaz).
   static Future<void> kopruyuBaslat() => calistir('$prefix/bin/atolye-kopru');
 
+  /// Termux'u ekrana getirip köprüyü başlatır; köprü açılınca Termux Atölye'yi
+  /// öne getirir. Huawei gibi üreticiler kapalı Termux'un arka planda
+  /// başlatılmasına izin vermez, ekrandaki uygulamaya karışmaz.
+  static Future<void> kopruyuEkrandaBaslat(int port) async {
+    await ac();
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    await kopruyuBaslat();
+    await calistir(
+      '$prefix/bin/bash',
+      args: [
+        '-c',
+        'for i in \$(seq 40); do curl -fsS -m 1 http://127.0.0.1:$port/saglik '
+            '>/dev/null 2>&1 && break; sleep 0.5; done; '
+            'am start -a android.intent.action.MAIN '
+            '-c android.intent.category.LAUNCHER -f 0x10200000 '
+            '-n tr.com.lifeos.atolye/.MainActivity >/dev/null 2>&1',
+      ],
+    );
+  }
+
+  /// Atölye'nin uygulama bilgisi: izin penceresi çıkarmayan cihazlarda Termux
+  /// izni oradan verilir.
+  static Future<void> atolyeAyarlari() async {
+    if (destekleniyor) await _cagir<void>('atolyeAyarlari');
+  }
+
+  /// "huawei", "honor" ya da boş: arka plan kısıtı kendine özgü üreticiler.
+  static Future<String> marka() async =>
+      destekleniyor ? await _cagir<String>('marka') ?? '' : '';
+
+  /// Huawei/Honor'un "Uygulama başlatma" ekranı; açılamazsa Termux'un uygulama
+  /// bilgisi açılır ("uygulama" döner).
+  static Future<String?> baslatmaAyari() async =>
+      destekleniyor ? await _cagir<String>('baslatmaAyari') : null;
+
   /// Komutu Termux'ta yeni bir terminal oturumunda çalıştırır ve Termux'u
   /// öne getirir. Android 10 ve sonrasında Termux arka plandan açılan oturumu
   /// kendisi ekrana getiremez (bunun için "diğer uygulamaların üzerinde

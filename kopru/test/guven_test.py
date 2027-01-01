@@ -304,6 +304,10 @@ def takilan(kp, kacinci):
 
 
 async def yarislar():
+    # üst klasörde boş bir .git durması projeyi değiştirmez
+    (G / "kok/ust/.git").mkdir(parents=True)
+    alt = proje("ust/alt", **{"a": "b"})
+    assert k.git_kokleri(alt) == (alt, alt), k.git_kokleri(alt)
     # aynı deponun iki çalışma ağacı, farklı komutlar: biri için verilen güven ötekine geçmez, sırayla açılınca
     # yeniden sorulmaz
     kp = kopru()

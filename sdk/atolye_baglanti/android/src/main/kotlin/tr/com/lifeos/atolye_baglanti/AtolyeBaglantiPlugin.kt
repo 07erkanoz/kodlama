@@ -24,26 +24,38 @@ class AtolyeBaglantiPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodC
     private lateinit var baglam: Context
     private var etkinlik: ActivityPluginBinding? = null
     private var bekleyen: MethodChannel.Result? = null
+    private var uyandirma = false
 
     override fun onAttachedToEngine(b: FlutterPlugin.FlutterPluginBinding) {
         baglam = b.applicationContext
         kanal = MethodChannel(b.binaryMessenger, "atolye_baglanti").also { it.setMethodCallHandler(this) }
     }
 
-    override fun onDetachedFromEngine(b: FlutterPlugin.FlutterPluginBinding) = kanal.setMethodCallHandler(null)
+    override fun onDetachedFromEngine(b: FlutterPlugin.FlutterPluginBinding) {
+        kanal.setMethodCallHandler(null)
+        bekleyen = null
+    }
 
     override fun onAttachedToActivity(b: ActivityPluginBinding) {
         etkinlik = b
         b.addActivityResultListener(this)
     }
 
-    override fun onDetachedFromActivity() {
+    private fun ayril() {
         etkinlik?.removeActivityResultListener(this)
         etkinlik = null
     }
 
+    /** Ekran kapandı, yanıtı artık gelmez: bekleyen istek sonraki denemeleri "mesgul" bırakmasın. */
+    override fun onDetachedFromActivity() {
+        ayril()
+        val r = bekleyen ?: return
+        bekleyen = null
+        r.success(hata("ekran_yok", "Uygulama ekranda değil."))
+    }
+
     override fun onReattachedToActivityForConfigChanges(b: ActivityPluginBinding) = onAttachedToActivity(b)
-    override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
+    override fun onDetachedFromActivityForConfigChanges() = ayril()
 
     override fun onMethodCall(c: MethodCall, r: MethodChannel.Result) {
         when (c.method) {
@@ -59,6 +71,8 @@ class AtolyeBaglantiPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodC
                 for (ad in listOf("aciklama", "ajanlar", "model", "effort"))
                     c.argument<String>(ad)?.let { niyet.putExtra(ad, it) }
                 niyet.putExtra("uyandir", c.argument<Boolean>("uyandir") == true)
+                niyet.putExtra("sorma", c.argument<Boolean>("sorma") == true)
+                uyandirma = c.argument<Boolean>("uyandir") == true
                 try {
                     bekleyen = r
                     a.startActivityForResult(niyet, ISTEK)
@@ -78,6 +92,8 @@ class AtolyeBaglantiPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodC
         r.success(
             if (sonuc == Activity.RESULT_OK && veri != null)
                 mapOf("port" to veri.getIntExtra("port", 0), "token" to veri.getStringExtra("token"))
+            // Köprü uyandırılırken geri tuşu: izin geri alınmadı, yalnız beklenmedi.
+            else if (veri == null && uyandirma) hata("kopru_kapali", "Atölye köprüsü açılmadı.")
             else hata(veri?.getStringExtra("kod") ?: "izin_verilmedi", veri?.getStringExtra("hata") ?: "İzin verilmedi."),
         )
         return true

@@ -261,6 +261,7 @@ class _GorevPenceresiState extends State<_GorevPenceresi> {
     final c = widget.calisma;
     final kurulu = _kurulu.isEmpty ? const ['claude'] : _kurulu;
     if (!kurulu.contains(_ajan)) _ajan = kurulu.first;
+    if (_yedek == _ajan || !kurulu.contains(_yedek)) _yedek = null;
     final hedefler = <(String, String)>[
       for (final p in c.projeler) ('yerel:${p['yol']}', '${p['ad']}'),
       if (c.kok != null) ('yerel:${c.kok}', tx('Projeler klasörü')),
@@ -316,32 +317,47 @@ class _GorevPenceresiState extends State<_GorevPenceresi> {
                   Expanded(
                     child: DropdownButtonFormField<String>(
                       initialValue: _ajan,
+                      isExpanded: true,
                       decoration: InputDecoration(labelText: tx('Ajan')),
                       items: [
                         for (final a in kurulu)
                           DropdownMenuItem(
                             value: a,
-                            child: Text(ajanKisaAdi(a)),
+                            child: Text(
+                              ajanKisaAdi(a),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                       ],
-                      onChanged: (v) => setState(() => _ajan = v ?? _ajan),
+                      onChanged: (v) => setState(() {
+                        _ajan = v ?? _ajan;
+                        if (_yedek == _ajan) _yedek = null;
+                      }),
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: DropdownButtonFormField<String?>(
                       initialValue: _yedek,
+                      isExpanded: true,
                       decoration: InputDecoration(
                         labelText: tx('Kota dolarsa'),
                       ),
                       items: [
-                        DropdownMenuItem(value: null, child: Text(tx('Bekle'))),
+                        DropdownMenuItem(
+                          value: null,
+                          child: Text(
+                            tx('Bekle'),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                         for (final a in kurulu)
                           if (a != _ajan)
                             DropdownMenuItem(
                               value: a,
                               child: Text(
                                 tx('{a} yapsın', {'a': ajanKisaAdi(a)}),
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                       ],

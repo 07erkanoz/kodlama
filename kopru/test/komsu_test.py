@@ -261,14 +261,14 @@ async def uctan_uca():
 
         # --- makine kapalı: mesaj sırada kalır, köprü yeniden başlasa da; açılınca gider
         await b.ayril()
-        b.kapat()
+        await asyncio.to_thread(b.kapat)
         await a.iste("gonder", oturum=s, metin=f"YAZ {x['id']} kapaliyken")
         for _ in range(100):
             if (await a.iste("komsu_bilgi"))["bekleyen"] and sum("YAZILDI" in m for m in a.metinler(s)) == 3:
                 break
             await asyncio.sleep(0.1)
         await a.ayril()
-        a.kapat()
+        await asyncio.to_thread(a.kapat)
         b.ac()
         await b.baglan()
         a.ac()

@@ -1,8 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
+import '../servis/tarayici.dart';
+import '../arayuz/tarayici_secenekleri.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../servis/kilit.dart';
@@ -167,10 +168,8 @@ class _TailscaleEklePenceresiState extends State<TailscaleEklePenceresi> {
     });
   }
 
-  Future<void> _tarayici(String url) => launchUrl(
-    Uri.parse(url),
-    mode: LaunchMode.externalApplication,
-  ).then((_) {}, onError: (_) {});
+  Future<void> _tarayici(String url) =>
+      Tarayici.ac(Uri.parse(url)).then((_) {}, onError: (_) {});
 
   /// Ağın adı: cihazın Tailscale'inden, köprününkinden ya da listeden.
   String? get _alan =>
@@ -409,6 +408,7 @@ class _TailscaleEklePenceresiState extends State<TailscaleEklePenceresi> {
               icon: const Icon(Icons.open_in_new, size: 18),
               label: Text(tx('Tarayıcıyı yeniden aç')),
             ),
+            TarayiciSecenekleri(adres: Uri.parse(url)),
           ],
         ] else ...[
           FilledButton.icon(

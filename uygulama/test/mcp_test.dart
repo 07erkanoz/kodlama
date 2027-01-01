@@ -1,4 +1,4 @@
-import 'package:atolye/ekran/mcp_ekrani.dart';
+import 'package:atolye/ekran/araclar_ekrani.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

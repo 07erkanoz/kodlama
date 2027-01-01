@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
+import '../arayuz/huawei_karti.dart';
 import '../arayuz/yazi_boyutu.dart';
 import '../arayuz/ajan_ayarlari.dart';
 import '../arayuz/inceleme_kartlari.dart' show ajanaYonelme;
@@ -19,21 +19,24 @@ import '../model/calisma.dart';
 import '../model/kurulum.dart';
 import '../model/telefon_adb.dart';
 import '../model/istemler.dart';
+import '../servis/tarayici.dart';
 import '../servis/bildirim.dart';
 import '../servis/guncelleme.dart';
 import '../servis/indirme.dart';
 import '../servis/masaustu_kopru.dart';
 import '../servis/termux.dart';
+import 'araclar_ekrani.dart';
+import 'uygulamalar_ekrani.dart';
 import 'giris_penceresi.dart';
 import 'gorev_kuyrugu.dart';
 import 'hafiza_sayfasi.dart';
 import 'kurulum_paneli.dart';
-import 'mcp_ekrani.dart';
 import 'tailscale_ekle.dart';
 import 'terminal_sayfasi.dart';
 import 'widget_ayarlari.dart';
 import 'zamanlanmis_isler.dart';
 import '../dil/dil.dart';
+import 'kendi_modelin.dart';
 import '../servis/ekran_hizmeti.dart';
 import '../servis/kilit.dart';
 import '../servis/kopru_istemci.dart' show BaglantiDurumu;
@@ -381,11 +384,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
   }
 
   Future<void> _adresAc(String url) async {
-    final ok = await launchUrl(
-      Uri.parse(url),
-      mode: LaunchMode.externalApplication,
-    ).catchError((_) => false);
-    if (!ok) {
+    if (!await Tarayici.ac(Uri.parse(url))) {
       await Clipboard.setData(ClipboardData(text: url));
       _bildir(tx('Tarayıcı açılamadı; adres panoya kopyalandı.'));
     }
@@ -1050,27 +1049,34 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
               ],
             ),
           ),
-          for (final a in ajanlar) ...[
+          for (final a in ajanlar.where((a) => a['ad'] != 'kendi')) ...[
             _ajanSatiri(t, a, termux: termux, bilinmiyor: bilinmiyor),
             // Başka bir ajan bu ajana iş verdiğinde ("bunu agy'ye yaptır")
             // kullanılacak model ve effort.
             if (a['kurulu'] == true && c.yetenek('gorev_varsayilani'))
               _gorevSatiri(t, a['ad'] as String),
           ],
+          if (c.yetenek('kendi_model')) ...[
+            _kendiModelSatiri(t),
+            if (kendiModelVar(c.ajanlar) && c.yetenek('gorev_varsayilani'))
+              _gorevSatiri(t, 'kendi'),
+          ],
           if (c.sunucuKurulum[''] case final k?
               when k.basladi && k.tur != 'tailscale')
             _sunucuKurulumDurumu(t, '', k),
-          if (c.yetenek('mcp'))
+          if (c.yetenek('araclar'))
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: OutlinedButton.icon(
                   onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => McpEkrani(calisma: c)),
+                    MaterialPageRoute(
+                      builder: (_) => AraclarEkrani(calisma: c),
+                    ),
                   ),
                   icon: const Icon(Icons.extension_outlined, size: 18),
-                  label: Text(tx('MCP sunucuları')),
+                  label: Text(tx('Araçlar')),
                 ),
               ),
             ),
@@ -1200,6 +1206,42 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
             ],
           );
         },
+      ),
+    );
+  }
+
+  /// Kullanıcının bağladığı modeller (Ollama, DeepSeek, kendi sunucusu).
+  Widget _kendiModelSatiri(ThemeData t) {
+    final a = c.ajanlar.where((a) => a['ad'] == 'kendi').firstOrNull;
+    void ac() => Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => KendiModelinEkrani(calisma: c)));
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          const AjanRozeti(ajan: 'kendi', boyut: 30),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(tx('Kendi modelin'), style: t.textTheme.titleSmall),
+                Text(
+                  a?['hesap'] as String? ??
+                      tx('Ollama, DeepSeek, OpenRouter ya da kendi sunucun'),
+                  style: t.textTheme.bodySmall?.copyWith(
+                    color: t.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 4),
+          a == null
+              ? FilledButton.tonal(onPressed: ac, child: Text(tx('Bağla')))
+              : TextButton(onPressed: ac, child: Text(tx('Düzenle'))),
+        ],
       ),
     );
   }
@@ -3376,12 +3418,16 @@ class _ArkaPlanBolumu extends StatefulWidget {
 class _ArkaPlanBolumuState extends State<_ArkaPlanBolumu>
     with WidgetsBindingObserver {
   bool? _muaf;
+  String _marka = '';
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _bak();
+    Termux.marka().then((m) {
+      if (mounted) setState(() => _marka = m);
+    });
   }
 
   @override
@@ -3470,6 +3516,7 @@ class _ArkaPlanBolumuState extends State<_ArkaPlanBolumu>
               child: Text(tx('Aç')),
             ),
           ),
+          if (_marka.isNotEmpty) BaslatmaAyari(marka: _marka),
         ],
       ),
     );
@@ -4009,258 +4056,32 @@ class _BilgisayarKontroluBolumuState extends State<_BilgisayarKontroluBolumu> {
   }
 }
 
-class _BagliUygulamalarBolumu extends StatefulWidget {
+class _BagliUygulamalarBolumu extends StatelessWidget {
   const _BagliUygulamalarBolumu({super.key, required this.calisma});
   final Calisma calisma;
 
   @override
-  State<_BagliUygulamalarBolumu> createState() =>
-      _BagliUygulamalarBolumuState();
-}
-
-class _BagliUygulamalarBolumuState extends State<_BagliUygulamalarBolumu> {
-  List<Map<String, dynamic>>? _liste;
-  String? _hata;
-
-  @override
-  void initState() {
-    super.initState();
-    _yukle();
-  }
-
-  Future<void> _yukle() async {
-    try {
-      final r = await widget.calisma.istemci.iste('dis_istemciler', {});
-      if (!mounted) return;
-      setState(() {
-        _liste = [
-          for (final x in (r['istemciler'] as List? ?? const []))
-            (x as Map).cast<String, dynamic>(),
-        ];
-        _hata = null;
-      });
-    } catch (e) {
-      if (mounted) setState(() => _hata = '$e');
-    }
-  }
-
-  Future<void> _kaldir(Map<String, dynamic> x) async {
-    final ad = x['etiket'] as String? ?? x['paket'] as String;
-    final evet = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(tx('{ad} bağlantısı kaldırılsın mı?', {'ad': ad})),
-        content: Text(
-          tx(
-            '{ad} köprüye bir daha bağlanamaz, açık sohbetleri silinir. '
-            'Yeniden bağlanmak isterse izin yine sorulur.',
-            {'ad': ad},
+  Widget build(BuildContext context) => _Bolum(
+    simge: Icons.apps_outlined,
+    baslik: tx('Bağlı uygulamalar'),
+    aciklama: tx(
+      'Kendi uygulaman da izin verdiğin uygulamalar da {m} üzerindeki '
+      'ajanlara Atölye\'den soru sorar.',
+      {'m': calisma.kopruEtiketi},
+    ),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: OutlinedButton.icon(
+        onPressed: () => Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => UygulamalarEkrani(calisma: calisma),
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tx('Vazgeç')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(tx('Kaldır')),
-          ),
-        ],
+        icon: const Icon(Icons.apps_outlined, size: 18),
+        label: Text(tx('Uygulamalar')),
       ),
-    );
-    if (evet != true) return;
-    try {
-      await widget.calisma.istemci.iste('dis_istemci_kaldir', {
-        'paket': x['paket'],
-      });
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(tx('Kaldırılamadı: {e}', {'e': e}))),
-        );
-      }
-    }
-    await _yukle();
-  }
-
-  Future<void> _araclar(Map<String, dynamic> x, bool acik) async {
-    if (acik) {
-      final evet = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(
-            tx('{ad} bilgisayarını kullanabilsin mi?', {'ad': x['etiket']}),
-          ),
-          content: Text(
-            tx(
-              '{ad} ajana komut çalıştırtabilir, bütün dosyalarını okutup değiştirtebilir '
-              've ajanın sorduğu onayları kendisi yanıtlar.',
-              {'ad': x['etiket']},
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(tx('Vazgeç')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(tx('İzin ver')),
-            ),
-          ],
-        ),
-      );
-      if (evet != true) return;
-    }
-    try {
-      await widget.calisma.istemci.iste('dis_istemci_araclar', {
-        'paket': x['paket'],
-        'acik': acik,
-      });
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
-      }
-    }
-    await _yukle();
-  }
-
-  /// Uygulamanın Claude modeli: boşsa uygulama kendisi seçer.
-  Widget _model(Map<String, dynamic> x) {
-    final c = widget.calisma;
-    Future<void> yaz(String? model, String? effort) async {
-      setState(() {
-        x['model'] = model;
-        x['effort'] = effort;
-      });
-      try {
-        await c.istemci.iste('dis_istemci_model', {
-          'paket': x['paket'],
-          'model': model ?? '',
-          'effort': effort ?? '',
-        });
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('$e')));
-        }
-        await _yukle();
-      }
-    }
-
-    final model = x['model'] as String?;
-    return Wrap(
-      spacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (model == null)
-          TextButton(
-            onPressed: () => yaz('opus', 'high'),
-            child: Text(tx('Modeli uygulama seçiyor · değiştir')),
-          )
-        else ...[
-          modelCipi(
-            calisma: c,
-            ajan: 'claude',
-            model: model,
-            effort: x['effort'] as String?,
-            altBaslik: x['etiket'] as String?,
-            sec: (m, e) => yaz(m, e),
-          ),
-          TextButton(
-            onPressed: () => yaz(null, null),
-            child: Text(tx('Uygulama seçsin')),
-          ),
-        ],
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context);
-    final r = t.colorScheme;
-    final liste = _liste;
-    return _Bolum(
-      simge: Icons.apps_outlined,
-      baslik: tx('Bağlı uygulamalar'),
-      aciklama: tx(
-        'İzin verdiğin uygulamalar (ör. Folio) {m} üzerindeki ajanlara '
-        'Atölye\'den soru sorar. Yalnız kendi sohbetlerini görürler; '
-        'projelerin ve sunucuların onlara kapalıdır.',
-        {'m': widget.calisma.kopruEtiketi},
-      ),
-      sag: IconButton(
-        tooltip: tx('Yenile'),
-        onPressed: _yukle,
-        icon: const Icon(Icons.refresh, size: 20),
-      ),
-      child: _hata != null
-          ? Text(_hata!, style: TextStyle(color: r.error))
-          : liste == null
-          ? const Center(child: CircularProgressIndicator())
-          : liste.isEmpty
-          ? Text(
-              tx(
-                'Bağlı uygulama yok. Bir uygulama bağlanmak istediğinde Atölye '
-                'izin sorar.',
-              ),
-              style: t.textTheme.bodySmall?.copyWith(color: r.onSurfaceVariant),
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final x in liste) ...[
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      Icons.circle,
-                      size: 10,
-                      color: x['bagli'] == true ? Colors.green : r.outline,
-                    ),
-                    title: Text(x['etiket'] as String? ?? x['paket'] as String),
-                    subtitle: Text(
-                      [
-                        '${x['paket']}',
-                        x['bagli'] == true ? tx('bağlı') : tx('bağlı değil'),
-                        if ((x['oturum'] as int? ?? 0) == 1)
-                          tx('1 sohbet')
-                        else if ((x['oturum'] as int? ?? 0) > 1)
-                          tx('{n} sohbet', {'n': x['oturum']}),
-                      ].join(' · '),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: IconButton(
-                      tooltip: tx('Bağlantıyı kaldır'),
-                      icon: const Icon(Icons.link_off_rounded),
-                      onPressed: () => _kaldir(x),
-                    ),
-                  ),
-                  if (widget.calisma.yetenek('dis_model')) _model(x),
-                  if (widget.calisma.yetenek('dis_araclar'))
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      title: Text(
-                        tx('Komut çalıştırabilsin, dosyalarıma erişebilsin'),
-                      ),
-                      subtitle: Text(
-                        tx(
-                          'Kapalıyken ajan yalnız metinle çalışır, web\'de arar ve uygulamanın '
-                          'kendi araçlarını kullanır. Yalnız çok güvendiğin uygulamada aç.',
-                        ),
-                      ),
-                      value: x['araclar'] == true,
-                      onChanged: (v) => _araclar(x, v),
-                    ),
-                ],
-              ],
-            ),
-    );
-  }
+    ),
+  );
 }
 
 class _ProjeIzinleriBolumu extends StatefulWidget {

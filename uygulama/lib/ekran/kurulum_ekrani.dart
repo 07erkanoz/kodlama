@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../arayuz/huawei_karti.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../servis/bildirim.dart';
@@ -96,8 +97,10 @@ class _KurulumEkraniState extends State<KurulumEkrani>
   Future<void> _kontrol() async {
     final termux = await Termux.kurulu();
     final izin = await Termux.komutIzniVar();
+    final marka = await Termux.marka();
     if (!mounted) return;
     setState(() {
+      c.cihazMarkasi = marka;
       _termuxVar = termux;
       _izinVar = izin;
     });
@@ -449,6 +452,16 @@ class _KurulumEkraniState extends State<KurulumEkrani>
               padding: const EdgeInsets.only(top: 10),
               child: Text(_indirmeHatasi!, style: TextStyle(color: r.error)),
             ),
+          if (c.cihazMarkasi == 'huawei') ...[
+            const SizedBox(height: 12),
+            Text(
+              tx(
+                'Huawei yüklemeyi engellerse: cihazın Ayarlar\'ında "Pure Mode" '
+                '(Saf mod) diye ara, gelişmiş korumayı kapat ve yeniden dene. '
+                'Kurulumdan sonra geri açabilirsin.',
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           Row(
             children: [
@@ -650,7 +663,25 @@ class _KurulumEkraniState extends State<KurulumEkrani>
               : FilledButton.tonal(
                   onPressed: () async {
                     final ok = await Termux.komutIzniIste();
-                    if (mounted) setState(() => _izinVar = ok);
+                    if (!mounted) return;
+                    setState(() => _izinVar = ok);
+                    if (ok) return;
+                    // Bazı cihazlar bu izin için pencere göstermez.
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        duration: const Duration(seconds: 12),
+                        content: Text(
+                          tx(
+                            'İzin penceresi çıkmadıysa: İzinler → Ek izinler\'den '
+                            'Termux\'ta komut çalıştırmaya izin ver.',
+                          ),
+                        ),
+                        action: SnackBarAction(
+                          label: tx('Aç'),
+                          onPressed: Termux.atolyeAyarlari,
+                        ),
+                      ),
+                    );
                   },
                   child: Text(tx('İzin ver')),
                 ),
@@ -685,6 +716,20 @@ class _KurulumEkraniState extends State<KurulumEkrani>
             child: Text(tx('Aç')),
           ),
         ),
+        if (c.cihazMarkasi.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          kart(
+            Icons.rocket_launch_outlined,
+            tx('{marka}: uygulama başlatma', {
+              'marka': BaslatmaAyari.adi(c.cihazMarkasi),
+            }),
+            BaslatmaAyari.adimlar(),
+            FilledButton.tonal(
+              onPressed: () => BaslatmaAyari.ac(context),
+              child: Text(tx('Aç')),
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
         FilledButton(
           onPressed: () => setState(() => _adim = 5),

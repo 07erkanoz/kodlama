@@ -74,17 +74,24 @@ async def inceleme(kp):
         n = incelenen()
         await o.bitir()
         await asyncio.sleep(.6)
-        r = kp.oturumlar.get(o.inceleyen or "")
-        await bekle(lambda: r is None or r.durum == "bos")
-        await asyncio.sleep(.1)
+        await bekle(lambda: not kp.inceleme_suruyor(o))  # raporu da işlenmiş olsun
         return incelenen() - n
     assert await tur("HEDEF", "2\n", ws=ws) == 1 and o._inc_sayac == 1
     # yan oturumun raporu: sayaç ve kullanıcının isteği korunur; sınırda durur
     yan = Sahte(kp, {"id": "yan1", "ajan": "claude", "cwd": str(P), "ana_oturum": o.id, "baslik": "yan"})
     kp.oturumlar["yan1"] = yan
-    yan.son_cevap, yan.bildirilen = "u" * 20000 + "SON", {str(P / "a.py")}
-    rapor = kp.kisa_rapor(yan)
-    assert len(rapor) < 4500 and "SON" in rapor and "a.py" in rapor and "yan1" in rapor
+    yan.bildirilen = {str(P / "a.py")}
+    uzun = "bas " + "u" * 20000 + " ORTA " + "u" * 15000 + " SON"
+    yan.yay({"ev": "metin", "metin": uzun})
+    rapor = kp.yan_raporu(yan)
+    assert uzun in rapor and "a.py" in rapor and "yan1" not in rapor, "rapor kırpılmadan, bir kerede gider"
+    yan.durum = "calisiyor"
+    assert len((await kp.yan_yap(o.id, {"op": "yan_durum", "oturum": "yan1"}))["son_yanit"]) == 1500
+    yan.durum = "bos"
+    assert (await kp.yan_yap(o.id, {"op": "yan_durum", "oturum": "yan1"}))["son_yanit"] == uzun
+    yan.son_cevap = "u" * 50000 + "SON"
+    tasan = kp.yan_raporu(yan)
+    assert len(tasan) < 40500 and "SON" in tasan and "yan1" in tasan, "taşkın çıktı kısalır"
     o.raporlar = [rapor]
     await kp.raporlari_ilet(o)
     assert o._inc_sayac == 1 and o._inc_istek == "HEDEF" and GIDEN[-1][0] == o.id

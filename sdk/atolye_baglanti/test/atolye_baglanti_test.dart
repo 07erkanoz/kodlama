@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -105,6 +106,53 @@ void main() {
       await s.close(force: true);
     },
   );
+
+  test('ajan, uygulamanın aracını çağırır; hata da döner', () async {
+    final dur = Completer<void>();
+    final yanitlar = <Map<String, dynamic>>[];
+    final s = await kopru((ws, m) {
+      if (m['op'] == 'arac_bildir') {
+        final a = (m['araclar'] as List).first as Map;
+        expect((a['name'], a['title']), ('ara', 'Notlarda ara'));
+        expect((a['annotations'] as Map)['readOnlyHint'], true);
+        for (final (no, arac) in [(7, 'ara'), (8, 'yok')]) {
+          ws.add(
+            jsonEncode({
+              'ev': 'arac_cagri',
+              'no': no,
+              'arac': arac,
+              'girdi': {'q': 'süt'},
+            }),
+          );
+        }
+      }
+      if (m['op'] == 'arac_yanit') yanitlar.add(m);
+      ws.add(jsonEncode({'no': m['no'], 'sonuc': {}}));
+      if (yanitlar.length == 2 && !dur.isCompleted) dur.complete();
+    });
+    final a = Atolye(
+      tanitim: AtolyeTanitim(
+        ad: 'Deneme',
+        kimlik: 'com.ornek.deneme',
+        araclar: [
+          AtolyeAraci(
+            'ara',
+            'Notlarda arar.',
+            (g) => ['${g['q']} al'],
+            baslik: 'Notlarda ara',
+            okur: true,
+          ),
+        ],
+      ),
+      portBul: () async => s.port,
+    );
+    await a.depo.yaz(AtolyeIzni(s.port, 'anahtar'));
+    await a.dinle(dur: dur.future).timeout(const Duration(seconds: 10));
+    yanitlar.sort((x, y) => (x['cagri'] as int) - (y['cagri'] as int));
+    expect(yanitlar.first['yanit'], ['süt al']);
+    expect(yanitlar.last['hata_metni'], isNotEmpty);
+    await s.close(force: true);
+  });
 
   test(
     'izin kaldırılmışsa anahtar unutulur; eski köprünün metni de tanınır',
@@ -270,6 +318,120 @@ void main() {
       await s2.close(force: true);
     });
   }
+
+  test(
+    'kullanıcı karar verirken sessizlik sayılmaz; susan iş durdurulur',
+    () async {
+      final islemler = <String>[];
+      var karar = false;
+      final s = await kopru((ws, m) {
+        islemler.add('${m['op']}');
+        ws.add(
+          jsonEncode({
+            'no': m['no'],
+            'sonuc': {
+              'oturum': {'id': 'o1'},
+            },
+          }),
+        );
+        if (m['op'] == 'gonder' && m['metin'] == 'sor') {
+          ws.add(jsonEncode({'ev': 'onay', 'oturum': 'o1', 'rid': 'r'}));
+        }
+        if (m['op'] == 'onay') {
+          karar = m['karar'] == 'izin';
+          ws.add(jsonEncode({'ev': 'metin', 'oturum': 'o1', 'metin': 'tamam'}));
+          ws.add(jsonEncode({'ev': 'bitti', 'oturum': 'o1'}));
+        }
+      });
+      final a = await kur(s);
+      final r = await a.sor(
+        'sor',
+        sessizlik: const Duration(milliseconds: 200),
+        onay: (_) =>
+            Future.delayed(const Duration(milliseconds: 700), () => true),
+      );
+      expect((r.metin, karar), ('tamam', true));
+      expect(islemler, isNot(contains('durdur')));
+      await expectLater(
+        a.sor('sus', sessizlik: const Duration(milliseconds: 200)),
+        throwsA(isA<AtolyeHatasi>().having((e) => e.kod, 'kod', 'zaman_asimi')),
+      );
+      expect(islemler.last, 'durdur');
+      await s.close(force: true);
+    },
+  );
+
+  test('dinlerken izin kaldırılınca hemen biter, izin unutulur', () async {
+    final s = await kopru((ws, m) {
+      ws.add(jsonEncode({'no': m['no'], 'sonuc': {}}));
+      if (m['op'] == 'arac_bildir') {
+        Timer(
+          const Duration(milliseconds: 100),
+          () => ws.close(4401, 'kaldırıldı'),
+        );
+      }
+    });
+    final a = await kur(s);
+    await expectLater(
+      a.dinle().timeout(const Duration(seconds: 3)),
+      throwsA(isA<AtolyeHatasi>().having((e) => e.kod, 'kod', 'izin_yok')),
+    );
+    expect(await a.bagli, isFalse);
+    await s.close(force: true);
+  });
+
+  for (final islem in ['tek_tur', 'gonder']) {
+    test('$islem sürerken izin kaldırılırsa izin unutulur', () async {
+      final s = await kopru((ws, m) {
+        if (m['op'] == 'tek_tur') {
+          ws.close(4401, 'kaldırıldı');
+          return;
+        }
+        ws.add(
+          jsonEncode({
+            'no': m['no'],
+            'sonuc': {
+              'oturum': {'id': 'o1'},
+            },
+          }),
+        );
+        if (m['op'] == 'gonder') ws.close(4401, 'kaldırıldı');
+      });
+      final a = await kur(s);
+      await expectLater(
+        islem == 'gonder' ? a.sor('x') : a.tekTur('x'),
+        throwsA(isA<AtolyeHatasi>().having((e) => e.kod, 'kod', 'izin_yok')),
+      );
+      expect(await a.bagli, isFalse);
+      await s.close(force: true);
+    });
+  }
+
+  test('sohbet açılırken durdurulan iş başlamaz', () async {
+    final iptal = Completer<void>();
+    final gelen = <String>[];
+    final s = await kopru((ws, m) async {
+      gelen.add('${m['op']}');
+      if (m['op'] == 'oturum_ac') {
+        iptal.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      ws.add(
+        jsonEncode({
+          'no': m['no'],
+          'sonuc': {
+            'oturum': {'id': 'o1'},
+          },
+        }),
+      );
+    });
+    await expectLater(
+      (await kur(s)).sor('x', iptal: iptal.future),
+      throwsA(isA<AtolyeHatasi>().having((e) => e.kod, 'kod', 'durduruldu')),
+    );
+    expect(gelen, isNot(contains('gonder')));
+    await s.close(force: true);
+  });
 
   test('köprü kapalıysa ve tur hatayla biterse sabit kod', () async {
     final bos = await HttpServer.bind('127.0.0.1', 0);

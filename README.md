@@ -121,11 +121,15 @@ bilerek koyduğu bir güvenlik kapısıdır; aşılmaz.
   sonra (örneğin ajan tarafından) değiştiyse sorar; köprü dosyayı geçici dosya + `os.replace`
   ile yazar.
 - **Terminal:** oturum menüsündeki "Terminal" proje klasöründe gerçek bir kabuk açar (köprüde PTY,
-  arayüzde xterm). Sayfadan çıkınca kabuk yaşamaya devam eder; Esc, Tab, Ctrl+C, oklar gibi
+  arayüzde xterm'in `uygulama/paketler/xterm` altındaki düzeltilmiş kopyası). Sayfadan çıkınca kabuk yaşamaya devam eder; Esc, Tab, Ctrl+C, oklar gibi
   tuşlar alttaki çubuktadır.
-- **MCP yöneticisi:** Ayarlar › Ajanlar › MCP sunucuları; Claude Code ve Codex için sunucuları
-  listeler, ekler (komut ya da HTTP adresi, ortam değişkenleri, Claude'da başlıklar) ve siler.
-  İşi CLI'ların kendi `mcp add/remove` komutları yapar; gizli değerler köprüden geri dönmez.
+- **Araçlar:** Ayarlar › Ajanlar › Araçlar; türlerine ayrılmış hazır araçları (Tripo 3D, Sentry,
+  Figma, Notion, Supabase, Context7…) ya da kendi MCP sunucunu tek dokunuşla bütün ajanlara ekler. İşi CLI'ların
+  kendi `mcp` komutları yapar. Hesap gerekiyorsa giriş sayfası açılır; onaydan sonraki
+  `localhost` dönüşünü uygulama yakalayıp köprüye iletir, kod yapıştırılmaz.
+- **Köprünün ajan araçları:** `izle` (uzun süren komutu bekler, bitince sohbeti sürdürür),
+  `zamanla` (belirli saatte ya da aralıkla çalışan iş), `tarayici` (yapılan sayfayı gerçek
+  tarayıcıda dener), `veritabani` (yalnız okuyan sorgu). Her birinin sohbette kendi kartı vardır.
 - **Tablet düzeni:** oturum listesi ve dosya paneli üst çubuktaki düğmelerle açılıp kapanır.
 - **Asistan:** başlangıç ekranındaki "Asistan" projeden bağımsız bir Yankı oturumu açar
   (`~/projeler/.atolye/asistan`, web araması açık). **Cihaz:** yazma kutusundaki çip kayıtlı SSH

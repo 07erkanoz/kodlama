@@ -55,22 +55,24 @@ class KopruIzni : Activity() {
 
     private fun sor(paket: String, etiket: String) {
         val neden = ek("aciklama", 200).let { if (it.isEmpty()) "" else "“$it”\n\n" }
-        val adlar = mapOf("claude" to "Claude Code", "codex" to "Codex", "opencode" to "OpenCode", "agy" to "Antigravity")
-        val istenen = ek("ajanlar", 100).split(",").mapNotNull { adlar[it.trim()] }.ifEmpty { listOf("Claude Code", "Codex") }
-        val ajanlar = istenen.joinToString(", ")
+        val adlar = mapOf("claude" to "Claude Code", "codex" to "Codex", "opencode" to "OpenCode", "agy" to "Antigravity", "gemini" to "Gemini",
+            "kendi" to Dil.m(this, "Kendi modelin", "Your own model"))
+        val istenen = ek("ajanlar", 100).split(",").mapNotNull { adlar[it.trim()] }
+        // Ajan söylemeyen uygulamayı kullanıcının Atölye'de seçtiği yanıtlar.
+        val ajanlar = if (istenen.isEmpty()) "" else " (${istenen.joinToString(", ")})"
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(Dil.m(this, "$etiket Atölye'ye bağlanmak istiyor", "$etiket wants to connect to Atölye"))
             .setMessage(
                 neden + if (Dil.ingilizce(this))
-                    "$etiket will be able to ask $ajanlar on this phone through Atölye's bridge. " +
+                    "$etiket will be able to ask your AI agents$ajanlar through Atölye's bridge. " +
                         "It only sees its own chats; your projects, servers and chats in Atölye stay closed to it. " +
                         "$etiket will ask you about agent steps that need approval.\n\n" +
-                        "You can revoke this any time in Atölye › Settings › Connected apps.\n\n$paket"
+                        "You can change its model or revoke this any time in Atölye › Settings › Connected apps.\n\n$paket"
                 else
-                    "$etiket, telefondaki ajanlara ($ajanlar) Atölye'nin köprüsü üzerinden soru " +
+                    "$etiket, yapay zekâ ajanlarına$ajanlar Atölye'nin köprüsü üzerinden soru " +
                         "sorabilecek. Yalnız kendi sohbetlerini görür; Atölye'deki projelerin, sunucuların ve " +
                         "sohbetlerin ona kapalıdır. Ajanların onay isteyen adımlarını $etiket sana sorar.\n\n" +
-                        "İzni istediğin zaman Atölye › Ayarlar › Bağlı uygulamalar'dan kaldırabilirsin.\n\n$paket",
+                        "Modelini Atölye › Ayarlar › Bağlı uygulamalar'dan seçersin; izni de oradan kaldırırsın.\n\n$paket",
             )
             .setPositiveButton(Dil.m(this, "İzin ver", "Allow")) { _, _ ->
                 if (!Kilit.acik(this)) iste(paket, etiket, false)
@@ -129,7 +131,9 @@ class KopruIzni : Activity() {
                 e
             }
             runOnUiThread {
-                if (sonuc == null) {
+                if (sonuc == null && intent.getBooleanExtra("sorma", false)) {
+                    bitir(null, Dil.m(this, "Atölye'deki izin kaldırılmış.", "The permission was revoked in Atölye."), "izin_yok")
+                } else if (sonuc == null) {
                     sor(paket, etiket) // uyandırma istendi ama izin yok (ya da kaldırılmış)
                 } else if (sonuc is JSONObject) {
                     bitir(

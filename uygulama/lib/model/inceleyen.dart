@@ -3,7 +3,11 @@ library;
 
 enum InceleyenHali { hazir, girisYok, girisYenile, anahtarYok, kuruluDegil }
 
-const _sira = ['claude', 'codex', 'agy', 'opencode', 'gemini'];
+const _sira = ['claude', 'codex', 'agy', 'opencode', 'gemini', 'kendi'];
+
+/// Aboneliği ve kotası olmayan, kullanıcının anahtarıyla ya da kendi
+/// sunucusuyla çalışan ajan: seçilmedikçe önerilmez.
+bool anahtarliAjan(String ajan) => ajan == 'gemini' || ajan == 'kendi';
 
 /// [ajanlar] işin yapıldığı makinenin ajanlarıdır; boşsa (eski köprü, daha
 /// bağlanmadı) bilinmiyor demektir ve engel sayılmaz. [yazan] o sohbeti
@@ -15,7 +19,7 @@ InceleyenHali inceleyenHali(
 }) {
   if (ajan == yazan) return InceleyenHali.hazir;
   if (ajanlar.isEmpty) {
-    return ajan == 'gemini' ? InceleyenHali.anahtarYok : InceleyenHali.hazir;
+    return anahtarliAjan(ajan) ? InceleyenHali.anahtarYok : InceleyenHali.hazir;
   }
   final a = ajanlar.where((x) => x['ad'] == ajan).firstOrNull;
   if (a?['kurulu'] != true) return InceleyenHali.kuruluDegil;
@@ -43,7 +47,12 @@ List<(String, InceleyenHali)> inceleyenler(
         };
   final l = [
     for (final a in _sira)
-      if (a != 'gemini' || gemini || yazan == a)
+      if (switch (a) {
+        _ when a == yazan => true,
+        'gemini' => gemini,
+        'kendi' => ajanlar.any((x) => x['ad'] == a), // bağlanmışsa bildirilir
+        _ => true,
+      })
         (a, inceleyenHali(ajanlar, a, yazan: yazan)),
   ];
   return [for (var i = 0; i < 4; i++) ...l.where((x) => yer(x) == i)];
@@ -51,7 +60,7 @@ List<(String, InceleyenHali)> inceleyenler(
 
 /// Düğmenin inceleyeni: [istenen]lerden (sohbette seçilen, son seçilen) hazır
 /// olan ilki; yoksa hazır başka bir ajan; o da yoksa sohbetin kendi ajanı,
-/// temiz bir oturumda. Gemini kullandıkça ücretlidir: seçilmedikçe önerilmez.
+/// temiz bir oturumda. [anahtarliAjan] seçilmedikçe önerilmez.
 /// Kotası [dolu] olan hiç önerilmez.
 String inceleyenSec(
   List<Map<String, dynamic>> ajanlar, {
@@ -65,6 +74,6 @@ String inceleyenSec(
       if (h == InceleyenHali.hazir && !(dolu?.call(a) ?? false)) a,
   ];
   return istenen.where(hazir.contains).firstOrNull ??
-      hazir.where((a) => a != yazan && a != 'gemini').firstOrNull ??
+      hazir.where((a) => a != yazan && !anahtarliAjan(a)).firstOrNull ??
       yazan;
 }

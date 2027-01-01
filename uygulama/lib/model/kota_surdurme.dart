@@ -20,6 +20,7 @@ String ajanla(String ajan) => _ekli(ajan, {
   'agy': "'yle",
   'opencode': "'la",
   'gemini': "'yle",
+  'kendi': 'le',
 });
 
 /// "Claude'un", "Codex'in".
@@ -29,6 +30,7 @@ String ajanin(String ajan) => _ekli(ajan, {
   'agy': "'nin",
   'opencode': "'un",
   'gemini': "'nin",
+  'kendi': 'in',
 });
 
 String _ekli(String ajan, Map<String, String> ekler) =>
@@ -213,7 +215,7 @@ List<Surduren> surdurenler(
     gemini: gemini,
   )) {
     if (ajan == simdiki) continue;
-    final k = ajan == 'gemini' ? null : kotaDurumu(kotalar, ajan);
+    final k = anahtarliAjan(ajan) ? null : kotaDurumu(kotalar, ajan);
     l.add(
       Surduren(
         ajan,
@@ -239,7 +241,7 @@ List<Surduren> surdurenler(
 }
 
 /// Düğmede önerilen: önce sohbetin asıl ajanı ([asil], kotası açıldıysa),
-/// sonra hazır ilk ajan. Gemini kullandıkça ücretlidir, önerilmez.
+/// sonra hazır ilk ajan. Anahtarla çalışanlar önerilmez (kullandıkça ücretli).
 String? surdurenSec(
   List<Surduren> liste, {
   required String simdiki,
@@ -249,7 +251,7 @@ String? surdurenSec(
     for (final x in liste)
       if (x.hazir &&
           x.ajan != simdiki &&
-          x.ajan != 'gemini' &&
+          !anahtarliAjan(x.ajan) &&
           (x.ajan != asil?.ajan || asil!.acildi))
         x.ajan,
   ];

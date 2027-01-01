@@ -17,12 +17,17 @@ const monospace = TextStyle(
 bool ajanHazir(Map<String, dynamic> a) =>
     a['kurulu'] == true && (a['api'] != true || a['giris'] == true);
 
+/// Kullanıcının bağladığı bir model var mı: köprü ancak o zaman bildirir.
+bool kendiModelVar(List<Map<String, dynamic>> ajanlar) =>
+    ajanlar.any((a) => a['ad'] == 'kendi' && ajanHazir(a));
+
 String ajanAdi(String ajan) => switch (ajan) {
   'claude' => 'Claude Code',
   'codex' => 'Codex',
   'agy' => 'Antigravity',
   'opencode' => 'OpenCode',
   'gemini' => 'Gemini',
+  'kendi' => tx('Kendi modelin'),
   _ => ajan,
 };
 
@@ -33,6 +38,7 @@ String ajanKisaAdi(String ajan) => switch (ajan) {
   'agy' => 'Antigravity',
   'opencode' => 'OpenCode',
   'gemini' => 'Gemini',
+  'kendi' => tx('Kendi modelin'),
   _ => ajan,
 };
 
@@ -53,6 +59,11 @@ String goreliZaman(num? saniye) {
   if (fark.inHours < 24) return tx('{n} sa', {'n': fark.inHours});
   if (fark.inDays == 1) return tx('dün');
   if (fark.inDays < 7) return tx('{n} gün', {'n': fark.inDays});
+  return kisaTarih(t);
+}
+
+/// "12 Kas" / "12 Nov".
+String kisaTarih(DateTime t) {
   const aylar = [
     'Oca',
     'Şub',

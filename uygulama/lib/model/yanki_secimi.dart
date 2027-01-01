@@ -110,13 +110,21 @@ class YankiSecimi {
 }
 
 /// Yankı'da işi yapabilenler.
-const yankiIscileri = ['codex', 'claude', 'gemini', 'opencode', 'agy'];
+const yankiIscileri = [
+  'codex',
+  'claude',
+  'gemini',
+  'opencode',
+  'agy',
+  'kendi', // bağlandıysa
+];
 
 String isciAdi(String isci) => switch (isci) {
   'claude' => 'Claude',
   'opencode' => 'OpenCode',
   'agy' => 'Antigravity',
   'gemini' => 'Gemini',
+  'kendi' => tx('Kendi modelin'),
   _ => 'Codex',
 };
 

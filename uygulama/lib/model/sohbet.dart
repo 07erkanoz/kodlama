@@ -167,11 +167,72 @@ class OnizlemeOge extends Oge {
     required this.baslik,
     required this.yollar,
     this.cihaz,
+    this.tarayici = false,
+    this.adim = 0,
+    this.sorun = 0,
   });
   final String id;
   final String baslik;
   final List<String> yollar;
   final String? cihaz;
+
+  /// Ajan sayfayı görünmeyen tarayıcıda denedi: [yollar] ekran görüntüleri,
+  /// [adim] yaptığı adım, [sorun] sayfada çıkan hata sayısı.
+  final bool tarayici;
+  final int adim;
+  final int sorun;
+}
+
+/// Ajanın köprüye bıraktığı uzun iş (izle): bitince ajan uyanır. Kart aynı
+/// kalır, durumu değişir.
+class IzlemeOge extends Oge {
+  IzlemeOge({
+    required this.id,
+    required this.ad,
+    required this.komut,
+    this.makine,
+    required this.basladi,
+  });
+  final String id;
+  final String ad;
+  final String komut;
+  final String? makine;
+  final double basladi; // köprünün saati (sn)
+
+  /// 'suruyor', 'bitti', 'sure' (süresi doldu), 'kesildi', 'durduruldu',
+  /// 'birakildi' (başka makinede durdurulamadı).
+  String durum = 'suruyor';
+  int? kod;
+  double? sure; // sn
+  String cikti = '';
+}
+
+/// Ajanın sohbetten kurduğu zamanlanmış iş (zamanla).
+class ZamanlamaOge extends Oge {
+  ZamanlamaOge(this.id, this.is_, this.durum);
+  final String id;
+  Map<String, dynamic> is_;
+  String durum; // 'acik', 'duraklatildi', 'silindi'
+}
+
+/// Ajanın veritabanından okuyup gösterdiği tablo.
+class TabloOge extends Oge {
+  TabloOge({
+    required this.id,
+    required this.baslik,
+    required this.sorgu,
+    required this.kolonlar,
+    required this.satirlar,
+    this.fazla = false,
+  });
+  final String id;
+  final String baslik;
+  final String sorgu;
+  final List<String> kolonlar;
+  final List<List<Object?>> satirlar;
+
+  /// Tabloda gösterilenden çok satır var.
+  final bool fazla;
 }
 
 /// Plan akışı: plan kipinde biten turun planı. Kart Uygula, Kaydet ve Kuyruğa
@@ -880,6 +941,9 @@ class Sohbet extends ChangeNotifier {
       TerminalIstekOge(:final tid) => 'terminal $tid',
       TeslimOge(:final id) => 'teslim $id',
       OnizlemeOge(:final id) => 'onizleme $id',
+      IzlemeOge(:final id) => 'izleme $id',
+      ZamanlamaOge(:final id) => 'zamanlama $id',
+      TabloOge(:final id) => 'tablo $id',
       PlanOge(:final id) => 'plan $id',
       _ => null,
     };
@@ -1105,6 +1169,61 @@ class Sohbet extends ChangeNotifier {
             baslik: e['baslik'] as String? ?? '',
             yollar: yollar,
             cihaz: e['cihaz'] as String?,
+            tarayici: e['tur'] == 'tarayici',
+            adim: (e['adim'] as num?)?.toInt() ?? 0,
+            sorun: (e['sorun'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      case 'izleme':
+        final id = e['id'] as String? ?? '';
+        var o = ogeler
+            .whereType<IzlemeOge>()
+            .where((x) => x.id == id)
+            .firstOrNull;
+        if (o == null) {
+          o = IzlemeOge(
+            id: id,
+            ad: e['ad'] as String? ?? '',
+            komut: e['komut'] as String? ?? '',
+            makine: e['makine'] as String?,
+            basladi: (e['basladi'] as num?)?.toDouble() ?? 0,
+          );
+          ogeler.add(o);
+        }
+        o
+          ..durum = e['durum'] as String? ?? o.durum
+          ..kod = (e['kod'] as num?)?.toInt() ?? o.kod
+          ..sure = (e['sure'] as num?)?.toDouble() ?? o.sure
+          ..cikti = e['cikti'] as String? ?? o.cikti;
+      case 'zamanlama':
+        final id = e['id'] as String? ?? '';
+        final is_ = ((e['is'] as Map?) ?? const {}).cast<String, dynamic>();
+        final durum = e['durum'] as String? ?? 'acik';
+        final o = ogeler
+            .whereType<ZamanlamaOge>()
+            .where((x) => x.id == id)
+            .firstOrNull;
+        if (o == null) {
+          ogeler.add(ZamanlamaOge(id, is_, durum));
+        } else {
+          o
+            ..is_ = is_
+            ..durum = durum;
+        }
+      case 'tablo':
+        final id = e['id'] as String? ?? '';
+        if (ogeler.whereType<TabloOge>().any((x) => x.id == id)) break;
+        ogeler.add(
+          TabloOge(
+            id: id,
+            baslik: e['baslik'] as String? ?? '',
+            sorgu: e['sorgu'] as String? ?? '',
+            kolonlar: ((e['kolonlar'] as List?) ?? const []).cast<String>(),
+            satirlar: [
+              for (final x in (e['satirlar'] as List?) ?? const [])
+                (x as List).cast<Object?>(),
+            ],
+            fazla: e['fazla'] == true,
           ),
         );
       case 'terminal_istek':

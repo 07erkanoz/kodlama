@@ -6,7 +6,6 @@ final atolye = Atolye(
     ad: 'Örnek',
     kimlik: 'com.ornek.atolye',
     aciklama: 'Yazdığın soruyu ajana sorar',
-    ajanlar: ['claude'],
   ),
 );
 

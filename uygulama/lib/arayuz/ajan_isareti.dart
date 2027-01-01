@@ -28,7 +28,13 @@ const _geminiSvg =
     '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">'
     '<path fill="#000" d="M12 1c.6 6.4 4.6 10.4 11 11-6.4.6-10.4 4.6-11 11-.6-6.4-4.6-10.4-11-11 6.4-.6 10.4-4.6 11-11z"/></svg>';
 
-/// Ajanın işareti: 'claude', 'codex', 'agy', 'opencode' ya da 'gemini'.
+// Kullanıcının kendi modeli: "</>".
+const _kendiSvg =
+    '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">'
+    '<path fill="none" stroke="#000" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M7 7l-5 5 5 5M17 7l5 5-5 5M14 4.5l-4 15"/></svg>';
+
+/// Ajanın işareti: 'claude', 'codex', 'agy', 'opencode', 'gemini' ya da
+/// 'kendi' (kullanıcının bağladığı model).
 class AjanIsareti extends StatelessWidget {
   const AjanIsareti({
     super.key,
@@ -48,6 +54,7 @@ class AjanIsareti extends StatelessWidget {
       'agy' => _agySvg,
       'opencode' => _opencodeSvg,
       'gemini' => _geminiSvg,
+      'kendi' => _kendiSvg,
       _ => _codexSvg,
     },
     width: boyut,

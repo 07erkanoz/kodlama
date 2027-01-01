@@ -325,6 +325,16 @@ async def main():
     e = await yolla(o, "devam", [{"text": "sürüyor"}])
     assert son("metin", e)[-1]["metin"] == "sürüyor"
 
+    # bağlı uygulamanın sohbeti: tanıtılmayan aracı çağırsa da çalışmaz; kısa soruda hiç araç yok
+    o.istemci = "com.ornek"
+    for ad, arg in (("Bash", {"command": "touch kisit.txt"}), ("Read", {"file_path": "oku.txt"})):
+        y = await o._cagir({"name": ad, "args": arg, "id": "k"})
+        assert "no tool named" in json.dumps(y), y
+    assert not (A / "kisit.txt").exists() and {a["name"] for a in o._temel_araclar()} == {"WebSearch", "WebFetch"}
+    o._aracsiz = True
+    assert o._temel_araclar() == [] and "no tool" in json.dumps(await o._cagir({"name": "WebFetch", "args": {"url": "x"}, "id": "k"}))
+    o.istemci, o._aracsiz = None, False
+
     # köprü yeniden açılınca konuşma sürer; uzun konuşma özetlenir
     o2 = k.GeminiOturum(kp, o.veri())
     kp.oturumlar[o.id] = o2

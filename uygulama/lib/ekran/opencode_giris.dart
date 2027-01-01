@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
+import '../servis/tarayici.dart';
+import '../arayuz/tarayici_secenekleri.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
 
@@ -423,7 +424,7 @@ class _CihazGirisiState extends State<_CihazGirisi> {
         case 'complete':
           _saat?.cancel();
           _bitti = true;
-          Navigator.pop(context, true);
+          girisPenceresiniKapat(context, true);
         case 'failed':
           _saat?.cancel();
           setState(
@@ -484,82 +485,87 @@ class _CihazGirisiState extends State<_CihazGirisi> {
     final url = d['url'] as String?;
     return AlertDialog(
       title: Text(tx('{ad} girişi', {'ad': widget.entegrasyon['ad']})),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (kod != null) ...[
-            Text(tx('1. Bu kodu kopyaladım; tarayıcıda istenince yapıştır:')),
-            const SizedBox(height: 8),
-            InkWell(
-              onTap: () {
-                Clipboard.setData(ClipboardData(text: kod));
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(SnackBar(content: Text(tx('Kod kopyalandı'))));
-              },
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                decoration: BoxDecoration(
-                  color: t.colorScheme.secondaryContainer,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  kod,
-                  textAlign: TextAlign.center,
-                  style: t.textTheme.headlineSmall?.copyWith(
-                    fontFamily: 'monospace',
-                    letterSpacing: 2,
+      scrollable: true,
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (kod != null) ...[
+              Text(tx('1. Bu kodu kopyaladım; tarayıcıda istenince yapıştır:')),
+              const SizedBox(height: 8),
+              InkWell(
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: kod));
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text(tx('Kod kopyalandı'))));
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: BoxDecoration(
+                    color: t.colorScheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      kod,
+                      style: t.textTheme.headlineSmall?.copyWith(
+                        fontFamily: 'monospace',
+                        letterSpacing: 2,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 14),
-          ] else if ((d['talimat'] as String?)?.isNotEmpty == true) ...[
-            Text(d['talimat'] as String),
-            const SizedBox(height: 14),
-          ],
-          if (url != null)
-            FilledButton.icon(
-              onPressed: () => launchUrl(
-                Uri.parse(url),
-                mode: LaunchMode.externalApplication,
-              ),
-              icon: const Icon(Icons.open_in_browser),
-              label: Text(
-                kod != null ? tx('2. Tarayıcıda aç') : tx('Tarayıcıda aç'),
-              ),
-            ),
-          if (_yapistir) ...[
-            const SizedBox(height: 14),
-            TextField(
-              controller: _kod,
-              decoration: InputDecoration(
-                labelText: tx('Tarayıcının verdiği kod'),
-              ),
-            ),
-            const SizedBox(height: 8),
-            FilledButton.tonal(
-              onPressed: _gonderiyor ? null : _tamamla,
-              child: Text(tx('Tamamla')),
-            ),
-          ],
-          const SizedBox(height: 14),
-          if (_hata != null)
-            Text(_hata!, style: TextStyle(color: t.colorScheme.error))
-          else
-            Row(
-              children: [
-                const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+              const SizedBox(height: 14),
+            ] else if ((d['talimat'] as String?)?.isNotEmpty == true) ...[
+              Text(d['talimat'] as String),
+              const SizedBox(height: 14),
+            ],
+            if (url != null)
+              FilledButton.icon(
+                onPressed: () => Tarayici.ac(Uri.parse(url)),
+                icon: const Icon(Icons.open_in_browser),
+                label: Text(
+                  kod != null ? tx('2. Tarayıcıda aç') : tx('Tarayıcıda aç'),
                 ),
-                const SizedBox(width: 10),
-                Expanded(child: Text(tx('Girişin bekleniyor…'))),
-              ],
-            ),
-        ],
+              ),
+            if (url != null)
+              TarayiciSecenekleri(adres: Uri.parse(url), kodGerek: _yapistir),
+            if (_yapistir) ...[
+              const SizedBox(height: 14),
+              TextField(
+                controller: _kod,
+                decoration: InputDecoration(
+                  labelText: tx('Tarayıcının verdiği kod'),
+                ),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.tonal(
+                onPressed: _gonderiyor ? null : _tamamla,
+                child: Text(tx('Tamamla')),
+              ),
+            ],
+            const SizedBox(height: 14),
+            if (_hata != null)
+              Text(_hata!, style: TextStyle(color: t.colorScheme.error))
+            else
+              Row(
+                children: [
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(tx('Girişin bekleniyor…'))),
+                ],
+              ),
+          ],
+        ),
       ),
       actions: [TextButton(onPressed: _iptal, child: Text(tx('Kapat')))],
     );

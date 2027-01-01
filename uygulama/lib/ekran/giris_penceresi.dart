@@ -2,14 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../arayuz/gemini_anahtari.dart';
 import '../arayuz/ortak.dart';
+import '../arayuz/tarayici_secenekleri.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../model/kurulum.dart';
 import '../model/terminal_oturumu.dart';
+import '../servis/tarayici.dart';
 import '../servis/termux.dart';
 import 'opencode_giris.dart';
 import 'terminal_sayfasi.dart';
@@ -236,7 +237,7 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
     if (g.basarili == true && !_kapaniyor) {
       _kapaniyor = true;
       Future<void>.delayed(const Duration(milliseconds: 1400), () {
-        if (mounted) Navigator.of(context).pop();
+        if (mounted) girisPenceresiniKapat(context);
       });
     }
     // Adres (Codex'te kod da) gelince tarayıcıyı bir kez kendiliğinden aç;
@@ -260,7 +261,7 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
   Future<void> _tarayiciAc() async {
     final adres = Uri.tryParse(c.giris.url ?? '');
     if (adres == null || adres.scheme != 'https') return;
-    await launchUrl(adres, mode: LaunchMode.externalApplication);
+    await Tarayici.ac(adres);
   }
 
   Future<void> _iptalEt() async {
@@ -336,6 +337,8 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
             icon: const Icon(Icons.open_in_browser, size: 18),
             label: Text(tx('Tarayıcıda aç')),
           ),
+          if (Uri.tryParse(g.url!) case final adres?)
+            TarayiciSecenekleri(adres: adres, kodGerek: g.kod == null),
           if (g.kod != null) ...[
             const SizedBox(height: 18),
             Text(
@@ -354,12 +357,17 @@ class _GirisPenceresiState extends State<_GirisPenceresi> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  SelectableText(
-                    g.kod!,
-                    style: monospace.copyWith(
-                      fontSize: 26,
-                      letterSpacing: 2,
-                      fontWeight: FontWeight.w700,
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: SelectableText(
+                        g.kod!,
+                        style: monospace.copyWith(
+                          fontSize: 26,
+                          letterSpacing: 2,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
                     ),
                   ),
                   IconButton(

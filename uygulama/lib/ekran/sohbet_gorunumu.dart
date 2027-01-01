@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../arayuz/ajan_ayarlari.dart';
+import '../arayuz/arac_kartlari.dart';
 import '../arayuz/inceleme_kartlari.dart';
 import '../arayuz/inceleyen_secici.dart';
 import '../arayuz/kota_karti.dart';
@@ -36,6 +37,8 @@ import 'teslim_karti.dart';
 import 'terminal_sayfasi.dart';
 import 'onizleme.dart';
 import 'tasarim_onizleme.dart';
+import 'uygulama_izni.dart';
+import 'zamanlanmis_isler.dart';
 import '../dil/dil.dart';
 import '../model/yol.dart';
 
@@ -125,6 +128,12 @@ class _TeslimBlok extends _Blok {
 class _OnizlemeBlok extends _Blok {
   _OnizlemeBlok(this.oge);
   final OnizlemeOge oge;
+}
+
+/// Köprü araçlarının kartı: izleme, zamanlama ya da tablo.
+class _AracKartiBlok extends _Blok {
+  _AracKartiBlok(this.oge);
+  final Oge oge;
 }
 
 class _PlanBlok extends _Blok {
@@ -221,6 +230,8 @@ List<_Blok> _bloklar(List<Oge> ogeler, String ajan) {
         out.add(_TeslimBlok(o));
       case OnizlemeOge():
         out.add(_OnizlemeBlok(o));
+      case IzlemeOge() || ZamanlamaOge() || TabloOge():
+        out.add(_AracKartiBlok(o));
       case PlanOge():
         out.add(_PlanBlok(o));
       case TurKaydiOge():
@@ -616,7 +627,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     dolu: (a) {
       final asil = s.kotaOncesi;
       if (asil?.ajan == a && asil!.acilis != null) return !asil.acildi;
-      return a != 'gemini' &&
+      return !anahtarliAjan(a) &&
           s.sunucu == null &&
           kotaDurumu(widget.calisma.guncelKotalar, a)?.bos == 0;
     },
@@ -1222,144 +1233,148 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
         return Column(
           children: [
             Expanded(
-              child: s.yukleniyor
-                  ? const Center(child: CircularProgressIndicator())
-                  : bloklar.isEmpty && s.yuklemeHatasi != null
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              tx('Sohbet yüklenemedi: {e}', {
-                                'e': s.yuklemeHatasi,
-                              }),
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 12),
-                            FilledButton.tonalIcon(
-                              onPressed: s.gecmisiYukle,
-                              icon: const Icon(Icons.refresh_rounded),
-                              label: Text(tx('Yeniden dene')),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                  : bloklar.isEmpty
-                  ? _Bos(sohbet: s)
-                  : Stack(
-                      children: [
-                        ListView.builder(
-                          key: _listeAnahtari,
-                          controller: _kaydirma,
-                          reverse: true,
-                          keyboardDismissBehavior:
-                              ScrollViewKeyboardDismissBehavior.onDrag,
-                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                          itemCount: say,
-                          // Alta yeni öğe gelince çizilmiş öğeler yeni
-                          // sıralarında tanınır: çok yukarıdayken de okunan
-                          // yer kaymaz, açık kart açık kalır.
-                          findChildIndexCallback: (k) {
-                            if (k is! ValueKey<int>) return null;
-                            final i =
-                                bloklar.length -
-                                1 -
-                                (k.value - _taban) +
-                                (s.calisiyor ? 1 : 0);
-                            return i < 0 || i >= say ? null : i;
-                          },
-                          itemBuilder: (context, i) {
-                            if (s.calisiyor && i == 0) {
-                              return _sar(_Calisiyor(sohbet: s));
-                            }
-                            if (eskiSatiri == 1 && i == say - 1) {
-                              return _EskiSatiri(sohbet: s);
-                            }
-                            final sira =
-                                bloklar.length -
-                                1 -
-                                (i - (s.calisiyor ? 1 : 0));
-                            return _Capa(
-                              key: ValueKey(sira + _taban),
-                              sira: sira + _taban,
-                              yonetici: _capa,
-                              child: _sar(_blok(bloklar[sira])),
-                            );
-                          },
-                        ),
-                        if (s.tazeleniyor)
-                          const Positioned(
-                            left: 0,
-                            right: 0,
-                            top: 0,
-                            child: LinearProgressIndicator(minHeight: 2),
-                          )
-                        else if (s.yuklemeHatasi != null)
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            top: 8,
-                            child: Center(
-                              child: FilledButton.tonalIcon(
-                                onPressed: s.gecmisiYukle,
-                                icon: const Icon(
-                                  Icons.refresh_rounded,
-                                  size: 18,
-                                ),
-                                label: Text(
-                                  tx('Yeni iletiler alınamadı, yeniden dene'),
-                                ),
+              child: SohbettekiUygulamaIzni(
+                calisma: widget.calisma,
+                sohbet: s.id,
+                child: s.yukleniyor
+                    ? const Center(child: CircularProgressIndicator())
+                    : bloklar.isEmpty && s.yuklemeHatasi != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                tx('Sohbet yüklenemedi: {e}', {
+                                  'e': s.yuklemeHatasi,
+                                }),
+                                textAlign: TextAlign.center,
                               ),
-                            ),
+                              const SizedBox(height: 12),
+                              FilledButton.tonalIcon(
+                                onPressed: s.gecmisiYukle,
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: Text(tx('Yeniden dene')),
+                              ),
+                            ],
                           ),
-                        Positioned(
-                          right: 0,
-                          left: 0,
-                          bottom: 8,
-                          child: ListenableBuilder(
-                            listenable: Listenable.merge([_altta, _yeniVar]),
-                            builder: (context, _) {
-                              // Yukarıdayken yeni içerik geldiyse düğme hep
-                              // görünür ve bunu söyler.
-                              final yeni = _yeniVar.value;
-                              final gizli = _altta.value && !yeni;
-                              return IgnorePointer(
-                                ignoring: gizli,
-                                child: AnimatedOpacity(
-                                  opacity: gizli ? 0 : 1,
-                                  duration: const Duration(milliseconds: 150),
-                                  child: Center(
-                                    child: yeni
-                                        ? FilledButton.tonalIcon(
-                                            onPressed: _enAlta,
-                                            icon: const Icon(
-                                              Icons.arrow_downward_rounded,
-                                              size: 18,
-                                            ),
-                                            label: Text(
-                                              s.calisiyor
-                                                  ? tx('Yanıt sürüyor')
-                                                  : tx('Yeni ileti'),
-                                            ),
-                                          )
-                                        : IconButton.filledTonal(
-                                            tooltip: tx('En alta in'),
-                                            onPressed: _enAlta,
-                                            icon: const Icon(
-                                              Icons.arrow_downward_rounded,
-                                            ),
-                                          ),
-                                  ),
-                                ),
+                        ),
+                      )
+                    : bloklar.isEmpty
+                    ? _Bos(sohbet: s)
+                    : Stack(
+                        children: [
+                          ListView.builder(
+                            key: _listeAnahtari,
+                            controller: _kaydirma,
+                            reverse: true,
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
+                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                            itemCount: say,
+                            // Alta yeni öğe gelince çizilmiş öğeler yeni
+                            // sıralarında tanınır: çok yukarıdayken de okunan
+                            // yer kaymaz, açık kart açık kalır.
+                            findChildIndexCallback: (k) {
+                              if (k is! ValueKey<int>) return null;
+                              final i =
+                                  bloklar.length -
+                                  1 -
+                                  (k.value - _taban) +
+                                  (s.calisiyor ? 1 : 0);
+                              return i < 0 || i >= say ? null : i;
+                            },
+                            itemBuilder: (context, i) {
+                              if (s.calisiyor && i == 0) {
+                                return _sar(_Calisiyor(sohbet: s));
+                              }
+                              if (eskiSatiri == 1 && i == say - 1) {
+                                return _EskiSatiri(sohbet: s);
+                              }
+                              final sira =
+                                  bloklar.length -
+                                  1 -
+                                  (i - (s.calisiyor ? 1 : 0));
+                              return _Capa(
+                                key: ValueKey(sira + _taban),
+                                sira: sira + _taban,
+                                yonetici: _capa,
+                                child: _sar(_blok(bloklar[sira])),
                               );
                             },
                           ),
-                        ),
-                      ],
-                    ),
+                          if (s.tazeleniyor)
+                            const Positioned(
+                              left: 0,
+                              right: 0,
+                              top: 0,
+                              child: LinearProgressIndicator(minHeight: 2),
+                            )
+                          else if (s.yuklemeHatasi != null)
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              top: 8,
+                              child: Center(
+                                child: FilledButton.tonalIcon(
+                                  onPressed: s.gecmisiYukle,
+                                  icon: const Icon(
+                                    Icons.refresh_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    tx('Yeni iletiler alınamadı, yeniden dene'),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          Positioned(
+                            right: 0,
+                            left: 0,
+                            bottom: 8,
+                            child: ListenableBuilder(
+                              listenable: Listenable.merge([_altta, _yeniVar]),
+                              builder: (context, _) {
+                                // Yukarıdayken yeni içerik geldiyse düğme hep
+                                // görünür ve bunu söyler.
+                                final yeni = _yeniVar.value;
+                                final gizli = _altta.value && !yeni;
+                                return IgnorePointer(
+                                  ignoring: gizli,
+                                  child: AnimatedOpacity(
+                                    opacity: gizli ? 0 : 1,
+                                    duration: const Duration(milliseconds: 150),
+                                    child: Center(
+                                      child: yeni
+                                          ? FilledButton.tonalIcon(
+                                              onPressed: _enAlta,
+                                              icon: const Icon(
+                                                Icons.arrow_downward_rounded,
+                                                size: 18,
+                                              ),
+                                              label: Text(
+                                                s.calisiyor
+                                                    ? tx('Yanıt sürüyor')
+                                                    : tx('Yeni ileti'),
+                                              ),
+                                            )
+                                          : IconButton.filledTonal(
+                                              tooltip: tx('En alta in'),
+                                              onPressed: _enAlta,
+                                              icon: const Icon(
+                                                Icons.arrow_downward_rounded,
+                                              ),
+                                            ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
             ),
             if (bekleyen.isNotEmpty)
               _sar(
@@ -1477,11 +1492,15 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
                             s.baglam!,
                             sikistir:
                                 widget.calisma.yetenek('sikistir') &&
-                                    (s.ajan == 'claude' ||
-                                        (s.ajan == 'codex' &&
-                                            widget.calisma.yetenek(
-                                              'sikistir_codex',
-                                            ))) &&
+                                    switch (s.ajan) {
+                                      'claude' => true,
+                                      'codex' => widget.calisma.yetenek(
+                                        'sikistir_codex',
+                                      ),
+                                      'gemini' || 'kendi' =>
+                                        widget.calisma.yetenek('sikistir_api'),
+                                      _ => false,
+                                    } &&
                                     !s.calisiyor
                                 ? _sikistir
                                 : null,
@@ -1642,6 +1661,32 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
           );
   }
 
+  Widget _aracKarti(Oge o) {
+    final k = widget.calisma.istemci;
+    return switch (o) {
+      IzlemeOge() => IzlemeKarti(
+        key: ValueKey('izleme-${o.id}'),
+        oge: o,
+        durdur: () => k.iste('izleme_durdur', {'id': o.id}),
+      ),
+      ZamanlamaOge() => ZamanlamaKarti(
+        key: ValueKey('zamanlama-${o.id}'),
+        oge: o,
+        kaldir: () => k.iste('zaman_sil', {'id': o.id}),
+        duzenle: () async {
+          final yeni = await zamanlanmisIsDuzenle(
+            context,
+            widget.calisma,
+            o.is_,
+          );
+          if (yeni != null) await k.iste('zaman_kaydet', {'is': yeni});
+        },
+      ),
+      TabloOge() => TabloKarti(key: ValueKey('tablo-${o.id}'), oge: o),
+      _ => const SizedBox.shrink(),
+    };
+  }
+
   Widget _blok(_Blok b) => switch (b) {
     _KullaniciBlok(:final oge) => _KullaniciBalonu(
       oge: oge,
@@ -1768,6 +1813,21 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       oge: oge,
       calisma: widget.calisma,
       ajan: s.ajan,
+    ),
+    _AracKartiBlok(:final oge) => _aracKarti(oge),
+    _OnizlemeBlok(:final oge) when oge.tarayici => TarayiciKarti(
+      key: ValueKey('tarayici-${oge.id}'),
+      oge: oge,
+      resim: (yol) => kopruResmi(
+        widget.calisma.dosyaAnahtari(yol),
+        widget.calisma.dosyaAdresi(yol),
+      ),
+      ac: (i) => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) =>
+              OnizlemeSayfasi(calisma: widget.calisma, yol: oge.yollar[i]),
+        ),
+      ),
     ),
     _OnizlemeBlok(:final oge) => _OnizlemeKarti(
       oge: oge,
@@ -4162,7 +4222,7 @@ class _BaglamCipi extends StatelessWidget {
   const _BaglamCipi(this.b, {this.sikistir});
   final Map<String, dynamic> b;
 
-  /// Bağlamı şimdi özetletir; null ise düğme görünmez (Claude değil ya da
+  /// Bağlamı şimdi özetletir; null ise düğme kapalıdır (bu ajanda yok ya da
   /// ajan çalışıyor).
   final Future<void> Function()? sikistir;
 
@@ -4186,7 +4246,7 @@ class _BaglamCipi extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 tx(
-                  'Sıkıştırınca Claude Code sohbetin eski kısmını özetler; '
+                  'Sıkıştırınca ajan sohbetin eski kısmını özetler; '
                   'sonraki turlar daha az token harcar. Ayrıntılar özette '
                   'kaybolabilir.',
                 ),
@@ -4208,7 +4268,8 @@ class _BaglamCipi extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 6),
                   child: Text(
                     tx(
-                      'Ajan çalışırken ya da Claude ve Codex dışındaki oturumlarda sıkıştırılamaz.',
+                      'Ajan çalışırken sıkıştırılamaz; bazı ajanlar da bunu '
+                      'yalnız kendisi yapar.',
                     ),
                     style: Theme.of(context).textTheme.bodySmall,
                     textAlign: TextAlign.center,

@@ -280,7 +280,7 @@ class PencereCubugu extends StatelessWidget {
                     ValueListenableBuilder<bool>(
                       valueListenable: pencereBuyuk,
                       builder: (context, buyuk, _) => _Dugme(
-                        ipucu: buyuk ? tx('Eski boyutuna getir') : tx('Büyüt'),
+                        ipucu: buyuk ? tx('Eski boyutuna getir') : tx('Ekranı kapla'),
                         simge: buyuk
                             ? Icons.filter_none_rounded
                             : Icons.crop_square_rounded,

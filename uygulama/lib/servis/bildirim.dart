@@ -46,6 +46,11 @@ abstract final class Bildirim {
   static Future<bool> yankiGidermeVar() async =>
       await _cagir<bool>('yankiGidermeVar') ?? false;
 
+  /// Atölye'yi öne getirir; kendi açtığı tarayıcı sekmesi varsa kapanır.
+  static Future<void> oneGetir() async {
+    if (destekleniyor) await _cagir<void>('oneGetir');
+  }
+
   /// Çalan müzik: durdur, devam, sonraki, onceki, ses_ac, ses_kis.
   static Future<void> medyaTusu(String komut) =>
       _cagir<void>('medyaTusu', {'komut': komut});

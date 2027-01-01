@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../dil/dil.dart';
+import '../ortak.dart' show kendiModelVar;
 import '../../model/calisma.dart';
 import '../../model/sesli_konusma.dart';
 import '../../model/yanki_secimi.dart';
@@ -417,6 +418,8 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
     final acpVar = c.yetenek('isci_acp');
     // Köprü Gemini'yi işçi olarak tanıyor ve yazıyı her işçiye verebiliyor.
     final geminiIsci = c.yetenek('isci_gemini');
+    final kendiVar =
+        s.isci == 'kendi' || s.yazili == 'kendi' || kendiModelVar(c.ajanlar);
     final sesAdi = gemini ? 'Gemini' : 'Codex';
     // Sesi Gemini taşıyınca Codex yalnız kendisine iş ya da yazı düşerse çalışır.
     final codexVar = !gemini || s.isci == 'codex' || s.yazili == 'codex';
@@ -666,6 +669,17 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
             ),
             () => hepsini('opencode'),
           ),
+        if (kendiVar)
+          kart(
+            'kendi',
+            Icons.code_rounded,
+            tx('{ses} konuşur, {a} çalışır', {
+              'ses': sesAdi,
+              'a': isciAdi('kendi'),
+            }),
+            tx('İşi bağladığın model yapar: Ollama, DeepSeek ya da sunucun.'),
+            () => hepsini('kendi'),
+          ),
         if (duzen == 'karisik')
           kart(
             'karisik',
@@ -744,9 +758,11 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
                 : s.isci == 'codex'
                 ? tx('Dinler, konuşur ve işi yapar')
                 : tx('Dinler ve işi {a} anlatır; düşük güç yeter', {
-                    'a': s.isci == 'claude'
-                        ? tx('Claude\'a')
-                        : tx('{a} ajanına', {'a': isci}),
+                    'a': switch (s.isci) {
+                      'claude' => tx('Claude\'a'),
+                      'kendi' => tx('kendi modeline'),
+                      _ => tx('{a} ajanına', {'a': isci}),
+                    },
                   }),
             modelCipi(
               calisma: c,
@@ -920,9 +936,12 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
               secenekler(
                 [
                   for (final i in yankiIscileri)
-                    if (i == 'gemini'
-                        ? geminiIsci
-                        : acpVar || i == 'codex' || i == 'claude')
+                    if (switch (i) {
+                      'gemini' => geminiIsci,
+                      'kendi' => kendiVar,
+                      'codex' || 'claude' => true,
+                      _ => acpVar,
+                    })
                       i,
                 ],
                 s.isci,
@@ -935,7 +954,12 @@ class _YankiAyarlariState extends State<YankiAyarlari> {
               ),
               const SizedBox(height: 6),
               secenekler(
-                geminiIsci ? yankiIscileri : const ['codex', 'claude'],
+                geminiIsci
+                    ? [
+                        for (final i in yankiIscileri)
+                          if (i != 'kendi' || kendiVar) i,
+                      ]
+                    : const ['codex', 'claude'],
                 s.yazili,
                 (v) => _degis(
                   s.kopya(

@@ -183,6 +183,9 @@ class BildirimYoneticisi {
     } else if (c.kurulum.calisiyor) {
       baslik = tx('Kurulum sürüyor');
       metin = c.kurulum.adim;
+    } else if (c.kurulumAcik) {
+      baslik = tx('Kurulum sürüyor');
+      metin = tx('Termux köprüyü kuruyor');
     } else if (c.ayarlar.arkaPlandaAcik && c.baglanti == BaglantiDurumu.bagli) {
       // Boşta ama bağlı: küçük, sessiz bildirim; Atölye arka planda yaşar.
       ilerleme = false;
@@ -201,7 +204,8 @@ class BildirimYoneticisi {
     if (anahtar == _sonServis) return;
     final ilkKez = calisiyor && !_sonServis.startsWith('true');
     _sonServis = anahtar;
-    if (ilkKez && _onde && !c.ayarlar.bildirimIzniSoruldu) {
+    // İlk kurulumda izin kendi adımında istenir.
+    if (ilkKez && _onde && !c.kurulumAcik && !c.ayarlar.bildirimIzniSoruldu) {
       // İlk kez bir iş başladı (kullanıcı ekranda): bildirim iznini bir kez sor.
       c.ayarlar.bildirimIzniSoruldu = true;
       await Bildirim.izinIste();
@@ -337,7 +341,8 @@ class BildirimYoneticisi {
           tx('Sürüyor · {baslik}', {'baslik': _baslik(oturum)}),
           _kotaMetni(e),
         );
-      case 'onizleme':
+      // Ajanın tarayıcı denemesi iş sürerken olur; bitince zaten haber verilir.
+      case 'onizleme' when e['tur'] != 'tarayici':
         _goster(
           oturum,
           tx('Tasarımlar hazır · {baslik}', {'baslik': _baslik(oturum)}),

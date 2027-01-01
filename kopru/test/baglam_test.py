@@ -153,6 +153,51 @@ async def acp(kp):
     u = [e["metin"] for e in kp.olaylar if e.get("ev") == "uyari"]
     assert any("istenen plan, şu an auto" in x for x in u), u
     await a.kapat()
+    # bağlı uygulamanın yetkisi alınmış sohbeti: eski "otomatik" kipiyle sürmez
+    kipler = []
+
+    async def rpc(ad, p):
+        kipler.append(p["modeId"])
+    a._rpc, a.mod, a.model = rpc, "otomatik", None
+    await a._oturum_ayarla()
+    a.istemci, kp.dis_kaydi = "com.ornek", lambda paket: {"araclar": False}
+    await a._oturum_ayarla()
+    assert kipler == ["auto", "default"], kipler
+    # yanıt yazılırken yetki değişti: yarım metin kapanır, sonraki yanıtın başına eklenmez
+    yarim = oturum(k.AcpOturum, kp, "a4", istemci="com.ornek")
+    yarim._metin, yarim._metin_anahtar = "yarım ya", "m1"
+    yarim.durum_ver("calisiyor")
+    await yarim.yetkisi_degisti(True)
+    assert (yarim._metin, yarim._metin_anahtar, yarim.durum) == ("", None, "bos")
+    cl = oturum(k.ClaudeOturum, kp, "c4", istemci="com.ornek")
+    cl._akis, cl._acik, cl._dusAcik = {0: "m1"}, ["m1"], ["d1"]
+    await cl._baslat(["true"])
+    await cl._okuyucu
+    assert not (cl._akis or cl._acik or cl._dusAcik)
+    del kp.oturumlar["a4"], kp.oturumlar["c4"]
+    # OpenCode'da da; aynı uygulamanın iki sohbeti birbirinin araçlarını kapatmaz, kullanıcının aracı açılmaz
+    oc = oturum(k.OpencodeOturum, kp, "oc1", mod="plan", istemci="com.ornek")
+    oc._acp_sonuc, verilen = {}, []
+
+    async def rpc2(ad, p):
+        verilen.append((p["configId"], p["value"]))
+    oc._rpc = rpc2
+    await oc._oturum_ayarla()
+    assert verilen == [("mode", "build")], verilen
+    sinir = k.opencode_siniri(oc)["agent"]
+    assert sinir["plan"] == sinir["build"] and sinir["plan"]["permission"]["read"] == "deny"
+    del kp.oturumlar["oc1"]
+    eski, k.agy_mcp_listesi = k.agy_mcp_listesi, lambda: [{"ad": "kisisel"}]
+    a.cwd, a.dis_mcp = G / "kok/uyg", "notlar"
+    a.cwd.mkdir()
+    ikinci = oturum(k.AcpOturum, kp, "a2", istemci="com.ornek")
+    ucuncu = oturum(k.AcpOturum, kp, "a3", istemci="com.ornek")
+    ikinci.cwd, ucuncu.dis_mcp = a.cwd, "kisisel"
+    k.agy_siniri_yaz(ikinci)
+    kanca = (a.cwd / ".agents/hooks.json").read_text()
+    assert "mcp:notlar" in kanca and "kisisel" not in kanca, kanca
+    k.agy_mcp_listesi = eski
+    del kp.oturumlar["a2"], kp.oturumlar["a3"], kp.dis_kaydi
     # OpenCode nedenini söylemez: kendi listesinde yoksa kayıptır, varsa geçici hatadır
     belirsiz = {"hata": {"code": -32603, "message": "Internal error: OpenCode service failure"}}
     p = oturum(k.OpencodeOturum, kp, "p1", mod="plan", model="m2", effort="high")

@@ -40,6 +40,8 @@ Map<String, List<Map<String, dynamic>>> get _yedekModeller => {
 const _claudeEffort = ['low', 'medium', 'high', 'xhigh', 'max'];
 const _yedekEffort = ['low', 'medium', 'high', 'xhigh'];
 Map<String, String> get _effortAdlari => {
+  'none': tx('Kapalı'),
+  'on': Dil.ingilizce ? 'On' : 'Açık', // tx('Açık') açık temadır
   'minimal': tx('En az'),
   'low': tx('Düşük'),
   'medium': tx('Orta'),
@@ -224,6 +226,8 @@ Widget modelCipi({
 }
 
 Map<String, String> get _effortAciklamalari => {
+  'none': tx('Düşünmeden, hemen yanıtlar.'),
+  'on': tx('Yanıttan önce düşünür.'),
   'minimal': tx('En kısa düşünme.'),
   'low': tx('Hızlı yanıt, az düşünme.'),
   'medium': tx('Çoğu iş için dengeli.'),
@@ -231,6 +235,85 @@ Map<String, String> get _effortAciklamalari => {
   'xhigh': tx('Çok kapsamlı düşünme; yavaş.'),
   'max': tx('En derin düşünme; en yavaş ve en pahalı.'),
 };
+
+/// Model listesi. Kullanıcının kendi modelleri bağlandıkları yere göre
+/// gruplanır ("Ollama · Ofis"); "varsayılan" satırı yoktur, seçilmemişse ilki
+/// işaretlidir. [makine] köprünün makinesidir.
+List<AyarBolumu> modelBolumleri({
+  required String ajan,
+  required List<Map<String, dynamic>> modeller,
+  required String? model,
+  required String varsayilan,
+  required void Function(String? model) sec,
+  String? makine,
+  bool yukleniyor = false,
+}) {
+  (String, String, String?, bool) satir(Map<String, dynamic> m) => (
+    m['id'] as String,
+    '${m['ad']}',
+    (m['aciklama'] as String?)?.isNotEmpty == true
+        ? m['aciklama'] as String
+        : null,
+    true,
+  );
+  if (ajan == 'kendi' && modeller.isEmpty) {
+    return [
+      AyarBolumu(
+        baslik: tx('Model'),
+        secili: null,
+        secenekler: [
+          (
+            '',
+            yukleniyor ? tx('Modeller yükleniyor…') : tx('Bağlı model yok'),
+            yukleniyor
+                ? null
+                : tx('Ayarlar › Ajanlar › Kendi modelin sayfasından ekle.'),
+            false,
+          ),
+        ],
+        secildi: (_) {},
+      ),
+    ];
+  }
+  if (ajan == 'kendi') {
+    final gruplar = <String, List<Map<String, dynamic>>>{};
+    for (final m in modeller) {
+      (gruplar[[
+                '${m['grup'] ?? tx('Model')}',
+                if (m['yerel'] == true) ?makine,
+              ].join(' · ')] ??=
+              [])
+          .add(m);
+    }
+    final secili =
+        model ??
+        modeller.where((m) => m['varsayilan'] == true).firstOrNull?['id'];
+    return [
+      for (final MapEntry(:key, :value) in gruplar.entries)
+        AyarBolumu(
+          baslik: key,
+          secili: secili as String?,
+          secenekler: [for (final m in value) satir(m)],
+          secildi: sec,
+        ),
+    ];
+  }
+  return [
+    AyarBolumu(
+      baslik: tx('Model'),
+      secili: model ?? '',
+      rozetler: {
+        for (final m in modeller)
+          if (m['varsayilan'] == true) m['id'] as String: tx('varsayılan'),
+      },
+      secenekler: [
+        ('', tx('Varsayılan'), varsayilan, true),
+        for (final m in modeller) satir(m),
+      ],
+      secildi: (v) => sec(v.isEmpty ? null : v),
+    ),
+  ];
+}
 
 /// Ayar panelinin bölümleri: model, düşünme gücü ve onay biçimi.
 /// Boş değer ('') CLI'ın kendi varsayılanı demektir.
@@ -247,39 +330,20 @@ List<AyarBolumu> ajanAyarBolumleri({
   final b = _ajanBilgisi(calisma, ajan, model);
   final varsayilanEffort = b.secili?['varsayilan_effort'] as String?;
   return [
-    AyarBolumu(
-      baslik: tx('Model'),
-      secili: model ?? '',
-      rozetler: {
-        for (final m in b.modeller)
-          if (m['varsayilan'] == true) m['id'] as String: tx('varsayılan'),
+    ...modelBolumleri(
+      ajan: ajan,
+      modeller: b.modeller,
+      model: model,
+      makine: calisma.profil == null ? null : calisma.profilAdi,
+      yukleniyor: !calisma.modeller.containsKey(ajan),
+      varsayilan: switch (ajan) {
+        'claude' => tx('Claude ayarlarındaki model'),
+        'agy' => tx('Antigravity ayarlarındaki model'),
+        'opencode' => tx('OpenCode ayarlarındaki model'),
+        'gemini' => tx('En yeni Gemini Flash'),
+        _ => tx('Codex ayarlarındaki model'),
       },
-      secenekler: [
-        (
-          '',
-          tx('Varsayılan'),
-          switch (ajan) {
-            'claude' => tx('Claude ayarlarındaki model'),
-            'agy' => tx('Antigravity ayarlarındaki model'),
-            'opencode' => tx('OpenCode ayarlarındaki model'),
-            'gemini' => tx('En yeni Gemini Flash'),
-            _ => tx('Codex ayarlarındaki model'),
-          },
-          true,
-        ),
-        for (final m in b.modeller)
-          (
-            m['id'] as String,
-            '${m['ad']}',
-            (m['aciklama'] as String?)?.isNotEmpty == true
-                ? m['aciklama'] as String
-                : null,
-            true,
-          ),
-      ],
-      secildi: (v) {
-        modelSec(v.isEmpty ? null : v);
-      },
+      sec: modelSec,
     ),
     if (b.effortlar.isNotEmpty)
       AyarBolumu(
@@ -335,7 +399,7 @@ _ajanBilgisi(Calisma calisma, String ajan, String? model) {
   final effortlar =
       ((secili ?? modeller.firstOrNull)?['effortlar'] as List?)
           ?.cast<String>() ??
-      _yedekEffort;
+      (ajan == 'kendi' ? const <String>[] : _yedekEffort);
   return (modeller: modeller, secili: secili, effortlar: effortlar);
 }
 
@@ -418,7 +482,8 @@ Widget incelemeCipi({
 Map<String, dynamic> varsayilanInceleme(String ajan) => {
   'ajan': ajan,
   'model': ajan == 'claude' ? 'sonnet' : null,
-  'effort': 'medium',
+  // Kendi modelinin düzeyi sunucusuna göre değişir.
+  'effort': ajan == 'kendi' ? null : 'medium',
   'bicim': 'oto',
   'tur': 3,
 };
@@ -461,6 +526,7 @@ Future<void> incelemePaneliAc(
               'agy',
               'opencode',
               if (calisma.yetenek('gemini_ajan')) 'gemini',
+              if (ajan == 'kendi' || kendiModelVar(calisma.ajanlar)) 'kendi',
             ])
               (
                 x,

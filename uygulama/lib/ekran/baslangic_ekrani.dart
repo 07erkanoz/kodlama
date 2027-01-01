@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../arayuz/huawei_karti.dart';
 import '../arayuz/gemini_anahtari.dart';
 import '../arayuz/uzak_klasor_secici.dart';
 import '../arayuz/ajan_ayarlari.dart';
@@ -393,6 +394,10 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                         ),
                       ),
                       const SizedBox(height: 22),
+                      if (!bagli && c.kopruUyanmadi) ...[
+                        KopruUyanmadiKarti(calisma: c),
+                        const SizedBox(height: 16),
+                      ],
                       if (bagli && c.yetenek('asistan')) ...[
                         _AsistanKarti(calisma: c),
                         const SizedBox(height: 16),

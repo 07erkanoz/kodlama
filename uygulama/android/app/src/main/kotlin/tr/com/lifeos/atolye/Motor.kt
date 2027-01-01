@@ -169,6 +169,14 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
             setMethodCallHandler { call, result ->
                 when (call.method) {
                     "izinVar" -> result.success(bildirimIzniVar())
+                    // Araç girişi bitti: üstteki tarayıcı sekmesi kapanır, Atölye öne gelir.
+                    "oneGetir" -> {
+                        Motor.etkinlik?.let {
+                            it.startActivity(Intent(it, MainActivity::class.java).addFlags(
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                        }
+                        result.success(null)
+                    }
                     // Gemini sesi: mikrofon izni WebRTC'siz istenir (WebRTC sesi ahizeye alır)
                     "mikrofonIzni" -> izinIste(Manifest.permission.RECORD_AUDIO, result)
                     "yankiGidermeVar" ->
@@ -306,6 +314,18 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
                         }
                     }
                     "izinVar" -> result.success(izinVar())
+                    "atolyeAyarlari" -> try {
+                        ac(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${b.packageName}")))
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("acilamadi", e.message, null)
+                    }
+                    "marka" -> result.success(Cihaz.marka())
+                    "baslatmaAyari" -> result.success(Cihaz.baslatmaAyari(b, ::ac))
+                    "tarayicilar" -> result.success(Cihaz.tarayicilar(b))
+                    "magazadaAc" -> result.success(Cihaz.magazadaAc(call.argument<String>("paket")!!, ::ac))
+                    "adresAc" -> result.success(
+                        Cihaz.adresAc(call.argument<String>("adres")!!, call.argument<String>("paket")!!, ::ac))
                     "abiler" -> result.success(Build.SUPPORTED_ABIS.toList())
                     "surum" -> {
                         val bilgi = b.packageManager.getPackageInfo(b.packageName, 0)

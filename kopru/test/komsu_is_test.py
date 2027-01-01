@@ -126,7 +126,7 @@ async def main():
 
         # --- makine kapalı: iş sırada bekler, vazgeçilen çıkar, açılınca kalan başlar
         await b.ayril()
-        b.kapat()
+        await asyncio.to_thread(b.kapat)
         r = json.loads(await arac(s, "oturum_baslat", gorev="yavas kapaliyken", makine="evpc"))
         v = json.loads(await arac(s, "oturum_baslat", gorev="vazgecildi", makine="evpc"))
         assert "sırada" in r["durum"] and "sırada" in v["durum"], (r, v)

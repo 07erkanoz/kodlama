@@ -223,6 +223,10 @@ void main() {
   ) async {
     final acilan = <Object?>[];
     const kanal = MethodChannel('plugins.flutter.io/url_launcher');
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('atolye/termux'),
+      (m) async => null,
+    );
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(kanal, (m) async {
       if (m.method == 'launch') acilan.add((m.arguments as Map)['url']);
       return true;

@@ -1336,7 +1336,7 @@ class _Atlas {
     'agy',
     'gemini',
     'opencode',
-    '',
+    'kendi',
     null,
   ];
   static const guz = 12, _ilkCicek = 14, bocek = 21;

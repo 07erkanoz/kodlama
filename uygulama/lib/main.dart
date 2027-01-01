@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'arayuz/tarayici_secenekleri.dart';
+import 'servis/tarayici.dart';
 import 'arayuz/pencere.dart';
 import 'dil/dil.dart';
 import 'arayuz/tam_ekran.dart';
@@ -49,6 +51,8 @@ Future<void> main() async {
   // Paylaş menüsünden gelenler (kurulum bitmişse).
   if (ayarlar.kurulumBitti) PaylasimYoneticisi(calisma, gezgin);
   GirisYoneticisi(calisma, gezgin);
+  Tarayici.kurdur = (adres) =>
+      TarayiciKurPenceresi.goster(gezgin.currentState, adres);
   runApp(AtolyeUygulamasi(calisma: calisma, gezgin: gezgin, kilit: kilit));
 }
 

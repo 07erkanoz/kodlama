@@ -68,6 +68,7 @@ Color sahneRengi(String ajan) => switch (ajan) {
   'agy' => const Color(0xFF3D7BFF),
   'gemini' => const Color(0xFFA45CFF),
   'opencode' => const Color(0xFFF2D04A),
+  'kendi' => const Color(0xFF35D0D6),
   _ => Tema.ajanRengi(ajan),
 };
 

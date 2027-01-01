@@ -400,10 +400,13 @@ class KopruIstemci {
     'kopru_guncelle',
     'ses_araci', // onay beklenebilir
     'gemini_dene',
+    'kendi_incele', // sunucudaki her modelin özelliği ayrı sorulur
     'adb_kur',
     'adb_esle',
     'adb_baglan',
-    'mcp_ekle',
+    'arac_liste', // denetlerken araçların sunucularına bağlanılır
+    'arac_ekle',
+    'arac_sil',
     'kota_surdur', // öteki ajan açılırken
   };
 
