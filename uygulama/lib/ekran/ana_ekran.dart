@@ -468,7 +468,10 @@ enum _DosyaDugmesi { yok, cekmece, panel }
 Widget _govde(Calisma c, {void Function(String)? dosyaAc}) {
   final s = c.secili;
   final icerik = s == null
-      ? BaslangicEkrani(calisma: c)
+      // Sohbetin makinesine bağlanılıyor: başlangıç ekranı görünüp kaybolmasın.
+      ? c.acilan != null
+            ? const Center(child: CircularProgressIndicator())
+            : BaslangicEkrani(calisma: c)
       : SohbetYazisi(
           oran: c.ayarlar.sohbetYazisi,
           child: SohbetGorunumu(

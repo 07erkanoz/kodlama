@@ -479,6 +479,11 @@ class _AraclarEkraniState extends State<AraclarEkrani>
       }
     }
     final eksik = a == null ? const <String>[] : m.eksikAjanlar(a);
+    // Yalnız eklenirken seçilmiş ajanlar: ötekiler ⋮ menüsünden eklenir.
+    final olmayan = [...?i?.olmayan.where(eksik.contains)];
+    if (a != null && olmayan.isNotEmpty) {
+      sag ??= _dugme(tx('Yeniden dene'), () => m.tamamla(a, olmayan, h));
+    }
     final menu = a == null || (i?.suruyor ?? false)
         ? null
         : PopupMenuButton<String>(

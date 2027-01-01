@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -232,11 +234,11 @@ class _OturumListesiState extends State<OturumListesi> {
         satir: s,
         projede: projede,
         girinti: girinti,
-        secili: calisma.secili?.id == s.id,
+        secili: (calisma.acilan ?? calisma.secili?.id) == s.id,
         adlandiriliyor: _adlandirilan == s.anahtar,
         duzenlenir: s.bagli && calisma.sohbetDuzenlenir(s.makine),
         ac: () {
-          if (s.makine != calisma.etkinMakine) {
+          if (s.makine != calisma.etkinMakine || calisma.acilan != null) {
             calisma.makinedeAc(s.makine, s.o);
           } else {
             calisma.sec(s.o);
@@ -289,7 +291,7 @@ class _OturumListesiState extends State<OturumListesi> {
 
   /// Projeler: çalışanlar kendiliğinden en üstte ve açık, ötekiler en son
   /// işlem yapılandan eskiye, kapalı.
-  List<Widget> _projeler(List<_Satir> satirlar) {
+  List<Widget> _projeler(List<_Satir> satirlar, {bool makinede = false}) {
     final gruplar = <String, _Grup>{};
     for (final s in satirlar) {
       final (klasor, ad) = _proje(s.o);
@@ -319,8 +321,8 @@ class _OturumListesiState extends State<OturumListesi> {
           key: ValueKey('proje|${g.anahtar}'),
           ad: g.ad,
           ipucu: g.klasor,
-          makine: ilk.makineAdi,
-          bagli: ilk.bagli,
+          makine: makinede ? null : ilk.makineAdi,
+          bagli: ilk.bagli || calisma.geciyor,
           sayi: g.satirlar.length,
           acik: acik,
           onTap: () => _projeAcKapa(g.anahtar, g.calisiyor),
@@ -339,12 +341,66 @@ class _OturumListesiState extends State<OturumListesi> {
       ];
     }
 
+    // Makinenin başlığı altında: ayrı başlık yok, çalışanlar yine en üstte.
+    if (makinede) return [for (final g in sirali) ...ciz(g)];
     return [
       if (calisan.isNotEmpty) _Baslik(tx('Çalışıyor'), canli: true),
       for (final g in calisan) ...ciz(g),
       if (duran.isNotEmpty)
         _Baslik(calisan.isEmpty ? tx('Projeler') : tx('Diğer projeler')),
       for (final g in duran) ...ciz(g),
+    ];
+  }
+
+  /// Birden çok makine varken: makine › proje › sohbet. Makinelerin sırası
+  /// değişmez: öteki makinedeki sohbete dokununca liste yerinden oynamasın.
+  List<Widget> _makineler(List<_Satir> satirlar) {
+    final c = calisma;
+    return [
+      for (final (id, ad) in c.makineListesi)
+        ...() {
+          final etkin = id == c.etkinMakine;
+          final m = c.arkaMakineler[id];
+          final bunun = [
+            for (final s in satirlar)
+              if (s.makine == id) s,
+          ];
+          final bagli =
+              c.geciyor ||
+              (etkin ? c.baglanti : m?.baglanti) == BaglantiDurumu.bagli;
+          final anahtar = 'm-kapali:$id';
+          final acik = !c.ayarlar.acikGruplar.contains(anahtar);
+          return [
+            _MakineBasligi(
+              key: ValueKey(anahtar),
+              ad: ad,
+              yerel: id == 'yerel',
+              bagli: bagli,
+              hata: etkin ? c.profilHatasi : m?.hata,
+              calisiyor: bunun.any((s) => s.calisiyor),
+              acik: acik,
+              onTap: () {
+                final l = c.ayarlar.acikGruplar;
+                if (!l.remove(anahtar)) l.add(anahtar);
+                c.ayarlar.acikGruplar = l;
+                setState(() {});
+              },
+            ),
+            if (acik && bunun.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(31, 0, 8, 6),
+                child: Text(
+                  bagli ? tx('Sohbet yok') : tx('Bağlanılıyor…'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    letterSpacing: 0,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            if (acik) ..._projeler(bunun, makinede: true),
+          ];
+        }(),
     ];
   }
 
@@ -382,6 +438,7 @@ class _OturumListesiState extends State<OturumListesi> {
     return [
       for (final (id, ad) in c.makineListesi)
         if (id != c.etkinMakine &&
+            !c.geciyor &&
             c.arkaMakineler[id]?.baglanti != BaglantiDurumu.bagli)
           Tooltip(
             message: c.arkaMakineler[id]?.hata ?? '',
@@ -440,6 +497,7 @@ class _OturumListesiState extends State<OturumListesi> {
         // Asistan sohbetleri kendi grubunda; projelerle karışmaz.
         final asistan = c.asistanOturumlari;
         final koyu = r.brightness == Brightness.dark;
+        final cokMakine = c.makineListesi.length > 1;
         final bagli = c.baglanti == BaglantiDurumu.bagli;
         return Material(
           color: Zemin.of(context).kenar,
@@ -566,7 +624,7 @@ class _OturumListesiState extends State<OturumListesi> {
                           ),
                         ),
                       ),
-                      if (c.yetenek('ara')) ...[
+                      if (c.yetenek('ara') || c.geciyor) ...[
                         const SizedBox(width: 6),
                         _Karo(
                           simge: Icons.search_rounded,
@@ -649,7 +707,9 @@ class _OturumListesiState extends State<OturumListesi> {
                               ),
                             ),
                             const SizedBox(height: 4),
-                            if (c.ayarlar.projeyeGoreGrupla)
+                            if (c.ayarlar.projeyeGoreGrupla && cokMakine)
+                              ..._makineler(kalan)
+                            else if (c.ayarlar.projeyeGoreGrupla)
                               ..._projeler(kalan)
                             else
                               ..._tarihe(kalan),
@@ -661,7 +721,8 @@ class _OturumListesiState extends State<OturumListesi> {
                                   projede: false,
                                 ),
                             ],
-                            ..._baglanmayanlar(context),
+                            if (!cokMakine || !c.ayarlar.projeyeGoreGrupla)
+                              ..._baglanmayanlar(context),
                           ],
                         ),
                 ),
@@ -1470,6 +1531,89 @@ class _ProjeBasligiState extends State<_ProjeBasligi> {
                   color: r.onSurfaceVariant,
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Makine başlığı: dokununca projeleri açılır, kapanır (kalıcı).
+class _MakineBasligi extends StatelessWidget {
+  const _MakineBasligi({
+    super.key,
+    required this.ad,
+    required this.yerel,
+    required this.bagli,
+    required this.hata,
+    required this.calisiyor,
+    required this.acik,
+    required this.onTap,
+  });
+  final String ad;
+  final bool yerel, bagli, calisiyor, acik;
+  final String? hata;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = Theme.of(context).colorScheme;
+    final renk = bagli ? r.onSurface : r.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 2),
+      child: Tooltip(
+        message: bagli
+            ? tx('{ad}: bağlı', {'ad': ad})
+            : hata ?? tx('{ad}: bağlanılıyor', {'ad': ad}),
+        waitDuration: const Duration(milliseconds: 600),
+        child: Material(
+          color: r.onSurface.withValues(alpha: .06),
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(6, 7, 6, 7),
+              child: Row(
+                children: [
+                  Icon(
+                    !bagli
+                        ? Icons.cloud_off_outlined
+                        : yerel && Platform.isAndroid
+                        ? Icons.smartphone_rounded
+                        : Icons.computer_rounded,
+                    size: 17,
+                    color: renk,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      ad,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        letterSpacing: 0,
+                        fontWeight: FontWeight.w700,
+                        color: renk,
+                      ),
+                    ),
+                  ),
+                  if (calisiyor) ...[
+                    const SizedBox(width: 8),
+                    _Nokta(r.primary),
+                  ],
+                  const SizedBox(width: 6),
+                  Icon(
+                    acik
+                        ? Icons.expand_more_rounded
+                        : Icons.chevron_right_rounded,
+                    size: 18,
+                    color: r.onSurfaceVariant,
+                  ),
+                ],
+              ),
             ),
           ),
         ),

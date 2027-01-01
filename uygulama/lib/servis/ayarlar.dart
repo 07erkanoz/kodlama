@@ -169,6 +169,11 @@ class Ayarlar {
   bool get mica => _p.getBool('mica') ?? true;
   set mica(bool v) => _p.setBool('mica', v);
 
+  /// Micanın rengi (0xRRGGBB); null: duvar kâğıdından.
+  int? get micaRengi => _p.getInt('micaRengi');
+  set micaRengi(int? v) =>
+      v == null ? _p.remove('micaRengi') : _p.setInt('micaRengi', v);
+
   /// Micanın saydamlığı, yüzde (5–100).
   int get saydamlik => (_p.getInt('saydamlik') ?? 60).clamp(5, 100);
   set saydamlik(int v) => _p.setInt('saydamlik', v.clamp(5, 100));

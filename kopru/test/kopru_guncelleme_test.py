@@ -7,6 +7,7 @@ Kullanım: python kopru/test/kopru_guncelleme_test.py
 """
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import os
 import subprocess
@@ -45,7 +46,43 @@ def calistir(mesgul: str) -> tuple[str, Path]:
     return r.stdout + (kayit.read_text() if kayit.exists() else ""), ev
 
 
+async def arada_is_baslarsa():
+    """Güncelleme alındıktan sonra, köprü yeniden başlamadan bir iş başlarsa o iş kesilmez."""
+    yer = G / "arada"
+    yer.mkdir()
+    k.__file__ = str(yer / "atolye_kopru.py")
+
+    class Sahte:
+        is_sayisi, _guncelleniyor, baslayan = 1, True, 0
+
+        def baslatilamaz(self):
+            return self.is_sayisi
+
+        async def temiz_yeniden_baslat(self):
+            self.baslayan += 1
+
+    s = Sahte()
+    kopru = next(v for v in vars(k).values() if isinstance(v, type) and "_guncelleyip_baslat" in vars(v))
+    await kopru._guncelleyip_baslat(s)
+    assert s.baslayan == 0 and not s._guncelleniyor and (yer / ".yeniden_bekliyor").exists()
+    s.is_sayisi = 0
+    await kopru._guncelleyip_baslat(s)
+    assert s.baslayan == 1
+    # işlerin bitmesini bekleyen daha yeni bir dosya, gelen eski sürümle ezilmez; elle eskiye dönmek serbest
+    def kaynak(surum):
+        return f'SURUM = "{surum}"\ndef main(): pass\n'
+    s.oturumlar, dosya = {}, yer / "atolye_kopru.py"
+    for duran, gelen, kalan in (("99.0.0", "98.0.0", "99.0.0"), ("99.0.0", "99.1.0", "99.1.0"), (k.SURUM, "0.1.0", "0.1.0")):
+        s._guncelleniyor = False
+        dosya.write_text(kaynak(duran))
+        kopru.kopru_yaz(s, kaynak(gelen), None)
+        assert dosya.read_text() == kaynak(kalan), (duran, gelen)
+    s._guncelleyip_baslat = lambda: kopru._guncelleyip_baslat(s)
+    await asyncio.sleep(0.8)
+
+
 def main():
+    asyncio.run(arada_is_baslarsa())
     cikti, ev = calistir("evet 2")
     assert "ATOLYE_DURUM=ertelendi" in cikti and "restart" not in cikti, cikti
     assert (ev / "kopru" / ".yeniden_bekliyor").exists()

@@ -9,14 +9,15 @@ import '../servis/duvar_kagidi.dart';
 import 'tema.dart';
 
 /// Mica: pencerenin zemini duvar kâğıdından renk alır. Resim bir kez küçültülüp
-/// bulanıklaştırılır (96×60 piksel); sonra her karede yalnız o küçük resim
-/// büyütülerek çizilir, çalışırken bulanıklık hesaplanmaz. Duvar kâğıdı
+/// bulanıklaştırılır (96×60 piksel, yumuşakça üç katına çıkarılır); sonra her
+/// karede yalnız o küçük resim büyütülerek çizilir, çalışırken bulanıklık
+/// hesaplanmaz. Üstündeki ince doku renk geçişinin basamaklarını gizler. Duvar kâğıdı
 /// bilinmiyorsa (ve Android'de) üç renkli yumuşak bir geçiş çizilir.
 class Mica extends ChangeNotifier {
   Mica._();
   static final ornek = Mica._();
 
-  static const _en = 96, _boy = 60;
+  static const _en = 96, _boy = 60, _kat = 3;
   static const varsayilanKoyu = [
     Color(0xFF2A3A58),
     Color(0xFF1F2A40),
@@ -33,8 +34,48 @@ class Mica extends ChangeNotifier {
   String? _iz;
   Future<void>? _surer;
 
-  ui.Image? resim(bool koyu) => koyu ? _koyu : _acik;
-  List<Color> renkler(bool koyu) => koyu ? _renkKoyu : _renkAcik;
+  /// Bir fiziksel piksele bir noktası düşen doku ([_Boya] döşer).
+  ui.Image? doku;
+  static const _dokuBoyu = 128;
+
+  /// Ekran 256 ton gösterir; üstteki yarı saydam katmanlar geçişi daha da
+  /// seyreltir ve yavaş geçiş şerit şerit görünür. 0–4 ton arası rastgele
+  /// pay şeritlerin kenarını dağıtır, kendisi seçilmez.
+  @visibleForTesting
+  static Uint8List dokuPikselleri() {
+    final z = math.Random(7);
+    final b = Uint8List(_dokuBoyu * _dokuBoyu * 4);
+    for (var i = 0; i < b.length; i += 4) {
+      final n = ((z.nextDouble() + z.nextDouble()) * 2).round();
+      b[i] = b[i + 1] = b[i + 2] = n;
+      b[i + 3] = 255;
+    }
+    return b;
+  }
+
+  /// Kullanıcının seçtiği renk (0xRRGGBB); varsa duvar kâğıdı kullanılmaz.
+  int? _secilen;
+  List<Color> _secKoyu = const [], _secAcik = const [];
+  void renkSec(int? renk) {
+    if (renk == _secilen) return;
+    _secilen = renk;
+    if (renk != null) {
+      _secKoyu = renkten(renk, true);
+      _secAcik = renkten(renk, false);
+    }
+    notifyListeners();
+  }
+
+  ui.Image? resim(bool koyu) => _secilen != null
+      ? null
+      : koyu
+      ? _koyu
+      : _acik;
+  List<Color> renkler(bool koyu) => _secilen != null
+      ? (koyu ? _secKoyu : _secAcik)
+      : koyu
+      ? _renkKoyu
+      : _renkAcik;
 
   /// Duvar kâğıdını okur; değişmediyse hiçbir şey yapmaz. Uygulama öne
   /// gelince yeniden çağrılır: duvar kâğıdı değişmiş olabilir.
@@ -44,6 +85,10 @@ class Mica extends ChangeNotifier {
   Future<void> _yenile() async {
     if (Tema.saydam == 0) return;
     try {
+      if (doku == null) {
+        doku = await _resme(dokuPikselleri(), _dokuBoyu, _dokuBoyu);
+        notifyListeners();
+      }
       final l = await DuvarKagidi.renkler();
       if (l != null) {
         if (_iz == '$l') return;
@@ -59,8 +104,16 @@ class Mica extends ChangeNotifier {
       final iz = '${f.path}|${d.modified.microsecondsSinceEpoch}|${d.size}';
       if (iz == _iz) return;
       final kaynak = await _kucult(await f.readAsBytes());
-      final koyu = await _resme(boya(kaynak, _en, _boy, koyu: true));
-      final acik = await _resme(boya(kaynak, _en, _boy, koyu: false));
+      final koyu = await _resme(
+        boya(kaynak, _en, _boy, koyu: true, kat: _kat),
+        _en * _kat,
+        _boy * _kat,
+      );
+      final acik = await _resme(
+        boya(kaynak, _en, _boy, koyu: false, kat: _kat),
+        _en * _kat,
+        _boy * _kat,
+      );
       _iz = iz;
       // Eskisi o an çizilen karede olabilir: bırakılır, çöp toplayıcı kapatır.
       _koyu = koyu;
@@ -84,16 +137,22 @@ class Mica extends ChangeNotifier {
     return v!.buffer.asUint8List();
   }
 
-  static Future<ui.Image> _resme(Uint8List b) {
+  static Future<ui.Image> _resme(Uint8List b, int en, int boy) {
     final s = Completer<ui.Image>();
-    ui.decodeImageFromPixels(b, _en, _boy, ui.PixelFormat.rgba8888, s.complete);
+    ui.decodeImageFromPixels(b, en, boy, ui.PixelFormat.rgba8888, s.complete);
     return s.future;
   }
 
   /// Resmi bulanıklaştırır; renkleri kalır, parlaklığı temaya göre sabitlenir:
   /// hangi duvar kâğıdı olursa olsun yazı okunur.
   @visibleForTesting
-  static Uint8List boya(Uint8List b, int en, int boy, {required bool koyu}) {
+  static Uint8List boya(
+    Uint8List b,
+    int en,
+    int boy, {
+    required bool koyu,
+    int kat = 1,
+  }) {
     final sigma = en * .065;
     final r = (sigma * 2.6).ceil();
     final cek = [
@@ -121,6 +180,12 @@ class Mica extends ChangeNotifier {
         }
       }
       v = y;
+    }
+    if (kat > 1) {
+      // Ekran kartının büyütmesi kareli iz bırakıyordu: önce kübik eğriyle.
+      v = _buyut(_buyut(v, en, boy, kat, true), en * kat, boy, kat, false);
+      en *= kat;
+      boy *= kat;
     }
     double isik(int i) =>
         v[i * 3] * .299 + v[i * 3 + 1] * .587 + v[i * 3 + 2] * .114;
@@ -164,6 +229,55 @@ class Mica extends ChangeNotifier {
     return son;
   }
 
+  /// Bir yönde [kat] kat büyütür (kübik B-eğrisi).
+  static Float64List _buyut(
+    Float64List v,
+    int en,
+    int boy,
+    int kat,
+    bool yatay,
+  ) {
+    final yEn = yatay ? en * kat : en, yBoy = yatay ? boy : boy * kat;
+    final son = Float64List(yEn * yBoy * 3);
+    final n = yatay ? en : boy;
+    for (var h = 0; h < n * kat; h++) {
+      final k = (h + .5) / kat - .5;
+      final t = k.floor();
+      final f = k - t;
+      final w = [
+        math.pow(1 - f, 3) / 6,
+        (3 * f * f * f - 6 * f * f + 4) / 6,
+        (-3 * f * f * f + 3 * f * f + 3 * f + 1) / 6,
+        f * f * f / 6,
+      ];
+      for (var d = 0; d < (yatay ? boy : en); d++) {
+        final y = (yatay ? d * yEn + h : h * yEn + d) * 3;
+        for (var i = 0; i < 4; i++) {
+          final x = (t - 1 + i).clamp(0, n - 1);
+          final e = (yatay ? d * en + x : x * en + d) * 3;
+          for (var c = 0; c < 3; c++) {
+            son[y + c] += v[e + c] * w[i];
+          }
+        }
+      }
+    }
+    return son;
+  }
+
+  /// Seçilen renkten üç duraklı geçiş: aynı renk, iki yanında hafif kayan
+  /// tonu. Açıklığı temadan gelir; gri seçilirse gri kalır.
+  static List<Color> renkten(int renk, bool koyu) {
+    final h = HSLColor.fromColor(Color(0xFF000000 | renk));
+    final doygun = math.min(h.saturation * (koyu ? .55 : .8), koyu ? .48 : .7);
+    return [
+      for (final (kayma, aciklik)
+          in koyu
+              ? const [(14.0, .27), (0.0, .19), (-14.0, .24)]
+              : const [(14.0, .87), (0.0, .91), (-14.0, .89)])
+        HSLColor.fromAHSL(1, (h.hue + kayma) % 360, doygun, aciklik).toColor(),
+    ];
+  }
+
   /// Android'in renklerinden üç duraklı geçiş: tonu duvar kâğıdından,
   /// açıklığı temadan gelir.
   @visibleForTesting
@@ -204,6 +318,7 @@ class MicaZemin extends StatelessWidget {
         t.colorScheme.surface,
         Tema.saydam > 0,
         ust,
+        MediaQuery.devicePixelRatioOf(context),
       ),
       child: child,
     );
@@ -211,10 +326,11 @@ class MicaZemin extends StatelessWidget {
 }
 
 class _Boya extends CustomPainter {
-  _Boya(this.koyu, this.duz, this.mica, this.ust) : super(repaint: Mica.ornek);
+  _Boya(this.koyu, this.duz, this.mica, this.ust, this.oran)
+    : super(repaint: Mica.ornek);
   final bool koyu, mica;
   final Color duz;
-  final double ust;
+  final double ust, oran;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -223,6 +339,24 @@ class _Boya extends CustomPainter {
       canvas.drawRect(alan, Paint()..color = duz);
       return;
     }
+    _zemin(canvas, size, alan);
+    if (Mica.ornek.doku case final d?) {
+      canvas.drawRect(
+        alan,
+        Paint()
+          ..blendMode = BlendMode.plus
+          ..shader = ImageShader(
+            d,
+            TileMode.repeated,
+            TileMode.repeated,
+            Matrix4.diagonal3Values(1 / oran, 1 / oran, 1).storage,
+            filterQuality: FilterQuality.none,
+          ),
+      );
+    }
+  }
+
+  void _zemin(Canvas canvas, Size size, Rect alan) {
     final pencere = Rect.fromLTRB(0, -ust, size.width, size.height);
     final resim = Mica.ornek.resim(koyu);
     if (resim == null) {
@@ -254,7 +388,11 @@ class _Boya extends CustomPainter {
 
   @override
   bool shouldRepaint(_Boya o) =>
-      o.koyu != koyu || o.mica != mica || o.duz != duz || o.ust != ust;
+      o.koyu != koyu ||
+      o.mica != mica ||
+      o.duz != duz ||
+      o.ust != ust ||
+      o.oran != oran;
 }
 
 /// Sayfa geçişi platformun kendi geçişi; yalnız gelen sayfa kendi zeminiyle gelir.

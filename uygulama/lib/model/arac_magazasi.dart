@@ -638,9 +638,13 @@ class AracIsi {
       yol = m['yol'] as String?,
       adim = (m['adim'] as num?)?.toInt() ?? 0,
       toplam = (m['toplam'] as num?)?.toInt() ?? 0,
-      hata = m['hata'] as String?;
+      hata = m['hata'] as String?,
+      olmayan = [...?(m['olmayan'] as List?)?.cast<String>()];
   final String ad;
   final String? kimlik;
+
+  /// Seçilmişti ama eklenemedi.
+  final List<String> olmayan;
 
   /// Mağazadaki araç (değilse kullanıcının kendi eklediği).
   final bool hazir;
@@ -908,6 +912,8 @@ class AracMagazasi extends ChangeNotifier {
       'kimlik': _kimlik,
       'hata': hata,
       'yerel': hata != null,
+      // Köprüye ulaşılamadı: "Yeniden dene" düğmesi kalsın.
+      'olmayan': hata == null ? null : ajanlar,
     });
     // Bu adla süren iş varsa ekranda kalır: köprü yenisini reddedebilir.
     final yerel = isler[ad]?.suruyor ?? false ? null : is_('ekleniyor');

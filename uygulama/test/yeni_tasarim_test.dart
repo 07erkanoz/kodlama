@@ -10,6 +10,7 @@ import 'package:atolye/dil/dil.dart';
 import 'package:atolye/ekran/ana_ekran.dart';
 import 'package:atolye/ekran/araclar_ekrani.dart';
 import 'package:atolye/ekran/dosyalar.dart';
+import 'package:atolye/ekran/ayar_gorunum.dart';
 import 'package:atolye/ekran/ayarlar_ekrani.dart';
 import 'package:atolye/ekran/oturum_listesi.dart';
 import 'package:atolye/model/calisma.dart';
@@ -597,13 +598,17 @@ void main() {
       _uygulama(c, Scaffold(body: OturumListesi(calisma: c)), koyu: true),
     );
     await _bekle(t);
-    double y(String s) => t.getTopLeft(find.text(s)).dy;
-    // Sabitlenenler en üstte, çalışan iki proje sonra, ötekiler altta.
+    // Üstteki makine seçicide de "Bu cihaz" yazar.
+    double y(String s) => t.getTopLeft(find.text(s).last).dy;
+    // Sabitlenenler en üstte; sonra her makine kendi başlığında, makinenin
+    // içinde çalışan proje üstte. Makinelerin projeleri karışmaz.
     expect(y('Yayın kontrol listesi') < y('Logo fikirleri'), isTrue);
-    expect(y('Logo fikirleri') < y('Çalışıyor'), isTrue);
-    expect(y('site') < y('market'), isTrue); // daha yeni çalışan önce
-    expect(y('market') < y('Diğer projeler'), isTrue);
-    expect(y('Diğer projeler') < y('oyun'), isTrue);
+    expect(y('Logo fikirleri') < y('Bu cihaz'), isTrue);
+    expect(y('Bu cihaz') < y('market'), isTrue);
+    expect(y('market') < y('oyun'), isTrue);
+    expect(y('oyun') < y('ofis'), isTrue);
+    expect(y('ofis') < y('site'), isTrue);
+    expect(y('site') < y('notlar'), isTrue);
     // Çalışan sohbet, daha yeni ama duran sohbetin üstünde.
     expect(y('Ödeme ekranını sadeleştir') < y('Sepet testleri'), isTrue);
     // Duran proje kapalı gelir.
@@ -716,6 +721,54 @@ void main() {
     );
     expect(t.takeException(), isNull);
     await _bitir(t, c);
+  });
+
+  testWidgets('mica rengi: hazır renk, kendi rengin, yeniden duvar kâğıdı', (
+    t,
+  ) async {
+    boyut(t, const Size(360, 900));
+    final c = await _kur(sohbet: false);
+    await t.pumpWidget(
+      _uygulama(
+        c,
+        Scaffold(
+          body: SingleChildScrollView(child: GorunumAyarlari(calisma: c)),
+        ),
+        koyu: true,
+      ),
+    );
+    await _bekle(t);
+    Finder d(String ad) => find.byTooltip(ad);
+    expect(find.text('Duvar kâğıdından'), findsOneWidget);
+    await t.tap(d('Turkuaz'));
+    await t.pump();
+    expect(c.ayarlar.micaRengi, 0x14B8A6);
+    expect(find.text('Turkuaz'), findsOneWidget);
+    await t.tap(d('Kendi rengin'));
+    await t.pump();
+    final once = c.ayarlar.micaRengi;
+    await t.tapAt(t.getCenter(find.byType(Slider).first));
+    await t.pump();
+    expect(c.ayarlar.micaRengi, isNot(once));
+    expect(find.text('Kendi rengin'), findsOneWidget);
+    await t.tap(d('Duvar kâğıdından'));
+    await t.pump();
+    expect(c.ayarlar.micaRengi, isNull);
+    expect(t.takeException(), isNull);
+    await _bitir(t, c);
+  });
+
+  test('mica: seçilen her renkte yazı okunur, gri gri kalır', () {
+    for (final renk in [0x22C55E, 0xEAB308, 0x3B82F6, 0xEF4444, 0xFFFFFF, 0]) {
+      for (final x in Mica.renkten(renk, true)) {
+        expect(1.05 / (x.computeLuminance() + .05), greaterThan(4.5));
+      }
+      for (final x in Mica.renkten(renk, false)) {
+        expect((x.computeLuminance() + .05) / .05, greaterThan(10));
+      }
+    }
+    final g = Mica.renkten(0x8A8A8A, true).first;
+    expect(g.r, closeTo(g.b, .001));
   });
 
   test('mica: her duvar kâğıdında zemin temaya uygun parlaklıkta', () {

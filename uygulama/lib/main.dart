@@ -124,6 +124,7 @@ class _AtolyeUygulamasiState extends State<AtolyeUygulamasi>
         final acildi = Tema.saydam == 0 && saydam > 0;
         Tema.saydam = saydam;
         Tema.ustPay = ozelPencereCubugu ? PencereCubugu.yukseklik : 0;
+        Mica.ornek.renkSec(widget.calisma.ayarlar.micaRengi);
         if (acildi) unawaited(Mica.ornek.yenile());
         return _uygulama();
       },

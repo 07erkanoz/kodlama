@@ -242,7 +242,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.78.0';
+  static const gerekenKopruSurumu = '0.78.1';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -1139,13 +1139,14 @@ class Calisma extends ChangeNotifier {
     );
   }
 
+  /// Köprünün bilgileri bırakılır; sohbet listesi ve sınırlar kalır, bağlanınca
+  /// yenilenir (kenar çubuğu boşalıp yeniden dolmasın). Makine değişince
+  /// [profilSec] yeni makineninkileri koyar.
   void _durumuSifirla() {
-    oturumlar = [];
     ajanlar = [];
     _sunucuAjanlari.clear();
     projeler = [];
     sunucular = [];
-    kotalar = {};
     kopruSurumu = null;
     kopruMakineAdi = null;
     kopruWindows = false;
@@ -1157,6 +1158,14 @@ class Calisma extends ChangeNotifier {
     sunucuYol.clear();
   }
 
+  DateTime? _gecis;
+
+  /// Az önce başka makineye geçildi, bağlantılar kuruluyor: kenar çubuğu o
+  /// arada "bağlı değil" görünümüne girip çıkmasın.
+  bool get geciyor =>
+      _gecis != null &&
+      DateTime.now().difference(_gecis!) < const Duration(seconds: 8);
+
   /// Başka bir köprüye geç (null: bu cihaz).
   Future<void> profilSec(String? id) async {
     if (_ana case final a?) return a.profilSec(id);
@@ -1165,8 +1174,27 @@ class Calisma extends ChangeNotifier {
       if (baglanti == BaglantiDurumu.kapali) await baslat();
       return;
     }
+    // İki makinenin sohbetleri de ekranda kalsın: geçilen makineninkiler arka
+    // plandaki bağlantısından, bırakılanınkiler bu bağlantıdan devralınır.
+    final eskiId = etkinMakine;
+    final eski = (oturumlar, kotalar, kopruYetenekleri);
     ayarlar.etkinProfil = id;
     _geriAc = null;
+    acilan = null; // makine elle değişti: bekleyen sohbet açılmaz
+    _gecis = DateTime.now();
+    final yeni = arkaMakineler.remove(etkinMakine);
+    unawaited(_arkaAbone.remove(etkinMakine)?.cancel());
+    oturumlar = [...?yeni?.oturumlar];
+    kotalar = {...?yeni?.kotalar};
+    yeni?.dispose();
+    for (final m in makineListesi) {
+      if (m.$1 == eskiId && !arkaMakineler.containsKey(eskiId)) {
+        _makineEkle(eskiId, m.$2)
+          ..oturumlar = [...eski.$1]
+          ..kotalar = eski.$2
+          ..yetenekler = eski.$3;
+      }
+    }
     _durumuSifirla();
     notifyListeners();
     await yenidenKur();
@@ -1558,6 +1586,46 @@ class Calisma extends ChangeNotifier {
     }());
   }
 
+  /// Arka plandaki makinenin köprüsü de güncel tutulur: yoksa yalnız o makineye
+  /// geçilince güncellenir, düzeltmeler ona ulaşmaz. Bu cihazınki ayrı
+  /// ([_yerelKopruyuDenetle]). Çalışan iş varsa bitmesi beklenir.
+  Future<void> _arkaKopruyuGuncelle(Makine m) async {
+    final s = m.surum, i = m.istemci;
+    if (m.id == 'yerel' ||
+        s == null ||
+        i == null ||
+        !surumEski(s) ||
+        m.baglanti != BaglantiDurumu.bagli ||
+        m.calisiyor ||
+        !m.yetenekler.contains('kopru_guncelle')) {
+      return;
+    }
+    final deneme = '${m.id}:$s';
+    if (!_otomatikGuncellenen.add(deneme)) return;
+    try {
+      final kopru = await rootBundle.loadString(
+        'assets/kurulum/atolye_kopru.py',
+      );
+      final rehber = await rootBundle.loadString(
+        'assets/kurulum/termux_rehberi.md',
+      );
+      // Dosyalar okunurken kopup yeniden bağlandıysa yeniden bakılsın.
+      if (!identical(m.istemci, i) || m.surum != s || m.calisiyor) {
+        _otomatikGuncellenen.remove(deneme);
+        return;
+      }
+      await i.iste('kopru_guncelle', {'kopru': kopru, 'rehber': rehber});
+    } catch (_) {
+      // O sırada bir iş başladı ya da hat koptu: sonra yeniden denenir.
+      Timer(const Duration(minutes: 2), () {
+        _otomatikGuncellenen.remove(deneme);
+        if (!_bitti && identical(arkaMakineler[m.id], m)) {
+          unawaited(_arkaKopruyuGuncelle(m));
+        }
+      });
+    }
+  }
+
   /// Kimliği bilinen oturumu aç (bildirime dokununca); listede yoksa önce tazele.
   Future<void> oturumuAc(String id) async {
     var ozet = oturumlar.where((o) => o['id'] == id).firstOrNull;
@@ -1574,6 +1642,7 @@ class Calisma extends ChangeNotifier {
   }
 
   Future<void> sec(Map<String, dynamic> ozet) async {
+    acilan = null;
     if (secili?.id == ozet['id']) {
       // Aynı oturum: geçmiş yüklenememişse yeniden dene.
       if (secili!.yuklemeHatasi != null) await secili!.gecmisiYukle();
@@ -2159,6 +2228,7 @@ class Calisma extends ChangeNotifier {
     if (cwd != null || sunucu != null) {
       istenenProje = (cwd: cwd, sunucu: sunucu, uzakKlasor: uzakKlasor);
     }
+    acilan = null;
     secili?.arkayaGec();
     secili = null;
     onizlenen = null;
@@ -2276,6 +2346,12 @@ class Calisma extends ChangeNotifier {
   }
 
   /// [kaydet] false: kaydırma çubuğu sürüklenirken yalnız ekranda görünür.
+  /// Zeminin rengi (0xRRGGBB); null: duvar kâğıdından.
+  void micaRengiDegistir(int? renk) {
+    ayarlar.micaRengi = renk;
+    notifyListeners();
+  }
+
   void saydamlikDegistir(int yuzde, {bool kaydet = true}) {
     _saydamlik = kaydet ? null : yuzde;
     if (kaydet) ayarlar.saydamlik = yuzde;
@@ -2592,6 +2668,7 @@ class Calisma extends ChangeNotifier {
   @override
   void dispose() {
     _bitti = true;
+    acilan = null;
     if (_ana == null) {
       komsuluk?.kapat();
       aktarimlar.dispose();
@@ -2686,34 +2763,40 @@ class Calisma extends ChangeNotifier {
       }
     }
     for (final e in istenen.entries) {
-      if (arkaMakineler.containsKey(e.key)) continue;
-      final p = ayarlar.kopruProfilleri
-          .where((x) => x['id'] == e.key)
-          .firstOrNull;
-      final m = Makine(
-        id: e.key,
-        ad: e.value,
-        tunel: p == null
-            ? () async =>
-                  (host: '127.0.0.1', port: ayarlar.port, token: ayarlar.token)
-            // Anahtar değişmiş olabilir: her seferinde kayıtlı profilden.
-            : () => makineYolu(e.key),
-        durumGeldi: (d) {
-          _adiIsle(e.key, d);
-          notifyListeners();
-        },
-        baglaninca: p == null ? null : (i, y) => cihaziKaydet(e.key, i, y),
-      );
-      arkaMakineler[e.key] = m;
-      m.addListener(notifyListeners);
-      _arkaAbone[e.key] = m.olaylar.listen(
-        (ev) => ev['ev'] == 'komsu_tasi' && m.istemci != null
-            ? unawaited(komsuluk?.tasi(m.istemci!, ev))
-            : _arkaAkisi.add({...ev, 'makine': m.id}),
-      );
-      unawaited(m.baslat());
+      final m = arkaMakineler[e.key] ?? _makineEkle(e.key, e.value);
+      if (!m.basladi) unawaited(m.baslat());
     }
     notifyListeners();
+  }
+
+  /// Arka plan bağlantısını kaydeder; bağlanmayı [makineleriKur] başlatır.
+  Makine _makineEkle(String id, String ad) {
+    final p = ayarlar.kopruProfilleri.where((x) => x['id'] == id).firstOrNull;
+    final m = Makine(
+      id: id,
+      ad: ad,
+      tunel: p == null
+          ? () async =>
+                (host: '127.0.0.1', port: ayarlar.port, token: ayarlar.token)
+          // Anahtar değişmiş olabilir: her seferinde kayıtlı profilden.
+          : () => makineYolu(id),
+      durumGeldi: (d) {
+        _adiIsle(id, d);
+        notifyListeners();
+      },
+      baglaninca: p == null ? null : (i, y) => cihaziKaydet(id, i, y),
+    );
+    arkaMakineler[id] = m;
+    m.addListener(() {
+      notifyListeners();
+      unawaited(_arkaKopruyuGuncelle(m)); // yeni bağlandı ya da işi bitti
+    });
+    _arkaAbone[id] = m.olaylar.listen(
+      (ev) => ev['ev'] == 'komsu_tasi' && m.istemci != null
+          ? unawaited(komsuluk?.tasi(m.istemci!, ev))
+          : _arkaAkisi.add({...ev, 'makine': m.id}),
+    );
+    return m;
   }
 
   /// Makineler arası ajan mesajları; ayar için açılan ikinci çalışmada yoktur.
@@ -2754,28 +2837,63 @@ class Calisma extends ChangeNotifier {
     final mid = oturumunMakinesi(oturum);
     final hedef = mid == null || mid == etkinMakine
         ? istemci
-        : arkaMakineler[mid]?.istemci ?? istemci;
+        : _makineKoprusu(mid);
     await hedef.iste('onay', {'oturum': oturum, 'rid': rid, 'karar': karar});
   }
 
-  KopruIstemci _isKoprusu(String makine) => makine == etkinMakine
-      ? istemci
-      : arkaMakineler[makine]?.istemci ?? istemci;
-
   /// Sohbeti açmadan ona yazar (iş panosu).
-  Future<void> iseYaz(String makine, String oturum, String metin) => _isKoprusu(
-    makine,
-  ).mesajGonder({'oturum': oturum, 'metin': metin, 'ekler': const <String>[]});
+  Future<void> iseYaz(String makine, String oturum, String metin) =>
+      _makineKoprusu(makine).mesajGonder({
+        'oturum': oturum,
+        'metin': metin,
+        'ekler': const <String>[],
+      });
 
   Future<void> isiDurdur(String makine, String oturum) =>
-      _isKoprusu(makine).iste('durdur', {'oturum': oturum});
+      _makineKoprusu(makine).iste('durdur', {'oturum': oturum});
+
+  /// Makinesine bağlanılması beklenen sohbet; listede seçili görünür.
+  String? acilan;
+
+  int _acma = 0;
 
   /// Başka bir makinedeki sohbeti açar: o makine etkin olur.
   Future<void> makinedeAc(String makine, Map<String, dynamic> ozet) async {
-    if (makine != etkinMakine) {
-      await profilSec(makine == 'yerel' ? null : makine);
-      for (var i = 0; i < 40 && baglanti != BaglantiDurumu.bagli; i++) {
+    if (makine != etkinMakine || acilan != null) {
+      final id = acilan = ozet['id'] as String;
+      // Aynı sohbete yeniden dokunulduysa eski bekleyiş de bırakılır.
+      final no = ++_acma;
+      bool sende() => acilan == id && no == _acma;
+      if (makine != etkinMakine) {
+        final gecis = profilSec(makine == 'yerel' ? null : makine);
+        acilan = id; // profilSec elle geçişte bekleyeni bırakır
+        notifyListeners();
+        try {
+          await gecis;
+        } catch (_) {
+          if (sende()) {
+            acilan = null;
+            notifyListeners();
+          }
+          rethrow;
+        }
+      } else {
+        notifyListeners();
+      }
+      for (
+        var i = 0;
+        i < 40 && sende() && baglanti != BaglantiDurumu.bagli;
+        i++
+      ) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+      // Beklerken başka bir sohbete ya da makineye geçildi.
+      if (!sende() || makine != etkinMakine) {
+        if (sende()) {
+          acilan = null;
+          notifyListeners();
+        }
+        return;
       }
     }
     await sec(ozet);

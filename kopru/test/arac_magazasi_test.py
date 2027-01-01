@@ -482,14 +482,15 @@ async def butun_ajanlar():
         await t.m.ekle({"ad": "kismi", "komut": ["npx", "k"]})
         o = await t.bekle("hazir", "hata")
         assert o["durum"] == "hata" and "OpenCode" in o["hata"] and "Eklendi" in o["hata"], o
+        assert o["olmayan"] == ["opencode"], o
         a, = (await t.m.liste())["araclar"]
         assert [x for x, v in a["ajanlar"].items() if not v.get("miras")] == [x for x in hepsi if x != "opencode"], a
         await t.m.sil("kismi")
         t.olaylar.clear()
         await t.m.ekle({"ad": "tekli", "komut": ["npx", "k"], "ajanlar": ["opencode"]})
         o = await t.bekle("hazir", "hata")
-        assert o["durum"] == "hata" and "Eklendi" not in o["hata"], o
-        assert (await t.m.liste())["araclar"] == []
+        assert o["durum"] == "hata" and "Eklendi" not in o["hata"] and o["olmayan"] == ["opencode"], o
+        assert (await t.m.liste())["araclar"] == [] and not t.m.ekleniyor()
         kip.unlink()
         t.m.isler.clear()
         # "Şuna da ekle": ortam değişkeni ve başlık köprüde taşınır, değerleri uygulamaya gitmez

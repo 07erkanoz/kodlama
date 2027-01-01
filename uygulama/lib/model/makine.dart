@@ -43,6 +43,9 @@ class Makine extends ChangeNotifier {
   Map<String, List<dynamic>> kotalar = {};
   Set<String> yetenekler = const {};
 
+  /// Köprüsünün bu bağlantıda okunan sürümü; kopukken null.
+  String? surum;
+
   /// Oturum → bekleyen onaylar (sırayla).
   final onaylar = <String, List<Map<String, dynamic>>>{};
 
@@ -54,7 +57,11 @@ class Makine extends ChangeNotifier {
   bool get calisiyor => oturumlar.any((o) => o['durum'] == 'calisiyor');
   int get onaySayisi => onaylar.values.fold(0, (t, l) => t + l.length);
 
+  /// Bağlanmaya başlandı mı; başlanmadıysa listesi önceki bağlantıdandır.
+  bool basladi = false;
+
   Future<void> baslat() async {
+    basladi = true;
     _kapandi = false;
     try {
       final h = await tunel();
@@ -103,6 +110,8 @@ class Makine extends ChangeNotifier {
   }
 
   void _durumDegisti() {
+    // Kopukken köprü güncellenmiş olabilir: eskisine bakıp geri döndürülmesin.
+    surum = null;
     if (baglanti == BaglantiDurumu.bagli) {
       onaylar.clear();
       for (final o in istemci?.acikOnaylar ?? const <Map<String, dynamic>>[]) {
@@ -119,16 +128,19 @@ class Makine extends ChangeNotifier {
     if (i == null || i.durum.value != BaglantiDurumu.bagli) return;
     try {
       final o = await i.iste('oturumlar');
+      if (_kapandi || !identical(i, istemci)) return;
       oturumlar = ((o['oturumlar'] as List?) ?? const [])
           .cast<Map>()
           .map((m) => m.cast<String, dynamic>())
           .toList();
       final d = await i.iste('durum');
+      if (_kapandi || !identical(i, istemci)) return;
       kotalar = ((d['kotalar'] as Map?) ?? const {}).map(
         (k, v) => MapEntry(k as String, v as List),
       );
       hata = null;
       yetenekler = {...((d['yetenekler'] as List?) ?? const []).cast<String>()};
+      surum = d['surum'] as String?;
       durumGeldi?.call(d);
       unawaited(baglaninca?.call(i, yetenekler));
     } catch (e) {
@@ -182,6 +194,12 @@ class Makine extends ChangeNotifier {
     final o = oturumlar.where((x) => x['id'] == oturum).firstOrNull;
     final b = (o?['baslik'] as String?)?.trim();
     return b == null || b.isEmpty ? tx('Oturum') : b;
+  }
+
+  /// Bırakılan makinenin geciken yanıtları kimseye haber vermez.
+  @override
+  void notifyListeners() {
+    if (!_kapandi) super.notifyListeners();
   }
 
   @override

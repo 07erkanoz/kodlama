@@ -76,7 +76,7 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.78.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.78.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
 YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "proje_guveni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "izleme", "araclar", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu", "dosyalar", "kota_surdur", "dis_ajan", "ajan_araclari", "kendi_model", "sikistir_api", "cihaz_adi", "sohbet_duzeni", "gorev_ajani", "oyun_araclari"]
@@ -7072,7 +7072,7 @@ class AracMagazasi:
         return [a for a in ARAC_AJANLARI if (giris_var(a) if a in KOPRU_AJANLARI else shutil.which(a))]
 
     def _ozet(self, d: dict) -> dict:
-        return {k: d[k] for k in ("ad", "kimlik", "hazir", "imza", "durum", "ajan", "url", "kapi", "yol", "adim", "toplam", "hata")}
+        return {k: d[k] for k in ("ad", "kimlik", "hazir", "imza", "durum", "ajan", "url", "kapi", "yol", "adim", "toplam", "hata", "olmayan")}
 
     def _bildir(self, d: dict, durum: str, **ek):
         d.update(durum=durum, **ek)
@@ -7157,7 +7157,7 @@ class AracMagazasi:
         # hazir: mağazadaki araç mı, kullanıcının aynı adı verdiği kendi aracı mı (uygulama bildirir)
         d = {"ad": ad, "kimlik": m.get("kimlik"), "hazir": bool(m.get("hazir")),
              "imza": arac_imzasi(m.get("url"), komut), "durum": "ekleniyor", "ajan": None, "url": None, "kapi": None,
-             "yol": None, "adim": 0, "toplam": 0, "hata": None, "tty": None, "yeni": [], "donen": None}
+             "yol": None, "adim": 0, "toplam": 0, "hata": None, "olmayan": [], "tty": None, "yeni": [], "donen": None}
         eski = self.isler.get(ad)
         if eski and not eski["gorev"].done() and eski["imza"] != d["imza"]:
             raise RuntimeError(_t("Bu adla başka bir araç ekleniyor; önce onu bitir."))
@@ -7169,6 +7169,10 @@ class AracMagazasi:
         d["gorev"] = g = asyncio.create_task(self._sirayla(ad, self._ekle, d, ajanlar, m))
         self._gorevler.add(g)
         g.add_done_callback(self._gorevler.discard)
+
+    def ekleniyor(self) -> bool:
+        """Süren bir ekleme, giriş ya da geri alma var mı: köprü yeniden başlarsa yarıda kalırdı."""
+        return bool(self._gorevler)
 
     async def _sirayla(self, ad: str, is_, *a):
         async with self._sira.setdefault(ad, asyncio.Lock()):
@@ -7280,7 +7284,7 @@ class AracMagazasi:
                     raise RuntimeError("\n".join(olmayan.values()))
                 d["yeni"] = []
             if olmayan:
-                self._bildir(d, "hata", url=None, kapi=None, yol=None, hata=_t(
+                self._bildir(d, "hata", url=None, kapi=None, yol=None, olmayan=list(olmayan), hata=_t(
                     "Eklendi; şuna eklenemedi: {ajan}. {neden}", ajan=", ".join(map(ajanin_adi, olmayan)),
                     neden=kisa(next(iter(olmayan.values())), 250)))
             elif "hata" in durumlar.values():
@@ -7293,7 +7297,8 @@ class AracMagazasi:
             raise
         except Exception as e:
             await self._geri_al(d, kalan)
-            self._bildir(d, "hata", hata=kisa(str(e), 400), url=None, kapi=None, yol=None)
+            self._bildir(d, "hata", hata=kisa(str(e), 400), url=None, kapi=None, yol=None,
+                         olmayan=list(dict.fromkeys([*olmayan, *ajanlar])))
 
     @staticmethod
     async def _yerine_koy(ajan: str, ad: str, yeni: dict, eski: dict):
@@ -24927,6 +24932,10 @@ class Kopru:
         """Çalışan ajan sayısı (yan oturumlar, kuyruk ve Yankı'nın işçileri dahil)."""
         return sum(1 for o in self.oturumlar.values() if o.durum == "calisiyor")
 
+    def baslatilamaz(self) -> int:
+        """Köprü şimdi yeniden başlarsa yarıda kalacak iş sayısı: çalışan ajanlar ve mağazada süren ekleme."""
+        return self.mesgul() + self.magaza.ekleniyor()
+
     async def claude_desktop_bekcisi(self):
         """Claude Desktop çökerse (kullanıcı kapatmadıysa) yeniden açar ve haber verir; saatte en çok 3 kez."""
         if TERMUX or WINDOWS or not sys.platform.startswith("linux"):
@@ -24976,7 +24985,7 @@ class Kopru:
         bekleyen = Path(__file__).resolve().with_name(".yeniden_bekliyor")
         while True:
             await asyncio.sleep(15)
-            if bekleyen.exists() and not self.mesgul() and not getattr(self, "_guncelleniyor", False):
+            if bekleyen.exists() and not self.baslatilamaz() and not getattr(self, "_guncelleniyor", False):
                 with contextlib.suppress(OSError):
                     bekleyen.unlink()
                 print("güncelleme: işler bitti, köprü yeniden başlıyor", file=sys.stderr, flush=True)
@@ -24992,6 +25001,12 @@ class Kopru:
         if getattr(self, "_guncelleniyor", False):
             raise ValueError(_t("Köprü zaten güncelleniyor; birkaç saniye içinde yeniden bağlanır."))
         yol = Path(__file__).resolve()
+        # İşlerin bitmesini bekleyen daha yeni bir köprü yerindeyse üstüne eskisi yazılmaz: o başlatılır.
+        def surumu(metin: str):
+            return surum_sayilari((re.search(r'^SURUM = "([^"]+)"', metin, re.M) or ["", ""])[1]) or ()
+        duran = surumu(yol.read_text(encoding="utf-8", errors="replace"))
+        if duran > max(surumu(kopru), surum_sayilari(SURUM) or ()):
+            kopru, rehber = yol.read_text(encoding="utf-8"), None
         # Her yazıma ayrı ara dosya: aynı anda gelen iki güncelleme (ya da SSH'li kurulum) yarım dosya bırakmasın.
         fd, ad = tempfile.mkstemp(dir=yol.parent, prefix=".atolye_kopru.", suffix=".tmp")
         try:
@@ -25012,7 +25027,14 @@ class Kopru:
             r = yol.with_name("termux_rehberi.md")
             r.write_text(rehber, encoding="utf-8")
         # yanıt gittikten sonra aynı komut satırıyla yeniden başla
-        asyncio.get_running_loop().call_later(0.6, lambda: asyncio.ensure_future(self.temiz_yeniden_baslat()))
+        asyncio.get_running_loop().call_later(0.6, lambda: asyncio.ensure_future(self._guncelleyip_baslat()))
+
+    async def _guncelleyip_baslat(self):
+        if self.baslatilamaz():  # bu arada bir iş başladı: kesilmez, bitince [ertelenen_yeniden_baslama] başlatır
+            Path(__file__).resolve().with_name(".yeniden_bekliyor").touch()
+            self._guncelleniyor = False
+            return
+        await self.temiz_yeniden_baslat()
 
     def _dis_secimi_yaz(self, x: dict, m: dict):
         """Kullanıcının bağlı uygulama için seçtiği makine, ajan, model ve düşünme düzeyi."""
@@ -28652,6 +28674,8 @@ class Kopru:
                              *(sessiz(x.kapat()) for x in (LIFEOS_CANLI, LIFEOS_EKRAN, EKRAN, SES_ARACLARI, TARAYICI)))  # şeritler de gider
 
     async def temiz_yeniden_baslat(self):
+        with contextlib.suppress(OSError):  # bekleyen sürüm de bu başlangıçla gelir: ikinci kez başlamasın
+            Path(__file__).resolve().with_name(".yeniden_bekliyor").unlink()
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self.hepsini_kapat(), 8)
         kendini_yeniden_baslat()
@@ -29238,7 +29262,7 @@ class Kopru:
             return Response(200, "OK", basliklar, self.komsu.kimlik.encode())
         if u.path == "/mesgul":  # güncelleme betiği: köprü şimdi yeniden başlayabilir mi
             basliklar["Content-Type"] = "text/plain"
-            n = self.mesgul()
+            n = self.baslatilamaz()
             return Response(200, "OK", basliklar, (f"evet {n}" if n else "hayir").encode())
         if u.path == "/selam":  # Atölye'nin Android izin ekranı: köprü önce kendini kanıtlar
             s = self._selam(q.get("iz", [""])[0], n := q.get("n", [""])[0])
