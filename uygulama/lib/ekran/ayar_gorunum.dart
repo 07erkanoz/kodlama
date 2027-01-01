@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../arayuz/ayar_parcalari.dart';
+import '../arayuz/mica.dart';
 import '../arayuz/pencere.dart';
 import '../arayuz/sahne/sahne.dart';
 import '../arayuz/sahne/sahne_secimi.dart';
@@ -173,11 +174,46 @@ class _MicaRengiState extends State<_MicaRengi> {
     (0x8A8A8A, 'Gri'),
   ];
 
-  late bool _kendi =
-      widget.secili != null && !_hazir.any((h) => h.$1 == widget.secili);
+  /// Karanlık temada zemini koyultanlar.
+  static const _koyular = [
+    (0x000000, 'Siyah'),
+    (0x24272D, 'Antrasit'),
+    (0x14284F, 'Lacivert'),
+    (0x0B3B3A, 'Petrol'),
+    (0x12402A, 'Koyu yeşil'),
+    (0x4A1524, 'Bordo'),
+    (0x2E1A4F, 'Koyu mor'),
+  ];
 
-  static int _tondan(double ton) =>
-      HSLColor.fromAHSL(1, ton % 360, .8, .55).toColor().toARGB32() & 0xFFFFFF;
+  late bool _kendi =
+      widget.secili != null &&
+      ![..._hazir, ..._koyular].any((h) => h.$1 == widget.secili);
+
+  // Çok koyu renkten ton tam okunamaz: kaydırırken buradaki değerler geçerli.
+  double _ton = 240, _koyuluk = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _oku();
+  }
+
+  void _oku() {
+    final s = widget.secili;
+    if (s == null) return;
+    final h = HSLColor.fromColor(Color(0xFF000000 | s));
+    if (h.saturation > 0) _ton = h.hue;
+    _koyuluk = ((.55 - h.lightness) / .49).clamp(0, 1);
+  }
+
+  static int _rengi(double ton, double koyuluk) =>
+      HSLColor.fromAHSL(
+        1,
+        ton % 360,
+        .8,
+        .55 - .49 * koyuluk,
+      ).toColor().toARGB32() &
+      0xFFFFFF;
 
   String _ad(String s) => switch (s) {
     'Çivit' => tx('Çivit'),
@@ -189,6 +225,13 @@ class _MicaRengiState extends State<_MicaRengi> {
     'Kırmızı' => tx('Kırmızı'),
     'Pembe' => tx('Pembe'),
     'Mor' => tx('Mor'),
+    'Siyah' => tx('Siyah'),
+    'Antrasit' => tx('Antrasit'),
+    'Lacivert' => tx('Lacivert'),
+    'Petrol' => tx('Petrol'),
+    'Koyu yeşil' => tx('Koyu yeşil'),
+    'Bordo' => tx('Bordo'),
+    'Koyu mor' => tx('Koyu mor'),
     _ => tx('Gri'),
   };
 
@@ -197,6 +240,7 @@ class _MicaRengiState extends State<_MicaRengi> {
     required bool secili,
     required VoidCallback dokun,
     Color? renk,
+    Color? kenar,
     Gradient? gecis,
     IconData? simge,
   }) {
@@ -226,7 +270,7 @@ class _MicaRengiState extends State<_MicaRengi> {
                 shape: BoxShape.circle,
                 color: renk,
                 gradient: gecis,
-                border: Border.all(color: r.outlineVariant),
+                border: Border.all(color: kenar ?? r.outlineVariant),
               ),
               child: simge == null
                   ? null
@@ -242,21 +286,97 @@ class _MicaRengiState extends State<_MicaRengi> {
     );
   }
 
+  /// Üstünde renkleri gösteren kaydırıcı; [deger] 0–1.
+  Widget _serit({
+    required String ad,
+    required List<Color> renkler,
+    required double deger,
+    required ValueChanged<double> degisti,
+  }) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          ad,
+          style: TextStyle(
+            fontSize: 13,
+            letterSpacing: 0,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Container(
+                height: 10,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(5),
+                  gradient: LinearGradient(colors: renkler),
+                ),
+              ),
+            ),
+            SliderTheme(
+              data: const SliderThemeData(
+                trackHeight: 10,
+                activeTrackColor: Colors.transparent,
+                inactiveTrackColor: Colors.transparent,
+                thumbColor: Colors.white,
+                overlayShape: RoundSliderOverlayShape(overlayRadius: 12),
+              ),
+              child: SizedBox(
+                height: 36,
+                child: Semantics(
+                  label: ad,
+                  child: Slider(value: deger.clamp(0, 1), onChanged: degisti),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final r = Theme.of(context).colorScheme;
     final s = widget.secili;
-    final ton = s == null
-        ? 240.0
-        : HSLColor.fromColor(Color(0xFF000000 | s)).hue;
     final tonlar = [
-      for (var t = 0; t <= 360; t += 30) Color(0xFF000000 | _tondan(t * 1.0)),
+      for (var t = 0; t <= 360; t += 30)
+        Color(0xFF000000 | _rengi(t.toDouble(), 0)),
     ];
+    // Aydınlık temada yazı koyudur: zemin koyulaşamaz.
+    final acikta =
+        s != null &&
+        Theme.of(context).brightness == Brightness.light &&
+        HSLColor.fromColor(Color(0xFF000000 | s)).lightness < Mica.koyuSinir;
+    void kendi({double? ton, double? koyuluk}) {
+      setState(() {
+        _kendi = true;
+        _ton = ton ?? _ton;
+        _koyuluk = koyuluk ?? _koyuluk;
+      });
+      widget.sec(_rengi(_ton, _koyuluk));
+    }
+
+    Widget hazir(int renk, String isim, {bool koyu = false}) => _daire(
+      ad: _ad(isim),
+      secili: !_kendi && s == renk,
+      renk: Color(0xFF000000 | renk),
+      kenar: koyu ? r.outline : null,
+      dokun: () {
+        setState(() => _kendi = false);
+        widget.sec(renk);
+      },
+    );
     final ad = s == null
         ? tx('Duvar kâğıdından')
         : _kendi
         ? tx('Kendi rengin')
-        : _ad(_hazir.firstWhere((h) => h.$1 == s, orElse: () => (0, '')).$2);
+        : _ad([..._hazir, ..._koyular].firstWhere((h) => h.$1 == s).$2);
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 11, 14, 10),
       child: Column(
@@ -303,16 +423,7 @@ class _MicaRengiState extends State<_MicaRengi> {
                   widget.sec(null);
                 },
               ),
-              for (final (renk, isim) in _hazir)
-                _daire(
-                  ad: _ad(isim),
-                  secili: !_kendi && s == renk,
-                  renk: Color(0xFF000000 | renk),
-                  dokun: () {
-                    setState(() => _kendi = false);
-                    widget.sec(renk);
-                  },
-                ),
+              for (final (renk, isim) in _hazir) hazir(renk, isim),
               _daire(
                 ad: tx('Kendi rengin'),
                 secili: _kendi,
@@ -320,47 +431,48 @@ class _MicaRengiState extends State<_MicaRengi> {
                 gecis: SweepGradient(colors: tonlar),
                 dokun: () {
                   if (_kendi) return;
-                  setState(() => _kendi = true);
-                  widget.sec(_tondan(ton));
+                  _oku();
+                  kendi();
                 },
               ),
             ],
           ),
-          if (_kendi)
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final (renk, isim) in _koyular)
+                hazir(renk, isim, koyu: true),
+            ],
+          ),
+          if (_kendi) ...[
+            _serit(
+              ad: tx('Renk tonu'),
+              renkler: tonlar,
+              deger: _ton / 359,
+              degisti: (v) => kendi(ton: v * 359),
+            ),
+            _serit(
+              ad: tx('Koyuluk'),
+              renkler: [
+                for (final k in const [0.0, .5, 1.0])
+                  Color(0xFF000000 | _rengi(_ton, k)),
+              ],
+              deger: _koyuluk,
+              degisti: (v) => kendi(koyuluk: v),
+            ),
+          ],
+          if (acikta)
             Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Container(
-                      height: 10,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(5),
-                        gradient: LinearGradient(colors: tonlar),
-                      ),
-                    ),
-                  ),
-                  SliderTheme(
-                    data: const SliderThemeData(
-                      trackHeight: 10,
-                      activeTrackColor: Colors.transparent,
-                      inactiveTrackColor: Colors.transparent,
-                      thumbColor: Colors.white,
-                      overlayShape: RoundSliderOverlayShape(overlayRadius: 12),
-                    ),
-                    child: SizedBox(
-                      height: 36,
-                      child: Slider(
-                        value: ton.clamp(0, 359),
-                        max: 359,
-                        semanticFormatterCallback: (v) => '${v.round()}°',
-                        onChanged: (v) => widget.sec(_tondan(v)),
-                      ),
-                    ),
-                  ),
-                ],
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                tx('Aydınlık temada bu rengin açık tonu kullanılır.'),
+                style: TextStyle(
+                  fontSize: 13,
+                  letterSpacing: 0,
+                  color: r.onSurfaceVariant,
+                ),
               ),
             ),
         ],

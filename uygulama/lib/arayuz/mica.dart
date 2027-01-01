@@ -264,17 +264,30 @@ class Mica extends ChangeNotifier {
     return son;
   }
 
+  /// Açıklığı bunun altındaki seçim "koyu renk" sayılır.
+  static const koyuSinir = .38;
+
   /// Seçilen renkten üç duraklı geçiş: aynı renk, iki yanında hafif kayan
-  /// tonu. Açıklığı temadan gelir; gri seçilirse gri kalır.
+  /// tonu. Açıklığı temadan gelir; gri seçilirse gri kalır. Koyu temada koyu
+  /// renk zemini de koyultur: siyah seçilirse zemin siyaha yakın olur.
   static List<Color> renkten(int renk, bool koyu) {
     final h = HSLColor.fromColor(Color(0xFF000000 | renk));
-    final doygun = math.min(h.saturation * (koyu ? .55 : .8), koyu ? .48 : .7);
+    final isik = math.min(1.0, h.lightness / koyuSinir);
+    final doygun = koyu
+        ? math.min(h.saturation * (.9 - .35 * isik), .65 - .17 * isik)
+        : math.min(h.saturation * .8, .7);
+    final oran = koyu ? .12 + .88 * isik : 1.0;
     return [
       for (final (kayma, aciklik)
           in koyu
               ? const [(14.0, .27), (0.0, .19), (-14.0, .24)]
               : const [(14.0, .87), (0.0, .91), (-14.0, .89)])
-        HSLColor.fromAHSL(1, (h.hue + kayma) % 360, doygun, aciklik).toColor(),
+        HSLColor.fromAHSL(
+          1,
+          (h.hue + kayma) % 360,
+          doygun,
+          aciklik * oran,
+        ).toColor(),
     ];
   }
 

@@ -744,12 +744,26 @@ void main() {
     await t.pump();
     expect(c.ayarlar.micaRengi, 0x14B8A6);
     expect(find.text('Turkuaz'), findsOneWidget);
+    await t.tap(d('Siyah'));
+    await t.pump();
+    expect(c.ayarlar.micaRengi, 0);
+    expect(find.text('Siyah'), findsOneWidget);
     await t.tap(d('Kendi rengin'));
     await t.pump();
     final once = c.ayarlar.micaRengi;
     await t.tapAt(t.getCenter(find.byType(Slider).first));
     await t.pump();
     expect(c.ayarlar.micaRengi, isNot(once));
+    // Koyuluk sona çekilince renk gerçekten koyulaşır, tonu değişmez.
+    final serit = t.getRect(find.byType(Slider).at(1));
+    await t.tapAt(Offset(serit.left + 14, serit.center.dy));
+    await t.pump();
+    double isik() =>
+        Color(0xFF000000 | c.ayarlar.micaRengi!).computeLuminance();
+    final acik = isik();
+    await t.tapAt(Offset(serit.right - 14, serit.center.dy));
+    await t.pump();
+    expect(isik(), lessThan(acik / 5));
     expect(find.text('Kendi rengin'), findsOneWidget);
     await t.tap(d('Duvar kâğıdından'));
     await t.pump();
@@ -767,6 +781,10 @@ void main() {
         expect((x.computeLuminance() + .05) / .05, greaterThan(10));
       }
     }
+    // Koyu renk karanlık temada zemini koyultur.
+    double isik(int r) => Mica.renkten(r, true)[1].computeLuminance();
+    expect(isik(0), lessThan(.003));
+    expect(isik(0x14284F), lessThan(isik(0x3B82F6) * .6));
     final g = Mica.renkten(0x8A8A8A, true).first;
     expect(g.r, closeTo(g.b, .001));
   });
