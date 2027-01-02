@@ -154,9 +154,18 @@ class Ayarlar {
   bool get yerelMotorSecildi => _p.getString('yerelMotor') != null;
   set yerelMotor(String v) => _p.setString('yerelMotor', v);
 
-  /// Termux'tan geçiş "Sonra" denerek ertelendi (ms).
+  /// Termux'tan geçiş sayfası görülüp kapatıldı (ms): "Sonra" ya da geri
+  /// tuşuyla. Artık sayfa kendiliğinden açılmaz, ana ekranda şerit durur.
   int get gecisErtelendi => _p.getInt('gecisErtelendi') ?? 0;
   set gecisErtelendi(int v) => _p.setInt('gecisErtelendi', v);
+
+  /// Kurulumda Tailscale seçildi, girişi ya da bilgisayar seçimi kaldı.
+  bool get bekleyenTailscale => _p.getBool('bekleyenTailscale') ?? false;
+  set bekleyenTailscale(bool v) => _p.setBool('bekleyenTailscale', v);
+
+  /// Şerit de kapatıldı: geçiş yalnız Ayarlar'dan yapılır.
+  bool get gecisKapali => _p.getBool('gecisKapali') ?? false;
+  set gecisKapali(bool v) => _p.setBool('gecisKapali', v);
 
   /// Bu cihazdaki Linux kurulurken seçilen ajanlar; kuruldukça çıkarılır.
   List<String> get kurulacakAjanlar =>

@@ -946,6 +946,27 @@ class Calisma extends ChangeNotifier {
       await Termux.kurulu() &&
       await yerelMotor.destekleniyor().catchError((_) => false);
 
+  /// Geçiş sayfası geçilmeden kapandı; ana ekrandaki şerit hatırlatır
+  /// ([kapat]: o da istenmiyor).
+  void gecisErtele({bool kapat = false}) {
+    if (termuxta) {
+      ayarlar.gecisErtelendi = DateTime.now().millisecondsSinceEpoch;
+    }
+    if (kapat) {
+      ayarlar
+        ..gecisKapali = true
+        ..bekleyenTailscale = false;
+    }
+    notifyListeners();
+  }
+
+  /// Kurulumun Tailscale adımı bekliyor ([v]) ya da bitti.
+  void tailscaleBeklet(bool v) {
+    if (ayarlar.bekleyenTailscale == v) return;
+    ayarlar.bekleyenTailscale = v;
+    notifyListeners();
+  }
+
   /// Termux'u olmayan telefon: makine listelerinde çalışmayan bir "bu cihaz"
   /// durmasın. Başka makine de yoksa ilk kurulum sorulur.
   Future<bool> _termuxYok() async {

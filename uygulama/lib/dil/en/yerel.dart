@@ -255,6 +255,18 @@ const Map<String, String> enYerel = {
   'Hâlâ Termux kullanılıyor; projelerini buraya geçir':
       'Still using Termux; move your projects here',
   'Geçir': 'Move',
+  'Kurulum arkada sürüyor': 'Setup continues in the background',
+  'Termux\'taki bazı dosyalar gelmedi; orada duruyorlar':
+      'Some files in Termux did not arrive; they are still there',
+  'Bilgisayarlarına ulaşmak için Tailscale girişi kaldı':
+      'Sign in to Tailscale to reach your computers',
+  'Bu cihazdaki kurulum tamamlanmadı': 'Setup on this device is not finished',
+  'Termux\'tan geçiş arkada sürüyor':
+      'The move from Termux continues in the background',
+  'Termux\'takiler daha gelmedi; orada duruyorlar':
+      'The files in Termux have not arrived yet; they are still there',
+  'Termux\'la çalışıyorsun. Hazır olunca geçebilirsin':
+      'You are using Termux. Move when you are ready',
   'Termux\'u kaldırabilirsin': 'You can uninstall Termux',
   'Projelerin ve sohbetlerin artık burada. Önce bir bak, sonra açılan sayfada Kaldır\'a dokun': 'Your projects and chats are here now. Check them first, then tap Uninstall on the page that opens',
   'Hakkında': 'About',

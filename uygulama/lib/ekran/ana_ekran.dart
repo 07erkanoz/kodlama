@@ -24,6 +24,7 @@ import 'canli_onizleme.dart';
 import 'hafiza_sayfasi.dart';
 import 'baslangic_ekrani.dart';
 import 'dosya_paneli.dart';
+import 'gecis_seridi.dart';
 import 'onizleme.dart';
 import 'oturum_listesi.dart';
 import 'sohbet_gorunumu.dart';
@@ -190,6 +191,7 @@ class _AnaEkranState extends State<AnaEkran> {
                         child: KeyedSubtree(key: _icerik, child: duzen),
                       ),
               ),
+              GecisSeridi(calisma: calisma),
               BaglantiSeridi(calisma: calisma),
             ],
           );

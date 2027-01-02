@@ -69,26 +69,31 @@ class YerelKurulum extends StatefulWidget {
   });
 
   /// Güncellemeden önce Termux'la çalışan cihaz: projeleri ve sohbetleri
-  /// Atölye'nin içine geçer. Ertelenirse ertesi gün yeniden sorulur.
+  /// Atölye'nin içine geçer. Sayfa bir kez kendiliğinden açılır; geçilmeden
+  /// kapanırsa (geri tuşuyla da) ana ekrandaki [GecisSeridi] hatırlatır.
   static Future<void> gecisiOner(NavigatorState gezgin, Calisma calisma) async {
     final a = calisma.ayarlar;
-    final simdi = DateTime.now().millisecondsSinceEpoch;
-    if (simdi - a.gecisErtelendi < 20 * 60 * 60 * 1000 ||
+    if (a.gecisErtelendi > 0 ||
         !await calisma.gecisGerekli() ||
         !gezgin.mounted ||
         gezgin.canPop()) {
       return;
     }
+    await gecisiAc(gezgin, calisma);
+  }
+
+  static Future<void> gecisiAc(NavigatorState gezgin, Calisma calisma) async {
     await gezgin.push(
       MaterialPageRoute<void>(
         builder: (x) => YerelKurulum(
           calisma: calisma,
           ekle: true,
-          ilk: YerelAdim.gecis,
+          ilk: calisma.termuxta ? YerelAdim.gecis : YerelAdim.kurulum,
           bitti: () => Navigator.of(x).pop(),
         ),
       ),
     );
+    calisma.gecisErtele();
   }
 
   final Calisma calisma;
@@ -132,6 +137,7 @@ class _YerelKurulumState extends State<YerelKurulum> {
   /// Termux köprüsünün Tailscale'iyle bağlanan, yenisinde de girmeli.
   late bool _tailscale =
       !widget.ekle ||
+      c.ayarlar.bekleyenTailscale ||
       c.ayarlar.kopruProfilleri.any((p) => p['ts_adres'] != null);
 
   /// Termux'taki Atölye'den geçiliyor: projeler, sohbetler ve girişler gelsin.
@@ -173,7 +179,11 @@ class _YerelKurulumState extends State<YerelKurulum> {
         if (_adim == YerelAdim.kurulum) unawaited(_tsYenile());
       });
     }
-    if (!widget.ekle && c.linuxta && (d.kurulu || d.yarim || d.iss != null)) {
+    if (widget.ekle && widget.ilk == YerelAdim.kurulum && d.yarim) {
+      await _surdur(); // yarıda kalmıştı
+    } else if (!widget.ekle &&
+        c.linuxta &&
+        (d.kurulu || d.yarim || d.iss != null)) {
       // Kurulurken uygulama kapanmış: kaldığı yerden.
       setState(() => _adim = YerelAdim.kurulum);
       await _surdur();
@@ -245,23 +255,29 @@ class _YerelKurulumState extends State<YerelKurulum> {
     _adim = a;
   });
 
+  /// Geri tuşunun döneceği adım; yoksa sayfa kapanır.
+  YerelAdim? get _onceki => switch (_adim) {
+    _ when _adim == widget.ilk && widget.ekle => null,
+    YerelAdim.secim when widget.ilk == YerelAdim.gecis => YerelAdim.gecis,
+    // Kurulum sürerken bilgisayar ekleniyordu
+    YerelAdim.giris || YerelAdim.liste when c.linuxta => YerelAdim.kurulum,
+    _ => widget.ekle ? null : YerelAdim.nerede,
+  };
+
   void _geri() {
     if (_adim == YerelAdim.giris && _ts?['suruyor'] == true) {
       unawaited(c.tsIc('iptal'));
     }
-    if (widget.ilk == YerelAdim.gecis && _adim == YerelAdim.secim) {
-      _git(YerelAdim.gecis);
-    } else if (widget.ekle) {
-      Navigator.maybePop(context);
-    } else if (_adim != YerelAdim.secim && c.linuxta) {
-      _git(YerelAdim.kurulum); // kurulum sürerken bilgisayar ekleniyordu
+    if (_onceki case final o?) {
+      _git(o);
     } else {
-      _git(YerelAdim.nerede);
+      Navigator.maybePop(context);
     }
   }
 
   void _bitir() {
     c.ayarlar.kurulumBitti = true;
+    c.tailscaleBeklet(false);
     widget.bitti();
   }
 
@@ -355,13 +371,26 @@ class _YerelKurulumState extends State<YerelKurulum> {
     _soruluyor = true;
     final ts = await c.tsIc();
     _soruluyor = false;
-    if (mounted && ts != null) setState(() => _ts = ts);
+    if (!mounted || ts == null) return;
+    setState(() => _ts = ts);
+    if (_tsBagli && c.ayarlar.kopruProfilleri.isNotEmpty) {
+      c.tailscaleBeklet(false);
+    }
   }
 
   void _tarayici(String url) =>
       unawaited(Tarayici.ac(Uri.parse(url)).then((_) {}, onError: (_) {}));
 
+  /// Bu cihazdaki kurulum sürerken bilgisayara bağlanılıyor: bitince kurulum
+  /// sayfasına dönülür, sayfa kapanmaz.
+  bool get _kurulumdan => c.linuxta && _onceki == YerelAdim.kurulum;
+
   void _listeyeGec() {
+    // Bilgisayarları zaten ekli (ör. Termux'tan geçen): seçecek bir şey yok.
+    if (_kurulumdan && c.ayarlar.kopruProfilleri.isNotEmpty) {
+      c.tailscaleBeklet(false);
+      return _git(YerelAdim.kurulum);
+    }
     _git(YerelAdim.liste);
     _liste = null;
     unawaited(_listele());
@@ -411,7 +440,10 @@ class _YerelKurulumState extends State<YerelKurulum> {
       );
       if (!mounted || _vazgecti) return;
       if (c.profil != null && (widget.ekle || c.profil?['id'] != once)) {
-        return _bitir();
+        if (!_kurulumdan) return _bitir();
+        c.tailscaleBeklet(false);
+        _baglanan = null;
+        return _git(YerelAdim.kurulum);
       }
     } catch (e) {
       if (mounted) _hata = '$e';
@@ -468,17 +500,12 @@ class _YerelKurulumState extends State<YerelKurulum> {
     }
     await c.yerelMotorSec('linux');
     if (ad.isNotEmpty && ad != d.cihaz) c.ayarlar.bekleyenAd = ad;
-    c.ayarlar.kurulacakAjanlar = _istenen.toList();
-    if (!mounted) return;
-    _git(YerelAdim.kurulum);
-    if (_tailscale && !_tsBagli) {
-      // İner ve giriş sayfasını hazırlar; tarayıcı "Giriş yap"ta açılır.
-      unawaited(
-        c.tsIc('gir').then((ts) {
-          if (mounted && ts != null) setState(() => _ts = ts);
-        }),
-      );
-    }
+    c.ayarlar
+      ..kurulacakAjanlar = _istenen.toList()
+      ..gecisKapali = false;
+    // Sayfa kapansa da kurulum başlar.
+    if (mounted) _git(YerelAdim.kurulum);
+    if (_tailscale) unawaited(_tsHazirla());
     try {
       await m.ayar('yedek', _yedek);
       await m.kur(
@@ -489,6 +516,21 @@ class _YerelKurulumState extends State<YerelKurulum> {
     } catch (e) {
       if (mounted) setState(() => _hata = '$e');
     }
+  }
+
+  /// Tailscale iner ve giriş sayfası hazırlanır; tarayıcı "Giriş yap"ta
+  /// açılır. Buraya dek görünen, Termux köprüsünün girişi olabilir:
+  /// Atölye'nin içindekine ayrıca girilir.
+  Future<void> _tsHazirla() async {
+    if (mounted) setState(() => _ts = null);
+    c.tailscaleBeklet(true);
+    var ts = await c.tsIc();
+    if (ts?['bagli'] == true) {
+      c.tailscaleBeklet(c.ayarlar.kopruProfilleri.isEmpty);
+    } else {
+      ts = await c.tsIc('gir') ?? ts;
+    }
+    if (mounted && ts != null) setState(() => _ts = ts);
   }
 
   /// Kurulumu ya da köprüyü kaldığı yerden sürdürür.
@@ -511,7 +553,9 @@ class _YerelKurulumState extends State<YerelKurulum> {
   Widget build(BuildContext context) {
     final r = Theme.of(context).colorScheme;
     return PopScope(
-      canPop: widget.ekle || _adim == YerelAdim.nerede || !widget.destek,
+      canPop: widget.ekle
+          ? _onceki == null
+          : _adim == YerelAdim.nerede || !widget.destek,
       onPopInvokedWithResult: (cikti, _) {
         if (cikti) return;
         if (_adim != YerelAdim.kurulum && _baglanan == null) _geri();
@@ -727,10 +771,7 @@ class _YerelKurulumState extends State<YerelKurulum> {
               onPressed: yer ? _kur : null,
               child: Text(tx('Şimdi geçir')),
             ),
-            _soluk(r, tx('Sonra'), () {
-              c.ayarlar.gecisErtelendi = DateTime.now().millisecondsSinceEpoch;
-              Navigator.maybePop(context);
-            }),
+            _soluk(r, tx('Sonra'), () => Navigator.maybePop(context)),
           ],
         ),
         const SizedBox(height: 14),
@@ -1129,7 +1170,7 @@ class _YerelKurulumState extends State<YerelKurulum> {
       return d.iss == 'tasima' || d.iss == 'kurulum' && d.adim == adim
           ? 'suruyor'
           : switch (d.tasima) {
-              'oldu' => 'tamam',
+              'oldu' => d.tasimaEksik.isEmpty ? 'tamam' : 'hata',
               'hata' => 'hata',
               _ => 'sirada',
             };
@@ -1377,7 +1418,19 @@ class _YerelKurulumState extends State<YerelKurulum> {
                 ),
                 if (durum == 'hata' && hata)
                   Text(
-                    (id == 'termux' ? d.tasimaHatasi : d.hata) ??
+                    (id != 'termux'
+                            ? d.hata
+                            : d.tasima == 'oldu'
+                            ? tx(
+                                'Ötekiler geldi; {n} dosya Termux\'ta '
+                                'okunamadı: {l}. Termux\'u kaldırmadan önce '
+                                'bunlara bak ya da yeniden getir',
+                                {
+                                  'n': d.tasimaEksik.length,
+                                  'l': d.tasimaEksik.take(3).join(', '),
+                                },
+                              )
+                            : d.tasimaHatasi) ??
                         tx('Kurulamadı.'),
                     style: TextStyle(fontSize: 14, color: r.error),
                   ),

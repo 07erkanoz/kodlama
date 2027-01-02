@@ -9,6 +9,7 @@ import 'package:atolye/arayuz/tema.dart';
 import 'package:atolye/arayuz/kurulum_parcalari.dart';
 import 'package:atolye/dil/dil.dart';
 import 'package:atolye/ekran/bu_cihaz.dart';
+import 'package:atolye/ekran/gecis_seridi.dart';
 import 'package:atolye/ekran/yerel_kurulum.dart';
 import 'package:atolye/model/aktarim.dart';
 import 'package:atolye/model/calisma.dart';
@@ -36,6 +37,9 @@ class _Motor {
   Map<String, Object?> ts = {'kurulu': false};
   Object? kurHatasi, hazirlanHatasi;
 
+  /// Verilirse Tailscale'in durumu o bitince gelir.
+  Completer<void>? tsBekle;
+
   List<Map> cagri(String ad) => [
     for (final x in cagrilar)
       if (x.$1 == ad) x.$2,
@@ -43,6 +47,7 @@ class _Motor {
 
   Future<Object?> yanit(MethodCall c) async {
     cagrilar.add((c.method, c.arguments as Map? ?? const {}));
+    if (c.method == 'tsDurum') await tsBekle?.future;
     return switch (c.method) {
       'hazirlan' when hazirlanHatasi != null => throw hazirlanHatasi!,
       'durum' => durum,
@@ -79,6 +84,9 @@ class _Kopru extends KopruIstemci {
 
   final istekler = <(String, Map<String, dynamic>)>[];
   final kurulu = <String>{}, girisli = <String>{};
+
+  /// Termux'taki köprüden Tailscale'e girilmiş.
+  bool tsIcBagli = false;
   String surum = Calisma.gerekenKopruSurumu;
   List<String> yetenekler = ['giris', 'cihaz_adi', 'ajan_guncelle'];
 
@@ -111,6 +119,7 @@ class _Kopru extends KopruIstemci {
             },
         ],
       },
+      'ts_ic_durum' when tsIcBagli => {'kurulu': true, 'bagli': true},
       'sunucu_kur_durum' => {'var': true, 'bitti': false},
       'cihaz_adi_yaz' => {'ad': alanlar['ad'], 'verildi': true},
       _ => {},
@@ -638,7 +647,14 @@ void main() {
           Builder(
             builder: (x) {
               ana = x;
-              return const Scaffold(body: Text('ana ekran'));
+              return Scaffold(
+                body: Column(
+                  children: [
+                    const Expanded(child: Text('ana ekran')),
+                    GecisSeridi(calisma: c),
+                  ],
+                ),
+              );
             },
           ),
           koyu: koyu,
@@ -659,15 +675,18 @@ void main() {
         expect(baslik, findsOneWidget);
         expect(find.text('Claude Code, OpenCode'), findsOneWidget);
         await kare(t, 'tasin_${ad}_1');
-        // Sonra: aynı gün yeniden sorulmaz, ertesi gün sorulur.
+        // Sonra: sayfa kendiliğinden bir daha açılmaz, şeritten dönülür.
         await bas(t, tr ? 'Sonra' : 'Later');
         await t.pumpAndSettle();
         expect(baslik, findsNothing);
         expect(motor.cagri('kur'), isEmpty);
         await oner();
         expect(baslik, findsNothing);
-        c.ayarlar.gecisErtelendi -= 21 * 60 * 60 * 1000;
-        await oner();
+        final serit = find.text(tr ? 'Geçir' : 'Move');
+        expect(serit, findsOneWidget);
+        await kare(t, 'tasin_${ad}_2');
+        await bas(t, tr ? 'Geçir' : 'Move');
+        await t.pump(const Duration(milliseconds: 400));
         expect(baslik, findsOneWidget);
         await bas(t, tr ? 'Şimdi geçir' : 'Move now');
         expect(motor.cagri('kur').single['termuxtan'], isTrue);
@@ -680,6 +699,280 @@ void main() {
         expect(await c.gecisGerekli(), isFalse);
       }, skip: skip);
     }
+
+    testWidgets('telefonun geri tuşu geçişi kaybettirmez', (t) async {
+      final (c, k) = await calisma();
+      k.kurulu.addAll(yerelAjanlar);
+      late BuildContext ana;
+      await ac(
+        t,
+        Builder(
+          builder: (x) {
+            ana = x;
+            return Scaffold(body: GecisSeridi(calisma: c));
+          },
+        ),
+      );
+      Future<void> bekle() async {
+        for (var i = 0; i < 12; i++) {
+          await t.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      Future<void> geri() async {
+        await t.binding.handlePopRoute();
+        await bekle();
+      }
+
+      final baslik = find.text('Artık Termux gerekmiyor');
+      unawaited(YerelKurulum.gecisiOner(Navigator.of(ana), c));
+      await bekle();
+      // Ajan seçiminden geri: geçiş sayfasına döner, kapanmaz.
+      await bas(t, 'Ajanların');
+      await geri();
+      expect(baslik, findsOneWidget);
+      // Geçiş sayfasından geri: Termux'la sürer, şerit kalır.
+      await geri();
+      expect(baslik, findsNothing);
+      expect(c.ayarlar.yerelMotor, 'termux');
+      expect(motor.cagri('kur'), isEmpty);
+      expect(find.text('Geçir'), findsOneWidget);
+
+      // Kurulum başlayınca geri: arkada sürer, şerit sayfaya döndürür.
+      await bas(t, 'Geçir');
+      await bekle();
+      await bas(t, 'Şimdi geçir');
+      await motor.degistir({
+        'is': 'kurulum',
+        'yarim': true,
+        'adim': 'linux',
+        'tasima': 'bekliyor',
+      });
+      await bekle();
+      await geri();
+      expect(find.text("Termux'tan geçiş arkada sürüyor"), findsOneWidget);
+      await bas(t, 'Göster');
+      await bekle();
+      expect(find.text('Bu cihazdaki Linux'), findsOneWidget);
+      await geri();
+      // Kurulum hatayla durduysa o da söylenir.
+      await motor.degistir({'is': null, 'adim': null});
+      await bekle();
+      expect(find.text('Bu cihazdaki kurulum tamamlanmadı'), findsOneWidget);
+      // Gelmediyse söylenir; gelince şerit kalkar.
+      await motor.degistir({
+        'is': null,
+        'adim': null,
+        'yarim': false,
+        'kurulu': true,
+        'kopru': 'acik',
+        'tasima': 'hata',
+      });
+      await bekle();
+      expect(find.textContaining('daha gelmedi'), findsOneWidget);
+      await motor.degistir({'tasima': 'oldu'});
+      await bekle();
+      expect(find.text('Göster'), findsNothing);
+      await kapat(t);
+    });
+
+    for (final ekli in [true, false]) {
+      testWidgets('geçişte Tailscale girişi kurulum sayfasını kapatmaz '
+          '(bilgisayar ${ekli ? 'ekli' : 'ekli değil'})', (t) async {
+        final (c, k) = await calisma();
+        k.kurulu.addAll(yerelAjanlar);
+        if (ekli) {
+          c.ayarlar.kopruProfilleri = [
+            {'id': 'p1', 'ad': 'Ofis', 'ts_adres': 'ofis.x', 'token': 't'},
+          ];
+        }
+        var bitti = 0;
+        await ac(
+          t,
+          YerelKurulum(
+            calisma: c,
+            bitti: () => bitti++,
+            ilk: YerelAdim.gecis,
+            ekle: true,
+          ),
+        );
+        await t.pump(const Duration(milliseconds: 50));
+        if (!ekli) {
+          await bas(t, 'Ajanların');
+          await bas(t, 'Tailscale');
+          await bas(t, 'Geri');
+        }
+        await bas(t, 'Şimdi geçir');
+        await motor.degistir({'is': 'kurulum', 'yarim': true});
+        motor.ts = {'kurulu': true};
+        await t.pump(const Duration(seconds: 3));
+        await bas(t, 'Giriş yap');
+        motor.ts = {'kurulu': true, 'bagli': true, 'ad': 'fold.tail1.ts.net'};
+        for (var i = 0; i < 4; i++) {
+          await t.pump(const Duration(seconds: 1));
+        }
+        if (!ekli) {
+          await bas(t, 'Bağlan');
+          await t.pump(const Duration(milliseconds: 300));
+        }
+        expect(bitti, 0);
+        expect(find.text('Bu cihazdaki Linux'), findsOneWidget);
+        expect(find.text('Bağlı'), findsOneWidget);
+        // Sonraki denemelerin motorunu dinlemeyi sürdürür: işi kalmasın.
+        c.ayarlar
+          ..kurulacakAjanlar = const []
+          ..yerelMotor = 'yok';
+        await kapat(t);
+      });
+    }
+
+    testWidgets('Termux\'taki Tailscale girişi yenisininki sayılmaz', (
+      t,
+    ) async {
+      final (c, k) = await calisma();
+      k.kurulu.addAll(yerelAjanlar);
+      k.tsIcBagli = true;
+      c.ayarlar.kopruProfilleri = [
+        {'id': 'p1', 'ad': 'Ofis', 'ts_adres': 'ofis.x', 'token': 't'},
+      ];
+      await ac(
+        t,
+        YerelKurulum(
+          calisma: c,
+          bitti: () {},
+          ilk: YerelAdim.gecis,
+          ekle: true,
+        ),
+      );
+      await t.pump(const Duration(seconds: 1));
+      expect((await c.tsIc())?['bagli'], isTrue);
+      await bas(t, 'Şimdi geçir');
+      await t.pump(const Duration(milliseconds: 100));
+      expect(c.ayarlar.bekleyenTailscale, isTrue);
+      expect(motor.cagri('tsGir'), isNotEmpty);
+      c.ayarlar
+        ..kurulacakAjanlar = const []
+        ..yerelMotor = 'yok';
+      await kapat(t);
+    });
+
+    testWidgets('Şimdi geçir\'den hemen sonra geri basılsa da kurulur', (
+      t,
+    ) async {
+      final (c, k) = await calisma();
+      k.kurulu.addAll(yerelAjanlar);
+      late BuildContext ana;
+      await ac(
+        t,
+        Builder(
+          builder: (x) {
+            ana = x;
+            return Scaffold(body: GecisSeridi(calisma: c));
+          },
+        ),
+      );
+      unawaited(YerelKurulum.gecisiAc(Navigator.of(ana), c));
+      for (var i = 0; i < 12; i++) {
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      motor.tsBekle = Completer<void>();
+      await t.tap(find.text('Şimdi geçir'));
+      await t.binding.handlePopRoute();
+      for (var i = 0; i < 20; i++) {
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      motor.tsBekle!.complete();
+      motor.tsBekle = null;
+      await t.pump(const Duration(milliseconds: 100));
+      expect(motor.cagri('kur'), hasLength(1));
+      c.ayarlar
+        ..kurulacakAjanlar = const []
+        ..yerelMotor = 'yok';
+      await kapat(t);
+    });
+
+    testWidgets('yarıda kalan her adım şeritten bulunur', (t) async {
+      // Uygulama tarayıcıdayken kapandı, yeniden açıldı.
+      final (c, k) = await calisma({
+        'yerelMotor': 'linux',
+        'bekleyenTailscale': true,
+      });
+      k.kurulu.addAll(yerelAjanlar);
+      motor.durum = {
+        ...motor.durum,
+        'is': 'kurulum',
+        'adim': 'arac',
+        'yarim': true,
+        'kopru': 'acik',
+        'port': 8775,
+      };
+      await YerelMotor.ornek.yenile();
+      await ac(t, Scaffold(body: GecisSeridi(calisma: c)));
+      Future<void> bekle() async {
+        for (var i = 0; i < 12; i++) {
+          await t.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      // Köprü açık ama araçlar iniyor.
+      await bekle();
+      expect(find.text('Kurulum arkada sürüyor'), findsOneWidget);
+      // Ajan sırada.
+      c.kurulanAjan = 'codex';
+      await motor.degistir({'is': null, 'yarim': false, 'kurulu': true});
+      await bekle();
+      expect(find.text('Kurulum arkada sürüyor'), findsOneWidget);
+      // Ajanlar bitti, Tailscale girişi kaldı: sayfada satırı durur.
+      c.kurulanAjan = null;
+      await motor.degistir({'oran': 1.0});
+      await bekle();
+      expect(find.textContaining('Tailscale girişi kaldı'), findsOneWidget);
+      await bas(t, 'Göster');
+      await bekle();
+      expect(find.text('Giriş yap'), findsOneWidget);
+      // Girilip sayfa kapanınca şerit de kalkar.
+      c.ayarlar.kopruProfilleri = [
+        {'id': 'p1', 'ad': 'Ofis', 'ts_adres': 'ofis.x', 'token': 't'},
+      ];
+      motor.ts = {'kurulu': true, 'bagli': true, 'ad': 'fold.tail1.ts.net'};
+      await t.pump(const Duration(seconds: 3));
+      await bekle();
+      expect(c.ayarlar.bekleyenTailscale, isFalse);
+      await t.binding.handlePopRoute();
+      await bekle();
+      expect(find.text('Göster'), findsNothing);
+
+      // Bazı dosyalar gelmedi: sayfada nedeni ve yeniden deneme var.
+      await motor.degistir({
+        'tasima': 'oldu',
+        'tasimaEksik': ['proje/gizli.txt'],
+      });
+      await bekle();
+      expect(find.textContaining('bazı dosyalar gelmedi'), findsOneWidget);
+      await bas(t, 'Göster');
+      await bekle();
+      expect(find.textContaining('proje/gizli.txt'), findsOneWidget);
+      await bas(t, 'Yeniden dene');
+      expect(motor.cagrilar.map((x) => x.$1), contains('termuxtan'));
+      await t.binding.handlePopRoute();
+      await bekle();
+      await t.tap(find.byTooltip('Kapat'));
+      await bekle();
+      expect(find.text('Göster'), findsNothing);
+      c.ayarlar.yerelMotor = 'yok';
+      await kapat(t);
+    });
+
+    testWidgets('şerit kapatılırsa bir daha çıkmaz', (t) async {
+      final (c, _) = await calisma({'gecisErtelendi': 1});
+      await ac(t, Scaffold(body: GecisSeridi(calisma: c)));
+      await t.pump(const Duration(milliseconds: 50));
+      await t.tap(find.byTooltip('Kapat'));
+      await t.pump(const Duration(milliseconds: 50));
+      expect(find.text('Geçir'), findsNothing);
+      expect(c.ayarlar.gecisKapali, isTrue);
+      await kapat(t);
+    });
 
     testWidgets('geçiş ajan seçiminden geri dönülebilir', (t) async {
       final (c, k) = await calisma();
