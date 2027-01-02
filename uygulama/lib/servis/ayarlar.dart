@@ -165,6 +165,11 @@ class Ayarlar {
   String get tema => _p.getString('tema') ?? 'sistem';
   set tema(String v) => _p.setString('tema', v);
 
+  /// Sohbette ajanın düşünceleri hep açık durur; kapalıyken bitince tek
+  /// satıra katlanır.
+  bool get dusunceAcik => _p.getBool('dusunceAcik') ?? true;
+  set dusunceAcik(bool v) => _p.setBool('dusunceAcik', v);
+
   /// Mica: zemin duvar kâğıdından renk alır.
   bool get mica => _p.getBool('mica') ?? true;
   set mica(bool v) => _p.setBool('mica', v);

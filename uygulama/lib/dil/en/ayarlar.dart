@@ -1288,6 +1288,9 @@ const Map<String, String> enAyarlar = {
   'Renk': 'Color',
   'Yazı ve dil': 'Text and language',
   'Ekran': 'Display',
+  'Düşünceler açık dursun': 'Keep thinking open',
+  'Kapalıyken düşünme bitince tek satıra katlanır':
+      'When off, thinking folds to one line once it ends',
   'Pencereyi kapatınca ajanlar ve bildirimler sürer':
       'Agents and notifications keep going after you close the window',
   'Saat ve gezinme çubukları gizlenir': 'Hides the status and navigation bars',

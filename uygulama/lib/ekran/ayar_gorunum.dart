@@ -70,6 +70,14 @@ class GorunumAyarlari extends StatelessWidget {
               dokun: () => _dilSec(context),
             ),
           ]),
+          AyarGrubu(tx('Sohbet'), [
+            AyarSatiri(
+              baslik: tx('Düşünceler açık dursun'),
+              aciklama: tx('Kapalıyken düşünme bitince tek satıra katlanır'),
+              sag: ayarAnahtari(a.dusunceAcik, c.dusunceAcikDegistir),
+              dokun: () => c.dusunceAcikDegistir(!a.dusunceAcik),
+            ),
+          ]),
           AyarGrubu(tx('Ekran'), [
             AyarSatiri(
               baslik: tx('Çalışma alanı animasyonu'),

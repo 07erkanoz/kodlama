@@ -9,7 +9,6 @@ import 'package:atolye/arayuz/sahne/sahne_secimi.dart';
 import 'package:atolye/dil/dil.dart';
 import 'package:atolye/dil/en.dart';
 import 'package:atolye/ekran/calisma_alani.dart';
-import 'package:atolye/ekran/is_panosu.dart';
 import 'package:atolye/model/calisma.dart';
 import 'package:atolye/model/is_durumu.dart';
 import 'package:atolye/servis/ayarlar.dart';
@@ -132,6 +131,9 @@ void main() {
     for (final p in [
       'lib/arayuz/is_satiri.dart',
       'lib/ekran/is_panosu.dart',
+      'lib/ekran/pano_karti_duzenle.dart',
+      'lib/arayuz/pano_karti.dart',
+      'lib/model/pano.dart',
       'lib/ekran/calisma_alani.dart',
       'lib/model/is_durumu.dart',
       'lib/model/widget_akisi.dart',
@@ -285,41 +287,5 @@ void main() {
     );
     await t.pumpAndSettle();
     await cek(t, 'ayar');
-  });
-
-  testWidgets('iş panosu: bekleyen üstte, yönetenin işleri altında', (t) async {
-    await t.runAsync(yazilar);
-    final c = await kur();
-    final d = IsDurumu(c);
-    d.olay(c.etkinMakine, {
-      'ev': 'onay',
-      'oturum': 'd',
-      'rid': 'r1',
-      'arac': 'Bash',
-      'ozet': 'git push origin main',
-    });
-    await t.pump(const Duration(milliseconds: 120));
-    t.view
-      ..devicePixelRatio = 1
-      ..physicalSize = const Size(384, 760);
-    addTearDown(t.view.reset);
-    await t.pumpWidget(
-      RepaintBoundary(
-        key: const ValueKey('kare'),
-        child: MaterialApp(
-          debugShowCheckedModeBanner: false,
-          theme: ThemeData(fontFamily: dizin == null ? null : 'Noto'),
-          home: IsPanosu(calisma: c, durum: d),
-        ),
-      ),
-    );
-    expect(find.text('İzin bekleyenler'), findsOneWidget);
-    double y(String s) => t.getTopLeft(find.text(s)).dy;
-    expect(y('Kira listesi'), lessThan(y('Yeni sürüm')));
-    expect(y('Yeni sürüm'), lessThan(y('Giriş ekranı')));
-    expect(t.takeException(), isNull);
-    await cek(t, 'pano');
-    await t.pumpWidget(const SizedBox());
-    d.dispose();
   });
 }

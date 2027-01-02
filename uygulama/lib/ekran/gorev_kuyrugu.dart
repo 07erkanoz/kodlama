@@ -83,6 +83,8 @@ class _GorevKuyruguState extends State<GorevKuyrugu> {
     final gorevler = ((k['gorevler'] as List?) ?? const [])
         .cast<Map>()
         .map((m) => m.cast<String, dynamic>())
+        // Başlatılmamış pano kartları yalnız panoda durur.
+        .where((g) => g['durum'] != 'yapilacak')
         .toList();
     final duraklat = k['duraklat'] == true;
     final biten = gorevler.any(

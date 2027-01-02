@@ -29,44 +29,6 @@ class IsSatiri extends StatelessWidget {
   /// Sohbeti açar; verilirse ⋯ menüsünde yazma ve durdurma da olur.
   final Future<void> Function(AjanIsi)? ac;
 
-  Future<void> _dene(BuildContext context, Future<void> Function() f) async {
-    final m = ScaffoldMessenger.maybeOf(context);
-    try {
-      await f();
-    } catch (e) {
-      m?.showSnackBar(SnackBar(content: Text(tx('Yapılamadı: {e}', {'e': e}))));
-    }
-  }
-
-  Future<void> _yaz(BuildContext context) async {
-    final k = TextEditingController();
-    final metin = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(is_.baslik, maxLines: 2, overflow: TextOverflow.ellipsis),
-        content: TextField(
-          controller: k,
-          autofocus: true,
-          minLines: 2,
-          maxLines: 6,
-          decoration: InputDecoration(hintText: tx('Mesaj yaz')),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(tx('Vazgeç')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, k.text.trim()),
-            child: Text(tx('Gönder')),
-          ),
-        ],
-      ),
-    );
-    if (metin == null || metin.isEmpty || !context.mounted) return;
-    await _dene(context, () => calisma.iseYaz(is_.makine, is_.oturum!, metin));
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context), r = t.colorScheme, x = is_;
@@ -148,7 +110,7 @@ class IsSatiri extends StatelessWidget {
                           child: Text(tx('Sohbeti aç')),
                         ),
                         PopupMenuItem(
-                          value: () => _yaz(context),
+                          value: () => iseYazdir(context, calisma, x),
                           child: Text(tx('Mesaj yaz')),
                         ),
                         if (x.suruyor || x.hal == IsHali.bekliyor)
@@ -301,4 +263,47 @@ Future<void> isiAc(BuildContext context, Calisma c, AjanIsi x) async {
   final n = Navigator.of(context);
   await c.makinedeAc(x.makine, o);
   if (n.mounted) unawaited(Future(() => n.popUntil((r) => r.isFirst)));
+}
+
+Future<void> _dene(BuildContext context, Future<void> Function() f) async {
+  final m = ScaffoldMessenger.maybeOf(context);
+  try {
+    await f();
+  } catch (e) {
+    m?.showSnackBar(SnackBar(content: Text(tx('Yapılamadı: {e}', {'e': e}))));
+  }
+}
+
+/// Sohbeti açmadan ona mesaj yazdırır.
+Future<void> iseYazdir(
+  BuildContext context,
+  Calisma calisma,
+  AjanIsi is_,
+) async {
+  final k = TextEditingController();
+  final metin = await showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(is_.baslik, maxLines: 2, overflow: TextOverflow.ellipsis),
+      content: TextField(
+        controller: k,
+        autofocus: true,
+        minLines: 2,
+        maxLines: 6,
+        decoration: InputDecoration(hintText: tx('Mesaj yaz')),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tx('Vazgeç')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, k.text.trim()),
+          child: Text(tx('Gönder')),
+        ),
+      ],
+    ),
+  );
+  if (metin == null || metin.isEmpty || !context.mounted) return;
+  await _dene(context, () => calisma.iseYaz(is_.makine, is_.oturum!, metin));
 }

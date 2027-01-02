@@ -41,6 +41,9 @@ class Makine extends ChangeNotifier {
 
   List<Map<String, dynamic>> oturumlar = [];
   Map<String, List<dynamic>> kotalar = {};
+
+  /// Köprüsündeki ajanlar (kurulu mu, girişi var mı).
+  List<Map<String, dynamic>> ajanlar = [];
   Set<String> yetenekler = const {};
 
   /// Köprüsünün bu bağlantıda okunan sürümü; kopukken null.
@@ -139,6 +142,10 @@ class Makine extends ChangeNotifier {
         (k, v) => MapEntry(k as String, v as List),
       );
       hata = null;
+      ajanlar = ((d['ajanlar'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((m) => m.cast<String, dynamic>())
+          .toList();
       yetenekler = {...((d['yetenekler'] as List?) ?? const []).cast<String>()};
       surum = d['surum'] as String?;
       durumGeldi?.call(d);

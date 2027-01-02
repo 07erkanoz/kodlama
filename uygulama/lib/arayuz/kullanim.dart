@@ -1,15 +1,15 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import '../dil/dil.dart';
 import '../ekran/kullanim_ekrani.dart';
 import '../model/calisma.dart';
 import '../model/kota.dart';
+import 'ajan_isareti.dart';
 import 'ortak.dart';
+import 'tema.dart';
 
 /// Kullanım sınırları, yalnız bağlı köprünün hesapları: sol menünün altındaki
-/// özet, oradan (ya da üst çubuktaki halkadan) açılan panel ve kullanım
+/// şerit, oradan (ya da üst çubuktaki halkadan) açılan panel ve kullanım
 /// sayfası. Başka makinelerin sınırları burada gösterilmez.
 
 String _ad(String ajan) => ajan == 'claude' ? 'Claude' : ajanAdi(ajan);
@@ -51,7 +51,8 @@ String? _yenilenir(Map p) {
   return tx('{z} sonra yenilenir', {'z': z});
 }
 
-/// Sol menünün altı: her ajana tek satır, en dolu sınırı.
+/// Sol menünün en altındaki ince şerit: her ajanın işareti, çevresinde en dolu
+/// sınırının halkası, yanında yüzdesi. Sığmazsa ikinci satıra geçer.
 class KullanimOzeti extends StatelessWidget {
   const KullanimOzeti({super.key, required this.calisma, required this.ac});
   final Calisma calisma;
@@ -61,92 +62,69 @@ class KullanimOzeti extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = Theme.of(context).colorScheme;
     final k = calisma.guncelKotalar;
-    final olcek = MediaQuery.textScalerOf(context);
-    final koyu = r.brightness == Brightness.dark;
-    return Material(
-      color: Colors.white.withValues(alpha: koyu ? .06 : .6),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: r.outlineVariant),
-      ),
-      clipBehavior: Clip.antiAlias,
+    return Semantics(
+      button: true,
+      label: tx('Kullanım'),
       child: InkWell(
         onTap: ac,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 9, 12, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 40),
+          padding: const EdgeInsets.fromLTRB(14, 7, 14, 9),
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: r.outlineVariant)),
+          ),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 6,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      tx('Kullanım'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        letterSpacing: 0,
-                        fontWeight: FontWeight.w600,
-                        color: r.onSurface,
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 18,
-                    color: r.onSurfaceVariant,
-                  ),
-                ],
-              ),
               for (final a in kotaSirasi(k))
-                if (enDoluKota(k, a) case final p?)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 7),
-                    // Çok büyük yazıda adlar çubuğa yer bırakır.
-                    child: LayoutBuilder(
-                      builder: (context, yer) => Row(
-                        children: [
-                          SizedBox(
-                            width: math.min(
-                              olcek.scale(72),
-                              yer.maxWidth * .45,
-                            ),
-                            child: Text(
-                              _ad(a),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                letterSpacing: 0,
-                                color: r.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                          Expanded(child: _cubuk(r, kotaYuzdesi(p), 5)),
-                          SizedBox(
-                            width: math.min(olcek.scale(40), yer.maxWidth * .3),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: Text(
-                                tx('%{n}', {'n': kotaYuzdesi(p)}),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  letterSpacing: 0,
-                                  fontWeight: FontWeight.w600,
-                                  color: _yaziRengi(r, kotaYuzdesi(p)),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                if (enDoluKota(k, a) case final p?) _ajan(r, a, p),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _ajan(ColorScheme r, String a, Map p) {
+    final n = kotaYuzdesi(p);
+    return Tooltip(
+      message: [_ad(a), '${p['ad']}', ?_yenilenir(p)].join(' · '),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox.square(
+            dimension: 24,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                CircularProgressIndicator(
+                  value: n / 100,
+                  strokeWidth: 2.5,
+                  color: kotaRengi(r, n),
+                  backgroundColor: r.onSurface.withValues(alpha: .12),
+                ),
+                AjanIsareti(
+                  ajan: a,
+                  boyut: 11,
+                  renk: a == 'codex' ? r.onSurface : Tema.ajanRengi(a),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            tx('%{n}', {'n': n}),
+            style: TextStyle(
+              fontSize: 12.5,
+              letterSpacing: 0,
+              fontWeight: FontWeight.w600,
+              color: _yaziRengi(r, n),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -285,6 +285,9 @@ class DusunceOge extends Oge {
   bool akiyor;
   final baslangic = DateTime.now();
   DateTime? bitis;
+
+  /// Kullanıcı bu düşünceye dokunup açtı ya da katladı; null: ayardaki gibi.
+  bool? acik;
 }
 
 class AracOge extends Oge {

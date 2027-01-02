@@ -26,6 +26,7 @@ class Markdown extends StatefulWidget {
     this.block,
     this.onLink,
     this.mesaj = false,
+    this.renk,
   });
 
   final String text;
@@ -38,6 +39,9 @@ class Markdown extends StatefulWidget {
 
   /// Sohbet mesajı: masaüstünde sağ tık menüsünde "Mesajı kopyala" da çıkar.
   final bool mesaj;
+
+  /// Yazının rengi; null: temanın yazı rengi.
+  final Color? renk;
 
   @override
   State<Markdown> createState() => _MarkdownState();
@@ -85,6 +89,7 @@ class _MarkdownState extends State<Markdown> {
     final kosul = (
       scheme,
       size,
+      widget.renk,
       widget.onLink,
       widget.block,
       widget.links.isEmpty ? null : widget.links,
@@ -182,7 +187,7 @@ class _MarkdownState extends State<Markdown> {
     final base = TextStyle(
       fontSize: size,
       height: 1.65,
-      color: scheme.onSurface,
+      color: widget.renk ?? scheme.onSurface,
     );
     return SelectionArea(
       contextMenuBuilder: widget.mesaj && masaustuUygulamasi

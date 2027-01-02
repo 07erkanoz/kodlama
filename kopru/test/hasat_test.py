@@ -78,7 +78,7 @@ def main():
     async def bildir(*a, **kw):
         return False
     kp.istek, kp.bildir, kp.oturumlar = istek, bildir, {}
-    kp._kuyruk_baslayan = set()
+    kp._kuyruk_baslayan, kp._kuyruk_isleri = set(), set()
     asyncio.run(kp.kuyruk_islem("kuyruk_ekle", {"ajan": "claude", "metin": "hasat işi", "hasat": True,
                                                   "yedek_ajan": "codex"}))
     simdi = time.time()

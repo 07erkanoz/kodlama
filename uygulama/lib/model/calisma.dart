@@ -242,7 +242,7 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.78.1';
+  static const gerekenKopruSurumu = '0.79.0';
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -2340,6 +2340,11 @@ class Calisma extends ChangeNotifier {
     notifyListeners();
   }
 
+  void dusunceAcikDegistir(bool acik) {
+    ayarlar.dusunceAcik = acik;
+    notifyListeners();
+  }
+
   void micaDegistir(bool acik) {
     ayarlar.mica = acik;
     notifyListeners();
@@ -2848,6 +2853,41 @@ class Calisma extends ChangeNotifier {
         'metin': metin,
         'ekler': const <String>[],
       });
+
+  /// İş panosunun makineleri: kartları kendi köprüsünde duran, bağlı olanlar.
+  List<String> get panoMakineleri => [
+    if (yetenek('pano') && baglanti == BaglantiDurumu.bagli) etkinMakine,
+    for (final m in arkaMakineler.values)
+      if (m.yetenekler.contains('pano') && m.baglanti == BaglantiDurumu.bagli)
+        m.id,
+  ];
+
+  /// Kartların durduğu görev kuyruğuna istek ([op]: kuyruk_ekle,
+  /// kuyruk_baslat…); yanıttaki kuyruk.
+  Future<Map<String, dynamic>> panoIste(
+    String makine,
+    String op, [
+    Map<String, dynamic> p = const {},
+  ]) async {
+    final r = await _makineKoprusu(makine).iste(op, p);
+    return (r['kuyruk'] as Map).cast<String, dynamic>();
+  }
+
+  /// [makine]deki sohbetler; bağlı değilse son bilinenler.
+  List<Map<String, dynamic>> makineOturumlari(String makine) =>
+      makine == etkinMakine
+      ? oturumlar
+      : arkaMakineler[makine]?.oturumlar ?? const [];
+
+  /// [makine]de iş verilebilecek ajanlar.
+  List<String> makineAjanlari(String makine) => [
+    for (final a
+        in makine == etkinMakine
+            ? ajanlar
+            : arkaMakineler[makine]?.ajanlar ?? const <Map<String, dynamic>>[])
+      if (a['kurulu'] == true && (a['api'] != true || a['giris'] == true))
+        a['ad'] as String,
+  ];
 
   Future<void> isiDurdur(String makine, String oturum) =>
       _makineKoprusu(makine).iste('durdur', {'oturum': oturum});

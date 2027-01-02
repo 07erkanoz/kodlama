@@ -23,6 +23,7 @@ import '../arayuz/ssh_hatasi.dart';
 import '../arayuz/yanki/yanki_figur.dart';
 import '../arayuz/yanki/yanki_paneli.dart';
 import '../model/calisma.dart';
+import '../model/widget_akisi.dart';
 import '../model/inceleyen.dart';
 import '../model/kota_surdurme.dart';
 import '../model/sesli_konusma.dart';
@@ -65,6 +66,9 @@ class _MetinBlok extends _Blok {
 class _DusunceBlok extends _Blok {
   _DusunceBlok(this.oge);
   final DusunceOge oge;
+
+  /// Tur yazılı yanıt vermeden bitti: ajanın son sözü bu düşünce.
+  bool sonSoz = false;
 }
 
 class _EtkinlikBlok extends _Blok {
@@ -166,6 +170,7 @@ List<_Blok> _bloklar(List<Oge> ogeler, String ajan) {
   var ilk = true;
   String? kaynak;
   final turMetni = <String>[];
+  _DusunceBlok? sonDusunce;
   for (final o in ogeler) {
     // Yankı'da aynı turda Codex ve Claude konuşabilir: ajan değişince başlık
     // Bekleyen onay akışta değil, yazma kutusunun üstünde durur.
@@ -192,6 +197,7 @@ List<_Blok> _bloklar(List<Oge> ogeler, String ajan) {
       case KullaniciOge():
         out.add(_KullaniciBlok(o));
         turMetni.clear();
+        sonDusunce = null;
       case IncelemeOge():
         out.add(_IncelemeBlok(o));
         ilk = true;
@@ -201,7 +207,7 @@ List<_Blok> _bloklar(List<Oge> ogeler, String ajan) {
         out.add(_MetinBlok(o));
         if (o.metin.trim().isNotEmpty) turMetni.add(o.metin.trim());
       case DusunceOge():
-        out.add(_DusunceBlok(o));
+        out.add(sonDusunce = _DusunceBlok(o));
       case AracOge():
         if (out.lastOrNull case _EtkinlikBlok(:final araclar)) {
           araclar.add(o);
@@ -216,6 +222,8 @@ List<_Blok> _bloklar(List<Oge> ogeler, String ajan) {
         if (!identical(son, blok)) out.add(blok);
         blok.ekle(o);
       case BittiOge():
+        if (turMetni.isEmpty) sonDusunce?.sonSoz = true;
+        sonDusunce = null;
         out.add(_BittiBlok(o, turMetni.join('\n\n')));
         turMetni.clear();
       case GecisOge():
@@ -246,8 +254,8 @@ List<_Blok> _bloklar(List<Oge> ogeler, String ajan) {
 }
 
 /// Claude masaüstündeki düzen: ajanın ara notları ve düşünceleri akışta
-/// sırasıyla görünür (düşünce bitince "Düşündü" satırına katlanır), araç
-/// adımları aralarında tek satırlık özet olarak durur. Yalnız tur kaydı
+/// sırasıyla görünür (düşünce ayara göre açık durur ya da bitince katlanır),
+/// araç adımları aralarında tek satırlık özet olarak durur. Yalnız tur kaydı
 /// bitiş satırının altına taşınır; boş metinler atılır.
 List<_Blok> _katla(List<_Blok> bloklar) {
   final out = <_Blok>[];
@@ -1687,6 +1695,49 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     };
   }
 
+  /// Mesajdan kart çıkarılabilir mi: proje sohbeti ve panoyu bilen köprü.
+  bool get _panoVar => widget.calisma.yetenek('pano') && !s.yanki;
+
+  Future<void> _panoyaEkle(String metin) async {
+    final m = ScaffoldMessenger.of(context), c = widget.calisma;
+    final satirlar = metin.split('\n').where((x) => x.trim().isNotEmpty);
+    var baslik = satirlar.isEmpty ? '' : WidgetAkisi.sade(satirlar.first);
+    if (baslik.length > 90) baslik = '${baslik.substring(0, 89)}…';
+    try {
+      final makine = c.etkinMakine;
+      final k = await c.panoIste(makine, 'kuyruk_ekle', {
+        'pano': true,
+        'metin': metin.trim(),
+        // Başlık metnin kendisiyse kartta yinelenmesin.
+        if (baslik != metin.trim()) 'baslik': baslik,
+        'ajan': s.ajan,
+        'cwd': s.sunucu == null ? s.cwd : null,
+        'sunucu': s.sunucu,
+        'uzak_klasor': s.sunucu == null ? null : s.uzakKlasor,
+        'kaynak': s.id,
+      });
+      final id = ((k['gorevler'] as List).last as Map)['id'];
+      m
+        ..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            persist: false,
+            content: Text(tx('İş panosuna eklendi')),
+            action: SnackBarAction(
+              label: tx('Geri al'),
+              onPressed: () => unawaited(
+                c
+                    .panoIste(makine, 'kuyruk_sil', {'id': id})
+                    .then<void>((_) {}, onError: (_) {}),
+              ),
+            ),
+          ),
+        );
+    } catch (e) {
+      m.showSnackBar(SnackBar(content: Text(tx('Yapılamadı: {e}', {'e': e}))));
+    }
+  }
+
   Widget _blok(_Blok b) => switch (b) {
     _KullaniciBlok(:final oge) => _KullaniciBalonu(
       oge: oge,
@@ -1701,6 +1752,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
         widget.calisma.dosyaAdresi(yol),
       ),
       duzenle: _duzenle,
+      panoya: _panoVar ? (m) => unawaited(_panoyaEkle(m)) : null,
       yenidenGonder: _yenidenGonder,
     ),
     _AjanBasligi(:final ajan) => _AjanSatiri(ajan: ajan ?? s.ajan),
@@ -1708,7 +1760,12 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
       padding: const EdgeInsets.only(bottom: 6),
       child: Markdown(oge.metin, size: 15, onLink: _dosyaAc, mesaj: true),
     ),
-    _DusunceBlok(:final oge) => _Dusunce(oge: oge),
+    _DusunceBlok(:final oge, :final sonSoz) => _Dusunce(
+      oge: oge,
+      hepAcik: widget.calisma.ayarlar.dusunceAcik,
+      sonSoz: sonSoz,
+      onLink: _dosyaAc,
+    ),
     _EtkinlikBlok(:final araclar) => _Etkinlik(araclar: araclar, kok: _kok),
     _OnayBlok(:final oge) => _OnayKarti(
       oge: oge,
@@ -1736,6 +1793,7 @@ class _SohbetGorunumuState extends State<SohbetGorunumu> {
     _BittiBlok(:final oge, :final yanit) => _BittiSatiri(
       oge: oge,
       yanit: yanit,
+      panoya: _panoVar ? () => unawaited(_panoyaEkle(yanit)) : null,
       // Son tur, proje oturumunda: öbür ajana inceletilebilir.
       incelet:
           !s.yanki &&
@@ -2101,19 +2159,28 @@ String sureYazisi(Duration d) {
   return tx('{sa} sa {dk} dk', {'sa': dk ~/ 60, 'dk': dk % 60});
 }
 
-/// Modelin düşünmesi: düşünürken son satırları canlı gösterir, bitince
-/// "Düşündü · 8 sn" başlığına katlanır; dokununca açılır.
+/// Modelin düşünmesi. [hepAcik]: yazısı akışta açık durur, simgesine
+/// dokununca katlanır. Değilse düşünürken son satırları canlı görünür,
+/// bitince "Düşündü · 8 sn" satırına katlanır; dokununca açılır.
 class _Dusunce extends StatefulWidget {
-  const _Dusunce({required this.oge});
+  const _Dusunce({
+    required this.oge,
+    required this.hepAcik,
+    this.sonSoz = false,
+    this.onLink,
+  });
   final DusunceOge oge;
+  final bool hepAcik;
+
+  /// Tur yazılı yanıt vermeden bitti: ayar ne olursa olsun açık gelir.
+  final bool sonSoz;
+  final void Function(String hedef)? onLink;
 
   @override
   State<_Dusunce> createState() => _DusunceState();
 }
 
 class _DusunceState extends State<_Dusunce> {
-  bool _acik = false;
-
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
@@ -2121,14 +2188,51 @@ class _DusunceState extends State<_Dusunce> {
     final o = widget.oge;
     final sure = o.bitis?.difference(o.baslangic);
     final metin = o.metin.trim();
-    final stil = t.textTheme.bodySmall?.copyWith(
-      color: r.onSurfaceVariant,
-      fontSize: 13.5,
-      height: 1.5,
-    );
+    final acik = o.acik ?? (widget.hepAcik || widget.sonSoz);
+    void cevir() => setState(() => o.acik = !acik);
     // Düşünürken başlık yazılmaz: alttaki gösterge zaten "Düşünüyor" der.
-    if (o.akiyor && !_acik) {
-      if (metin.isEmpty) return const SizedBox.shrink();
+    if (o.akiyor && metin.isEmpty) return const SizedBox.shrink();
+    final baslik = o.akiyor
+        ? tx('Düşünüyor…')
+        : sure != null && sure.inSeconds > 0
+        ? tx('Düşündü · {sure}', {'sure': sureYazisi(sure)})
+        : tx('Düşünce');
+    final simge = Icon(
+      Icons.psychology_outlined,
+      size: 16,
+      color: o.akiyor ? r.primary : r.onSurfaceVariant,
+    );
+    if (acik && metin.isNotEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Tooltip(
+              message: '$baslik · ${tx('Katla')}',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: cevir,
+                // Dokunma alanı geniş, simge araç satırlarıyla aynı hizada.
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 3, right: 8, bottom: 16),
+                  child: simge,
+                ),
+              ),
+            ),
+            Expanded(
+              child: Markdown(
+                metin,
+                size: 14,
+                renk: r.onSurfaceVariant,
+                onLink: widget.onLink,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    if (o.akiyor) {
       return Container(
         margin: const EdgeInsets.only(left: 7, top: 4, bottom: 4),
         padding: const EdgeInsets.only(left: 14),
@@ -2147,91 +2251,46 @@ class _DusunceState extends State<_Dusunce> {
             _sonSatirlar(metin, 3),
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
-            style: stil,
+            style: t.textTheme.bodySmall?.copyWith(
+              color: r.onSurfaceVariant,
+              fontSize: 13.5,
+              height: 1.5,
+            ),
           ),
         ),
       );
     }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: metin.isEmpty ? null : () => setState(() => _acik = !_acik),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.psychology_outlined,
-                    size: 16,
-                    color: o.akiyor ? r.primary : r.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    o.akiyor
-                        ? tx('Düşünüyor…')
-                        : sure != null && sure.inSeconds > 0
-                        ? tx('Düşündü · {sure}', {'sure': sureYazisi(sure)})
-                        : tx('Düşünce'),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: metin.isEmpty ? null : cevir,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                simge,
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    baslik,
                     style: t.textTheme.labelLarge?.copyWith(
                       color: r.onSurfaceVariant,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
-                  if (metin.isNotEmpty) ...[
-                    const SizedBox(width: 2),
-                    Icon(
-                      _acik ? Icons.expand_less : Icons.expand_more,
-                      size: 18,
-                      color: r.outline,
-                    ),
-                  ],
+                ),
+                if (metin.isNotEmpty) ...[
+                  const SizedBox(width: 2),
+                  Icon(Icons.expand_more, size: 18, color: r.outline),
                 ],
-              ),
+              ],
             ),
           ),
-          if (_acik && metin.isNotEmpty)
-            Container(
-              margin: const EdgeInsets.only(left: 7, top: 2, bottom: 6),
-              padding: const EdgeInsets.only(left: 14),
-              decoration: BoxDecoration(
-                border: Border(
-                  left: BorderSide(color: r.outlineVariant, width: 2),
-                ),
-              ),
-              child: SelectableText(metin, style: stil),
-            )
-          else if (o.akiyor && metin.isNotEmpty)
-            // canlı önizleme: son üç satır, üstü solarak
-            Container(
-              margin: const EdgeInsets.only(left: 7, bottom: 4),
-              padding: const EdgeInsets.only(left: 14),
-              decoration: BoxDecoration(
-                border: Border(
-                  left: BorderSide(color: r.outlineVariant, width: 2),
-                ),
-              ),
-              child: ShaderMask(
-                shaderCallback: (b) => const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.transparent, Colors.black],
-                  stops: [0, .45],
-                ).createShader(b),
-                blendMode: BlendMode.dstIn,
-                child: Text(
-                  _sonSatirlar(metin, 3),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: stil,
-                ),
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }
@@ -2250,9 +2309,13 @@ class _KullaniciBalonu extends StatelessWidget {
     required this.dosyaAc,
     required this.duzenle,
     required this.yenidenGonder,
+    this.panoya,
     this.resim,
   });
   final KullaniciOge oge;
+
+  /// Mesajı iş panosuna kart olarak koyar; köprü bilmiyorsa null.
+  final void Function(String metin)? panoya;
   final void Function(String) dosyaAc;
 
   /// Resim ekinin köprüdeki adresi (balonda küçük resim için).
@@ -2314,6 +2377,13 @@ class _KullaniciBalonu extends StatelessWidget {
               title: Text(tx('Yeniden gönder')),
               onTap: () => Navigator.pop(context, 'yeniden'),
             ),
+            if (panoya != null && oge.metin.trim().isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.view_kanban_outlined),
+                title: Text(tx('İş panosuna ekle')),
+                subtitle: Text(tx('Sonra yapılacak bir kart olur')),
+                onTap: () => Navigator.pop(context, 'pano'),
+              ),
           ],
         ),
       ),
@@ -2331,6 +2401,8 @@ class _KullaniciBalonu extends StatelessWidget {
         duzenle(oge);
       case 'yeniden':
         yenidenGonder(oge);
+      case 'pano':
+        panoya?.call(metin);
     }
   }
 
@@ -2456,6 +2528,8 @@ class _KullaniciBalonu extends StatelessWidget {
                         ('kopyala', tx('Mesajı kopyala')),
                         ('duzenle', tx('Düzenleyip gönder')),
                         ('yeniden', tx('Yeniden gönder')),
+                        if (panoya != null && oge.metin.trim().isNotEmpty)
+                          ('pano', tx('İş panosuna ekle')),
                       ])
                         (ad: ad, yap: () => unawaited(_yap(context, secim))),
                     ]),
@@ -3411,9 +3485,13 @@ class _BittiSatiri extends StatelessWidget {
     this.incelet,
     this.inceleyenSec,
     this.baskaAjan,
+    this.panoya,
   });
   final BittiOge oge;
   final String yanit;
+
+  /// Yanıtı iş panosuna kart olarak koyar.
+  final VoidCallback? panoya;
 
   /// Hata satırında "Başka ajanla sürdür".
   final VoidCallback? baskaAjan;
@@ -3484,6 +3562,18 @@ class _BittiSatiri extends StatelessWidget {
               metin: () => yanit,
               ipucu: '${tx('Yanıtı kopyala')}$_maliyet',
               kopyalandi: tx('Kopyalandı'),
+            ),
+          if (kopyalanir && panoya != null)
+            IconButton(
+              tooltip: tx('İş panosuna ekle'),
+              visualDensity: VisualDensity.compact,
+              iconSize: 17,
+              color: r.onSurfaceVariant,
+              style: IconButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: panoya,
+              icon: const Icon(Icons.view_kanban_outlined),
             ),
           if (incelet != null) ...[
             Flexible(

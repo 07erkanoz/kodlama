@@ -726,20 +726,8 @@ class _OturumListesiState extends State<OturumListesi> {
                           ],
                         ),
                 ),
-                if (c.guncelKotalar.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-                    child: KullanimOzeti(
-                      calisma: c,
-                      ac: () {
-                        final b = Navigator.of(context).context;
-                        secildi?.call();
-                        kullanimAc(b, c);
-                      },
-                    ),
-                  ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 0, 8, 8),
+                  padding: const EdgeInsets.fromLTRB(6, 0, 8, 4),
                   child: Row(
                     children: [
                       Expanded(
@@ -781,6 +769,15 @@ class _OturumListesiState extends State<OturumListesi> {
                     ],
                   ),
                 ),
+                if (c.guncelKotalar.isNotEmpty)
+                  KullanimOzeti(
+                    calisma: c,
+                    ac: () {
+                      final b = Navigator.of(context).context;
+                      secildi?.call();
+                      kullanimAc(b, c);
+                    },
+                  ),
               ],
             ),
           ),

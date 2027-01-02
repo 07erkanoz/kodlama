@@ -27,7 +27,7 @@ spec.loader.exec_module(k)
 
 def oturum(cwd: Path, **ek):
     v = dict(id="o1", sunucu=None, istemci=None, incelenen=None, mod="otomatik", cwd=cwd, sid=None, ajan="claude",
-             baslik="Giriş ekranı", bildirilen=set(), yanki=False, asistan=False)
+             baslik="Giriş ekranı", bildirilen=set(), yanki=False, asistan=False, ana_oturum="ana")
     v.update(ek)
     return SimpleNamespace(**v)
 

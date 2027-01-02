@@ -83,6 +83,8 @@ void main() {
     expect(find.text('%12'), findsOneWidget); // özette yalnız en dolu sınır
     expect(find.text('%78'), findsNothing);
     expect(find.byType(KullanimEkrani), findsNothing);
+    // Şerit tek satır: yer kaplamaz.
+    expect(t.getSize(find.byType(KullanimOzeti)).height, lessThan(44));
     c.arkaMakineler.clear();
   });
 }

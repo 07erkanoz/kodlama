@@ -214,6 +214,47 @@ Future<void> _font(String ad, String yol) async {
   )..addFont(Future.value(ByteData.sublistView(f.readAsBytesSync())))).load();
 }
 
+/// Ajanın araya yazdığı düşünceler: ayara göre açık durur ya da katlanır.
+void _dusunceEkle(_C c) {
+  final en = Dil.ingilizce;
+  final s = c.s!;
+  void arac(String id, String ad, String ozet) {
+    s.isle({'ev': 'arac', 'aid': id, 'ad': ad, 'ozet': ozet, 'girdi': ''});
+    s.isle({'ev': 'arac_sonuc', 'aid': id, 'cikti': '…'});
+  }
+
+  s.isle({
+    'ev': 'kullanici',
+    'metin': en
+        ? 'The window sometimes stays open after I close it.'
+        : 'Pencereyi kapatınca bazen arkada açık kalıyor.',
+  });
+  s.isle({
+    'ev': 'dusunce',
+    'anahtar': 'd1',
+    'metin': en
+        ? 'The save runs in the background while the window closes, so the app waits for it. I will check the closing order first.'
+        : 'Pencere kapanırken kayıt arkada sürüyor, uygulama da onu bekliyor. Önce kapanış sırasına bakıyorum.',
+  });
+  arac('b', 'Bash', 'make test');
+  s.isle({
+    'ev': 'dusunce',
+    'anahtar': 'd2',
+    'metin': en
+        ? '**Cause found**\n\nThe save in `lib/kayit.dart` never times out. I am adding a guard that ends it after three seconds.'
+        : '**Neden bulundu**\n\n`lib/kayit.dart` içindeki kayıt hiç zaman aşımına uğramıyor. Üç saniyede bitiren bir bekçi ekliyorum.',
+  });
+  arac('e', 'Edit', 'lib/kayit.dart');
+  s.isle({
+    'ev': 'metin',
+    'anahtar': 'm2',
+    'metin': en
+        ? 'Fixed: the app now closes within three seconds.'
+        : 'Düzelttim: uygulama artık en geç üç saniyede kapanıyor.',
+  });
+  s.isle({'ev': 'bitti'});
+}
+
 /// Yeni sohbet ekranındaki Asistan geçmişi.
 void _asistanEkle(_C c) {
   final en = Dil.ingilizce;
@@ -492,6 +533,11 @@ void main() {
     ('y_telefon', true, Size(390, 860), 'tr', 1.0),
     ('y_fold_acik', false, Size(884, 1000), 'tr', 1.0),
     ('y_buyuk_en', true, Size(344, 1000), 'en', 1.4),
+    ('t_acik', false, Size(884, 1000), 'tr', 1.0),
+    ('t_katli', false, Size(884, 1000), 'tr', 1.0),
+    ('t_telefon', true, Size(390, 860), 'tr', 1.0),
+    ('t_tablet_en', true, Size(1280, 800), 'en', 1.0),
+    ('t_buyuk_en', false, Size(344, 1000), 'en', 1.4),
     ('s_liste', true, Size(390, 1130), 'tr', 1.0),
     ('s_liste_en', false, Size(390, 1130), 'en', 1.0),
     ('s_liste_buyuk', false, Size(360, 1130), 'en', 1.4),
@@ -527,6 +573,8 @@ void main() {
         boyut(t, b, yazi);
         final c = await _kur(sohbet: !ad.startsWith('y_'));
         if (ad.startsWith('y_')) _asistanEkle(c);
+        if (ad.startsWith('t_')) _dusunceEkle(c);
+        if (ad == 't_katli') c.ayarlar.dusunceAcik = false;
         if (ad.contains('duz')) c.ayarlar.mica = false;
         if (ad == 'm_tarih') c.ayarlar.projeyeGoreGrupla = false;
         if (ozelPencereCubugu && _dizin != null) {

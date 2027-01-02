@@ -30,6 +30,7 @@ class AjanIsi {
     this.plan,
     this.ana,
     this.basi,
+    this.bitti,
     this.ozet,
     this.onaylar = const [],
     this.alt = false,
@@ -57,7 +58,7 @@ class AjanIsi {
 
   /// İşi veren sohbetin kimliği.
   final String? ana;
-  final DateTime? basi;
+  final DateTime? basi, bitti;
 
   /// Köprüdeki oturum özeti (alt ajanda yok).
   final Map<String, dynamic>? ozet;
@@ -382,6 +383,7 @@ class IsDurumu extends ChangeNotifier {
             adim: iz?.adim ?? 0,
             ana: ana,
             basi: calisiyor ? iz?.basi : null,
+            bitti: iz?.bitti,
             ozet: o,
             onaylar: onay,
           ),
@@ -459,6 +461,7 @@ class IsDurumu extends ChangeNotifier {
                   adim: x.adim,
                   ana: anasi(x),
                   basi: x.basi,
+                  bitti: x.bitti,
                   ozet: x.ozet,
                   onaylar: x.onaylar,
                 ),

@@ -76,10 +76,10 @@ if not WINDOWS:
     import fcntl
     import termios
 
-SURUM = "0.78.1"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
+SURUM = "0.79.0"  # uygulama gerekenKopruSurumu ile karşılaştırır; köprü değişince artır
 # Uygulama sürüm numarasına değil, köprünün bu listesine bakar: bir özelliği olmayan
 # eski köprüde eski yola (Termux penceresi) düşer.
-YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "proje_guveni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "izleme", "araclar", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu", "dosyalar", "kota_surdur", "dis_ajan", "ajan_araclari", "kendi_model", "sikistir_api", "cihaz_adi", "sohbet_duzeni", "gorev_ajani", "oyun_araclari"]
+YETENEKLER = ["kur", "giris", "kopru_guncelle", "ses", "derleme", "duzenle", "terminal", "mcp", "asistan", "uzak_klasor", "kota_oku", "uzak_dosya", "bildirim_onay", "zamanlanmis", "ara", "kullanim", "ssh_hata", "proje_izni", "proje_guveni", "kopru_profili", "makineler", "dis_istemci", "yan_oturum", "dis_mcp", "proje_haritasi", "agy", "inceleme", "sunucu_ajan", "inceleme_ilet", "inceleme_araci", "izleme", "araclar", "ssh_terminal", "kullaniciya_calistir", "onizleme_anahtari", "jeton_ayri", "tek_kopru", "opencode", "opencode_giris", "gorev_varsayilani", "catal", "oneri", "baglam", "tur_geri_al", "kuyruk", "bildirim", "onizleme_tuneli", "uzak_derleme", "canli_ayar", "alt_ajan", "yeniden_deneme", "yapili_inceleme", "kimlik_kanali", "teslim", "sikistir", "dil", "tailscale", "tailscale_yerel", "tailscale_yol", "ekran", "sikistir_codex", "agy_kota", "gemini_ses", "isci_acp", "plan_akisi", "tek_tur", "tasarim_onizleme", "telefon_adb", "ts_dogrudan", "diyagram", "ts_duvar", "hafiza", "hasat", "telefon_ajan", "claude_oturumlari", "masaustu_ajanlari", "canli_masaustu", "canli_girdi", "dis_model", "ajan_guncelle", "adb_oto", "uygulama_izni", "dis_araclar", "dar_onizleme", "cihaz_anahtari", "canli_parca", "dosya_parcasi", "isci_gemini", "gemini_ajan", "gemini_dene", "ses_araci", "genel_hafiza", "sohbetler_arasi", "ses_genel", "gecmis_parca", "harcama", "komsu", "dosyalar", "kota_surdur", "dis_ajan", "ajan_araclari", "kendi_model", "sikistir_api", "cihaz_adi", "sohbet_duzeni", "gorev_ajani", "oyun_araclari", "pano"]
 EV = Path(os.environ.get("ATOLYE_EV", Path.home() / ".atolye"))
 KOK = Path(os.environ.get("ATOLYE_KOK", Path.home() / "projeler"))
 ATLA = {".git", "node_modules", ".dart_tool", "build", ".gradle", "__pycache__", ".venv", "venv", ".atolye"}
@@ -12989,6 +12989,14 @@ TASARIM_NOTU = (
 )
 
 
+PANO_NOTU = (
+    "Kullanıcının iş panosu var (oturumlar aracının pano işlevi): yapılacak, çalışan ve biten işler orada kart olarak durur. "
+    "Çalışırken şimdiki işin dışında kalan bir hata, eksik ya da sonraya bırakılan bir iş bulursan unutulmasın diye panoya ekle "
+    "ve yanıtında tek cümleyle söyle; kendiliğinden yapmaya başlama. Kullanıcı \"panodakileri yap\" derse liste ile bak, al ile "
+    "üstüne al, yapınca bitir ile sonucunu yaz."
+)
+
+
 YENI_ARAC_NOTU = (
     "Oturumlar aracının dört işlevini de bil: izle (derleme, CI gibi uzun işin bitmesini bekler, bitince seni uyandırır; "
     "uyuyarak ya da yoklayarak bekleme), zamanla (\"her sabah bak\" gibi istekler), tarayici (yaptığın web sayfasını bitti "
@@ -13028,7 +13036,7 @@ def atolye_notu(o: "Oturum") -> str:
         return ""
     if o.sunucu:
         return _t(ATOLYE_UZAK_NOTU)
-    return (_t(ATOLYE_NOTU) + ("\n- " + _t(TASARIM_NOTU) + "\n- " + _t(YENI_ARAC_NOTU) + "\n- " + _t(HAFIZA_NOTU) if oturum_mcp_tanimi(o) else "")
+    return (_t(ATOLYE_NOTU) + ("\n- " + _t(TASARIM_NOTU) + "\n- " + _t(YENI_ARAC_NOTU) + "\n- " + _t(PANO_NOTU) + "\n- " + _t(HAFIZA_NOTU) if oturum_mcp_tanimi(o) else "")
             + ("" if TERMUX else "\n- " + _t(TELEFON_ADB_NOTU, dosya=str(EV / "telefon_adb")))
             + ("\n- " + _t(TELEFON_MCP_NOTU) if telefon_mcp_tanimi(o) else "")
             + ("" if TERMUX or WINDOWS or not sys.platform.startswith("linux") else "\n- " + _t(MASAUSTU_NOTU))
@@ -20761,7 +20769,8 @@ class Kopru:
         self._harcama_onbellegi: dict[Path, tuple] = {}
         self._harcama_kilidi = threading.Lock()
         self._arama_no: dict = {}  # istemci → son aramasının numarası
-        self._kuyruk_baslayan: set[str] = set()  # şu an başlatılan görevler
+        self._kuyruk_baslayan: set[str] = set()  # şu an başlatılan görevlerin denemeleri
+        self._kuyruk_isleri: set[asyncio.Task] = set()
         self._mcp_no = 0
         self._mcp_bekleyen: dict[int, tuple[str, asyncio.Future]] = {}  # no → (oturum, cevap)
         # (id(ws), no) → süreç ya da görev
@@ -21263,6 +21272,192 @@ class Kopru:
                 return int(w.get("sifirlanma") or 0) or 1
         return None
 
+    # --- İş panosu: kartlar kuyruğun görevleridir. "yapilacak": yazıldı, başlamadı; "bekliyor": sırada ("hemen": sıra
+    # beklemez); sonra calisiyor, bitti ya da hata. Kullanıcı, ajan ya da bir sohbet mesajı ekler; yalnız kullanıcı
+    # başlatır. "alindi": kartı süren bir sohbetin ajanı üstüne aldı (pano aracı), kendi sohbeti yoktur.
+
+    PANO_BITEN = 100  # bu kadar biten kart saklanır
+    PANO_ALANLARI = ("id", "ajan", "metin", "baslik", "cwd", "sunucu", "uzak_klasor", "mod", "model", "effort", "yedek_ajan",
+                     "hasat", "durum", "eklenme", "oncelik", "ekleyen", "kaynak", "pano", "oturum", "sonuc", "bitis", "baslama",
+                     "calisan_ajan", "devredildi")
+
+    @staticmethod
+    def pano_projesi(g: dict) -> str:
+        """Kartın projesi; aynı deponun alt klasörü ve çalışma ağacı aynı projedir."""
+        if g.get("sunucu"):
+            return f"{g['sunucu']}:{(g.get('uzak_klasor') or '~').strip() or '~'}"
+        return str(git_kokleri(Path(g.get("cwd") or KOK))[1])
+
+    def _projenin_sohbetleri(self, g: dict) -> list["Oturum"]:
+        """Kartın projesinde kullanıcının kendi açtığı sohbetler, en yenisi önce."""
+        proje = self.pano_projesi(g)
+        return sorted((o for o in self.oturumlar.values()
+                       if not (o.istemci or o.incelenen or o.asistan or o.yanki or o.ana_oturum)
+                       and self.pano_projesi({"cwd": str(o.cwd), "sunucu": o.sunucu, "uzak_klasor": o.uzak_klasor}) == proje),
+                      key=lambda o: o.guncelleme or 0, reverse=True)
+
+    def pano_ajani(self, g: dict) -> str:
+        """Kartta ajan seçilmediyse: projenin son kullanılan ajanı, yoksa iş verilirken kullanılan."""
+        son = next(iter(self._projenin_sohbetleri(g)), None)
+        return son.ajan if son else self.gorev_ajani(next(
+            (a for a in SURUCULER if giris_var(a) and (a in KOPRU_AJANLARI or shutil.which(a))), "claude"))
+
+    def _kuyruk_durt(self):
+        """Sıra hemen bakılsın: kart başlatıldı ya da bir iş bitti."""
+        if (e := self.__dict__.get("_kuyruk_uyan")) is not None:
+            e.set()
+
+    @staticmethod
+    def pano_basligi(g: dict) -> str:
+        return g.get("baslik") or kisa(next((x for x in (g.get("metin") or "").splitlines() if x.strip()), "").strip(), 120)
+
+    def pano_ekle(self, m: dict, **ek) -> dict:
+        """Panoya "yapılacak" kartı koyar."""
+        metin = str(m.get("metin") or "").strip()
+        if not metin:
+            raise ValueError(_t("ajan ve görev metni gerekli"))
+        if m.get("ajan") and m["ajan"] not in SURUCULER:
+            raise ValueError(_t("bilinmeyen ajan"))
+        if m.get("sunucu"):
+            if m["sunucu"] not in self.sunucular():
+                raise ValueError(_t("sunucu bulunamadı"))
+        else:
+            guvenli_yol(m.get("cwd") or KOK)
+        g = {"id": uuid.uuid4().hex[:10], "metin": metin, "baslik": kisa(str(m.get("baslik") or "").strip(), 200) or None,
+             "cwd": str(m.get("cwd") or KOK) if not m.get("sunucu") else None, "sunucu": m.get("sunucu") or None,
+             "uzak_klasor": m.get("uzak_klasor") or None, "mod": m.get("mod") or None, "model": m.get("model") or None,
+             "effort": m.get("effort") or None, "yedek_ajan": None, "hasat": None, "oncelik": bool(m.get("oncelik")) or None,
+             "pano": True, "kaynak": m.get("kaynak") or None, "durum": "yapilacak", "eklenme": simdi(), **ek}
+        g["ajan"] = m.get("ajan") or self.pano_ajani(g)
+        d = self.kuyruk()
+        d["gorevler"].append(g)
+        self.kuyruk_kaydet(d)
+        return g
+
+    def _pano_secimi(self, g: dict, ajan: str) -> dict:
+        """Kartın sohbeti projenin olağan ayarıyla açılır: o ajanla son sohbetin modeli ve düşünme gücü."""
+        if g.get("model") and ajan == g["ajan"]:
+            return {"model": g["model"], "effort": g.get("effort")}
+        o = next((o for o in self._projenin_sohbetleri(g) if o.ajan == ajan), None)
+        return {"model": o.model, "effort": o.effort} if o else {}
+
+    def _pano_metni(self, g: dict) -> str:
+        """Karttan başlayan sohbetin ilk mesajı: başlık metinde yoksa o da; kart bir sohbetten çıktıysa nereden çıktığı."""
+        metin = g["metin"]
+        if g.get("baslik") and g["baslik"].strip() not in metin:
+            metin = f"{g['baslik']}\n\n{metin}"
+        kaynak = self.oturumlar.get(g.get("kaynak") or "")
+        if kaynak is not None and not g.get("sunucu"):
+            metin += "\n\n" + _t("(Bu iş «{baslik}» sohbetinden çıktı, kimlik {id}; ayrıntı gerekirse oturumlar aracının "
+                                "sohbet_oku işleviyle bak.)", baslik=kisa(kaynak.baslik, 80), id=kaynak.id)
+        return metin
+
+    def pano_turu(self, o: "Oturum", olay: dict):
+        """Bir tur bitti. Kartı önceden kapanmış sohbette iş sürdürüldüyse kartın sonucu yenilenir: hata düzelmiş olabilir."""
+        d, degisti = self.kuyruk(), False
+        for g in d["gorevler"]:
+            if (g.get("oturum") != o.id or g.get("durum") not in ("bitti", "hata") or g.get("alindi")
+                    or (g.get("bitis") or 0) >= getattr(o, "_tur_bas", 0)):
+                continue
+            if olay.get("hata") or (o.son_tur or {}).get("iptal"):
+                if g["durum"] == "bitti":
+                    continue
+                g["sonuc"] = kisa(str(olay.get("hata") or _t("durduruldu")), 400)
+            else:
+                g["durum"], g["sonuc"] = "bitti", kisa((o.son_cevap or o.son_metin or "").strip(), 400)
+            g["bitis"], degisti = simdi(), True
+        if degisti:
+            self.kuyruk_kaydet(d)
+        self._kuyruk_durt()
+
+    def pano_notu(self, o: "Oturum") -> str:
+        """Yeni sohbetin ajanına projenin açık kartları: kullanıcı söylemese de panodan haberi olsun."""
+        if not oturum_mcp_tanimi(o):
+            return ""
+        proje = self.pano_projesi({"cwd": str(o.cwd)})
+        L = [g for g in self.kuyruk()["gorevler"] if g.get("pano") and g.get("durum") in ("yapilacak", "bekliyor")
+             and g.get("oturum") != o.id and not g.get("sunucu") and self.pano_projesi(g) == proje]
+        if not L:
+            return ""
+        L.sort(key=lambda g: not g.get("oncelik"))
+        return _t("İş panosunda bu projenin {n} işi bekliyor (oturumlar aracının pano işlevi; kullanıcı istemeden başlama):",
+                  n=len(L)) + "\n" + "\n".join(f"- {kisa(self.pano_basligi(g), 120)}" for g in L[:8]) + (
+            f"\n… (+{len(L) - 8})" if len(L) > 8 else "")
+
+    def _pano_satiri(self, g: dict, proje: bool = False) -> str:
+        kim = ajanin_adi(g.get("calisan_ajan") or g.get("ajan"))
+        hal = {"yapilacak": _t("yapılacak"), "bekliyor": _t("sırada"), "calisiyor": _t("çalışıyor: {ajan}", ajan=kim),
+               "bitti": _t("bitti: {ajan}", ajan=kim), "hata": _t("olmadı: {ajan}", ajan=kim)}.get(g.get("durum"), "?")
+        metin = " ".join(g["metin"].split())
+        bas = self.pano_basligi(g)
+        return (f"{g['id']} · {hal}" + (" · " + _t("öncelikli") if g.get("oncelik") else "")
+                + (f" · {Path(self.pano_projesi(g)).name}" if proje else "") + f" · {bas}"
+                + (f" — {kisa(metin, 240)}" if metin != " ".join(bas.split()) else "")
+                + (" → " + kisa(" ".join(g["sonuc"].split()), 200) if g.get("sonuc") else ""))
+
+    async def pano_araci(self, o: "Oturum", m: dict) -> dict:
+        """Ajanın "pano" aracı: kartları görür, bulduğu işi ekler, kullanıcı isterse kartı üstüne alır ve sonucunu yazar."""
+        islem = str(m.get("islem") or "liste")
+        d = self.kuyruk()
+        L = d["gorevler"]
+        burasi = {"cwd": str(o.cwd), "sunucu": o.sunucu, "uzak_klasor": o.uzak_klasor}
+        proje = self.pano_projesi(burasi)
+        if islem == "liste":
+            hepsi = m.get("hepsi") is True
+            l = [g for g in L if hepsi or self.pano_projesi(g) == proje]
+            acik = sorted((g for g in l if g.get("durum") not in ("bitti", "hata")), key=lambda g: not g.get("oncelik"))
+            kapali = [g for g in l if g.get("durum") in ("bitti", "hata")][-8:]
+            return {"metin": "\n".join(self._pano_satiri(g, hepsi) for g in (*acik[:60], *kapali)) or _t("Panoda iş yok.")}
+        if islem == "ekle":
+            bas = " ".join(str(m.get("baslik") or "").split())
+            metin = str(m.get("metin") or "").strip() or bas
+            ad = lambda s: " ".join(s.split()).casefold()
+            acik = [g for g in L if g.get("durum") not in ("bitti", "hata") and self.pano_projesi(g) == proje]
+            if (ayni := next((g for g in acik if ad(self.pano_basligi(g)) == ad(bas or self.pano_basligi({"metin": metin}))),
+                             None)):
+                return {"metin": _t("Bu iş panoda zaten var: ") + self._pano_satiri(ayni)}
+            if sum(1 for g in acik if g.get("ekleyen")) >= 30:
+                raise ValueError(_t("Panoda ajanların eklediği çok iş birikti; yenisini eklemeden kullanıcıya söyle."))
+            g = self.pano_ekle({**burasi, "metin": metin, "baslik": bas, "ajan": m.get("ajan") or o.ajan,
+                                "oncelik": m.get("oncelik") is True, "kaynak": o.id}, ekleyen=o.ajan)
+            return {"metin": _t("Panoya eklendi: ") + self._pano_satiri(g) + "\n" + _t(
+                "Kullanıcı panoda görür ve isterse başlatır; sen başlama.")}
+        g = next((x for x in L if x.get("id") == str(m.get("id") or "")), None)
+        if g is None:
+            raise ValueError(_t("iş bulunamadı"))
+        benim = g.get("oturum") == o.id
+        if islem == "al":
+            if g.get("durum") == "calisiyor" and not benim:
+                raise ValueError(_t("Bu işi {ajan} yapıyor; başka bir iş seç.", ajan=ajanin_adi(g.get("calisan_ajan") or g["ajan"])))
+            if g.get("durum") == "bitti":
+                raise ValueError(_t("Bu iş bitmiş."))
+            if g.get("durum") != "calisiyor":
+                for x in ("deneme", "hemen", "sonuc", "bitis", "not", "devredildi"):
+                    g.pop(x, None)
+                g.update(durum="calisiyor", alindi=True, oturum=o.id, calisan_ajan=o.ajan, baslama=simdi())
+                self.kuyruk_kaydet(d)
+            return {"metin": _t("Senin: ") + f"{g['id']}\n{self._pano_metni(g)}\n\n" + _t(
+                "Bitince pano aracını islem: bitir ve kısa bir sonuçla çağır.")}
+        if islem in ("bitir", "birak"):
+            if g.get("durum") in ("calisiyor", "bekliyor") and not benim:
+                raise ValueError(_t("Bu işi {ajan} yapıyor; başka bir iş seç.", ajan=ajanin_adi(g.get("calisan_ajan") or g["ajan"])))
+            if g.get("durum") in ("bitti", "hata") and not benim:  # başka sohbetin sonucunun üstüne yazılmaz
+                raise ValueError(_t("Bu iş sende değil."))
+            sonuc = kisa(str(m.get("sonuc") or "").strip(), 400)
+            if islem == "birak":
+                if not g.get("alindi"):
+                    raise ValueError(_t("Bu iş sende değil."))
+                for x in ("alindi", "oturum", "calisan_ajan", "baslama", "sonuc", "bitis"):
+                    g.pop(x, None)
+                g["durum"] = "yapilacak"
+            elif benim and not g.get("alindi") and g.get("durum") == "calisiyor":
+                g["ajan_sonucu"] = sonuc  # kartın kendi sohbeti: tur bitince kapanır
+            else:
+                g.update(durum="bitti", alindi=True, oturum=o.id, calisan_ajan=o.ajan, sonuc=sonuc, bitis=simdi())
+            self.kuyruk_kaydet(d)
+            return {"metin": self._pano_satiri(g)}
+        raise ValueError(_t("bilinmeyen işlem: {op}", op=islem))
+
     async def kuyruk_dongusu(self):
         while True:
             try:
@@ -21273,10 +21468,13 @@ class Kopru:
             except Exception as e:
                 print("kuyruk:", e, file=sys.stderr)
             await asyncio.sleep(30)
+        uyan = self._kuyruk_uyan = asyncio.Event()
         while True:
-            await asyncio.sleep(5)
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(uyan.wait(), 5)
+            uyan.clear()
             try:
-                await self._kuyruk_adim()
+                await self._kuyruk_adim(bekle=False)
             except OSError as e:
                 self._yazilamadi(e)
             except Exception as e:
@@ -21285,15 +21483,25 @@ class Kopru:
     async def _kuyruk_uzlastir(self):
         """Köprü yeniden başladı: süren görev yarıda kaldı. Ne olduğu görevin kendi mesajından bilinir: ajana hiç
         verilmediyse sırasına döner, bittiyse sonucu yazılır, arada kaldıysa ikinci kez başlatılmaz."""
+        iletilen = {}
+        for g in self.kuyruk()["gorevler"]:  # 0.69 ve öncesinin görevi: geçmişine bakılır. Kuyruk bundan sonra okunur.
+            if g.get("durum") == "calisiyor" and g.get("baslatiliyor") and g.get("oturum") and not g.get("deneme"):
+                iletilen[g["oturum"]] = any(e["ev"] == "kullanici"
+                                            for e in await asyncio.to_thread(self._iletiler, g["oturum"]))
         d = self.kuyruk()
         for g in d["gorevler"]:
-            if g.get("durum") != "calisiyor":
+            if g.get("durum") != "calisiyor" or g.get("deneme") in self._kuyruk_baslayan:
+                continue
+            if g.pop("alindi", None):  # bir sohbetin ajanı üstüne almıştı: yeniden yapılacaklara döner
+                for x in ("oturum", "calisan_ajan", "baslama"):
+                    g.pop(x, None)
+                g["durum"] = "yapilacak"
                 continue
             oid, basliyordu = g.get("oturum") or "", g.pop("baslatiliyor", None)
             k = self.defter.bak(oid, g.get("deneme"))
             hal = k["hal"] if k else None
-            if hal is None and basliyordu and oid and not g.get("deneme"):  # 0.69 ve öncesinin görevi
-                hal = "iletildi" if any(e["ev"] == "kullanici" for e in await asyncio.to_thread(self._iletiler, oid)) else None
+            if hal is None and basliyordu and not g.get("deneme") and iletilen.get(oid):
+                hal = "iletildi"
             if hal == "bitti":
                 o = self.oturumlar.get(oid)
                 neden = _t("durduruldu") if k.get("iptal") else str(k["hata"]) if k.get("hata") else None
@@ -21302,41 +21510,45 @@ class Kopru:
             elif basliyordu and hal in (None, "bekliyor", "olmadi"):
                 g["durum"] = "bekliyor"
             else:
-                g["durum"], g["sonuc"] = "hata", _t("köprü yeniden başladı; görev yarıda kaldı")
+                g["durum"], g["sonuc"], g["bitis"] = "hata", _t("köprü yeniden başladı; görev yarıda kaldı"), simdi()
         self.kuyruk_kaydet(d, yay=False)
 
-    async def _kuyruk_adim(self):
+    async def _kuyruk_adim(self, bekle: bool = True):
+        """Biten işleri kapatır, sırası gelenleri başlatır. bekle=False: başlatılanlar beklenmez; biri proje güveni
+        sorusunda kalırsa ötekiler onu beklemesin."""
         d = self.kuyruk()
-        if d.get("duraklat"):
-            return
         degisti = False
         for g in d["gorevler"]:  # çalışanlar: oturum bitti mi
-            if g.get("durum") != "calisiyor" or g["id"] in self._kuyruk_baslayan:
+            if g.get("durum") != "calisiyor" or g.get("deneme") in self._kuyruk_baslayan:
                 continue
             o = self.oturumlar.get(g.get("oturum") or "")
-            if o is None:
-                g["durum"], g["sonuc"], degisti = "hata", _t("oturum silindi"), True
+            if g.get("alindi"):  # ajan bitirdiğini söylemeden turu bitti (ya da sohbet silindi): iş yapılacaklara döner
+                if o is None or (o.durum != "calisiyor" and getattr(o, "son_tur", None)):
+                    for x in ("alindi", "oturum", "calisan_ajan", "baslama"):
+                        g.pop(x, None)
+                    g["durum"], degisti = "yapilacak", True
+            elif o is None:
+                g["durum"], g["sonuc"], g["bitis"], degisti = "hata", _t("oturum silindi"), simdi(), True
             elif o.durum != "calisiyor" and ((t := getattr(o, "son_tur", None)) or simdi() - g.get("baslama", 0) > 5):
                 # Boşa çıkmış sohbet başarı demek değil: turun kendi sonucuna bakılır.
                 neden = (_t("görev sonucunu bildirmeden durdu") if not t else _t("durduruldu") if t["iptal"]
                          else str(t["hata"]) if t["hata"] else None)
                 g["durum"] = "hata" if neden else "bitti"
-                g["sonuc"] = kisa((neden or o.son_cevap or o.son_metin or "").strip(), 400)
+                g["sonuc"] = kisa((neden or g.pop("ajan_sonucu", None) or o.son_cevap or o.son_metin or "").strip(), 400)
                 g["bitis"] = simdi()
                 degisti = True
-        calisan = sum(1 for g in d["gorevler"] if g.get("durum") == "calisiyor")
+        calisan = sum(1 for g in d["gorevler"] if g.get("durum") == "calisiyor" and not g.get("alindi"))
         if degisti:
             self.kuyruk_kaydet(d)
             degisti = False
-        for gid in [g["id"] for g in d["gorevler"] if g.get("durum") == "bekliyor"]:
+        for gid in [g["id"] for g in sorted(d["gorevler"], key=lambda g: (not g.get("hemen"), not g.get("oncelik")))
+                    if g.get("durum") == "bekliyor"]:
             # Oturum açılırken (saniyeler) kullanıcı kuyruğu değiştirmiş olabilir: her görevde dosya yeniden okunur.
             d = self.kuyruk()
             g = next((x for x in d["gorevler"] if x["id"] == gid), None)
-            if g is None or d.get("duraklat"):
+            if g is None or g.get("durum") != "bekliyor":
                 continue
-            if calisan >= max(1, int(d.get("paralel") or 1)):
-                break
-            if g.get("durum") != "bekliyor":
+            if not g.get("hemen") and (d.get("duraklat") or calisan >= max(1, int(d.get("paralel") or 1))):
                 continue
             ajan = g["ajan"]
             if g.get("hasat"):
@@ -21370,40 +21582,64 @@ class Kopru:
             g.setdefault("deneme", uuid.uuid4().hex[:16])  # görevin mesaj kimliği: yarıda kalınca bununla sorulur
             g.update({"durum": "calisiyor", "baslatiliyor": True, "baslama": simdi(), "calisan_ajan": ajan, "not": None})
             self.kuyruk_kaydet(d)
-            self._kuyruk_baslayan.add(gid)
-            try:
-                r = {"oturum": self.oturumlar[oid].ozet()} if oid else await self.istek(None, {
-                    "op": "oturum_ac", "ajan": ajan, "cwd": g.get("cwd"), "sunucu": g.get("sunucu"),
-                    "uzak_klasor": g.get("uzak_klasor"), "mod": g.get("mod") or "otomatik",
+            self._kuyruk_baslayan.add(g["deneme"])
+            calisan += 1
+            is_ = asyncio.create_task(self._kuyruk_baslat(g, ajan, oid))
+            self._kuyruk_isleri.add(is_)
+            is_.add_done_callback(self._kuyruk_isi_bitti)
+            if bekle and not await is_:
+                calisan -= 1
+
+    def _kuyruk_isi_bitti(self, is_: asyncio.Task):
+        self._kuyruk_isleri.discard(is_)
+        if not is_.cancelled() and (e := is_.exception()):
+            print(f"kuyruk: {e!r}", file=sys.stderr, flush=True)
+        self._kuyruk_durt()
+
+    async def _kuyruk_baslat(self, g: dict, ajan: str, oid: str | None) -> bool:
+        """Ayrılmış görevin sohbetini açıp işi verir. Görev bu sırada silinir (silme geri alınsa da) ya da yeniden
+        başlatılırsa bu deneme geçersizdir: başlayan iş durdurulur."""
+        gid, deneme = g["id"], g["deneme"]
+
+        def bul(d):
+            return next((x for x in d["gorevler"] if x["id"] == gid and x.get("deneme") == deneme
+                         and x.get("durum") == "calisiyor"), None)
+        try:
+            r = {"oturum": self.oturumlar[oid].ozet()} if oid else await self.istek(None, {
+                "op": "oturum_ac", "ajan": ajan, "cwd": g.get("cwd"), "sunucu": g.get("sunucu"),
+                "uzak_klasor": g.get("uzak_klasor"),
+                **({"mod": g.get("mod"), **self._pano_secimi(g, ajan), "baslik": kisa(self.pano_basligi(g), 60)}
+                   if g.get("pano") else {
+                    "mod": g.get("mod") or "otomatik",
                     "model": g.get("model") if ajan == g["ajan"] else None,
                     "effort": g.get("effort") if ajan == g["ajan"] else None,
-                    "baslik": f"☰ {kisa(g.get('baslik') or g['metin'].splitlines()[0], 50)}"})
-                oid = r["oturum"]["id"]
-                self.yayinla({"ev": "oturum", "oturum": oid, "ozet": r["oturum"], "yeni": True})
-                d = self.kuyruk()
-                if (x := next((x for x in d["gorevler"] if x["id"] == gid), None)) is not None:
-                    x["oturum"] = oid
-                    self.kuyruk_kaydet(d, yay=False)
-                    await self.istek(None, {"op": "gonder", "oturum": oid, "metin": g["metin"],
-                                            "mesaj": g["deneme"]})
-                sonuc = {"durum": "calisiyor", "oturum": oid}
-                calisan += 1
-            except Exception as e:
-                sonuc = {"durum": "hata", "sonuc": kisa(str(e), 300)}
-            finally:
-                self._kuyruk_baslayan.discard(gid)
-            ekler = {k: g[k] for k in ("devredildi", "hasat_firsat") if k in g}
+                    "baslik": f"☰ {kisa(g.get('baslik') or g['metin'].splitlines()[0], 50)}"})})
+            oid = r["oturum"]["id"]
+            self.yayinla({"ev": "oturum", "oturum": oid, "ozet": r["oturum"], "yeni": True})
             d = self.kuyruk()
-            g = next((x for x in d["gorevler"] if x["id"] == gid), None)
-            if g is None:  # açılırken silindi: başlayan iş de dursun
-                calisan -= sonuc["durum"] == "calisiyor"
-                if oid and (o := self.oturumlar.get(oid)):
-                    with contextlib.suppress(Exception):
-                        await o.durdur()
-                continue
-            g.update({**ekler, **sonuc})
-            g.pop("baslatiliyor", None)
-            self.kuyruk_kaydet(d)
+            if (x := bul(d)) is not None:
+                x["oturum"] = oid
+                self.kuyruk_kaydet(d)  # proje güveni sorusu kartın kendisinde görünsün
+                await self.istek(None, {"op": "gonder", "oturum": oid,
+                                        "metin": self._pano_metni(g) if g.get("pano") else g["metin"],
+                                        "mesaj": g["deneme"]})
+            sonuc = {"durum": "calisiyor", "oturum": oid}
+        except Exception as e:
+            sonuc = {"durum": "hata", "sonuc": kisa(str(e), 300), "bitis": simdi()}
+        finally:
+            self._kuyruk_baslayan.discard(deneme)
+        ekler = {k: g[k] for k in ("devredildi", "hasat_firsat") if k in g}
+        d = self.kuyruk()
+        g = bul(d)
+        if g is None:  # açılırken silindi: başlayan iş de dursun
+            if oid and (o := self.oturumlar.get(oid)):
+                with contextlib.suppress(Exception):
+                    await o.durdur()
+            return False
+        g.update({**ekler, **sonuc})
+        g.pop("baslatiliyor", None)
+        self.kuyruk_kaydet(d)
+        return sonuc["durum"] == "calisiyor"
 
     def hasat_firsati(self, ajan: str) -> dict | None:
         """Ajanın şu an hasat edilebilir kotası (kota bilgisi tazeyse)."""
@@ -21448,8 +21684,14 @@ class Kopru:
     async def kuyruk_islem(self, op: str, m: dict) -> dict:
         if op == "kuyruk_sil":  # beklemeden önce: durdururken kuyruk değişebilir, liste ondan sonra okunur
             g = next((x for x in self.kuyruk()["gorevler"] if x["id"] == m.get("id")), None)
-            if g and g.get("durum") == "calisiyor" and (o := self.oturumlar.get(g.get("oturum") or "")):
+            if g and g.get("durum") == "calisiyor" and not g.get("alindi") and (
+                    o := self.oturumlar.get(g.get("oturum") or "")):
+                o._durdur_istendi = True
+                o.kopru_onaylarini_reddet()  # proje güveni sorusunda bekliyorsa iş sonradan başlamasın
                 await o.durdur()
+        if op == "kuyruk_ekle" and m.get("pano"):
+            self.pano_ekle(m)
+            op = "kuyruk_listesi"
         d = self.kuyruk()
         L = d["gorevler"]
         if op == "kuyruk_ekle":
@@ -21467,7 +21709,10 @@ class Kopru:
             d["gorevler"] = [x for x in L if x["id"] != m.get("id")]
         elif op == "kuyruk_tasi":
             i = next((i for i, x in enumerate(L) if x["id"] == m.get("id")), None)
-            j = None if i is None else i + (-1 if m.get("yon") == "yukari" else 1)
+            yon = -1 if m.get("yon") == "yukari" else 1
+            j = None if i is None else i + yon
+            while j is not None and 0 <= j < len(L) and L[j].get("durum") == "yapilacak":  # kuyruk listesinde görünmez
+                j += yon
             if i is not None and 0 <= j < len(L):
                 L[i], L[j] = L[j], L[i]
         elif op == "kuyruk_ayar":
@@ -21476,7 +21721,60 @@ class Kopru:
             if "paralel" in m:
                 d["paralel"] = max(1, min(3, int(m["paralel"] or 1)))
         elif op == "kuyruk_temizle":
-            d["gorevler"] = [x for x in L if x.get("durum") in ("bekliyor", "calisiyor")]
+            idler = m.get("idler")
+            d["gorevler"] = [x for x in L if x.get("durum") not in ("bitti", "hata")
+                             or (isinstance(idler, list) and x["id"] not in idler)]
+        elif op in ("kuyruk_baslat", "kuyruk_cikar", "kuyruk_duzenle"):
+            g = next((x for x in L if x["id"] == m.get("id")), None)
+            if g is None:
+                raise ValueError(_t("iş bulunamadı"))
+            if g.get("durum") == "calisiyor":
+                raise ValueError(_t("Bu iş çalışıyor."))
+            if op == "kuyruk_duzenle":
+                if "metin" in m and not str(m["metin"] or "").strip():
+                    raise ValueError(_t("ajan ve görev metni gerekli"))
+                if m.get("ajan") and m["ajan"] not in SURUCULER:
+                    raise ValueError(_t("bilinmeyen ajan"))
+                if m.get("sunucu") and m["sunucu"] not in self.sunucular():
+                    raise ValueError(_t("sunucu bulunamadı"))
+                if m.get("cwd") and not m.get("sunucu"):
+                    guvenli_yol(m["cwd"])
+                if m.get("ajan") and m["ajan"] != g["ajan"]:
+                    g["model"] = g["effort"] = None
+                if g["durum"] not in ("bitti", "hata"):  # köprü kapanınca yarım kalan başlatmanın sohbeti eski yerdedir
+                    if any(x in m and (m[x] or None) != g.get(x) for x in ("ajan", "cwd", "sunucu", "uzak_klasor")):
+                        g.pop("oturum", None)
+                    g.pop("deneme", None)
+                for x in ("metin", "baslik", "ajan", "cwd", "sunucu", "uzak_klasor", "model", "effort", "oncelik"):
+                    if x in m and (m[x] or x not in ("ajan", "metin")):
+                        g[x] = (m[x].strip() if isinstance(m[x], str) else m[x]) or None
+            if op == "kuyruk_baslat" or m.get("baslat") is True:  # bitmiş ya da olmamış iş yeni sohbette baştan
+                if g["durum"] in ("bitti", "hata") or g.pop("alindi", None):
+                    for x in ("oturum", "deneme", "sonuc", "bitis", "calisan_ajan", "devredildi", "alindi", "baslama", "ajan_sonucu"):
+                        g.pop(x, None)
+                g.update(durum="bekliyor", hemen=True)
+                g["not"] = None
+            elif op == "kuyruk_cikar":
+                if g["durum"] == "bekliyor":
+                    g.update(durum="yapilacak", pano=True, hemen=None)
+                    g["not"] = None
+        elif op == "kuyruk_sirala":  # "Sırayla yap": seçilen kartlar sıraya girer
+            idler = m.get("idler") if isinstance(m.get("idler"), list) else None
+            if not any(g.get("durum") == "bekliyor" and not g.get("hemen") for g in L):
+                d["duraklat"] = False  # sırada başka iş varsa duraklatma kalır: onu kullanıcı sürdürür
+            for g in L:
+                if g.get("durum") == "yapilacak" and (idler is None or g["id"] in idler):
+                    g.update(durum="bekliyor", hemen=None)
+        elif op == "kuyruk_geri":  # silinen kart geri gelir
+            g = {k: v for k, v in (m.get("gorev") or {}).items() if k in self.PANO_ALANLARI}
+            if g.get("ajan") not in SURUCULER or not str(g.get("metin") or "").strip() or not isinstance(g.get("id"), str):
+                raise ValueError(_t("ajan ve görev metni gerekli"))
+            if not g.get("sunucu"):
+                guvenli_yol(g.get("cwd") or KOK)
+            if all(x["id"] != g["id"] for x in L):
+                if g.get("durum") not in ("bitti", "hata"):
+                    g["durum"] = "yapilacak"
+                L.insert(max(0, min(len(L), int(m.get("yer") or 0))), g)
         elif op == "hasat_ayar":
             EV.mkdir(parents=True, exist_ok=True)
             yeni = {**hasat_ayari(), **{k: m[k] for k in HASAT_VARSAYILAN if k in m}}
@@ -21485,7 +21783,13 @@ class Kopru:
                                                                               if k != "bes_dk" else 300, int(yeni[k])))
             (EV / "hasat.json").write_text(json.dumps(yeni), encoding="utf-8")
         if op not in ("kuyruk_listesi", "hasat_ayar"):
+            biten = [x["id"] for x in sorted((x for x in d["gorevler"] if x.get("pano") and x.get("durum") in ("bitti", "hata")
+                                                  and not (op == "kuyruk_geri" and x["id"] == (m.get("gorev") or {}).get("id"))),
+                                             key=lambda x: x.get("bitis") or 0)]
+            if fazla := set(biten[:-self.PANO_BITEN]):
+                d["gorevler"] = [x for x in d["gorevler"] if x["id"] not in fazla]
             self.kuyruk_kaydet(d)
+            self._kuyruk_durt()
         return {"kuyruk": d, "hasat": hasat_ayari(),
                 "firsatlar": {a: f for a in list(self.kotalar) if (f := self.hasat_firsati(a))}}
 
@@ -24646,6 +24950,8 @@ class Kopru:
             plan = yol.parent.parent / PLAN_DOSYASI
             if plan.is_file():
                 parca.append(_t("Kayıtlı bir plan var: {yol} (iş onunla ilgiliyse oku).", yol=str(PLAN_DOSYASI)))
+            if (pano := self.pano_notu(o)):
+                parca.append(pano)
             if not parca:
                 return ""
             return _t("[Atölye'nin notu, kullanıcı görmez]\n{not_}\n[Not sonu]\n\n", not_="\n\n".join(parca))
@@ -25727,12 +26033,12 @@ class Kopru:
                 raise ValueError(_t("ana oturum bulunamadı"))
             return await self.tasarim_goster(ana, m.get("yollar"), str(m.get("baslik") or ""),
                                              str(m.get("cihaz") or ""))
-        if op in ("yan_izle", "yan_zamanla", "yan_tarayici", "yan_veritabani"):
+        if op in ("yan_izle", "yan_zamanla", "yan_tarayici", "yan_veritabani", "yan_pano"):
             ana = self.oturumlar.get(m.get("ana") or "")
             if not ana:
                 raise ValueError(_t("ana oturum bulunamadı"))
             return await {"yan_izle": self.izle, "yan_zamanla": self.zamanla, "yan_tarayici": self.tarayicida_dene,
-                          "yan_veritabani": self.veritabanina_bak}[op](ana, m)
+                          "yan_veritabani": self.veritabanina_bak, "yan_pano": self.pano_araci}[op](ana, m)
         if op == "izleme_durdur":  # sohbetteki karttan
             await self.izleme_durdur(str(m.get("id") or ""))
             return {}
@@ -27312,6 +27618,10 @@ class Kopru:
             if o.raporlar:
                 await self.raporlari_ilet(o)
             return
+        try:
+            self.pano_turu(o, olay)
+        except Exception as e:
+            print(f"pano yazılamadı: {e}", file=sys.stderr, flush=True)
         try:
             await asyncio.to_thread(self.hafiza_calisma, o)
         except Exception as e:
@@ -30260,11 +30570,12 @@ def istemci_mcp(ev: Path, port: int, oturum: str):
         print(f"istemci-mcp: {e}", file=sys.stderr, flush=True)
 
 
-YENI_ARAC_ISLEMI = {"izle": "yan_izle", "zamanla": "yan_zamanla", "tarayici": "yan_tarayici", "veritabani": "yan_veritabani"}
+YENI_ARAC_ISLEMI = {"izle": "yan_izle", "zamanla": "yan_zamanla", "tarayici": "yan_tarayici", "veritabani": "yan_veritabani",
+                    "pano": "yan_pano"}
 
 
 def yeni_araclar() -> list[dict]:
-    """izle, zamanla, tarayici, veritabani. Tanımlar her sohbete yüklenebilir: kısa tutulur."""
+    """izle, zamanla, tarayici, veritabani, pano. Tanımlar her sohbete yüklenebilir: kısa tutulur."""
     yazi = {"type": "string"}
     return [
         {"name": "izle",
@@ -30320,6 +30631,18 @@ def yeni_araclar() -> list[dict]:
              "klasor": {**yazi, "description": _t("makine verildiyse oradaki proje klasörü.")},
              "goster": {"type": "boolean", "description": _t("Kullanıcı sonucu görmek istediyse true: sohbette tablo olur.")},
              "baslik": yazi}, "required": ["baglanti"]}},
+        {"name": "pano",
+         "description": _t("Kullanıcının iş panosu: bu projenin yapılacak, çalışan ve biten işleri. Çalışırken şimdiki işin "
+                           "dışında bir sorun ya da yapılması iyi olacak bir iş bulursan ekle; kendiliğinden yapma. Kullanıcı "
+                           "panodaki işi yapmanı isterse önce al (başka ajan aynı işe başlamaz), yap, sonra bitir."),
+         "inputSchema": {"type": "object", "properties": {
+             "islem": {"type": "string", "enum": ["liste", "ekle", "al", "bitir", "birak"]},
+             "id": {**yazi, "description": _t("al, bitir ve birak için işin kimliği (liste verir).")},
+             "baslik": {**yazi, "description": _t("ekle: kartta görünecek kısa başlık.")},
+             "metin": {**yazi, "description": _t("ekle: işin tamamı; yapacak ajan bu sohbeti bilmez.")},
+             "oncelik": {"type": "boolean", "description": _t("ekle: yalnız gerçekten acilse.")},
+             "sonuc": {**yazi, "description": _t("bitir: ne yapıldığı, bir iki cümle.")},
+             "hepsi": {"type": "boolean", "description": _t("liste: bu makinedeki bütün projeler.")}}}},
     ]
 
 
@@ -30580,6 +30903,60 @@ def oturumlar_mcp(ev: Path, port: int, ana: str):
 # çevirinin {yer tutucuları} aynı olmalı. Türkçe metni değiştirirsen buradaki anahtarı da değiştir.
 # "bilinmeyen işlem" ve "degisti:" uygulamanın aradığı işaretler: İngilizcede de korunur.
 EN = {
+    "Kullanıcının iş panosu: bu projenin yapılacak, çalışan ve biten işleri. Çalışırken şimdiki işin dışında bir sorun ya da yapılması iyi olacak bir iş bulursan ekle; kendiliğinden yapma. Kullanıcı panodaki işi yapmanı isterse önce al (başka ajan aynı işe başlamaz), yap, sonra bitir.":
+        "The user's task board: the tasks of this project that are to do, in progress and done. While working, if you find a problem or something worth doing outside the current task, add it (ekle); don't do it on your own. If the user asks you to do a task from the board, first claim it (al) so no other agent starts it, do it, then finish it (bitir).",
+    "(Bu iş «{baslik}» sohbetinden çıktı, kimlik {id}; ayrıntı gerekirse oturumlar aracının sohbet_oku işleviyle bak.)":
+        "(This task came from the chat \"{baslik}\", id {id}; if you need details, look there with the sessions tool's sohbet_oku function.)",
+    "İş panosunda bu projenin {n} işi bekliyor (oturumlar aracının pano işlevi; kullanıcı istemeden başlama):":
+        "{n} tasks of this project are waiting on the task board (the sessions tool's pano function; don't start them unless the user asks):",
+    "yapılacak":
+        "to do",
+    "sırada":
+        "queued",
+    "çalışıyor: {ajan}":
+        "in progress: {ajan}",
+    "bitti: {ajan}":
+        "done: {ajan}",
+    "olmadı: {ajan}":
+        "failed: {ajan}",
+    "Panoda iş yok.":
+        "There are no tasks on the board.",
+    "Panoda ajanların eklediği çok iş birikti; yenisini eklemeden kullanıcıya söyle.":
+        "Too many tasks added by agents have piled up on the board; tell the user before adding more.",
+    "Kullanıcı panoda görür ve isterse başlatır; sen başlama.":
+        "The user sees it on the board and starts it if they want; don't start it yourself.",
+    "Bu işi {ajan} yapıyor; başka bir iş seç.":
+        "{ajan} is doing this task; pick another one.",
+    "Bu iş bitmiş.":
+        "This task is finished.",
+    "Bitince pano aracını islem: bitir ve kısa bir sonuçla çağır.":
+        "When it's done, call the pano tool with islem: bitir and a short result.",
+    "Bu iş panoda zaten var: ":
+        "This task is already on the board: ",
+    "Senin: ":
+        "Yours: ",
+    "Bu iş sende değil.":
+        "You haven't claimed this task.",
+    "al, bitir ve birak için işin kimliği (liste verir).":
+        "The task's id for al, bitir and birak (liste gives it).",
+    "ekle: kartta görünecek kısa başlık.":
+        "ekle: the short title shown on the card.",
+    "ekle: işin tamamı; yapacak ajan bu sohbeti bilmez.":
+        "ekle: the whole task; the agent that does it doesn't know this chat.",
+    "ekle: yalnız gerçekten acilse.":
+        "ekle: only if it's really urgent.",
+    "bitir: ne yapıldığı, bir iki cümle.":
+        "bitir: what was done, in a sentence or two.",
+    "liste: bu makinedeki bütün projeler.":
+        "liste: all projects on this machine.",
+    "Panoya eklendi: ":
+        "Added to the board: ",
+    "öncelikli":
+        "priority",
+    "Kullanıcının iş panosu var (oturumlar aracının pano işlevi): yapılacak, çalışan ve biten işler orada kart olarak durur. Çalışırken şimdiki işin dışında kalan bir hata, eksik ya da sonraya bırakılan bir iş bulursan unutulmasın diye panoya ekle ve yanıtında tek cümleyle söyle; kendiliğinden yapmaya başlama. Kullanıcı \"panodakileri yap\" derse liste ile bak, al ile üstüne al, yapınca bitir ile sonucunu yaz.":
+        "The user has a task board (the sessions tool's pano function): tasks that are to do, in progress and done are kept there as cards. While working, if you find a bug, a gap or something left for later that is outside the current task, add it to the board so it isn't forgotten and mention it in one sentence in your reply; don't start doing it on your own. If the user says \"do what's on the board\", look with liste, claim with al, and when done write the result with bitir.",
+    "Bu iş çalışıyor.":
+        "This task is running.",
     "Açık": "On",
     "Kapalı": "Off",
     "Bağlı model yok: Ayarlar > Ajanlar > Kendi modelin'den ekle.": "No model connected: add one in Settings > Agents > Your own model.",

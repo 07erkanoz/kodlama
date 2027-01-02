@@ -330,6 +330,7 @@ const Map<String, String> enSohbet = {
   'Düşünüyor…': 'Thinking…',
   'Düşündü · {sure}': 'Thought · {sure}',
   'Düşünce': 'Thinking',
+  'Katla': 'Fold',
   'Düzenleyip gönder': 'Edit and resend',
   'Metin yazma kutusuna gelir': 'Goes into the message box',
   'Yeniden gönder': 'Resend',
