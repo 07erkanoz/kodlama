@@ -2,6 +2,9 @@ import 'package:flutter/widgets.dart';
 
 import 'en.dart';
 
+/// Uygulamanın görünen adı; cümle içinde kısaca "Atölye".
+const uygulamaAdi = 'LifeOS Atölye';
+
 /// Uygulamanın dili. Metinler kaynakta Türkçe yazılır ve [tx] ile sarılır;
 /// İngilizce seçiliyse karşılığı [ingilizceMetinler]'den gelir (yoksa Türkçe
 /// kalır). Seçim: 'sistem' (cihazın dili Türkçeyse Türkçe, değilse

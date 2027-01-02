@@ -87,7 +87,8 @@ class Aktarim {
     this.izin,
   });
 
-  final String id, makine, makineAdi, ad;
+  final String id, makineAdi, ad;
+  String makine;
 
   /// true: cihazdan bilgisayara.
   final bool gonder;
@@ -545,6 +546,7 @@ class Aktarimlar extends ChangeNotifier {
 
   void surdur(Aktarim a) {
     if (a.hal != AktarimHali.durdu && a.hal != AktarimHali.hata) return;
+    if (a.makine.endsWith(_eskiEk)) return; // köprüsü değişti, yolu geçersiz
     a
       ..hal = AktarimHali.suruyor
       ..hata = null
@@ -698,6 +700,34 @@ class Aktarimlar extends ChangeNotifier {
     final f = yol(makine).timeout(const Duration(seconds: 45));
     _yollar[makine] = (DateTime.now(), f);
     return f;
+  }
+
+  /// Köprüsü değişmiş, sürdürülemeyen aktarımın makinesine eklenir.
+  static const _eskiEk = ':eski';
+
+  /// [makine] adıyla artık başka bir köprüye gidiliyor (Termux'takinden
+  /// Atölye'nin içindekine geçildi): yarım kalan aktarımlar eskisinindi.
+  Future<void> kopruDegisti(String makine) async {
+    _yollar.remove(makine);
+    await yukle();
+    final l = [
+      for (final a in liste)
+        if (a.makine == makine && a.hal != AktarimHali.bitti) a,
+    ];
+    if (l.isEmpty) return;
+    for (final a in l) {
+      a
+        ..makine = '$makine$_eskiEk'
+        ..hal = AktarimHali.hata
+        ..bekliyor = false
+        ..hata = tx(
+          'Bu cihazın köprüsü değişti; bunu kaldırıp yeniden gönder ya da indir.',
+        );
+      _kes(a);
+    }
+    _beklemeyiBitir(l);
+    _yaz();
+    _bildir();
   }
 
   Future<void> _dosya(Aktarim a, int i, AktarimDosyasi d) async {

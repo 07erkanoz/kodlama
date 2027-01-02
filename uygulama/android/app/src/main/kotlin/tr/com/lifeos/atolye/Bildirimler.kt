@@ -252,8 +252,11 @@ class AtolyeServisi : Service() {
             Bildirimler.kanal = null
             AtolyeWidget.akisYaz(this, hemen = true)
             AtolyeWidget.hepsiniGuncelle(this)
-            // Kullanıcı Atölye'yi bilerek kapattı: ekran ve süreç de kapansın.
-            android.os.Process.killProcess(android.os.Process.myPid())
+            // Kullanıcı Atölye'yi bilerek kapattı: ekran ve süreç de kapansın; önce bu cihazdaki köprü kayıtlarını yazsın.
+            Thread {
+                YerelMotor.cikiliyor()
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }.start()
             return START_NOT_STICKY
         }
         Bildirimler.kanallariKur(this)

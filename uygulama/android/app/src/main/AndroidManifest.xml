@@ -35,6 +35,42 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <!-- Huawei: "Uygulama başlatma" ekranını açabilmek için bazı sürümler ister. -->
     <uses-permission android:name="com.huawei.permission.external_app_settings.USE_COMPONENT"/>
+    <!-- Telefon araçları (TelefonAraclari.kt): her izin, o araç ilk kez istenince sorulur. Kamera, telefon hattı ya da
+         NFC'si olmayan cihazlara da kurulur. SMS OKUMA, SMS ALMA ve BİLDİRİM OKUMA izni EKLENMEZ: Play Protect, internetten
+         kurulan uygulamada bunları gördüğünde kurulumu engeller. Ajan ikisini ekrandan okur (telefon kontrolü). -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.SEND_SMS"/>
+    <uses-permission android:name="android.permission.CALL_PHONE"/>
+    <uses-permission android:name="android.permission.READ_CALL_LOG"/>
+    <uses-permission android:name="android.permission.READ_CONTACTS"/>
+    <uses-permission android:name="android.permission.WRITE_CONTACTS"/>
+    <uses-permission android:name="android.permission.READ_CALENDAR"/>
+    <uses-permission android:name="android.permission.WRITE_CALENDAR"/>
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION"/>
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" tools:ignore="ScopedStorage"/>
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.SET_WALLPAPER"/>
+    <uses-permission android:name="android.permission.NFC"/>
+    <uses-permission android:name="android.permission.TRANSMIT_IR"/>
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
+    <!-- Bu cihazdaki köprünün zamanlanmış işleri telefon uyurken de saatinde çalışsın (Uyandirma.kt). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
+    <uses-feature android:name="android.hardware.telephony" android:required="false"/>
+    <uses-feature android:name="android.hardware.location" android:required="false"/>
+    <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
+    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
+    <uses-feature android:name="android.hardware.nfc" android:required="false"/>
     <!-- Telefon kontrolü: ajan bir uygulamayı adıyla açabilsin (Android 11+ diğer uygulamaları ancak böyle görür). -->
     <queries>
         <intent>
@@ -43,10 +79,11 @@
         </intent>
     </queries>
     <application
-        android:label="Atölye"
+        android:label="${uygulamaAdi}"
         android:name="${applicationName}"
         android:networkSecurityConfig="@xml/ag_guvenligi"
         android:allowBackup="false"
+        android:requestLegacyExternalStorage="true"
         android:dataExtractionRules="@xml/yedek_kurallari"
         android:resizeableActivity="true"
         android:icon="@mipmap/ic_launcher">
@@ -104,7 +141,7 @@
             android:foregroundServiceType="specialUse|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Telefondaki yerel yapay zekâ ajanlarına (Termux köprüsü) bağlantıyı arka planda açık tutar; ajan onay isteyince ya da iş bitince bildirir." />
+                android:value="Telefondaki yerel yapay zekâ ajanlarına (bu cihazdaki ya da bilgisayardaki köprü) bağlantıyı arka planda açık tutar; ajan onay isteyince ya da iş bitince bildirir." />
         </service>
         <!-- LifeOS Launcher'daki Atölye sayfası: yalnız launcher'ın paketi ve imzası kabul edilir (Launcher.kt). -->
         <service
@@ -123,6 +160,14 @@
             android:theme="@style/LauncherPenceresi"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode" />
         <receiver
+            android:name=".UyandirmaAlici"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
+        <receiver
             android:name=".OnayAlici"
             android:exported="false" />
         <receiver
@@ -134,7 +179,7 @@
         <!-- Ana ekran widget'ı: beş kayıt (küçük, ayrıntılı, kullanım, kısayollar, akış); hepsi serbestçe boyutlanır. -->
         <receiver
             android:name=".AtolyeWidget"
-            android:label="Atölye"
+            android:label="LifeOS Atölye"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
@@ -210,6 +255,14 @@
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
             </intent-filter>
         </activity>
+        <!-- Telefon araçları: izin sormak, kamera, pano ve konum için kısa süre açılan saydam pencere. -->
+        <activity
+            android:name=".AracPenceresi"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/AracPenceresi"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode|fontScale|fontWeightAdjustment|locale|layoutDirection|navigation|touchscreen|colorMode|mcc|mnc" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.dosyalar"
@@ -250,6 +303,12 @@
         <package android:name="com.huawei.systemmanager"/>
         <package android:name="com.hihonor.systemmanager"/>
         <package android:name="com.erkan.lifeos.launcher"/>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_ALARM"/>
+        </intent>
         <!-- Mikrofonla yazma: telefonun konuşma tanıma hizmeti. -->
         <intent>
             <action android:name="android.speech.RecognitionService"/>

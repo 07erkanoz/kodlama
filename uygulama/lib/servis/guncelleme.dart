@@ -20,10 +20,11 @@ bool get _windows => !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
 bool get guncellenebilir =>
     Termux.destekleniyor || _windows && ag.kurulumlaKuruldu;
 
-/// Kurulu sürüm; bu platformda güncelleme yoksa null.
-Future<({int kod, String ad})?> kuruluSurum() async {
+/// Kurulu sürüm; bu platformda güncelleme yoksa null ([goster]: yalnız
+/// yazılacak, güncellenemeyen kopyanınki de gelir).
+Future<({int kod, String ad})?> kuruluSurum({bool goster = false}) async {
   if (!_windows) return Termux.surum();
-  if (!guncellenebilir) return null;
+  if (!goster && !guncellenebilir) return null;
   final m = await _uygulama.invokeMapMethod<String, Object?>('surum');
   if (m == null) return null;
   return (kod: (m['kod'] as num).toInt(), ad: '${m['ad']}'.split('+').first);

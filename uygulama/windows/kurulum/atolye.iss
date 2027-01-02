@@ -15,12 +15,12 @@
 
 [Setup]
 AppId={{6E0B7B52-3F4A-4C2B-9C61-A7A0B1E4D2F1}
-AppName=Atölye
+AppName=LifeOS Atölye
 AppVersion={#Surum}
 AppPublisher=LifeOS
-AppPublisherURL=https://github.com/07erkanoz/kodlama
+AppPublisherURL=https://lifeos.com.tr/atolye
 DefaultDirName={localappdata}\Programs\Atolye
-DefaultGroupName=Atölye
+DefaultGroupName=LifeOS Atölye
 DisableProgramGroupPage=yes
 DisableDirPage=yes
 PrivilegesRequired=lowest
@@ -47,12 +47,17 @@ Name: "masaustu"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:
 [Files]
 Source: "{#Kaynak}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+; 154 ve öncesinin "Atölye" adlı kısayolları
+[InstallDelete]
+Type: files; Name: "{autoprograms}\Atölye.lnk"
+Type: files; Name: "{autodesktop}\Atölye.lnk"
+
 [Icons]
-Name: "{autoprograms}\Atölye"; Filename: "{app}\atolye.exe"
-Name: "{autodesktop}\Atölye"; Filename: "{app}\atolye.exe"; Tasks: masaustu
+Name: "{autoprograms}\LifeOS Atölye"; Filename: "{app}\atolye.exe"
+Name: "{autodesktop}\LifeOS Atölye"; Filename: "{app}\atolye.exe"; Tasks: masaustu
 
 [Run]
-Filename: "{app}\atolye.exe"; Description: "{cm:LaunchProgram,Atölye}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\atolye.exe"; Description: "{cm:LaunchProgram,LifeOS Atölye}"; Flags: nowait postinstall skipifsilent
 ; Uygulama içinden güncelleme: sessiz kurulum bitince Atölye yeniden açılır.
 Filename: "{app}\atolye.exe"; Flags: nowait skipifnotsilent; Check: YenidenAc
 

@@ -3,24 +3,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../arayuz/ajan_isareti.dart';
 import '../arayuz/cihaz_adi.dart';
 import '../arayuz/gemini_anahtari.dart';
+import '../arayuz/kurulum_parcalari.dart';
 import '../arayuz/ortak.dart';
-import '../arayuz/tema.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../model/kurulum.dart';
 import 'giris_penceresi.dart';
 import 'kendi_modelin.dart';
 
-const _yesil = Color(0xFF22C55E);
 const _ajanlar = ['claude', 'codex', 'agy', 'opencode'];
-
-/// Düğme yazısı temadan türer ki kullanıcının seçtiği yazı tipi uygulansın.
-TextStyle? _dugmeYazisi(BuildContext context, double boyut) =>
-    Theme.of(context).textTheme.labelLarge
-        ?.copyWith(fontSize: boyut, fontWeight: FontWeight.w600);
 
 /// Bilgisayarda ilk açılış: makineye ad verilir; Windows'ta ajanlar ve
 /// geliştirme araçları seçilip tek düğmeyle kurulur. Kurulumu köprü yapar,
@@ -231,70 +224,12 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
     );
   }
 
-  Widget _baslik(ColorScheme r, String baslik, String alt) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        baslik,
-        style: const TextStyle(
-          fontSize: 29,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -.5,
-          height: 1.2,
-        ),
-      ),
-      const SizedBox(height: 6),
-      Text(alt, style: TextStyle(fontSize: 17, color: r.onSurfaceVariant)),
-    ],
-  );
-
-  Widget _altBaslik(ColorScheme r, String metin, {bool istege = false}) =>
-      Padding(
-        padding: const EdgeInsets.only(top: 20, bottom: 10),
-        child: Text.rich(
-          TextSpan(
-            text: metin,
-            children: [
-              if (istege)
-                TextSpan(
-                  text: '  ${tx('isteğe bağlı')}',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w400,
-                    color: r.onSurfaceVariant.withValues(alpha: .8),
-                  ),
-                ),
-            ],
-          ),
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: r.onSurfaceVariant,
-          ),
-        ),
-      );
-
-  Widget _kolonlar(bool iki, List<Widget> sol, List<Widget> sag) {
-    Widget kolon(List<Widget> x) =>
-        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: x);
-    return iki
-        ? Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: kolon(sol)),
-              const SizedBox(width: 40),
-              Expanded(child: kolon(sag)),
-            ],
-          )
-        : kolon([...sol, ...sag]);
-  }
-
   Widget _adBolumu(ColorScheme r) {
     if (c.ayarlar.cihazAdi == null) _adSoruluyor = true;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _altBaslik(r, tx('Bu bilgisayarın adı')),
+        kurulumAltBasligi(r, tx('Bu bilgisayarın adı')),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
           child: CihazAdiAlani(calisma: c),
@@ -303,21 +238,19 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
     );
   }
 
-  ButtonStyle get _buyuk => FilledButton.styleFrom(
-    padding: const EdgeInsets.symmetric(horizontal: 44, vertical: 20),
-    textStyle: _dugmeYazisi(context, 18),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-  );
-
   /// Linux ve macOS: ajanları kullanıcı Ayarlar'dan kurar, burada yalnız ad.
   Widget _yalnizAd(ColorScheme r) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      _baslik(r, tx('Atölye hazır'), tx('İstersen bu bilgisayara bir ad ver.')),
+      kurulumBasligi(
+        r,
+        tx('Atölye hazır'),
+        tx('İstersen bu bilgisayara bir ad ver.'),
+      ),
       _adBolumu(r),
       const SizedBox(height: 26),
       FilledButton(
-        style: _buyuk,
+        style: buyukDugme(context),
         onPressed: _bitir,
         child: Text(tx('Atölye\'ye başla')),
       ),
@@ -330,17 +263,17 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       if (!widget.ekle) ...[
-        _baslik(
+        kurulumBasligi(
           r,
           tx('Bu bilgisayarı hazırlayalım'),
           tx('Seç, tek düğmeye bas. Gerisini Atölye kurar; terminal açmazsın.'),
         ),
         _adBolumu(r),
       ],
-      _kolonlar(
+      kurulumKolonlari(
         iki,
         [
-          _altBaslik(r, tx('Ajanlar')),
+          kurulumAltBasligi(r, tx('Ajanlar')),
           for (final (ad, alt) in [
             ('claude', tx('Claude hesabın')),
             ('codex', tx('ChatGPT hesabın')),
@@ -348,21 +281,21 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
             ('opencode', tx('Ücretsiz modelleri girişsiz çalışır')),
           ])
             _kurulu(ad)
-                ? _Satir(
-                    simge: _ajanSimgesi(r, ad),
+                ? SecimSatiri(
+                    simge: ajanSimgesi(r, ad),
                     baslik: ajanAdi(ad),
                     alt: alt,
-                    son: _Tamam(tx('Kurulu')),
+                    son: TamamYazisi(tx('Kurulu')),
                   )
-                : _Satir(
-                    simge: _ajanSimgesi(r, ad),
+                : SecimSatiri(
+                    simge: ajanSimgesi(r, ad),
                     baslik: ajanAdi(ad),
                     alt: alt,
                     secili: _secili.contains(ad),
                     dokun: () =>
                         setState(() => _secili.remove(ad) || _secili.add(ad)),
                   ),
-          _altBaslik(r, tx('Program kurmadan bağlananlar')),
+          kurulumAltBasligi(r, tx('Program kurmadan bağlananlar')),
           _baglanan(
             r,
             'gemini',
@@ -381,13 +314,13 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
           ),
         ],
         [
-          _altBaslik(r, tx('Ne geliştireceksin?'), istege: true),
+          kurulumAltBasligi(r, tx('Ne geliştireceksin?'), istege: true),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
               for (final (id, ad, _) in _alanListesi)
-                _Cip(
+                KurulumCipi(
                   metin: ad,
                   secili: _alanlar.contains(id),
                   dokun: () =>
@@ -415,13 +348,15 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
               color: r.onSurfaceVariant,
             ),
           ),
-          _altBaslik(r, tx('Uzaktan kullanım'), istege: true),
-          _Satir(
-            simge: _TailscaleSimgesi(renk: r.onSurfaceVariant),
+          kurulumAltBasligi(r, tx('Uzaktan kullanım'), istege: true),
+          SecimSatiri(
+            simge: TailscaleSimgesi(renk: r.onSurfaceVariant),
             baslik: 'Tailscale',
-            alt: tx('Telefonundan bu bilgisayara her yerden bağlan'),
+            alt: tx(
+              'Telefonunla bu bilgisayarı birbirine bağlayan güvenli, ücretsiz ağ. Telefonundan her yerden ulaşman için gerekir.',
+            ),
             secili: _tsBagli ? null : _tailscale,
-            son: _tsBagli ? _Tamam(tx('Bağlı')) : null,
+            son: _tsBagli ? TamamYazisi(tx('Bağlı')) : null,
             dokun: _tsBagli
                 ? null
                 : () => setState(() => _tailscale = !_tailscale),
@@ -433,7 +368,7 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               FilledButton(
-                style: _buyuk,
+                style: buyukDugme(context),
                 onPressed:
                     _gonderiliyor ||
                         (widget.ekle &&
@@ -448,7 +383,7 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
                 TextButton(
                   style: TextButton.styleFrom(
                     foregroundColor: r.onSurfaceVariant,
-                    textStyle: _dugmeYazisi(context, 16),
+                    textStyle: dugmeYazisi(context, 16),
                   ),
                   onPressed: _bitir,
                   child: Text(tx('Şimdi değil')),
@@ -467,13 +402,13 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
     Future<void> Function() bagla,
   ) {
     final hazir = _ajan(ad)?['giris'] == true;
-    return _Satir(
-      simge: _ajanSimgesi(r, ad),
+    return SecimSatiri(
+      simge: ajanSimgesi(r, ad),
       baslik: ajanAdi(ad),
       alt: alt,
       son: hazir
-          ? _Tamam(tx('Hazır'))
-          : _Dugme(
+          ? TamamYazisi(tx('Hazır'))
+          : KurulumDugmesi(
               metin: tx('Bağla'),
               bas: () async {
                 await bagla();
@@ -482,17 +417,6 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
             ),
     );
   }
-
-  Widget _ajanSimgesi(ColorScheme r, String ad) => AjanIsareti(
-    ajan: ad,
-    boyut: 26,
-    renk: switch (ad) {
-      'codex' => r.onSurface,
-      'opencode' => r.tertiary,
-      'kendi' => r.primary,
-      _ => Tema.ajanRengi(ad),
-    },
-  );
 
   // --- 2: ilerleme
 
@@ -524,7 +448,7 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _baslik(
+        kurulumBasligi(
           r,
           k.calisiyor || !k.bitti
               ? tx('Kuruluyor')
@@ -541,20 +465,20 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
               ? tx('Yeni kurulan ajan varsa hesabına giriş yap.')
               : tx('Hesaplarına giriş yap ve başla.'),
         ),
-        _kolonlar(
+        kurulumKolonlari(
           iki,
           [
-            _altBaslik(r, tx('Ajanlar')),
+            kurulumAltBasligi(r, tx('Ajanlar')),
             for (final ad in _ajanlar)
               if (isler[ad] != null || _kurulu(ad))
                 _ajanDurumu(r, ad, isler[ad]),
             if (ts != null || _tsBagli) ...[
-              _altBaslik(r, tx('Uzaktan kullanım')),
+              kurulumAltBasligi(r, tx('Uzaktan kullanım')),
               _tailscaleDurumu(r, ts),
             ],
           ],
           [
-            _altBaslik(r, tx('Araçlar')),
+            kurulumAltBasligi(r, tx('Araçlar')),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               decoration: BoxDecoration(
@@ -633,7 +557,7 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
             Align(
               alignment: Alignment.centerLeft,
               child: FilledButton(
-                style: _buyuk,
+                style: buyukDugme(context),
                 onPressed: _bitir,
                 child: Text(widget.ekle ? tx('Tamam') : tx('Atölye\'ye başla')),
               ),
@@ -653,10 +577,10 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
 
   /// Satırın sağı: sırada, kuruluyor, kuruldu ya da yeniden dene.
   Widget _isSonu(ColorScheme r, KurulumIsi x) => switch (x.durum) {
-    'tamam' => _Tamam(tx('Kuruldu')),
-    'vardi' => _Tamam(tx('Zaten vardı')),
-    'suruyor' => _Suruyor(_yuzde),
-    'hata' => _Dugme(
+    'tamam' => TamamYazisi(tx('Kuruldu')),
+    'vardi' => TamamYazisi(tx('Zaten vardı')),
+    'suruyor' => SuruyorYazisi(_yuzde),
+    'hata' => KurulumDugmesi(
       metin: tx('Yeniden dene'),
       bas: c.kurulum.calisiyor || _gonderiliyor
           ? null
@@ -680,9 +604,9 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
   Widget _ajanDurumu(ColorScheme r, String ad, KurulumIsi? x) {
     final a = _ajan(ad);
     final kuruldu = x == null || x.hazir;
-    final girisli = a?['giris'] == true || ad == 'opencode';
-    return _Satir(
-      simge: _ajanSimgesi(r, ad),
+    final girisli = ajanGirisli(ad, a);
+    return SecimSatiri(
+      simge: ajanSimgesi(r, ad),
       baslik: ajanAdi(ad),
       alt: x?.durum == 'hata'
           ? null
@@ -690,19 +614,15 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
           ? x.durum == 'suruyor'
                 ? tx('Kuruluyor')
                 : tx('Sırada')
-          : ad == 'opencode'
-          ? tx('Ücretsiz modelleri girişsiz çalışır')
-          : girisli
-          ? tx('Giriş yapıldı')
-          : tx('Kuruldu'),
+          : ajanGirisYazisi(ad, a),
       altWidget: x?.durum == 'hata' ? _neden(r, x!) : null,
       son: !kuruldu
           ? _isSonu(r, x)
           : girisli
-          ? _Tamam(tx('Hazır'))
-          : _Dugme(
+          ? TamamYazisi(tx('Hazır'))
+          : KurulumDugmesi(
               metin: tx('Giriş yap'),
-              vurgulu: true,
+              vurgulu: ad != 'opencode',
               // Kuruldu ama köprünün listesi henüz tazelenmedi.
               bas: a?['kurulu'] != true
                   ? null
@@ -721,8 +641,8 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
     final hata = g?.tur == 'tailscale' && g!.basarisiz && !_tsBagli
         ? g.hata ?? tx('Giriş yapılamadı.')
         : null;
-    return _Satir(
-      simge: _TailscaleSimgesi(renk: r.onSurfaceVariant),
+    return SecimSatiri(
+      simge: TailscaleSimgesi(renk: r.onSurfaceVariant),
       baslik: 'Tailscale',
       alt: _tsBagli
           ? tx('Telefonundan bu bilgisayara her yerden bağlan')
@@ -739,12 +659,12 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
           ? Text(hata, style: TextStyle(fontSize: 14, color: r.error))
           : null,
       son: _tsBagli
-          ? _Tamam(tx('Bağlı'))
+          ? TamamYazisi(tx('Bağlı'))
           : !kuruldu
           ? _isSonu(r, x)
           : giriyor && g.url == null
-          ? _Suruyor(tx('Açılıyor'))
-          : _Dugme(
+          ? SuruyorYazisi(tx('Açılıyor'))
+          : KurulumDugmesi(
               metin: tx('Giriş yap'),
               vurgulu: true,
               bas: () => giriyor
@@ -756,258 +676,4 @@ class _MasaustuKurulumState extends State<MasaustuKurulum> {
             ),
     );
   }
-}
-
-/// Ajan ya da Tailscale satırı: solda simge, sağda seçim kutusu, durum ya da
-/// düğme.
-class _Satir extends StatelessWidget {
-  const _Satir({
-    required this.simge,
-    required this.baslik,
-    this.alt,
-    this.altWidget,
-    this.secili,
-    this.son,
-    this.dokun,
-  });
-  final Widget simge;
-  final String baslik;
-  final String? alt;
-  final Widget? altWidget;
-
-  /// null: seçilen bir satır değil.
-  final bool? secili;
-  final Widget? son;
-  final VoidCallback? dokun;
-
-  @override
-  Widget build(BuildContext context) {
-    final r = Theme.of(context).colorScheme;
-    final acik = secili == true;
-    final sekil = BorderRadius.circular(12);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Semantics(
-        checked: secili,
-        child: Material(
-          color: acik
-              ? Color.alphaBlend(
-                  r.primary.withValues(alpha: .08),
-                  r.surfaceContainer,
-                )
-              : r.surfaceContainer,
-          shape: RoundedRectangleBorder(
-            borderRadius: sekil,
-            side: BorderSide(
-              color: acik ? r.primary : r.outlineVariant,
-              width: 1.5,
-            ),
-          ),
-          child: InkWell(
-            borderRadius: sekil,
-            onTap: dokun,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              child: Row(
-                children: [
-                  SizedBox(width: 26, height: 26, child: simge),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          baslik,
-                          style: const TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        altWidget ??
-                            Text(
-                              alt ?? '',
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: r.onSurfaceVariant,
-                              ),
-                            ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  if (secili != null) _Kutu(acik: acik) else ?son,
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Kutu extends StatelessWidget {
-  const _Kutu({required this.acik});
-  final bool acik;
-
-  @override
-  Widget build(BuildContext context) {
-    final r = Theme.of(context).colorScheme;
-    return Container(
-      width: 24,
-      height: 24,
-      decoration: BoxDecoration(
-        color: acik ? r.primary : null,
-        border: Border.all(color: acik ? r.primary : r.outline, width: 2),
-        borderRadius: BorderRadius.circular(7),
-      ),
-      child: acik ? Icon(Icons.check, size: 17, color: r.onPrimary) : null,
-    );
-  }
-}
-
-class _Cip extends StatelessWidget {
-  const _Cip({required this.metin, required this.secili, required this.dokun});
-  final String metin;
-  final bool secili;
-  final VoidCallback dokun;
-
-  @override
-  Widget build(BuildContext context) {
-    final r = Theme.of(context).colorScheme;
-    final renk = secili ? r.onPrimaryContainer : r.onSurface;
-    return Semantics(
-      selected: secili,
-      button: true,
-      child: Material(
-        color: secili ? r.primaryContainer : r.surfaceContainer,
-        shape: StadiumBorder(
-          side: BorderSide(
-            color: secili ? r.primary : r.outlineVariant,
-            width: 1.5,
-          ),
-        ),
-        child: InkWell(
-          customBorder: const StadiumBorder(),
-          onTap: dokun,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (secili) ...[
-                  Icon(Icons.check, size: 16, color: renk),
-                  const SizedBox(width: 6),
-                ],
-                Text(metin, style: TextStyle(fontSize: 15.5, color: renk)),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Tamam extends StatelessWidget {
-  const _Tamam(this.metin);
-  final String metin;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      const Icon(Icons.check, size: 17, color: _yesil),
-      const SizedBox(width: 5),
-      Text(
-        metin,
-        style: const TextStyle(
-          fontSize: 15,
-          fontWeight: FontWeight.w600,
-          color: _yesil,
-        ),
-      ),
-    ],
-  );
-}
-
-class _Suruyor extends StatelessWidget {
-  const _Suruyor(this.metin);
-  final String metin;
-
-  @override
-  Widget build(BuildContext context) {
-    final r = Theme.of(context).colorScheme;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const SizedBox(
-          width: 15,
-          height: 15,
-          child: CircularProgressIndicator(strokeWidth: 2.5),
-        ),
-        const SizedBox(width: 9),
-        Text(metin, style: TextStyle(fontSize: 15, color: r.primary)),
-      ],
-    );
-  }
-}
-
-class _Dugme extends StatelessWidget {
-  const _Dugme({required this.metin, required this.bas, this.vurgulu = false});
-  final String metin;
-  final VoidCallback? bas;
-  final bool vurgulu;
-
-  @override
-  Widget build(BuildContext context) {
-    final r = Theme.of(context).colorScheme;
-    return FilledButton(
-      style: FilledButton.styleFrom(
-        backgroundColor: vurgulu
-            ? r.primaryContainer
-            : r.surfaceContainerHighest,
-        foregroundColor: vurgulu ? r.onPrimaryContainer : r.onSurface,
-        textStyle: _dugmeYazisi(context, 15),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
-      ),
-      onPressed: bas,
-      child: Text(metin),
-    );
-  }
-}
-
-class _TailscaleSimgesi extends StatelessWidget {
-  const _TailscaleSimgesi({required this.renk});
-  final Color renk;
-
-  @override
-  Widget build(BuildContext context) =>
-      CustomPaint(size: const Size.square(26), painter: _Noktalar(renk));
-}
-
-class _Noktalar extends CustomPainter {
-  _Noktalar(this.renk);
-  final Color renk;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final b = size.width / 24;
-    final boya = Paint()..color = renk;
-    for (final (x, y) in const [
-      (5, 5),
-      (12, 5),
-      (19, 5),
-      (5, 12),
-      (12, 12),
-      (19, 12),
-      (12, 19),
-    ]) {
-      canvas.drawCircle(Offset(x * b, y * b), 2.3 * b, boya);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_Noktalar eski) => eski.renk != renk;
 }

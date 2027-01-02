@@ -381,7 +381,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                   : tx(
                                       'Bir proje seç, ne istediğini yaz. Ajan bu bilgisayardaki dosyalarda çalışır; Otomatik biçimde yalnız riskli işler için onayın istenir.',
                                     ))
-                            : Termux.destekleniyor && c.profil == null
+                            : c.termuxKoprusu
                             ? tx(
                                 'Köprüye bağlanılıyor… Termux\'ta "atolye-kopru" çalışıyor olmalı.',
                               )
@@ -458,8 +458,10 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                                     c.makineListesi.length > 1
                                         ? tx('Köprünün makinesi')
                                         : c.buCihazAdi,
-                                    Termux.destekleniyor
+                                    c.termuxKoprusu
                                         ? tx('Termux içinde')
+                                        : c.kopruBuTelefonda
+                                        ? tx('Bu cihazda')
                                         : tx('Bu bilgisayarda'),
                                     true,
                                   ),
@@ -524,6 +526,7 @@ class _BaslangicEkraniState extends State<BaslangicEkrani> {
                         ],
                         ajan: _AjanSecici(
                           ajanlar: c.ajanlar,
+                          termux: c.termuxKoprusu,
                           secili: ajan,
                           sec: _ajanSec,
                           kur: Termux.destekleniyor || c.kopruWindows
@@ -910,6 +913,10 @@ class _KopruUyarisi extends StatelessWidget {
                       'Bu bilgisayardaki köprü eski ({v}); uygulama güncellendi ama eski köprü hâlâ çalışıyor. Güncelle deyince yeni sürümle yeniden başlar, oturumlar kaldığı yerden sürer.',
                       {'v': calisma.kopruSurumu},
                     )
+                  : calisma.linuxta
+                  ? tx('Bu cihazdaki köprü eski ({v}). Güncelle.', {
+                      'v': calisma.kopruSurumu,
+                    })
                   : tx(
                       'Termux\'taki köprü eski ({v}). Model ve düşünme seçimi, araç listesi gibi yeni özellikler için güncelle.',
                       {'v': calisma.kopruSurumu},
@@ -978,10 +985,12 @@ class _AjanSecici extends StatelessWidget {
     required this.ajanlar,
     required this.secili,
     required this.sec,
+    required this.termux,
     this.kur,
   });
 
   final List<Map<String, dynamic>> ajanlar;
+  final bool termux;
   final String? secili;
   final void Function(String) sec;
   final Future<void> Function(String)? kur;
@@ -1076,7 +1085,7 @@ class _AjanSecici extends StatelessWidget {
       builder: (context) => AlertDialog(
         title: Text(tx('{ajan} kurulu değil', {'ajan': ajanAdi(ad)})),
         content: Text(
-          Termux.destekleniyor
+          termux
               ? tx('Termux\'ta kurulumu başlatayım mı?')
               : tx('Kurulumu başlatayım mı?'),
         ),

@@ -60,7 +60,7 @@ class _OrnekState extends State<Ornek> {
       children: [
         TextField(
           onSubmitted: _sor,
-          decoration: const InputDecoration(labelText: 'Sorun'),
+          decoration: const InputDecoration(labelText: 'Your question'),
         ),
         const SizedBox(height: 16),
         SelectableText(_yanit),

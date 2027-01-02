@@ -1,5 +1,5 @@
 name: atolye
-description: "Android'de Claude Code ve Codex için geliştirme arayüzü"
+description: "LifeOS Atölye: run coding agents on your phone and computers"
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -97,6 +97,8 @@ flutter:
     - assets/kurulum/
     - assets/ikon/ikon.png
     - assets/ses/silero_vad.onnx
+    - assets/ses/silero_vad.LICENSE
+    - assets/lisans/
     - assets/sahne/
   shaders:
     - shaders/yanki_kure.frag
@@ -148,5 +150,5 @@ flutter_launcher_icons:
   web:
     generate: true
     image_path: "assets/ikon/ikon.png"
-    background_color: "#1E1B4B"
-    theme_color: "#4338CA"
+    background_color: "#0B1020"
+    theme_color: "#16204A"

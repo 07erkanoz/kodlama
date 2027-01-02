@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../arayuz/ortak.dart';
 import '../dil/dil.dart';
 import '../model/calisma.dart';
 import '../model/kurulum.dart';
+import 'yerel_kurulum.dart';
 
 /// Köprünün çalıştırdığı kurulumun canlı görünümü: sürmekte olan adım, biten
 /// adımlar ve ayrıntılı çıktı. Kullanıcı Termux'u açmaz.
@@ -223,6 +226,11 @@ Future<void> kurulumPaneliGoster(
   );
 }
 
+String get kopruEskiYazisi => tx(
+  'Bu makinedeki köprü eski. Ayarlar › Köprü bölümünden güncelle, sonra '
+  'yeniden dene.',
+);
+
 /// Bir ajanı (ve gereken araçları) uygulamanın içinde kurar ya da günceller.
 Future<void> ajanKur(BuildContext context, Calisma c, String ajan) =>
     kurulumuCalistir(context, c, [ajan]);
@@ -235,6 +243,20 @@ Future<void> kurulumuCalistir(
   Calisma c,
   List<String> ajanlar,
 ) async {
+  if (c.linuxta && c.kopruBuTelefonda) {
+    unawaited(c.ajanlariKur(ajanlar));
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (x) => YerelKurulum(
+          calisma: c,
+          ekle: true,
+          ilk: YerelAdim.kurulum,
+          bitti: () => Navigator.of(x).pop(),
+        ),
+      ),
+    );
+    return;
+  }
   final mesaj = ScaffoldMessenger.of(context);
   Future<void> calistir() async {
     try {
@@ -244,9 +266,11 @@ Future<void> kurulumuCalistir(
           SnackBar(
             duration: const Duration(seconds: 7),
             content: Text(
-              tx(
-                'Köprü eski; kurulum komutu kopyalandı. Termux\'ta uzun bas → Paste → Enter. Önce Ayarlar → Köprü → "Köprüyü güncelle" daha kolay.',
-              ),
+              !c.termuxKoprusu
+                  ? kopruEskiYazisi
+                  : tx(
+                      'Köprü eski; kurulum komutu kopyalandı. Termux\'ta uzun bas → Paste → Enter. Önce Ayarlar → Köprü → "Köprüyü güncelle" daha kolay.',
+                    ),
             ),
           ),
         );

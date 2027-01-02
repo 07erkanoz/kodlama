@@ -25,7 +25,7 @@ bool g_tepsideKal = false;
 std::wstring g_yaziAc = L"Atölye'yi aç";
 std::wstring g_yaziYeni = L"Yeni oturum";
 std::wstring g_yaziCik = L"Çık";
-std::wstring g_durum = L"Atölye";
+std::wstring g_durum = L"LifeOS Atölye";
 std::string g_sonOturum;  // son bildirimin oturumu: tıklanınca açılır
 std::unique_ptr<flutter::MethodChannel<EncodableValue>> g_bildirim;
 std::unique_ptr<flutter::MethodChannel<EncodableValue>> g_tepsi;
@@ -171,7 +171,7 @@ void MasaustuKur(flutter::BinaryMessenger* ileti, HWND pencere) {
       sonuc->Success(EncodableValue(true));
     } else if (ad == "servis" && arg) {
       std::string baslik = Metin(*arg, "baslik"), govde = Metin(*arg, "metin");
-      std::wstring yazi = L"Atölye";
+      std::wstring yazi = L"LifeOS Atölye";
       if (Mantik(*arg, "calisiyor") && !baslik.empty()) {
         yazi = Genis(govde.empty() ? baslik : baslik + " \xC2\xB7 " + govde);
       }

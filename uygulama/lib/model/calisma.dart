@@ -19,6 +19,7 @@ import '../servis/paylasim.dart';
 import '../servis/sohbet_onbellegi.dart';
 import '../servis/tailnet.dart';
 import '../servis/termux.dart';
+import '../servis/yerel_motor.dart';
 import '../servis/yerel_dosya.dart';
 import 'kurulum.dart';
 import 'komsuluk.dart';
@@ -33,6 +34,7 @@ import 'telefon_adb.dart';
 import 'terminal_oturumu.dart';
 import '../dil/dil.dart';
 import '../servis/ekran_hizmeti.dart';
+import '../servis/telefon_araclari.dart';
 
 enum ThemeModeSecimi { sistem, acik, koyu }
 
@@ -65,6 +67,7 @@ class Calisma extends ChangeNotifier {
         await istemci.iste('ekran_durdur');
       } catch (_) {}
     });
+    if (Termux.destekleniyor) yerelMotor.addListener(_yerelDegisti);
     // Telefon bir makineye açık tutuluyorsa bağlantıyı denetlemeye başlasın.
     if (EkranHizmeti.destekleniyor) telefonAdb;
   }
@@ -132,6 +135,7 @@ class Calisma extends ChangeNotifier {
     _toparlama?.cancel();
     _toparlama = null;
     if (_bitti || !_basladi || baglanti == BaglantiDurumu.bagli) return;
+    if (profil == null && !yerelVar) return;
     // İlk deneme erken: ağ değişince (Wi-Fi'dan mobile) tünelin yenilenmesi
     // gerekir, uygulamanın kendi yeniden bağlanması yetmez.
     final sn = const [6, 20, 40, 80, 160][_toparlamaSayisi.clamp(0, 4)];
@@ -242,7 +246,11 @@ class Calisma extends ChangeNotifier {
   /// Bu uygulamanın beklediği en düşük köprü sürümü: uygulamayla gelen
   /// köprünün sürümü (kopru_surumu_test bunu denetler). Telefondaki köprü daha
   /// eskiyse kendiliğinden güncellenir; uzak köprü de oradan kopyalanır.
-  static const gerekenKopruSurumu = '0.79.0';
+  static const gerekenKopruSurumu = '0.80.0';
+
+  /// "Atölye Deneme": kurulu Atölye'nin yanındaki ayrı uygulama. Denenmemiş
+  /// köprüsünü bilgisayarlara kendiliğinden göndermez, yayındakiyle çalışır.
+  static bool denemeSurumu = const bool.fromEnvironment('ATOLYE_DENEME');
   String? kopruSurumu;
   bool kopruGuncelleniyor = false;
   KurulumSunucusu? _kurulumSunucusu;
@@ -252,8 +260,47 @@ class Calisma extends ChangeNotifier {
   Set<String> kopruYetenekleri = {};
   bool yetenek(String ad) => kopruYetenekleri.contains(ad);
 
-  /// Bağlı köprü bu telefonun kendisinde (Termux).
+  /// Bağlı köprü bu telefonun kendisinde.
   bool get kopruBuTelefonda => Platform.isAndroid && etkinMakine == 'yerel';
+
+  /// Bu cihazın köprüsü Termux'ta.
+  bool get termuxta => Termux.destekleniyor && ayarlar.yerelMotor == 'termux';
+
+  /// Bağlı köprü bu telefonun Termux'unda.
+  bool get termuxKoprusu => termuxta && etkinMakine == 'yerel';
+
+  /// Bu cihazın köprüsü Atölye'nin içindeki Linux'ta.
+  bool get linuxta => Termux.destekleniyor && ayarlar.yerelMotor == 'linux';
+
+  /// Bu cihazda köprü var; yoksa telefon yalnız bilgisayarlara bağlanır ve
+  /// makine listelerinde görünmez.
+  bool get yerelVar => !Termux.destekleniyor || ayarlar.yerelMotor != 'yok';
+
+  /// Ne bu cihazda köprü ne bağlı bilgisayar var: ilk kurulum sorulur.
+  bool get makinesiz => !yerelVar && ayarlar.kopruProfilleri.isEmpty;
+
+  YerelMotor get yerelMotor => YerelMotor.ornek;
+
+  /// Bu cihazın köprüsünün yeri değişti ('termux', 'linux', 'yok').
+  Future<void> yerelMotorSec(String v) async {
+    if (ayarlar.yerelMotor == v) return;
+    if (v == 'linux' && termuxta) {
+      unawaited(Termux.kopruyuDurdur().catchError((_) {}));
+    }
+    ayarlar.yerelMotor = v;
+    _yerelDenetlendi = false;
+    _linuxDenetlendi = true;
+    if (v == 'linux') yerelMotor.durduruldu = false;
+    unawaited(aktarimlar.kopruDegisti('yerel'));
+    await _arkaAbone.remove('yerel')?.cancel();
+    arkaMakineler.remove('yerel')?.dispose();
+    if (profil == null) {
+      _durumuSifirla();
+      oturumlar = [];
+      kotalar = {};
+    }
+    notifyListeners();
+  }
 
   /// Plan akışı (köprüde saklı, varsayılanı kapalı): plan kipinde biten turun
   /// altına plan kartı gelir (Uygula, Kaydet, Kuyruğa böl). Kapalıyken plan
@@ -292,7 +339,7 @@ class Calisma extends ChangeNotifier {
   static bool surumEski(String s) {
     List<int> p(String v) =>
         v.split('.').map((x) => int.tryParse(x) ?? 0).toList();
-    final a = p(s), b = p(gerekenKopruSurumu);
+    final a = p(s), b = p(denemeSurumu ? '0.79.0' : gerekenKopruSurumu);
     for (var i = 0; i < 3; i++) {
       final x = i < a.length ? a[i] : 0, y = i < b.length ? b[i] : 0;
       if (x != y) return x < y;
@@ -333,7 +380,7 @@ class Calisma extends ChangeNotifier {
   SohbetOnbellegi? get onbellek {
     final id = profil?['id'] as String?;
     if (id == null && !Platform.isAndroid) return null;
-    final ad = id ?? 'yerel';
+    final ad = id ?? (linuxta ? 'yerel-linux' : 'yerel');
     return _onbellekler[ad] ??= SohbetOnbellegi(kopru: ad);
   }
 
@@ -438,6 +485,11 @@ class Calisma extends ChangeNotifier {
     if (ad is! String || ad.isEmpty || d['adi_verildi'] is! bool) return;
     if (id == etkinMakine) kopruMakineAdi = ad;
     if (id == 'yerel') {
+      if (ayarlar.bekleyenAd case final b?) {
+        ayarlar.bekleyenAd = null;
+        unawaited(makineyeAdVer('yerel', b).catchError((_) {}));
+        return;
+      }
       ayarlar.cihazAdi = d['adi_verildi'] == true ? ad : null;
       return;
     }
@@ -492,6 +544,13 @@ class Calisma extends ChangeNotifier {
   /// Bu cihazın köprüsünü başlatır (Termux ya da masaüstü); açıksa bir şey yapmaz.
   Future<void> _yerelKopruyuBaslat() async {
     if (_ana != null) return; // köprüyü uygulamanın kendi çalışması başlatır
+    if (!yerelVar) return;
+    if (linuxta) {
+      // Bilgisayarda çalışılıyorsa onun bağlantısı Linux'un açılmasını beklemez.
+      final is_ = _linuxuBaslat();
+      if (profil == null) await is_;
+      return;
+    }
     if (Termux.destekleniyor && await Termux.kurulu()) {
       try {
         if (await Termux.komutIzniVar()) await Termux.kopruyuBaslat();
@@ -508,6 +567,203 @@ class Calisma extends ChangeNotifier {
         hata = '$e';
       }
     }
+  }
+
+  Future<void> _linuxuBaslat() async {
+    if (yerelMotor.durduruldu) return;
+    try {
+      // Durum değişiklikleri ekran açılmadan da dinlenir.
+      if (!await yerelMotor.destekleniyor()) return;
+      await yerelMotor.yenile();
+      // Kurulum ya da güncelleme sürüyorsa köprüyü o açar.
+      final d = yerelMotor.durum;
+      if (d.iss != null) return;
+      // Kaldırılırken Atölye kapanmış: artık olmayan Linux seçili kalmasın.
+      final ilk = !_linuxDenetlendi;
+      _linuxDenetlendi = true;
+      if (ilk && !d.kurulu && !d.yarim) return await _linuxYok();
+      if (d.yarim) {
+        return await yerelMotor.kur(anahtar: ayarlar.token, alanlar: d.alanlar);
+      }
+      if (!d.kurulu) return;
+      final port = await yerelMotor.baslat(anahtar: ayarlar.token);
+      if (port > 0) ayarlar.linuxPort = port;
+      await yerelMotor.yenile();
+    } catch (e) {
+      if (profil == null) hata = '$e';
+    }
+  }
+
+  bool _linuxDenetlendi = false;
+
+  /// Linux kaldırıldı: bu cihazda köprü yok, çalışma ilk bilgisayara geçer.
+  Future<void> _linuxYok() async {
+    ayarlar.kurulacakAjanlar = const [];
+    await yerelMotorSec('yok');
+    final ilk = ayarlar.kopruProfilleri.firstOrNull?['id'] as String?;
+    if (profil == null && ilk != null) await profilSec(ilk);
+  }
+
+  String _sonKopru = '';
+  String? _sonYerelIs;
+  void _yerelDegisti() {
+    final d = yerelMotor.durum;
+    final kaldirildi =
+        _sonYerelIs == 'silme' && d.iss == null && d.hata == null && !d.kurulu;
+    _sonYerelIs = d.iss;
+    if (kaldirildi && linuxta && !_bitti) unawaited(_linuxYok());
+    final k = yerelMotor.durum.kopru;
+    final acildi = k == 'acik' && _sonKopru != k;
+    _sonKopru = k;
+    if (acildi && linuxta && !_bitti) unawaited(_linuxAcildi());
+    notifyListeners();
+  }
+
+  /// Bu cihazdaki Linux açıldı: etkin makine oysa hemen bağlanılır, seçilmiş
+  /// ajanlar kurulur.
+  Future<void> _linuxAcildi() async {
+    final port = yerelMotor.durum.port;
+    if (port > 0) ayarlar.linuxPort = port;
+    if (profil == null) {
+      if (baglanti != BaglantiDurumu.bagli || istemci.port != port) {
+        await baslat();
+      }
+    } else {
+      await _yerelCalisma?.baslat();
+      await makineleriKur();
+    }
+    await ajanlariKur();
+  }
+
+  Calisma? _yerelCalisma;
+
+  /// Bu cihazın köprüsüne bağlı çalışma: etkin makine oysa kendisi, değilse
+  /// ayrı bir bağlantı ([yereliBirak] kapatır).
+  Calisma get yerelCalisma {
+    if (_ana case final a?) return a.yerelCalisma;
+    if (profil == null) return this;
+    return _yerelCalisma ??= ayriHedef('yerel');
+  }
+
+  void yereliBirak() {
+    if (_ana case final a?) return a.yereliBirak();
+    if (_ajanKurulumu) return; // kurulum bitince bırakılır
+    _yerelCalisma?.dispose();
+    _yerelCalisma = null;
+  }
+
+  bool _ajanKurulumu = false;
+
+  /// Bu cihazdaki Linux'a şu an kurulan ajan.
+  String? kurulanAjan;
+
+  /// Kurulamayan ajanlar ve nedenleri.
+  final ajanHatalari = <String, String>{};
+
+  /// Seçilen ajanları bu cihazdaki Linux'a sırayla kurar. Uygulama arada
+  /// kapanırsa köprü yeniden açılınca kaldığı ajandan sürer.
+  Future<void> ajanlariKur([List<String> ajanlar = const []]) async {
+    if (_ana case final a?) return a.ajanlariKur(ajanlar);
+    ayarlar.kurulacakAjanlar = {
+      ...ayarlar.kurulacakAjanlar,
+      ...ajanlar,
+    }.toList();
+    ajanlar.forEach(ajanHatalari.remove);
+    if (_ajanKurulumu || !linuxta || !yerelMotor.durum.kopruAcik) return;
+    _ajanKurulumu = true;
+    try {
+      while (!_bitti && linuxta) {
+        final ad = ayarlar.kurulacakAjanlar
+            .where((a) => !ajanHatalari.containsKey(a))
+            .firstOrNull;
+        if (ad == null) break;
+        kurulanAjan = ad;
+        notifyListeners();
+        final hata = await _ajaniKur(ad);
+        if (hata == null) {
+          ayarlar.kurulacakAjanlar = ayarlar.kurulacakAjanlar.toList()
+            ..remove(ad);
+        } else {
+          ajanHatalari[ad] = hata;
+        }
+      }
+    } on _KopruKapandi {
+      // Köprü açılınca _linuxAcildi yeniden çağırır.
+    } finally {
+      kurulanAjan = null;
+      _ajanKurulumu = false;
+      if (profil == null) yereliBirak();
+      notifyListeners();
+    }
+  }
+
+  /// null: kuruldu; değilse nedeni. Köprü kapanırsa [_KopruKapandi]: ajan
+  /// kuyrukta kalır, köprü açılınca sürer.
+  Future<String?> _ajaniKur(String ad) async {
+    bool kurulu(Calisma y) =>
+        y.ajanlar.any((a) => a['ad'] == ad && a['kurulu'] == true);
+    var istendi = false;
+    var kopuk = 0;
+    var yeniden = 0;
+    // Köprü arada yeniden açıldıysa kurulum onunla gitmiştir: baştan istenir.
+    bool birDaha() {
+      if (++yeniden > 2) return false;
+      istendi = false;
+      return true;
+    }
+
+    for (var i = 0; !_bitti && linuxta; i++) {
+      if (i > 0) await Future<void>.delayed(const Duration(seconds: 1));
+      if (!yerelMotor.durum.kopruAcik) throw const _KopruKapandi();
+      final y = yerelCalisma;
+      final ist = y.istemci;
+      // Makine değişirken [y] bilgisayarın köprüsüne bağlı olabilir: istek
+      // yalnız bu cihazın köprüsüne gider.
+      if (y.baglanti != BaglantiDurumu.bagli ||
+          ist.host != '127.0.0.1' ||
+          ist.port != ayarlar.port ||
+          ist.token != ayarlar.token) {
+        if (++kopuk < 120) continue;
+        return tx('bu cihazın köprüsüne ulaşılamadı');
+      }
+      kopuk = 0;
+      bool ayni() => identical(y, yerelCalisma) && identical(ist, y.istemci);
+      if (!istendi) {
+        await y.yenile();
+        if (!ayni()) continue;
+        if (kurulu(y)) return null;
+        istendi = true;
+        await y.sunucuyaKur('', [ad]);
+        continue;
+      }
+      final d = y.sunucuKurulum[''];
+      if (d != null && d.bitti) {
+        await y.yenile();
+        if (!ayni()) continue;
+        if (kurulu(y)) return null;
+        // Biten, önceden sürmekte olan başka bir kurulumdu: sıra bunda.
+        if (d.ajanlar.isNotEmpty && !d.ajanlar.contains(ad)) {
+          istendi = false;
+          continue;
+        }
+        if (d.kod == -1 && birDaha()) continue;
+        return d.hata ?? d.satirlar.lastOrNull?.metin ?? tx('Kurulamadı.');
+      }
+      if (i % 5 != 0) continue;
+      // Bağlantı koptuysa bitiş olayı kaçmış olabilir.
+      try {
+        final r = await ist.iste('sunucu_kur_durum', {'ad': ''});
+        if (!ayni()) continue;
+        if (r['var'] != true) {
+          if (birDaha()) continue;
+          return tx('Kurulum yarıda kesildi.');
+        }
+        if (r['bitti'] == true || d == null) {
+          y.sunucuKurulum.putIfAbsent('', KurulumDurumu.new).yukle(r);
+        }
+      } catch (_) {}
+    }
+    return tx('Kurulum yarıda kesildi.');
   }
 
   /// Köprü başlatıldı ama açılmadı: cihaz, Termux'un arka planda
@@ -582,12 +838,46 @@ class Calisma extends ChangeNotifier {
   Future<T> _yerelde<T>(Future<T> Function(KopruIstemci) islem) async {
     if (_ana case final a? when profil != null) return a._yerelde(islem);
     if (profil == null) return islem(istemci);
+    if (!yerelVar) throw KopruHatasi(tx('Bu cihazda köprü yok'));
     // Bu cihazın köprüsüne arka planda zaten bağlıyız: yeni bağlantı kurma.
     final acik = arkaMakineler['yerel']?.istemci;
     if (acik != null && acik.durum.value == BaglantiDurumu.bagli) {
       return islem(acik);
     }
-    final y = KopruIstemci(port: ayarlar.port, token: ayarlar.token);
+    return _kisaBaglanti(ayarlar.port, islem);
+  }
+
+  /// Termux'taki köprüden Atölye'nin içindekine geçilmiş cihazda eskisi durur;
+  /// bilgisayarların SSH kayıtları ve Tailscale girişi onda olabilir.
+  /// [uyandir]: kapalıysa başlatılır.
+  Future<T> _eskiTermuxta<T>(
+    Future<T> Function(KopruIstemci) islem, {
+    bool uyandir = false,
+  }) async {
+    final port = ayarlar.termuxPort;
+    var acik = false;
+    if (!termuxta && await Termux.kurulu()) {
+      acik = await _ulasiliyor('127.0.0.1', port);
+      // Kayıtları getirilirken Termux'taki köprü kapalı kalmalı.
+      bool geliyor() =>
+          yerelMotor.durum.iss == 'tasima' || yerelMotor.durum.adim == 'termux';
+      if (!acik && uyandir && await Termux.komutIzniVar() && !geliyor()) {
+        await Termux.kopruyuBaslat();
+        for (var i = 0; i < 15 && !acik && !_bitti; i++) {
+          await Future<void>.delayed(const Duration(seconds: 1));
+          acik = await _ulasiliyor('127.0.0.1', port, sure: 2);
+        }
+      }
+    }
+    if (!acik) throw KopruHatasi(tx('Bu cihazda köprü yok'));
+    return _kisaBaglanti(port, islem);
+  }
+
+  Future<T> _kisaBaglanti<T>(
+    int port,
+    Future<T> Function(KopruIstemci) islem,
+  ) async {
+    final y = KopruIstemci(port: port, token: ayarlar.token);
     try {
       await y.baglan();
       if (y.durum.value != BaglantiDurumu.bagli) {
@@ -613,9 +903,11 @@ class Calisma extends ChangeNotifier {
     final nesil = ++_nesil;
     _basladi = true;
     _toparlamayiKur();
+    if (await _termuxYok()) return;
     await _yerelKopruyuBaslat();
     if (nesil != _nesil) return;
     final p = profil;
+    if (p == null && !yerelVar) return;
     if (p == null) {
       if (istemci.port != ayarlar.port || istemci.token != ayarlar.token) {
         _istemciKur(ayarlar.port, ayarlar.token);
@@ -647,6 +939,32 @@ class Calisma extends ChangeNotifier {
     await istemci.baglan();
   }
 
+  /// Bu cihazın köprüsü hâlâ Termux'ta ve Atölye'nin içine alınabilir.
+  Future<bool> gecisGerekli() async =>
+      _ana == null &&
+      termuxta &&
+      await Termux.kurulu() &&
+      await yerelMotor.destekleniyor().catchError((_) => false);
+
+  /// Termux'u olmayan telefon: makine listelerinde çalışmayan bir "bu cihaz"
+  /// durmasın. Başka makine de yoksa ilk kurulum sorulur.
+  Future<bool> _termuxYok() async {
+    if (_ana != null ||
+        !Platform.isAndroid ||
+        !termuxta ||
+        await Termux.kurulu()) {
+      return false;
+    }
+    ayarlar.yerelMotor = 'yok';
+    if (profil != null) return false;
+    if (ayarlar.kopruProfilleri.isEmpty) {
+      notifyListeners();
+      return true;
+    }
+    await profilSec(ayarlar.kopruProfilleri.first['id'] as String?);
+    return true;
+  }
+
   /// Profilin köprüsüne nasıl gidileceği. Tailscale'den doğrudan bağlantı
   /// açıksa önce o denenir (sağlık yoklaması, 4 sn); ulaşılamazsa ve profilin
   /// SSH sunucusu varsa tünele dönülür.
@@ -675,18 +993,37 @@ class Calisma extends ChangeNotifier {
     return (host: '127.0.0.1', port: port, token: token);
   }
 
-  /// Tailscale'deki bir köprüye giden yol: Termux köprüsünün kendi
-  /// Tailscale'inin açtığı yerel kapı, girilmemişse doğrudan (cihazda Tailscale
+  /// Tailscale'deki bir köprüye giden yol: Atölye'nin ([ic]) ya da Termux
+  /// köprüsünün kendi Tailscale'inin açtığı yerel kapı, girilmemişse doğrudan (cihazda Tailscale
   /// VPN olarak açıktır). İkisi de yoksa null.
-  Future<({String host, int port})?> _tsYolu(String adres, int port) async {
-    Future<({String host, int port})?> dogrudan() async =>
-        await _ulasiliyor(adres, port) ? (host: adres, port: port) : null;
+  Future<({String host, int port, bool ic})?> _tsYolu(
+    String adres,
+    int port,
+  ) async {
+    Future<({String host, int port, bool ic})?> dogrudan() async =>
+        await _ulasiliyor(adres, port)
+        ? (host: adres, port: port, ic: false)
+        : null;
     if (!Platform.isAndroid && !tsIcDene) return dogrudan();
     try {
-      final r = await yereldeIste('ts_ic_kapi', {'adres': adres, 'port': port});
+      if ((await yerelMotor.tsDurum())?['girildi'] == true) {
+        final kapi = await yerelMotor.tsKapi(adres, port);
+        if (kapi != null && await _ulasiliyor('127.0.0.1', kapi, sure: 20)) {
+          return (host: '127.0.0.1', port: kapi, ic: true);
+        }
+      }
+    } catch (_) {} // ağ yok ya da makine kapalı
+    try {
+      final arg = {'adres': adres, 'port': port};
+      final r = termuxta
+          ? await yereldeIste('ts_ic_kapi', arg)
+          : await _eskiTermuxta(
+              (y) => y.iste('ts_ic_kapi', arg),
+              uyandir: yerelMotor.durum.tasima != 'oldu',
+            );
       final kapi = (r['port'] as num).toInt();
       if (await _ulasiliyor('127.0.0.1', kapi, sure: 20)) {
-        return (host: '127.0.0.1', port: kapi);
+        return (host: '127.0.0.1', port: kapi, ic: false);
       }
     } catch (_) {} // köprünün Tailscale'ine girilmemiş ya da makine kapalı
     return dogrudan();
@@ -696,9 +1033,31 @@ class Calisma extends ChangeNotifier {
   @visibleForTesting
   static bool tsIcDene = false;
 
-  /// Bu cihazın köprüsünün kendi Tailscale'i: {kurulu, bagli, suruyor, yuzde,
-  /// url, hata, ad}. Köprü bunu yapamıyorsa (PC) null. Çıkılamazsa hata verir.
+  /// Bu cihazın kendi Tailscale'i: {kurulu, bagli, suruyor, yuzde, url, hata,
+  /// ad}. Atölye'nin içindeki; Termux'taki köprüden girilmişse o. İkisi de
+  /// yoksa (PC) null. Çıkılamazsa hata verir.
   Future<Map<String, dynamic>?> tsIc([String op = 'durum']) async {
+    final ic = Platform.isAndroid || tsIcDene ? await _tsMotor() : null;
+    if (ic != null) {
+      try {
+        switch (op) {
+          case 'gir':
+            await yerelMotor.tsGir(
+              (await _cihazTanitimi())['ad'] as String? ?? '',
+            );
+          case 'iptal':
+            await yerelMotor.tsIptal();
+          case 'cik':
+            await yerelMotor.tsCik();
+          default:
+            return ic;
+        }
+        return await yerelMotor.tsDurum();
+      } catch (_) {
+        if (op == 'cik') rethrow;
+        return ic;
+      }
+    }
     try {
       return await yereldeIste('ts_ic_$op', {
         if (op == 'gir') 'ad': (await _cihazTanitimi())['ad'],
@@ -709,16 +1068,64 @@ class Calisma extends ChangeNotifier {
     }
   }
 
+  /// Atölye'nin içindeki Tailscale'in durumu; bu cihazda çalışamıyorsa ya da
+  /// kullanıcı Termux köprüsünden girdiyse (o sürer) null.
+  Future<Map<String, dynamic>?> _tsMotor() async {
+    Map<String, dynamic>? d;
+    try {
+      d = await yerelMotor.tsDurum();
+    } catch (_) {}
+    if (d == null || d['girildi'] == true || d['suruyor'] == true) return d;
+    if (!termuxta) return d;
+    try {
+      final t = await yereldeIste('ts_ic_durum');
+      if (t['bagli'] == true) return null;
+    } catch (_) {} // Termux'ta köprü yok
+    return d;
+  }
+
   /// [buyuk]: çok veri taşıyan işlerin (dosya, telefonun adb'si) ayrı tüneli.
   Future<int> _tunelAc(Map<String, dynamic> p, {bool buyuk = false}) async {
-    final r = await _yerelde(
-      (y) => y.iste('tunel_ac', {
-        'sunucu': p['sunucu'],
-        'port': p['port'],
-        if (buyuk) 'buyuk': true,
-      }),
+    Future<Map<String, dynamic>> ac(KopruIstemci y, Object? s) => y.iste(
+      'tunel_ac',
+      {'sunucu': s, 'port': p['port'], if (buyuk) 'buyuk': true},
     );
+    final r = await _profilinKoprusunde(p, ac);
     return (r['port'] as num).toInt();
+  }
+
+  /// SSH kaydı profilin eklendiği köprüdedir; Termux'takiler Atölye'nin içine
+  /// getirildiyse orada da vardır.
+  Future<Map<String, dynamic>> _profilinKoprusunde(
+    Map<String, dynamic> p,
+    Future<Map<String, dynamic>> Function(KopruIstemci, Object? sunucu) is_,
+  ) async {
+    final ad = p['sunucu'];
+    Future<Map<String, dynamic>> islem(KopruIstemci y) => is_(y, ad);
+    // Aynı ad öteki köprüde başka bir bilgisayar olabilir: orada aranmaz.
+    final motor = p['motor'] ?? 'termux';
+    if (Termux.destekleniyor && termuxta && motor == 'linux') {
+      throw KopruHatasi(
+        tx(
+          'Bu bilgisayar Atölye\'nin içindeki Linux\'ta kayıtlı. Ona geç ya da '
+          'bilgisayarı yeniden ekle.',
+        ),
+      );
+    }
+    if (!Termux.destekleniyor || termuxta || motor != 'termux') {
+      return _yerelde(islem);
+    }
+    if (yerelMotor.durum.tasima == 'oldu') {
+      // Termux'taki köprü uyandırılmaz: zamanlanmış işler ikinci kez çalışırdı.
+      final yeni = yerelMotor.durum.sunucuAdlari[ad] ?? ad;
+      return _yerelde((y) => is_(y, yeni));
+    }
+    if (!await Termux.kurulu()) {
+      throw KopruHatasi(
+        tx('Bu bilgisayar Termux\'ta kayıtlıydı. Yeniden ekle.'),
+      );
+    }
+    return _eskiTermuxta(islem, uyandir: true);
   }
 
   /// Bir makinenin köprüsüne bu cihazdan giden yol ([id]: köprü profili).
@@ -740,6 +1147,7 @@ class Calisma extends ChangeNotifier {
   /// açılamazsa sohbetinki.
   Future<({String host, int port, String token})> _dosyaYolu(String id) async {
     if (id == 'yerel') {
+      if (!yerelVar) throw KopruHatasi(tx('Bu cihazda köprü yok'));
       return (host: '127.0.0.1', port: ayarlar.port, token: ayarlar.token);
     }
     try {
@@ -929,7 +1337,12 @@ class Calisma extends ChangeNotifier {
     } catch (_) {} // yerel köprü yok ya da eski: anahtarsız tanıtılır
     return {
       'kimlik': ayarlar.cihazKimligi,
-      'ad': ben['ad'] ?? defaultTargetPlatform.name,
+      'ad':
+          ben['ad'] ??
+          ayarlar.bekleyenAd ??
+          ayarlar.cihazAdi ??
+          yerelMotor.durum.cihaz ??
+          defaultTargetPlatform.name,
       'tur': defaultTargetPlatform.name,
       'ssh': ben['ssh'] ?? const [],
     };
@@ -981,6 +1394,10 @@ class Calisma extends ChangeNotifier {
   /// makine ya da arka plandakiler) okunur; telefonda Tailscale'in komutu yok.
   Future<List<Map<String, dynamic>>> tailscaleMakineleri() async {
     // Bu cihaz kendisi girdiyse onun ağı: başka makine ayrı hesapta olabilir.
+    if ((Platform.isAndroid || tsIcDene) &&
+        (await _tsMotor())?['bagli'] == true) {
+      return yerelMotor.tsMakineler();
+    }
     if ((Platform.isAndroid || tsIcDene) && (await tsIc())?['bagli'] == true) {
       final r = await yereldeIste('tailscale_makineler');
       return [
@@ -1069,12 +1486,15 @@ class Calisma extends ChangeNotifier {
     );
     try {
       if (yol?.host == '127.0.0.1') {
-        // Köprünün Tailscale'i: anahtarı köprü ister, yerel kapıdan verilmez.
-        r = await yereldeIste('ts_ic_esles', {
-          'adres': adres,
-          'port': port,
-          'cihaz': await _cihazTanitimi(),
-        });
+        // Anahtarı Tailscale'in kendisi ister, yerel kapıdan verilmez.
+        final cihaz = await _cihazTanitimi();
+        r = yol!.ic
+            ? await yerelMotor.tsEsles(adres, port, cihaz)
+            : await yereldeIste('ts_ic_esles', {
+                'adres': adres,
+                'port': port,
+                'cihaz': cihaz,
+              });
         if (r['token'] is! String) {
           throw KopruHatasi(tx('Köprü eşleşmeyi tanımadı: köprüyü güncelle.'));
         }
@@ -1169,6 +1589,8 @@ class Calisma extends ChangeNotifier {
   /// Başka bir köprüye geç (null: bu cihaz).
   Future<void> profilSec(String? id) async {
     if (_ana case final a?) return a.profilSec(id);
+    // Bu cihazda köprü yokken bilgisayardan "bu cihaz"a geçilmez.
+    if (id == null && !yerelVar && profil != null) return;
     if (id == ayarlar.etkinProfil) {
       // Zaten seçili: hiçbir şeyi sıfırlama; kopuksa yalnız yeniden bağlan.
       if (baglanti == BaglantiDurumu.kapali) await baslat();
@@ -1236,6 +1658,7 @@ class Calisma extends ChangeNotifier {
       'port': r['port'] ?? 8765,
       'token': r['token'],
       'makine': r['ad'],
+      if (Termux.destekleniyor) 'motor': ayarlar.yerelMotor,
     };
     ayarlar.kopruProfilleri = [...liste, p];
     await profilSec(p['id'] as String);
@@ -1247,11 +1670,18 @@ class Calisma extends ChangeNotifier {
     final p = ayarlar.kopruProfilleri.where((x) => x['id'] == id).firstOrNull;
     ayarlar.kopruProfilleri = ayarlar.kopruProfilleri
       ..removeWhere((x) => x['id'] == id);
-    if (ayarlar.etkinProfil == id) await profilSec(null);
+    if (ayarlar.etkinProfil == id) {
+      await profilSec(
+        yerelVar ? null : ayarlar.kopruProfilleri.firstOrNull?['id'] as String?,
+      );
+    }
     unawaited((_onbellekler.remove(id) ?? SohbetOnbellegi(kopru: id)).bosalt());
     if (p != null && p['sunucu'] != null) {
       try {
-        await _yerelde((y) => y.iste('tunel_kapat', {'sunucu': p['sunucu']}));
+        await _profilinKoprusunde(
+          p,
+          (y, s) => y.iste('tunel_kapat', {'sunucu': s}),
+        );
       } catch (_) {}
     }
     await makineleriKur();
@@ -1284,9 +1714,10 @@ class Calisma extends ChangeNotifier {
       // Önce bu cihazın köprüsü: uzak güncellemeyi o yapar, eskiyse eski
       // betikle yapar.
       await _yerelKopruyuDenetle();
-      await _yerelde(
-        (y) => y.iste('uzak_kopru_hazirla', {
-          'sunucu': p['sunucu'],
+      await _profilinKoprusunde(
+        p,
+        (y, s) => y.iste('uzak_kopru_hazirla', {
+          'sunucu': s,
           'port': p['port'],
           'yenile': true,
         }),
@@ -1307,7 +1738,9 @@ class Calisma extends ChangeNotifier {
     // Sürüyorsa aynı işi bekle: iki güncelleme üst üste binmesin.
     final suren = _yerelDenetim;
     if (suren != null) return suren;
-    if (profil == null || _yerelDenetlendi) return Future.value();
+    if (profil == null || _yerelDenetlendi || !yerelVar || linuxta) {
+      return Future.value(); // Atölye'nin içindeki, açılırken yenilenir
+    }
     return _yerelDenetim = _yerelDenetle().whenComplete(
       () => _yerelDenetim = null,
     );
@@ -1387,6 +1820,10 @@ class Calisma extends ChangeNotifier {
   void _olay(Map<String, dynamic> e) {
     if (e['ev'] == 'cihaz_istek') {
       unawaited(_cihazIstegi(e));
+      return;
+    }
+    if (e['ev'] == 'cihaz_iptal') {
+      unawaited(TelefonAraclari.iptal('${e['rid']}').catchError((_) {}));
       return;
     }
     if (e['ev'] == 'komsu_tasi') {
@@ -1559,6 +1996,7 @@ class Calisma extends ChangeNotifier {
       unawaited(_yerelKopruyuDenetle());
     }
     if (!kopruEski || kopruGuncelleniyor) return;
+    if (denemeSurumu && profil != null) return;
     if (oturumlar.any((o) => o['durum'] == 'calisiyor')) return;
     // Termux'ta yalnız köprünün kendini güncelleyebildiği durumda (terminal açtırmadan).
     if (profil == null &&
@@ -1591,7 +2029,8 @@ class Calisma extends ChangeNotifier {
   /// ([_yerelKopruyuDenetle]). Çalışan iş varsa bitmesi beklenir.
   Future<void> _arkaKopruyuGuncelle(Makine m) async {
     final s = m.surum, i = m.istemci;
-    if (m.id == 'yerel' ||
+    if (denemeSurumu ||
+        m.id == 'yerel' ||
         s == null ||
         i == null ||
         !surumEski(s) ||
@@ -1889,6 +2328,12 @@ class Calisma extends ChangeNotifier {
           _istemciKur(ayarlar.port, ayarlar.token);
           unawaited(istemci.baglan());
         }
+      } else if (linuxta) {
+        // Köprü her açılışta uygulamayla gelen sürümle açılır.
+        await yerelMotor.durdur();
+        final port = await yerelMotor.baslat(anahtar: ayarlar.token);
+        if (port > 0 && port != ayarlar.port) ayarlar.port = port;
+        await baslat();
       } else if (yetenek('kopru_guncelle')) {
         final kopru = await rootBundle.loadString(
           'assets/kurulum/atolye_kopru.py',
@@ -1900,7 +2345,7 @@ class Calisma extends ChangeNotifier {
           'kopru': kopru,
           'rehber': rehber,
         });
-      } else if (Termux.destekleniyor) {
+      } else if (termuxta) {
         final komut = (await _sunucu()).guncellemeKomutu();
         if (await Termux.komutIzniVar()) {
           await Termux.calistir(
@@ -2289,21 +2734,35 @@ class Calisma extends ChangeNotifier {
   /// Köprünün telefon kontrolü isteği: erişilebilirlik hizmetine iletilir,
   /// sonuç (ya da hata) "cihaz_yanit" ile döner. Onayı köprü zaten aldı.
   Future<void> _cihazIstegi(Map<String, dynamic> e) async {
+    final kopru = istemci;
     final rid = e['rid'];
     final islem = e['islem'] as String? ?? '';
     final arg = (e['arg'] as Map?)?.cast<String, dynamic>() ?? const {};
     Map<String, dynamic> yanit;
     try {
-      final s = await EkranHizmeti.cagir(islem, arg);
+      final s = islem == 'arac'
+          ? await TelefonAraclari.yap(
+              arg,
+              rid: rid as String?,
+              sure: (e['sure'] as num?)?.toInt(),
+            )
+          : await EkranHizmeti.cagir(islem, arg);
       yanit = {'rid': rid, 'sonuc': s is Map ? s.cast<String, dynamic>() : s};
     } on PlatformException catch (x) {
       yanit = {'rid': rid, 'hata': x.message ?? x.code};
     } catch (x) {
       yanit = {'rid': rid, 'hata': '$x'};
     }
-    try {
-      await istemci.iste('cihaz_yanit', yanit);
-    } catch (_) {}
+    // Bağlantı o sırada koptuysa (Atölye arkaya düştü) gelince iletilir:
+    // gönderilen mesajın sonucu kaybolursa ajan yeniden göndermek ister.
+    for (var i = 0; i < 60 && identical(kopru, istemci); i++) {
+      try {
+        await kopru.iste('cihaz_yanit', yanit);
+        return;
+      } catch (_) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    }
   }
 
   /// Dil seçimi ('sistem', 'tr', 'en'): ekranlar yeniden çizilir, köprüler
@@ -2688,6 +3147,10 @@ class Calisma extends ChangeNotifier {
       h.dispose();
     }
     if (_ana == null && EkranHizmeti.destekleniyor) telefonAdb.dispose();
+    if (_ana == null) {
+      yerelMotor.removeListener(_yerelDegisti);
+      _yerelCalisma?.dispose();
+    }
     for (final m in arkaMakineler.values) {
       m.dispose();
     }
@@ -2702,7 +3165,7 @@ class Calisma extends ChangeNotifier {
 
   /// Bütün makineler: bu cihaz ve köprü profilleri, (kimlik, ad).
   List<(String, String)> get makineListesi => [
-    ('yerel', buCihazAdi),
+    if (yerelVar || profil == null) ('yerel', buCihazAdi),
     for (final p in ayarlar.kopruProfilleri)
       // aynı köprüye çıkan ikinci profil ayrı makine gibi listelenmez
       if (ayniMakine(p) == null)
@@ -3027,4 +3490,9 @@ class Calisma extends ChangeNotifier {
     gorevVarsayilanlari = _gorevHaritasi(r['varsayilanlar']);
     notifyListeners();
   }
+}
+
+/// Bu cihazın köprüsü kapandı; kurulum kuyruğu bekler.
+class _KopruKapandi implements Exception {
+  const _KopruKapandi();
 }

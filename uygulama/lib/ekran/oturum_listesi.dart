@@ -514,18 +514,11 @@ class _OturumListesiState extends State<OturumListesi> {
                     padding: const EdgeInsets.fromLTRB(14, 14, 10, 12),
                     child: Row(
                       children: [
-                        Container(
-                          width: 30,
-                          height: 30,
-                          decoration: BoxDecoration(
-                            color: r.primary,
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          child: Icon(
-                            Icons.terminal_rounded,
-                            size: 18,
-                            color: r.onPrimary,
-                          ),
+                        Image.asset(
+                          'assets/ikon/ikon.png',
+                          width: 32,
+                          height: 32,
+                          filterQuality: FilterQuality.medium,
                         ),
                         const SizedBox(width: 10),
                         Expanded(
@@ -534,7 +527,9 @@ class _OturumListesiState extends State<OturumListesi> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                'Atölye',
+                                uygulamaAdi,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: t.textTheme.titleMedium?.copyWith(
                                   fontWeight: FontWeight.w700,
                                 ),
@@ -593,10 +588,11 @@ class _OturumListesiState extends State<OturumListesi> {
                                   onPressed: c.baslat,
                                   child: Text(tx('Yeniden dene')),
                                 ),
-                                TextButton(
-                                  onPressed: () => c.profilSec(null),
-                                  child: Text(tx('Bu cihaza dön')),
-                                ),
+                                if (c.ana.yerelVar)
+                                  TextButton(
+                                    onPressed: () => c.profilSec(null),
+                                    child: Text(tx('Bu cihaza dön')),
+                                  ),
                               ],
                             ),
                           ],
@@ -1657,8 +1653,11 @@ class _Baslik extends StatelessWidget {
 }
 
 class BaglantiIsareti extends StatelessWidget {
-  const BaglantiIsareti({required this.durum});
+  const BaglantiIsareti({required this.durum, this.dar = false});
   final BaglantiDurumu durum;
+
+  /// Yer azsa bağlıyken yalnız yeşil nokta; sorun varsa yazı yine görünür.
+  final bool dar;
 
   @override
   Widget build(BuildContext context) {
@@ -1675,6 +1674,30 @@ class BaglantiIsareti extends StatelessWidget {
       ),
     };
     final t = Theme.of(context);
+    if (dar) {
+      // Yazıya yer kalmayınca nokta; yazısı üstüne gelince okunur.
+      return Tooltip(
+        message: metin,
+        child: LayoutBuilder(
+          builder: (context, yer) =>
+              durum == BaglantiDurumu.bagli || yer.maxWidth < 90
+              ? Container(
+                  width: 8,
+                  height: 8,
+                  margin: const EdgeInsets.only(right: 8),
+                  decoration: BoxDecoration(
+                    color: renk,
+                    shape: BoxShape.circle,
+                  ),
+                )
+              : _rozet(t, renk, metin),
+        ),
+      );
+    }
+    return _rozet(t, renk, metin);
+  }
+
+  Widget _rozet(ThemeData t, Color renk, String metin) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       margin: const EdgeInsets.only(right: 4),

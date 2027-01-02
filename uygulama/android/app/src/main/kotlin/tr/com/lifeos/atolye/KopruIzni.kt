@@ -90,17 +90,29 @@ class KopruIzni : Activity() {
     private fun iste(paket: String, etiket: String, yalnizVarsa: Boolean) {
         val tercihler = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
         val anaAnahtar = tercihler.getString("flutter.token", null)
-        val port = try {
-            tercihler.getLong("flutter.port", 8765L)
-        } catch (_: ClassCastException) {
-            8765L
-        }
+        val motor = tercihler.getString("flutter.yerelMotor", null) ?: "termux"
         if (anaAnahtar.isNullOrEmpty()) {
             bitir(null, Dil.m(this, "Atölye henüz kurulmamış: Atölye'yi açıp köprüyü kur.", "Atölye is not set up yet: open Atölye and set up the bridge."), "kurulu_degil")
             return
         }
+        if (motor == "yok") {
+            bitir(null, Dil.m(this, "Bu cihazda köprü kurulu değil: Atölye › Ayarlar › Bu cihaz'dan kur.", "There is no bridge on this device: set it up in Atölye › Settings › This device."), "kurulu_degil")
+            return
+        }
+        val linux = if (motor == "linux") YerelMotor.linux(this) else null
+        // İçteki köprü Atölye'nin süreciyle yaşar: soran uygulama öndeyken Atölye arka planda açık kalsın.
+        val servisBizden = linux?.linux?.hazir == true && !AtolyeServisi.calisiyor
+        if (servisBizden) {
+            runCatching { AtolyeServisi.goster(this, Dil.m(this, "Atölye açık", "Atölye is running"), "", null, false, false) }
+        }
         Thread {
+            var port = 0
             val sonuc = try {
+                port = if (motor == "linux") icteki(linux, anaAnahtar) else try {
+                    tercihler.getLong("flutter.port", 8765L).toInt()
+                } catch (_: ClassCastException) {
+                    8765
+                }
                 val istek = "/istemci?paket=" + URLEncoder.encode(paket, "UTF-8") +
                         "&etiket=" + URLEncoder.encode(etiket, "UTF-8") +
                         (if (yalnizVarsa) "&yalniz_varsa=1" else "") +
@@ -125,12 +137,15 @@ class KopruIzni : Activity() {
                     )
                     else -> throw Exception(govde.ifEmpty { Dil.m(this, "köprü hata verdi ($kod)", "the bridge returned an error ($kod)") })
                 }
+            } catch (e: LinuxYok) {
+                e
             } catch (e: java.io.IOException) {
                 Exception(Dil.m(this, "Atölye köprüsü çalışmıyor: Atölye'yi açıp köprünün bağlandığını gör, sonra yeniden dene.", "Atölye's bridge is not running: open Atölye, make sure the bridge is connected, then try again."))
             } catch (e: Exception) {
                 e
             }
             runOnUiThread {
+                if (servisBizden && sonuc is Exception) stopService(Intent(this, AtolyeServisi::class.java))
                 if (sonuc == null && intent.getBooleanExtra("sorma", false)) {
                     bitir(null, Dil.m(this, "Atölye'deki izin kaldırılmış.", "The permission was revoked in Atölye."), "izin_yok")
                 } else if (sonuc == null) {
@@ -138,17 +153,27 @@ class KopruIzni : Activity() {
                 } else if (sonuc is JSONObject) {
                     bitir(
                         Intent()
-                            .putExtra("port", port.toInt())
+                            .putExtra("port", port)
                             .putExtra("token", sonuc.getString("token"))
                             .putExtra("surum", sonuc.optString("surum"))
                             .putExtra("protokol", sonuc.optInt("protokol", 0)),
                         null,
                     )
                 } else {
-                    bitir(null, (sonuc as Exception).message ?: Dil.m(this, "bağlanılamadı", "could not connect"), "kopru_kapali")
+                    bitir(null, (sonuc as Exception).message ?: Dil.m(this, "bağlanılamadı", "could not connect"), if (sonuc is LinuxYok) "kurulu_degil" else "kopru_kapali")
                 }
             }
         }.start()
+    }
+
+    private class LinuxYok(ileti: String) : Exception(ileti)
+
+    /** Atölye'nin içindeki Linux'un köprüsünü (kapalıysa) açar, portunu döndürür. */
+    private fun icteki(l: YerelLinux?, anahtar: String): Int {
+        if (l == null || !l.linux.hazir) {
+            throw LinuxYok(Dil.m(this, "Bu cihazdaki Linux'un kurulumu bitmemiş: Atölye'yi açıp tamamla.", "Linux on this device is not fully set up: open Atölye and finish it."))
+        }
+        return l.baslat(anahtar)
     }
 
     private fun imza(anahtar: String, metin: String) = Mac.getInstance("HmacSHA256").run {
@@ -178,6 +203,8 @@ class KopruIzni : Activity() {
         return "$bizim." + imza(anahtar, "uygulama|$n|$bizim|$istek")
     }
 
+    private val icte get() = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE).getString("flutter.yerelMotor", null) == "linux"
+
     /** Köprüye bağlanır; kapalıysa Termux'ta başlatıp açılmasını bekler (en çok 25 sn). */
     private fun baglan(adres: URL): HttpURLConnection {
         fun dene() = (adres.openConnection() as HttpURLConnection).apply {
@@ -188,7 +215,7 @@ class KopruIzni : Activity() {
         try {
             return dene()
         } catch (e: java.io.IOException) {
-            if (!kopruyuBaslat()) throw e
+            if (icte || !kopruyuBaslat()) throw e
             for (i in 1..25) {
                 Thread.sleep(1000)
                 try { return dene() } catch (_: java.io.IOException) {}

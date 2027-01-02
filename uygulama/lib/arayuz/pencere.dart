@@ -13,6 +13,7 @@ import '../ekran/oturum_listesi.dart' show BaglantiIsareti;
 import '../model/calisma.dart';
 import '../model/kota.dart';
 import '../model/widget_yoneticisi.dart';
+import '../servis/kopru_istemci.dart' show BaglantiDurumu;
 import 'mica.dart';
 import 'ortak.dart';
 import 'profil_secici.dart';
@@ -166,26 +167,31 @@ class PencereCubugu extends StatelessWidget {
                           padding: const EdgeInsets.only(left: 14, right: 8),
                           child: Row(
                             children: [
-                              Container(
-                                width: 24,
-                                height: 24,
-                                decoration: BoxDecoration(
-                                  color: r.primary,
-                                  borderRadius: BorderRadius.circular(7),
-                                ),
-                                child: Icon(
-                                  Icons.terminal_rounded,
-                                  size: 15,
-                                  color: r.onPrimary,
-                                ),
+                              Image.asset(
+                                'assets/ikon/ikon.png',
+                                width: 25,
+                                height: 25,
+                                filterQuality: FilterQuality.medium,
                               ),
                               const SizedBox(width: 9),
-                              Text(
-                                'Atölye',
-                                style: t.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
+                              // Yazı tipi geniş olsa da makine seçiciye yer kalır;
+                              // bağlantı kesilince nedeni adın yerine yazılır.
+                              if (c.baglanti != BaglantiDurumu.kapali &&
+                                  c.baglanti != BaglantiDurumu.yetkisiz)
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: genis ? 130 : 100,
+                                  ),
+                                  child: Text(
+                                    uygulamaAdi,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: t.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
                                 ),
-                              ),
                               const SizedBox(width: 6),
                               // Yer daralınca önce bağlantının yazısı
                               // kısalır; makine seçici hep görünür.
@@ -219,6 +225,7 @@ class PencereCubugu extends StatelessWidget {
                                         ),
                                         child: BaglantiIsareti(
                                           durum: c.baglanti,
+                                          dar: true,
                                         ),
                                       ),
                                     ],

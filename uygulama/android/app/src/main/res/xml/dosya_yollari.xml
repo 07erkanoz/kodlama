@@ -4,4 +4,6 @@
     <cache-path name="termux" path="termux/"/>
     <!-- Bulutta derlenip indirilen APK (Git paneli › Bulutta derleme). -->
     <cache-path name="derleme" path="derleme/"/>
+    <!-- Ajanın paylaştığı ya da açtığı dosya (TelefonAraclari.kt). -->
+    <cache-path name="araclar" path="araclar/"/>
 </paths>

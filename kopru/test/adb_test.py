@@ -138,7 +138,8 @@ async def ana():
     kopru, adb = k.Kopru.__new__(k.Kopru), SahteAdb()
     kopru._adb, kopru.adb_kanali = adb, None
     kopru._adb_kilidi, kopru._adb_izin_verildi = asyncio.Lock(), False
-    k.TERMUX, k.shutil.which = True, lambda *a, **kw: "/usr/bin/adb"
+    k.TERMUX = k.TELEFON = True
+    k.shutil.which = lambda *a, **kw: "/usr/bin/adb"
     acik = {42001}
 
     async def acik_portlar(aralik, *a, **kw):

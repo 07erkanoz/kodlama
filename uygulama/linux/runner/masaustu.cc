@@ -150,7 +150,7 @@ static void bildirim_goster(FlValue* m) {
       oturum_veriyolu, "org.freedesktop.Notifications",
       "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
       "Notify",
-      g_variant_new("(susssasa{sv}i)", "Atölye", eski,
+      g_variant_new("(susssasa{sv}i)", "LifeOS Atölye", eski,
                     simge ? simge : "tr.com.lifeos.atolye", baslik ? baslik : "",
                     govde ? govde : "", &eylemler, &ipuclari,
                     onemli ? 0 : -1),
@@ -199,7 +199,7 @@ static void bildirim_cagrisi(FlMethodChannel*, FlMethodCall* call, gpointer) {
         c != nullptr && fl_value_get_bool(c) && baslik && *baslik
             ? (govde && *govde ? g_strdup_printf("%s · %s", baslik, govde)
                                : g_strdup(baslik))
-            : g_strdup("Atölye");
+            : g_strdup("LifeOS Atölye");
     tepsi_durumu(yazi);
   } else {
     g_autoptr(FlMethodResponse) yok =
@@ -241,14 +241,14 @@ static void tepsiyi_kur() {
   tepsi = app_indicator_new("tr.com.lifeos.atolye", "ikon",
                             APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
   if (klasor != nullptr) app_indicator_set_icon_theme_path(tepsi, klasor);
-  app_indicator_set_icon_full(tepsi, "ikon", "Atölye");
-  app_indicator_set_title(tepsi, "Atölye");
+  app_indicator_set_icon_full(tepsi, "ikon", "LifeOS Atölye");
+  app_indicator_set_title(tepsi, "LifeOS Atölye");
 
   GtkWidget* menu = gtk_menu_new();
   GtkWidget* ac = oge_ac = gtk_menu_item_new_with_label(yazi_ac);
   g_signal_connect(ac, "activate", G_CALLBACK(tepsi_ac), nullptr);
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), ac);
-  tepsi_durum = gtk_menu_item_new_with_label("Atölye");
+  tepsi_durum = gtk_menu_item_new_with_label("LifeOS Atölye");
   gtk_widget_set_sensitive(tepsi_durum, FALSE);
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), tepsi_durum);
   gtk_menu_shell_append(GTK_MENU_SHELL(menu), gtk_separator_menu_item_new());

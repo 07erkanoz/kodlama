@@ -1,0 +1,3 @@
+# Atölye: Android sabit bağlantıya izin vermez, taklidi yavaştır
+[core]
+	createObject = rename

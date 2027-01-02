@@ -52,8 +52,9 @@ projeye gereken araçları kurmak senin işin; kullanıcı terminal kullanmak zo
 - Codex'in kum aracı bubblewrap Android'de çalışmaz; Termux'ta `sandbox_mode =
   "danger-full-access"` ayarlıdır ve etkileşimli `codex` `--no-daemon` ile açılır.
   Android zaten uygulamayı yalıtır; yine de yıkıcı komutlardan önce kullanıcıya sor.
-- Kurulu değilse `termux-*` yardımcıları için `pkg install -y termux-tools`; telefon
-  özellikleri (bildirim, pano, kamera) için Termux:API uygulaması + `pkg install termux-api`.
+- Kurulu değilse `termux-*` yardımcıları için `pkg install -y termux-tools`. Telefon
+  özellikleri (kamera, pano, konum, bildirim, SMS gönderme, rehber, takvim…) için ekran
+  MCP'sinin `telefon_araci` aracını kullan; Termux:API uygulaması gerekmez, kurdurma.
 
 ## Flutter ve Android uygulamaları
 

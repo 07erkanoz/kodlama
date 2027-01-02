@@ -11,6 +11,7 @@ import '../servis/kilit.dart';
 import '../servis/kopru_istemci.dart';
 import '../servis/termux.dart';
 import 'ayarlar_ekrani.dart' show sudoParolasiSor;
+import 'bu_cihaz.dart';
 import 'tailscale_ekle.dart';
 
 /// Ayarlar › Cihazlar ve köprüler: geçilebilen makineler ile seçili makineye
@@ -369,7 +370,10 @@ class _CihazAyarlariState extends State<CihazAyarlari> {
                         },
                 ),
               ),
-            _makine(null),
+            if (Termux.destekleniyor)
+              BuCihazSatiri(calisma: ana, makine: _makine(null))
+            else
+              _makine(null),
             for (final p in profiller) _makine(p),
             for (final x in _cihazlar)
               if (x['bu'] != true && !birlesen.contains(x['kimlik']))

@@ -31,11 +31,13 @@ import '../servis/termux.dart';
 import 'araclar_ekrani.dart';
 import 'uygulamalar_ekrani.dart';
 import 'giris_penceresi.dart';
+import 'hakkinda.dart';
 import 'gorev_kuyrugu.dart';
 import 'hafiza_sayfasi.dart';
 import 'kurulum_paneli.dart';
 import 'masaustu_kurulum.dart';
 import 'tailscale_ekle.dart';
+import 'telefon_araclari_ekrani.dart';
 import 'terminal_sayfasi.dart';
 import 'widget_ayarlari.dart';
 import 'zamanlanmis_isler.dart';
@@ -86,7 +88,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani>
 
   /// Uygulamanın kendi ayarları: makineyle ilgisi yok.
   static bool _makinesiz(String? k) =>
-      const ['gorunum', 'ses', 'kilit'].contains(k);
+      const ['gorunum', 'ses', 'kilit', 'hakkinda'].contains(k);
 
   late final _gecis = AnimationController(
     vsync: this,
@@ -136,7 +138,7 @@ class _AyarlarEkraniState extends State<AyarlarEkrani>
       // Telefonda başka makine seçiliyken iki liste var (telefon, makine).
       'uygulamalar'
           when c.yetenek('dis_istemci') &&
-              (c.profil == null || !Termux.destekleniyor) =>
+              (c.profil == null || !Termux.destekleniyor || !c.yerelVar) =>
         UygulamalarEkrani(calisma: c),
       _ => null,
     };
@@ -975,6 +977,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
   Future<void> _terminalde(String komut, String aciklama) async {
     bool acildi;
     try {
+      if (!c.termuxta) throw StateError('terminal yok');
       acildi = await Termux.terminaldeAc(komut);
     } catch (_) {
       await Clipboard.setData(ClipboardData(text: komut));
@@ -986,7 +989,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
               '{x} Termux\'ta açılıyor. Açılmadıysa komut panoda: uzun bas → Paste → Enter.',
               {'x': aciklama},
             )
-          : Termux.destekleniyor
+          : c.termuxta
           ? tx(
               '{x} komutu kopyalandı: {k} · Termux\'ta uzun bas → Paste → Enter.',
               {'x': aciklama, 'k': komut},
@@ -1043,8 +1046,9 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
       'ajanlar' => _ajanSayfasi(t),
       'izinler' =>
         !c.yetenek('proje_izni') && !c.yetenek('ekran')
-            ? eskiKopru
+            ? [if (EkranHizmeti.destekleniyor) _telefonAraclari(), ...eskiKopru]
             : [
+                if (EkranHizmeti.destekleniyor) _telefonAraclari(),
                 if (c.yetenek('proje_izni')) _ProjeIzinleriBolumu(calisma: c),
                 if (c.yetenek('ekran')) _BilgisayarKontroluBolumu(calisma: c),
               ],
@@ -1107,7 +1111,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
       'uygulamalar' => [
         if (!c.yetenek('dis_istemci')) ...eskiKopru,
         for (final m in {
-          if (Termux.destekleniyor) 'yerel',
+          if (Termux.destekleniyor && c.ana.yerelVar) 'yerel',
           c.profil?['id'] as String? ?? 'yerel',
         })
           ListenableBuilder(
@@ -1303,13 +1307,14 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
         if (!kIsWeb) const InenlerBolumu(),
         _kopruBolumu(t),
       ],
+      'hakkinda' => [HakkindaSayfasi(calisma: c)],
       _ => const [],
     };
   }
 
   /// Kurulum betiği bu cihazın Termux'una özgü: başka makinenin köprüsünde
   /// gösterilmez.
-  bool get _termuxKurulum => Termux.destekleniyor && c.profil == null;
+  bool get _termuxKurulum => c.termuxKoprusu;
 
   /// Hazır ajanlar, eklenebilenler ve çalışma biçimi.
   List<Widget> _ajanSayfasi(ThemeData t) {
@@ -1563,14 +1568,16 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
     final kopru = ts?['destek'] == true;
     return [
       if (kopru) ..._kopruTailscaleSatirlari(t, ts!),
-      if (Termux.destekleniyor)
+      // Atölye'nin içindeki Tailscale "Bu cihaz" sayfasındadır.
+      if (c.termuxta)
         TailscaleCihazSatiri(
           calisma: c,
           satir: kopru
               ? tx('Tailscale · {m}', {'m': c.ana.buCihazAdi})
               : 'Tailscale',
         ),
-      if (Termux.destekleniyor) _TelefonAdbSatiri(calisma: c.ana),
+      if (Termux.destekleniyor && c.ana.yerelVar)
+        _TelefonAdbSatiri(calisma: c.ana),
     ];
   }
 
@@ -1844,6 +1851,27 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
     );
   }
 
+  /// Bu telefonun araçları; sohbetlerin hangi makinede olduğuna bağlı değil.
+  Widget _telefonAraclari() => AyarGrubu(null, [
+    AyarSatiri(
+      baslik: tx('Telefon araçları'),
+      aciklama: tx('Kamera, pano, konum, SMS, rehber, takvim, dosyalar'),
+      sag: ayarOku,
+      dokun: () {
+        final c = widget.calisma.ana;
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => TelefonAraclariSayfasi(
+              bilgisayar: c.profil != null && !c.ayarlar.telefonuAjanlaraAc
+                  ? c.kopruEtiketi
+                  : null,
+            ),
+          ),
+        );
+      },
+    ),
+  ]);
+
   Widget _sesBolumu(ThemeData t) => _Bolum(
     simge: Icons.graphic_eq_rounded,
     baslik: tx('Yankı ve sesli konuşma'),
@@ -1894,10 +1922,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
                   ),
                 ],
                 const SizedBox(height: 12),
-                _kopruGuncelleDugmesi(
-                  eski: true,
-                  termux: Termux.destekleniyor && c.profil == null,
-                ),
+                _kopruGuncelleDugmesi(eski: true, termux: c.termuxKoprusu),
               ],
             ),
     );
@@ -1940,7 +1965,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
     final surum = c.kopruSurumu;
     final eski = c.kopruEski;
     // Termux'a özgü düğmeler ve yerel port yalnız bu telefonun köprüsündeyken.
-    final termux = Termux.destekleniyor && c.profil == null;
+    final termux = c.termuxKoprusu;
     // Güncelleme masaüstünde de, başka makinenin köprüsünde de yapılabilir.
     final guncellenir =
         Termux.destekleniyor || MasaustuKopru.destekleniyor || c.profil != null;
@@ -2016,7 +2041,9 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
     final araclar = ((d?['araclar'] as List?) ?? const []).cast<Map>();
     // Köprü bu telefonun Termux'unda mı: kurulum düğmeleri yalnız o zaman
     // (başka makineye bağlıyken paketler o makineye değil telefona kurulurdu).
-    final termux = Termux.destekleniyor && (d == null || d['termux'] == true);
+    final termux =
+        Termux.destekleniyor &&
+        (d == null ? c.termuxKoprusu : d['termux'] == true);
     // Termux dışında köprünün makinesindeki paket yöneticisi (pacman, apt, dnf):
     // kurulum komutu köprünün terminalinde hazır yazılır.
     final kurabilir = termux || d?['paket_yoneticisi'] != null;
@@ -2363,7 +2390,7 @@ class _AyarSayfasiState extends State<_AyarSayfasi> {
       return;
     }
     if (_araclar == null) {
-      if (Termux.destekleniyor && c.profil == null) {
+      if (c.termuxKoprusu) {
         return _terminalde('pkg install -y gh', tx('Kurulum'));
       }
       try {
@@ -4014,11 +4041,12 @@ class _ArkaPlanBolumuState extends State<_ArkaPlanBolumu>
               ? const AyarNoktasi(acik: true)
               : null,
         ),
-        AyarSatiri(
-          baslik: tx('Termux için pil kısıtlaması'),
-          aciklama: tx('Termux\'un ayarında Pil › "Kısıtlamasız" seç'),
-          sag: AyarDugmesi(tx('Aç'), Bildirim.termuxPilAyari),
-        ),
+        if (c.termuxta)
+          AyarSatiri(
+            baslik: tx('Termux için pil kısıtlaması'),
+            aciklama: tx('Termux\'un ayarında Pil › "Kısıtlamasız" seç'),
+            sag: AyarDugmesi(tx('Aç'), Bildirim.termuxPilAyari),
+          ),
         if (_marka.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -4036,11 +4064,12 @@ class _ArkaPlanBolumuState extends State<_ArkaPlanBolumu>
           'konuşmada her zaman açıktır. Bildirimdeki "Atölye\'den çık" '
           'ile kapatabilirsin.',
         ),
-        tx(
-          'Köprü ve ajanlar Termux\'ta çalışır. Termux\'un ayarında '
-          'Pil > "Kısıtlamasız" seç. Kurulum betiği Termux\'ta uyanık '
-          'kalma kilidini (termux-wake-lock) de açar.',
-        ),
+        if (c.termuxta)
+          tx(
+            'Köprü ve ajanlar Termux\'ta çalışır. Termux\'un ayarında '
+            'Pil > "Kısıtlamasız" seç. Kurulum betiği Termux\'ta uyanık '
+            'kalma kilidini (termux-wake-lock) de açar.',
+          ),
       ].join('\n\n'),
     );
   }
@@ -4939,6 +4968,13 @@ List<(String, List<AyarKategorisi>)> get ayarGruplari => [
         simge: Icons.system_update_rounded,
         renk: const Color(0xFF6D67F2),
       ),
+      (
+        kimlik: 'hakkinda',
+        ad: tx('Hakkında'),
+        aciklama: tx('Sürüm, web sitesi, lisans'),
+        simge: Icons.info_rounded,
+        renk: const Color(0xFF2B9CC4),
+      ),
     ],
   ),
 ];
@@ -4955,7 +4991,11 @@ List<String> _ayarAdlari(String kimlik) => switch (kimlik) {
     tx('Plan hazır olunca'),
     tx('İş verilince kullanılacak ajan'),
   ],
-  'izinler' => [tx('Proje izinleri'), tx('Bilgisayar kontrolü')],
+  'izinler' => [
+    if (EkranHizmeti.destekleniyor) tx('Telefon araçları'),
+    tx('Proje izinleri'),
+    tx('Bilgisayar kontrolü'),
+  ],
   'hafiza' => [tx('Genel hafıza'), tx('Hazır istemler')],
   'zaman' => [tx('Görev kuyruğu')],
   'cihazlar' => [
@@ -4991,6 +5031,13 @@ List<String> _ayarAdlari(String kimlik) => switch (kimlik) {
     if (guncellenebilir) tx('Uygulama güncellemesi'),
     tx('İnen dosyalar'),
     tx('Köprü'),
+  ],
+  'hakkinda' => [
+    tx('Web sitesi'),
+    tx('Kaynak kodu'),
+    tx('Hata bildir ya da öner'),
+    tx('MIT lisansı'),
+    tx('Açık kaynak lisansları'),
   ],
   _ => const [],
 };
@@ -5315,7 +5362,7 @@ class _TelefonAdbBolumuState extends State<_TelefonAdbBolumu> {
       final acikTutulan = a.hedef;
       final kilit = a.mesgul && a.adim != 'denetle';
       final surenIs = switch (a.adim) {
-        'kur' => tx("Termux'a adb kuruluyor (bir iki dakika)…"),
+        'kur' => tx('adb kuruluyor (bir iki dakika)…'),
         'baglan' => tx('Telefona bağlanılıyor…'),
         'esle' => tx('Eşleştiriliyor…'),
         'paylas' => tx('{m} makinesine açılıyor…', {'m': ad}),

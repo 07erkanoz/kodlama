@@ -47,11 +47,12 @@ class ProfilSecici extends StatelessWidget {
         0,
       ),
       items: [
-        CheckedPopupMenuItem(
-          value: '__yerel',
-          checked: c.profil == null,
-          child: Text(c.buCihazAdi),
-        ),
+        if (c.yerelVar)
+          CheckedPopupMenuItem(
+            value: '__yerel',
+            checked: c.profil == null,
+            child: Text(c.buCihazAdi),
+          ),
         for (final p in c.ayarlar.kopruProfilleri)
           CheckedPopupMenuItem(
             value: p['id'] as String,

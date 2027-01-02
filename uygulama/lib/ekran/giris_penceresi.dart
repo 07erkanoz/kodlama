@@ -12,6 +12,7 @@ import '../model/kurulum.dart';
 import '../model/terminal_oturumu.dart';
 import '../servis/tarayici.dart';
 import '../servis/termux.dart';
+import 'kurulum_paneli.dart' show kopruEskiYazisi;
 import 'opencode_giris.dart';
 import 'terminal_sayfasi.dart';
 
@@ -42,6 +43,10 @@ Future<void> girisPenceresi(
   }
   if (sunucu == null && !c.yetenek('giris')) {
     final mesaj = ScaffoldMessenger.of(context);
+    if (!c.termuxKoprusu) {
+      mesaj.showSnackBar(SnackBar(content: Text(kopruEskiYazisi)));
+      return;
+    }
     bool acildi;
     try {
       acildi = await Termux.girisAc(ajan);
@@ -77,6 +82,19 @@ Future<void> girisPenceresi(
   if (!devam) await c.girisBaslat(ajan, sunucu: sunucu);
   await _pencereyiAc(gezgin, c, devam: devam);
 }
+
+/// Kurulum ekranlarında ajanın hesabı bağlı mı. OpenCode'un ücretsiz modelleri
+/// girişsiz çalışır, ama isteyen kendi hesabını bağlar: bağlayana kadar düğme
+/// durur.
+bool ajanGirisli(String ad, Map<String, dynamic>? a) =>
+    a?[ad == 'opencode' ? 'saglayici' : 'giris'] == true;
+
+/// O satırın alt yazısı.
+String ajanGirisYazisi(String ad, Map<String, dynamic>? a) => ajanGirisli(ad, a)
+    ? tx('Giriş yapıldı')
+    : ad == 'opencode'
+    ? tx('Ücretsiz modelleri girişsiz çalışır')
+    : tx('Kuruldu');
 
 /// Süren girişin penceresi; [devam]: tarayıcı daha önce açılmıştı.
 Future<void> _pencereyiAc(

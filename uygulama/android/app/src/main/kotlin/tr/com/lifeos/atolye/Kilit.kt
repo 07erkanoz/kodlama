@@ -37,7 +37,7 @@ object Kilit {
         // Ekran kilidini kaldırmak zaten PIN ister: kilitsiz telefonda kullanıcı uygulamanın dışında kalmasın.
         if (!kullanilabilir(e)) return sonuc(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            BiometricPrompt.Builder(e).setTitle("Atölye").setSubtitle(neden)
+            BiometricPrompt.Builder(e).setTitle("LifeOS Atölye").setSubtitle(neden)
                 .setAllowedAuthenticators(
                     if (parmak) Authenticators.BIOMETRIC_WEAK or Authenticators.DEVICE_CREDENTIAL
                     else Authenticators.DEVICE_CREDENTIAL)
@@ -48,7 +48,7 @@ object Kilit {
             return
         }
         @Suppress("DEPRECATION")
-        val niyet = e.getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Atölye", neden)
+        val niyet = e.getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("LifeOS Atölye", neden)
             ?: return sonuc(true)
         bekleyen?.invoke(false)
         bekleyen = sonuc

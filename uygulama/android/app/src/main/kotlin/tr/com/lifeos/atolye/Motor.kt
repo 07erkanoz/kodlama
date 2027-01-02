@@ -84,6 +84,7 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
     val dosyalar = Dosyalar(b, haberci)
     private val uzakMedya = UzakMedya(motor)
     private val dikte = Dikte(b, haberci)
+    private val yerel = YerelKanal(b, haberci)
 
     /** Dart'ın açılışta bir kez sorduğu niyetler; sorduktan sonra gelenler olay olarak gider. */
     private inner class Acilis {
@@ -155,6 +156,7 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
         ekranKapandi()
         uzakMedya.kapat()
         dosyalar.kapat()
+        yerel.kapat()
         LauncherKapisi.kopar(motor)
         Bildirimler.kanal = null
         AtolyeWidget.hepsiniGuncelle(b)
@@ -165,6 +167,7 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
         Duvar(b, haberci)
         EkranKanali(b, haberci, ::ac)
         Kilit.kanal(b, haberci)
+        TelefonAraclari(b, haberci)
         LauncherKapisi.bagla(b, motor)
         kanal.apply {
             setMethodCallHandler { call, result ->
@@ -188,6 +191,7 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
                     }
                     "servis" -> try {
                         if (call.argument<Boolean>("calisiyor") == true) {
+                            Uyandirma.ertelenen = null
                             AtolyeServisi.goster(
                                 b,
                                 call.argument<String>("baslik") ?: Dil.m(b, "Atölye açık", "Atölye is running"),
@@ -198,8 +202,11 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
                                 call.argument<Boolean>("ses") == true || LauncherKapisi.sesBekleniyor(),
                             )
                         } else {
-                            b.stopService(Intent(b, AtolyeServisi::class.java))
-                            Motor.kapatmayiDusun()
+                            val dur = {
+                                b.stopService(Intent(b, AtolyeServisi::class.java))
+                                Motor.kapatmayiDusun()
+                            }
+                            if (Uyandirma.suruyor) Uyandirma.ertelenen = dur else dur()
                         }
                         result.success(null)
                     } catch (e: Exception) {
@@ -393,7 +400,8 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
                     }
                     "calistir" -> {
                         try {
-                            calistir(
+                            termuxtaCalistir(
+                                b,
                                 call.argument<String>("yol")!!,
                                 call.argument<List<String>>("args") ?: emptyList(),
                                 call.argument<Boolean>("arkaPlan") ?: true,
@@ -437,28 +445,25 @@ class Kanallar(private val b: Context, private val motor: FlutterEngine) {
     private fun izinVar(): Boolean =
         ContextCompat.checkSelfPermission(b, izin) == PackageManager.PERMISSION_GRANTED
 
-    private fun calistir(yol: String, args: List<String>, arkaPlan: Boolean, klasor: String?) {
-        val niyet = Intent().apply {
-            setClassName(termux, "com.termux.app.RunCommandService")
-            action = "com.termux.RUN_COMMAND"
-            putExtra("com.termux.RUN_COMMAND_PATH", yol)
-            putExtra("com.termux.RUN_COMMAND_ARGUMENTS", args.toTypedArray())
-            putExtra("com.termux.RUN_COMMAND_BACKGROUND", arkaPlan)
-            if (klasor != null) putExtra("com.termux.RUN_COMMAND_WORKDIR", klasor)
-            // ön planda açılan oturuma geç (giriş ekranları için)
-            putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            b.startForegroundService(niyet)
-        } else {
-            b.startService(niyet)
-        }
-    }
-
     private fun bildirimIzniVar(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(b, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
+}
+
+/** Kullanıcının izin verdiği RUN_COMMAND ile Termux'ta komut çalıştırır. */
+fun termuxtaCalistir(b: Context, yol: String, args: List<String>, arkaPlan: Boolean = true, klasor: String? = null) {
+    val niyet = Intent().apply {
+        setClassName("com.termux", "com.termux.app.RunCommandService")
+        action = "com.termux.RUN_COMMAND"
+        putExtra("com.termux.RUN_COMMAND_PATH", yol)
+        putExtra("com.termux.RUN_COMMAND_ARGUMENTS", args.toTypedArray())
+        putExtra("com.termux.RUN_COMMAND_BACKGROUND", arkaPlan)
+        if (klasor != null) putExtra("com.termux.RUN_COMMAND_WORKDIR", klasor)
+        // ön planda açılan oturuma geç (giriş ekranları için)
+        putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
+    }
+    ContextCompat.startForegroundService(b, niyet)
 }
 
 /** Sesle "durdur", "sonraki", "sesi aç": çalan uygulama ortam tuşuna basılmış gibi uyar. */

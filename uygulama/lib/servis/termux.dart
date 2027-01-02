@@ -109,6 +109,20 @@ abstract final class Termux {
   /// Köprüyü arka planda başlatır (zaten çalışıyorsa bir şey yapmaz).
   static Future<void> kopruyuBaslat() => calistir('$prefix/bin/atolye-kopru');
 
+  /// Köprünün yeri değişti: Termux'taki, içinde bir ajan çalışmıyorsa kapanır
+  /// (zamanlanmış işler iki yerde çalışmasın, bağlı uygulamalar yenisini bulsun).
+  static Future<void> kopruyuDurdur() async {
+    if (!await kurulu() || !await komutIzniVar()) return;
+    await calistir(
+      '$prefix/bin/bash',
+      args: [
+        '-c',
+        "grep -q '\"suruyor\": true' \"\$HOME/.atolye/oturumlar.json\" || "
+            "pkill -f 'kopru/atolye_kopru\\.py'",
+      ],
+    );
+  }
+
   /// Termux'u ekrana getirip köprüyü başlatır; köprü açılınca Termux Atölye'yi
   /// öne getirir. Huawei gibi üreticiler kapalı Termux'un arka planda
   /// başlatılmasına izin vermez, ekrandaki uygulamaya karışmaz.

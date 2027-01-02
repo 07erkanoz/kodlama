@@ -5,7 +5,6 @@ import 'package:crypto/crypto.dart';
 
 import '../dil/dil.dart';
 import 'indirme_io.dart';
-import 'termux_indir_io.dart' show AccumulatorSink;
 
 /// Deponun son sürümleri (GitHub API, giriş gerekmez).
 Future<List<dynamic>> surumleriGetir(String depo) async {
@@ -87,3 +86,13 @@ Future<void> windowsKur(String yol) async {
 
 ByteConversionSink _ozetci(Sink<Digest> hedef) =>
     sha256.startChunkedConversion(hedef);
+
+/// crypto paketinin özet toplayıcısı (convert'in AccumulatorSink'i yerine
+/// bağımlılık eklememek için küçük bir eşdeğer).
+class AccumulatorSink<T> implements Sink<T> {
+  final events = <T>[];
+  @override
+  void add(T event) => events.add(event);
+  @override
+  void close() {}
+}

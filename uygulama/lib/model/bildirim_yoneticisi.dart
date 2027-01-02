@@ -183,6 +183,21 @@ class BildirimYoneticisi {
     } else if (c.kurulum.calisiyor) {
       baslik = tx('Kurulum sürüyor');
       metin = c.kurulum.adim;
+    } else if (c.yerelMotor.durum.iss ?? c.kurulanAjan case final is_?) {
+      // Atölye'nin içindeki Linux: servis açık kalmazsa iş yarıda kesilir.
+      baslik = switch (is_) {
+        'tasima' => tx('Termux\'takiler getiriliyor'),
+        'yedek' => tx('Projeler yedekleniyor'),
+        'geri' => tx('Yedek geri yükleniyor'),
+        'guncelleme' => tx('Linux güncelleniyor'),
+        'silme' => tx('Linux kaldırılıyor'),
+        _ => tx('Kurulum sürüyor'),
+      };
+      metin = c.kurulanAjan == null ? tx('Bu cihaz') : ajanAdi(c.kurulanAjan!);
+    } else if (c.yerelMotor.durum.calisan) {
+      // Başka makineye geçildi ama bu cihazdaki ajan sürüyor.
+      baslik = tx('Bu cihazda bir ajan çalışıyor');
+      metin = c.buCihazAdi;
     } else if (c.kurulumAcik) {
       baslik = tx('Kurulum sürüyor');
       metin = tx('Termux köprüyü kuruyor');

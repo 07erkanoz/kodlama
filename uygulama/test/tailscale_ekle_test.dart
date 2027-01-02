@@ -3,9 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:atolye/arayuz/cihaz_adi.dart';
 import 'package:atolye/dil/dil.dart';
-import 'package:atolye/ekran/kurulum_ekrani.dart';
 import 'package:atolye/ekran/tailscale_ekle.dart';
 import 'package:atolye/model/calisma.dart';
 import 'package:atolye/servis/ayarlar.dart';
@@ -453,81 +451,6 @@ void main() {
       final g = await o.toImage();
       final b = await g.toByteData(format: ui.ImageByteFormat.png);
       File('$dizin/$ad.png').writeAsBytesSync(b!.buffer.asUint8List());
-    });
-  }
-
-  for (final dil in ['tr', 'en']) {
-    testWidgets('ilk kurulumun giriş adımı: tek dokunuşla Tailscale ($dil)', (
-      t,
-    ) async {
-      Dil.ayarla(dil);
-      await t.binding.setSurfaceSize(const Size(360, 800));
-      addTearDown(() => t.binding.setSurfaceSize(null));
-      SharedPreferences.setMockInitialValues({});
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      final c = _Calisma(await Ayarlar.yukle())
-        ..ic = {'kurulu': false, 'bagli': false, 'suruyor': false};
-      c.ayarlar.surenGiris = {
-        'makine': 'yerel',
-        'ajan': 'claude',
-        'kimlik': 'k1',
-        'zaman': DateTime.now().millisecondsSinceEpoch,
-      };
-      await t.pumpWidget(
-        RepaintBoundary(
-          key: const ValueKey('kare'),
-          child: MaterialApp(
-            debugShowCheckedModeBanner: false,
-            theme: ThemeData(fontFamily: 'Roboto'),
-            builder: (x, w) => MediaQuery(
-              data: MediaQuery.of(x)
-                  .copyWith(textScaler: const TextScaler.linear(1.2)),
-              child: w!,
-            ),
-            home: KurulumEkrani(calisma: c, bitti: () {}),
-          ),
-        ),
-      );
-      await t.pump();
-      await t.pump();
-      final dugme = find.text(tx("Tailscale'e gir"));
-      // Cihazın adı da burada sorulur; o alan da kendi içinde kayar.
-      expect(find.byType(CihazAdiAlani), findsOneWidget);
-      await t.scrollUntilVisible(
-        dugme,
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await t.pump();
-      await kare(t, 'ts_kurulum_$dil');
-      // Tek dokunuş: pencere açılır, giriş kendiliğinden başlar.
-      await t.tap(dugme);
-      await t.pump();
-      await t.pump(const Duration(milliseconds: 400));
-      expect(c.istenen.where((x) => x == 'gir'), hasLength(1));
-      expect(find.byType(LinearProgressIndicator), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.byType(TextField),
-        ),
-        findsNothing,
-      );
-      await kare(t, 'ts_kurulum_giris_$dil');
-      // Tarayıcıda girildi: pencere kapanır, satır yeşile döner.
-      c.ic = {'kurulu': true, 'bagli': true, 'suruyor': false};
-      await t.pump(const Duration(seconds: 1));
-      await t.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsNothing);
-      expect(
-        find.text(tx('Girildi; bilgisayarlarına her yerden ulaşırsın.')),
-        findsOneWidget,
-      );
-      expect(dugme, findsNothing);
-      await t.pumpWidget(const SizedBox());
-      await c.istemci.kapat();
-      await t.pump(const Duration(seconds: 10)); // bağlantı denemesi biter
-      debugDefaultTargetPlatformOverride = null;
     });
   }
 

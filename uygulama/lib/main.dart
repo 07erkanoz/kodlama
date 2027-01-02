@@ -17,7 +17,7 @@ import 'servis/kilit.dart';
 import 'ekran/ana_ekran.dart';
 import 'ekran/uygulama_izni.dart';
 import 'ekran/giris_penceresi.dart';
-import 'ekran/kurulum_ekrani.dart';
+import 'ekran/yerel_kurulum.dart';
 import 'ekran/paylasim_yoneticisi.dart';
 import 'model/bildirim_yoneticisi.dart';
 import 'model/calisma.dart';
@@ -86,7 +86,14 @@ class _AtolyeUygulamasiState extends State<AtolyeUygulamasi>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (_kurulumBitti) widget.calisma.baslat();
+    if (_kurulumBitti) {
+      widget.calisma.baslat();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (widget.gezgin.currentState case final g?) {
+          unawaited(YerelKurulum.gecisiOner(g, widget.calisma));
+        }
+      });
+    }
     _uygulamaIzni = UygulamaIzniDinleyici(widget.calisma, widget.gezgin);
   }
 
@@ -132,7 +139,7 @@ class _AtolyeUygulamasiState extends State<AtolyeUygulamasi>
   }
 
   Widget _uygulama() => MaterialApp(
-    title: 'Atölye',
+    title: uygulamaAdi,
     navigatorKey: widget.gezgin,
     debugShowCheckedModeBanner: false,
     locale: Locale(Dil.kod),
@@ -166,14 +173,17 @@ class _AtolyeUygulamasiState extends State<AtolyeUygulamasi>
         child: child!,
       );
     },
-    home: _kurulumBitti
+    // Son makine de kaldırıldıysa nerede çalışılacağı yeniden sorulur.
+    home: _kurulumBitti && !widget.calisma.makinesiz
         ? AnaEkran(calisma: widget.calisma)
-        : KurulumEkrani(
+        : IlkKurulum(
             calisma: widget.calisma,
             bitti: () {
-              setState(() => _kurulumBitti = true);
               // Paylaş menüsü ilk kurulumdan hemen sonra da çalışsın.
-              PaylasimYoneticisi(widget.calisma, widget.gezgin);
+              if (!_kurulumBitti) {
+                PaylasimYoneticisi(widget.calisma, widget.gezgin);
+              }
+              setState(() => _kurulumBitti = true);
               widget.calisma.baslat();
             },
           ),

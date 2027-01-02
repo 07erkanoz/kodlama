@@ -17,6 +17,8 @@ val releaseKey = Properties().apply {
     if (file.exists()) FileInputStream(file).use { load(it) }
 }
 
+val deneme = project.hasProperty("atolye.deneme") || System.getenv("ATOLYE_DENEME") == "1"
+
 android {
     namespace = "tr.com.lifeos.atolye"
     compileSdk = flutter.compileSdkVersion
@@ -39,6 +41,9 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // -Patolye.deneme: kurulu Atölye'nin yanına ayrı bir uygulama olarak kurulan deneme (kendi ayarları ve verisi).
+        manifestPlaceholders["uygulamaAdi"] = if (deneme) "LifeOS Atölye Deneme" else "LifeOS Atölye"
+        if (deneme) applicationIdSuffix = ".deneme"
     }
 
     signingConfigs {
@@ -62,6 +67,17 @@ android {
         }
     }
 
+    // Atölye'nin içindeki Linux'u çalıştıran iki program (proot-rs) kitaplık değil, çalıştırılan dosyadır: Android
+    // onları ancak kurulumda klasöre çıkarırsa çalıştırır. Kendilerini yerlerinden okudukları için soyulmazlar.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols += "**/libproot*.so"
+        }
+    }
+
+    if (deneme) sourceSets.getByName("release").res.srcDir("src/deneme/res")
+
     buildTypes {
         release {
             signingConfig =
@@ -79,4 +95,11 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // Linux'un arşivi .tar.xz; Android'in kendi açıcısı yok.
+    implementation("org.tukaani:xz:1.10")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20250517")
 }

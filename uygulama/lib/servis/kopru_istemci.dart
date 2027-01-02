@@ -11,6 +11,7 @@ import 'ws_ac.dart';
 
 import '../dil/dil.dart';
 import '../model/yol.dart';
+import 'telefon_araclari.dart';
 
 enum BaglantiDurumu { kapali, baglaniyor, bagli, yetkisiz }
 
@@ -208,7 +209,11 @@ class KopruIstemci {
             if (cihazEkran) 'ekran',
             if (cihazTelefon) 'telefon',
             'denetim',
+            // Kamera, pano, konum, SMS… (TelefonAraclari.kt)
+            'araclar',
           ],
+        if (cihazEkran || cihazTelefon)
+          'cihaz_bilgi': ?await TelefonAraclari.cihaz(),
       }, selam: true);
       if (yanit['hata'] != null) {
         await _yetkisizKapat();

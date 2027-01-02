@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:atolye/dil/dil.dart';
 import 'package:atolye/ekran/giris_penceresi.dart';
-import 'package:atolye/ekran/kurulum_ekrani.dart';
 import 'package:atolye/model/calisma.dart';
 import 'package:atolye/model/kurulum.dart';
 import 'package:atolye/servis/ayarlar.dart';
@@ -429,28 +428,6 @@ void main() {
     await t.pump(const Duration(seconds: 2));
     expect(k2.kapandi, isTrue);
     await t.pump(const Duration(seconds: 2));
-  });
-
-  testWidgets('ilk kurulumda uygulama kapandıysa giriş adımına dönülür', (
-    t,
-  ) async {
-    final (c, _, y) = await ac(t);
-    y.birak();
-    c.ayarlar.surenGiris = {
-      'makine': 'yerel',
-      'ajan': 'claude',
-      'kimlik': 'k1',
-      'zaman': DateTime.now().millisecondsSinceEpoch,
-    };
-    await t.pumpWidget(
-      MaterialApp(
-        key: UniqueKey(),
-        home: KurulumEkrani(calisma: c, bitti: () {}),
-      ),
-    );
-    await t.pump();
-    expect(find.text('Bitti, başla'), findsOneWidget);
-    await t.pumpWidget(const SizedBox());
   });
 
   testWidgets('vazgeçilen ya da başka makineye kalan kod gitmez', (t) async {

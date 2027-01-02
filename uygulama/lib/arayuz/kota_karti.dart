@@ -298,7 +298,9 @@ class _KotaKartiState extends State<KotaKarti> with _Saatli {
       ),
       const SizedBox(height: 12),
       Text(
-        c.kopruBuTelefonda
+        c.kopruBuTelefonda && c.linuxta
+            ? tx('Atölye arka planda, telefon açık kalsın.')
+            : c.kopruBuTelefonda
             ? tx("Atölye'yi kapatabilirsin, telefon açık kalsın.")
             : tx("Atölye'yi kapatabilirsin, bilgisayar açık kalsın."),
         style: t.textTheme.bodySmall?.copyWith(

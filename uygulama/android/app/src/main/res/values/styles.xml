@@ -33,4 +33,9 @@
         <item name="android:backgroundDimEnabled">false</item>
         <item name="android:windowAnimationStyle">@null</item>
     </style>
+    <!-- Telefon araçları: izin sorarken ve kamera, pano, konum için kısa süre açılan görünmez pencere. -->
+    <style name="AracPenceresi" parent="@style/LauncherPenceresi">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">false</item>
+    </style>
 </resources>

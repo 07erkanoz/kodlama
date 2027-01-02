@@ -141,8 +141,33 @@ class Ayarlar {
   bool get tepsideKal => _p.getBool('tepsideKal') ?? false;
   set tepsideKal(bool v) => _p.setBool('tepsideKal', v);
 
-  int get port => _p.getInt('port') ?? 8765;
-  set port(int v) => _p.setInt('port', v);
+  /// Bu cihazın köprüsünün portu; Termux'taki ile Atölye'nin içindekinin ayrı.
+  int get port =>
+      yerelMotor == 'linux' ? _p.getInt('linuxPort') ?? 8775 : termuxPort;
+  int get termuxPort => _p.getInt('port') ?? 8765;
+  set linuxPort(int v) => _p.setInt('linuxPort', v);
+  set port(int v) => _p.setInt(yerelMotor == 'linux' ? 'linuxPort' : 'port', v);
+
+  /// Android'de bu cihazın köprüsü nerede: 'termux', 'linux' (Atölye'nin
+  /// içinde) ya da 'yok' (yalnız bilgisayarlara bağlanılıyor).
+  String get yerelMotor => _p.getString('yerelMotor') ?? 'termux';
+  bool get yerelMotorSecildi => _p.getString('yerelMotor') != null;
+  set yerelMotor(String v) => _p.setString('yerelMotor', v);
+
+  /// Termux'tan geçiş "Sonra" denerek ertelendi (ms).
+  int get gecisErtelendi => _p.getInt('gecisErtelendi') ?? 0;
+  set gecisErtelendi(int v) => _p.setInt('gecisErtelendi', v);
+
+  /// Bu cihazdaki Linux kurulurken seçilen ajanlar; kuruldukça çıkarılır.
+  List<String> get kurulacakAjanlar =>
+      _p.getStringList('kurulacakAjanlar') ?? const [];
+  set kurulacakAjanlar(List<String> v) =>
+      _p.setStringList('kurulacakAjanlar', v);
+
+  /// Kurulumda bu cihaza verilen ad: köprü açılınca ona yazılır.
+  String? get bekleyenAd => _p.getString('bekleyenAd');
+  set bekleyenAd(String? v) =>
+      v == null ? _p.remove('bekleyenAd') : _p.setString('bekleyenAd', v);
 
   /// Uygulama dili: 'sistem' (cihazın dili), 'tr' ya da 'en'.
   String get dil => _p.getString('dil') ?? 'sistem';

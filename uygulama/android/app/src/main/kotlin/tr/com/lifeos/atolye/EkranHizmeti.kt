@@ -88,7 +88,7 @@ class EkranHizmeti : AccessibilityService() {
             addView(Button(this@EkranHizmeti).apply {
                 text = Dil.m(this@EkranHizmeti, "Durdur", "Stop")
                 textSize = 13f; minHeight = 0; minimumHeight = 0
-                setOnClickListener { durduruldu = true; onayKapat(); seritGizle(); durdurulunca?.invoke() }
+                setOnClickListener { durduruldu = true; onayKapat(); seritGizle(); TelefonAraclari.hepsiniDurdur(); durdurulunca?.invoke() }
             })
         }
         val lp = WindowManager.LayoutParams(

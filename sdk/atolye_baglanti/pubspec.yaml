@@ -1,5 +1,5 @@
 name: atolye_baglanti
-description: Atölye'nin ajanlarına (Claude Code, Codex…) kullanıcının izniyle soru sormak için istemci.
+description: Ask the user's own AI agents (Claude Code, Codex and others) through LifeOS Atölye, with their permission.
 version: 1.1.0
 publish_to: none
 homepage: https://github.com/07erkanoz/kodlama/tree/main/sdk

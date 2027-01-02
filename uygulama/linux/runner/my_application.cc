@@ -110,7 +110,7 @@ static void my_application_activate(GApplication* application) {
   // boyutlandırmayı
   // uygulamanın kenarları "boyutla" ile başlatır. (Saydam pencere ve yuvarlak
   // köşe denendi: Flutter'ın Linux çizimi köşeleri saydam bırakmıyor.)
-  gtk_window_set_title(window, "Atölye");
+  gtk_window_set_title(window, "LifeOS Atölye");
   GtkWidget* bos = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   // Gösterilmez: GTK görünen başlığa en az 1 piksel verir, üstte ince bir çizgi
   // kalıyordu.

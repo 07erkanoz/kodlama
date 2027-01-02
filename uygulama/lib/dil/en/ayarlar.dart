@@ -775,8 +775,6 @@ const Map<String, String> enAyarlar = {
       "The machine's Tailscale name (e.g. office)",
   "Bu bilgisayarda Tailscale'e girilmemiş. Girince makinelerin burada listelenir.": "This computer isn't signed in to Tailscale. Once it is, your machines will be listed here.",
   "{a} bu cihazın Tailscale ağında yok (bu cihaz: {b}). Adı doğruysa iki cihaz ayrı Tailscale hesabıyla girmiştir; Tailscale'de aynı hesapla gir.": "{a} isn't on this device's Tailscale network (this device: {b}). If the name is right, the two devices are signed in with different Tailscale accounts; use the same account in Tailscale.",
-  "Termux'a adb kuruluyor (bir iki dakika)…":
-      "Installing adb in Termux (a minute or two)…",
   "Eşleştiriliyor…": "Pairing…",
   "Telefona bağlanılıyor…": "Connecting to the phone…",
   "{m} makinesine açılıyor…": "Opening to {m}…",

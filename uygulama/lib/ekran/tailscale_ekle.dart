@@ -180,7 +180,7 @@ class _TailscaleEklePenceresiState extends State<TailscaleEklePenceresi> {
 
   String get _adres => Tailnet.tamamla(_elle.text, _alan);
 
-  Future<void> _ekle(String adres) async {
+  Future<void> _ekle(String adres, {int port = 8765}) async {
     if (adres.isEmpty || _mesgul) return;
     setState(() {
       _mesgul = true;
@@ -202,6 +202,7 @@ class _TailscaleEklePenceresiState extends State<TailscaleEklePenceresi> {
           Future.value(true))) {
         await widget.calisma.tailscaleProfilEkle(
           adres,
+          port: port,
           vazgecildi: () => _vazgecti,
         );
         if (mounted && !_vazgecti) Navigator.pop(context);
@@ -304,7 +305,8 @@ class _TailscaleEklePenceresiState extends State<TailscaleEklePenceresi> {
                     isDense: true,
                     border: const OutlineInputBorder(),
                   ),
-                  onSubmitted: (v) => _ekle(Tailnet.tamamla(v, null)),
+                  onSubmitted: (v) =>
+                      _ekle(Tailnet.tamamla(v, null), port: Tailnet.portu(v)),
                 ),
               ],
               if (_mesgul) ...[
@@ -330,7 +332,10 @@ class _TailscaleEklePenceresiState extends State<TailscaleEklePenceresi> {
             FilledButton(
               onPressed: _mesgul || adres.isEmpty
                   ? null
-                  : () => _ekle(Tailnet.tamamla(_elle.text, null)),
+                  : () => _ekle(
+                      Tailnet.tamamla(_elle.text, null),
+                      port: Tailnet.portu(_elle.text),
+                    ),
               child: Text(tx('Bağlan')),
             ),
         ],

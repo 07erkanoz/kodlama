@@ -126,8 +126,12 @@ jobs:
         run: |
           gh release create "apk-$GITHUB_RUN_NUMBER" "$RUNNER_TEMP/atolye-arm64.apk" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "Atölye APK #$GITHUB_RUN_NUMBER" \
-            --notes "arm64 (yeni nesil telefonlar) · imza: release · $GITHUB_SHA"
+            --title "LifeOS Atölye #$GITHUB_RUN_NUMBER" \
+            --notes "**Android:** atolye-arm64.apk (64-bit ARM phones and tablets)
+          **Linux:** atolye-linux-x64.tar.gz
+          **Windows:** atolye-windows-x64-kurulum.exe
+
+          The Linux and Windows files are added a few minutes after the APK. Commit: $GITHUB_SHA"
 
   # Linux masaüstü sürümü: aynı sürüme (apk-N) .tar.gz olarak eklenir. Köprüyü
   # uygulama kendisi başlatır (python3 gerekir). APK'yı engellemesin diye ayrı iş.

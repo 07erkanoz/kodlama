@@ -37,6 +37,7 @@ class Tailnet {
   /// Kullanıcının yazdığı → bağlanılacak ad: kısa ad ağın adıyla tamamlanır
   /// (`ofis` → `ofis.tail123.ts.net`).
   static String tamamla(String yazilan, String? alan) {
+    // "ofis:9000": portu [portu] okur.
     var a = yazilan
         .trim()
         .toLowerCase()
@@ -47,6 +48,13 @@ class Tailnet {
     if (a.isNotEmpty && !a.contains('.') && alan != null) a = '$a.$alan';
     return a;
   }
+
+  /// Elle yazılan "ofis:9000"daki port; yazılmamışsa köprünün her zamanki portu.
+  static int portu(String yazilan) =>
+      int.tryParse(
+        RegExp(r':(\d{2,5})/?$').firstMatch(yazilan.trim())?[1] ?? '',
+      ) ??
+      8765;
 
   /// Tailscale IP'sinin ağdaki adı; bilinmiyorsa null.
   static Future<String?> adi(String ip) async {

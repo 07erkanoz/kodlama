@@ -11,12 +11,16 @@ class TarayiciSecenekleri extends StatefulWidget {
   const TarayiciSecenekleri({
     super.key,
     required this.adres,
+    this.solda = false,
     this.kodGerek = false,
   });
   final Uri adres;
 
   /// Giriş sayfası sonunda bir kod verir; kod bu cihaza yazılacak.
   final bool kodGerek;
+
+  /// Satır sola yaslanır (kurulum sayfası).
+  final bool solda;
 
   @override
   State<TarayiciSecenekleri> createState() => _TarayiciSecenekleriState();
@@ -69,7 +73,7 @@ class _TarayiciSecenekleriState extends State<TarayiciSecenekleri> {
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Wrap(
-        alignment: WrapAlignment.center,
+        alignment: widget.solda ? WrapAlignment.start : WrapAlignment.center,
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: 4,
         children: [
